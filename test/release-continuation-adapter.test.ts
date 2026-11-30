@@ -32,7 +32,7 @@ after(() => { if (previousProject === undefined) delete process.env.NPM_PROJECT_
 /** Stateful remote fixture: no release workflow or registry write escapes this object. */
 function remoteFixture() {
   const c = candidateFixture(), e = evidenceFixture(), receipt = { candidate: c, artifactId: 20 };
-  const pr = { pull_request: {}, number: 42, body: candidateBody(receipt), state: "closed", mergeable_state: "blocked", merged: true, merged_at: "2026-11-06T04:00:00Z" as string | null, merge_commit_sha: e.pr.mergedSha,
+  const pr = { pull_request: {}, auto_merge: null, number: 42, body: candidateBody(receipt), state: "closed", mergeable_state: "blocked", merged: true, merged_at: "2026-11-06T04:00:00Z" as string | null, merge_commit_sha: e.pr.mergedSha,
     user: { login: "github-actions[bot]" }, head: { ref: e.pr.branch, sha: c.headSha, repo: { full_name: c.repository } }, base: { ref: "main", repo: { full_name: c.repository } } };
   const run = { created_at: "2026-11-06T03:00:00Z", repository: { full_name: c.repository }, head_branch: "main", head_sha: c.baseSha, path: c.workflow, event: "schedule", conclusion: "success", run_attempt: 1, referenced_workflows: [{ path: "unbraind/pm-ops/.github/workflows/daily-release.yml@main", sha: c.toolsSha! }] };
   const publicationRun = { ...run, head_sha: e.pr.mergedSha, referenced_workflows: [{ path: "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main", sha: "8".repeat(40) }] };
@@ -123,7 +123,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
       }
       data = await f.api(path, init?.method, body);
       if (init?.method === "POST" && path.endsWith("/comments") && body?.body) f.state.comments.push({ user: { login: "github-actions[bot]" }, body: body.body, created_at: new Date().toISOString() });
-      if (init?.method === "PATCH" && body?.body && !control.ignorePersistence) Object.assign(f.pr, { body: body.body });
+      if (init?.method === "PATCH" && body?.body !== undefined && !control.ignorePersistence) Object.assign(f.pr, { body: body.body || null });
       if (init?.method === "PATCH" && body?.state && !control.ignorePersistence) Object.assign(f.pr, { state: body.state });
     } else if (url.startsWith("https://registry.npmjs.org/")) data = await f.registry(url.slice("https://registry.npmjs.org/".length));
     else throw new Error("Unexpected fixture host");
@@ -644,6 +644,232 @@ test("pilot schedules the shared workflow hourly and daily; empty reconciliation
   const adapter = readFileSync(new URL("../scripts/release-continuation.ts", import.meta.url), "utf8");
   assert.ok(adapter.indexOf('"PATCH", { body: candidateBody(receipt) }') < adapter.indexOf('"--auto", "--squash"'));
   assert.ok(adapter.includes('"--match-head-commit", candidate.headSha'));
+});
+
+/** Leave the remote at its previously receipted head and the next run's handoff on disk. */
+function previousRefreshHead(f: ReturnType<typeof remoteFixture>): string {
+  setMergeState(f, false);
+  f.state.main = f.c.baseSha;
+  process.env.TRIGGER_SHA = f.state.main;
+  const oldHead = "9".repeat(40);
+  process.env.REMOTE_BRANCH_SHA = f.pr.head.sha = oldHead;
+  f.pr.body = candidateBody({ artifactId: 18, candidate: { ...f.c, headSha: oldHead, runId: 8 } });
+  return oldHead;
+}
+
+for (const retire of [false, true]) test(`interrupted candidate refresh resumes after a pushed head (retire=${retire})`, async () => {
+  await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(parseCandidateReceipt(f.pr.body)?.candidate.headSha, oldHead);
+    const [journal] = f.state.comments;
+    for (const field of [oldHead, f.c.headSha, `"runId":${f.c.runId}`, `"artifactId":${f.receipt.artifactId}`]) assert.ok(journal.body.includes(field));
+    assert.ok(f.pr.body.includes(journal.body));
+    f.pr.head.sha = f.c.headSha; // The leased branch push landed.
+    f.control.failWriteAt = f.control.writes + 1;
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /refused PATCH/);
+    assert.equal(parseCandidateReceipt(f.pr.body)?.candidate.headSha, oldHead);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+
+    process.env.GITHUB_RUN_ID = "11";
+    process.env.RETIRE_UNPUBLISHED = String(retire);
+    const output = await probeOutput(f);
+    assert.ok(output.includes(retire ? "action=retire" : "action=pending"));
+    assert.deepEqual(parseCandidateReceipt(f.pr.body, retire), f.receipt);
+    if (retire) {
+      assert.doesNotMatch(output, /resume_refresh=true/);
+      assert.equal(f.pr.state, "closed");
+      assert.doesNotMatch(readFileSync(join(f.root, "merge-args"), "utf8"), / --auto /);
+    } else {
+      assert.match(output, /resume_refresh=true/);
+      assert.match(await probeOutput(f), /resume_refresh=true/);
+      process.env.CANDIDATE_RECEIPT = output.split("receipt=")[1].split("\n")[0];
+      await runReleaseContinuation("resume-refresh");
+      assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), new RegExp("--match-head-commit " + f.c.headSha));
+      writeFileSync(join(f.root, "output"), "");
+      assert.doesNotMatch(await probeOutput(f), /resume_refresh/);
+    }
+  });
+});
+
+test("an interrupted refresh before push preserves a legacy or verified body and recognizes a third head", async () => {
+  for (const legacy of [true, false]) await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    if (legacy) f.pr.body = "Earlier bot release with no receipt";
+    const previousBody = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    const stagedBody = f.pr.body;
+    f.pr.head.sha = "3".repeat(40);
+    await assert.rejects(runReleaseContinuation("probe"), /outside the recorded/);
+    assert.equal(f.pr.body, stagedBody);
+    f.pr.head.sha = oldHead;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    if (legacy) {
+      assert.equal(await probeOutput(f), "pending=false\n");
+      assert.equal(f.pr.body, previousBody);
+    } else {
+      assert.match(await probeOutput(f), /action=retire/);
+      assert.deepEqual(parseCandidateReceipt(f.pr.body, true), parseCandidateReceipt(previousBody));
+    }
+  });
+});
+
+test("refresh requires bot confirmation before a leased push and before accepting its replacement", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    const before = f.pr.body;
+    f.control.ignorePersistence = true;
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /receipt changed/);
+    assert.equal(f.pr.body, before);
+    f.control.ignorePersistence = false;
+    f.state.comments.length = 0;
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    const staged = f.pr.body;
+    f.state.comments[0].user.login = "other";
+    await assert.rejects(runReleaseContinuation("probe"), /Unconfirmed/);
+    assert.equal(f.pr.body, staged);
+    f.state.comments[0].user.login = "github-actions[bot]";
+    f.pr.body = before;
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /Prepared refresh receipt changed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh merge verifies the artifact and re-reads head and receipt before asking for auto-merge", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    await probeOutput(f);
+    const body = f.pr.body;
+    writeFileSync(join(f.handoff, "package.tgz"), "other bytes");
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /package artifact/);
+    writeFileSync(join(f.handoff, "package.tgz"), "verified bytes");
+    f.pr.head.sha = "3".repeat(40);
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /verified head/);
+    f.pr.head.sha = f.c.headSha;
+    f.pr.body = candidateBody(f.receipt);
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /persistence/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    f.pr.body = body;
+    Object.assign(f.pr, { auto_merge: {} });
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    assert.equal(f.pr.body, candidateBody(f.receipt));
+  });
+});
+
+test("uninterrupted refresh finalizes only its staged handoff when the PR has appended notes", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.body += "\nBot summary";
+    f.pr.head.sha = f.c.headSha;
+    process.env.ARTIFACT_ID = "21";
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /Prepared refresh receipt changed/);
+    process.env.ARTIFACT_ID = "20";
+    await runReleaseContinuation("finish-refresh");
+    assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+    assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), / --auto --squash --match-head-commit /);
+  });
+});
+
+test("a second main advance admits another preparation without leaving the former refresh marker", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    f.state.main = "7".repeat(40);
+    assert.match(await probeOutput(f), /pending=false\naction=refresh/);
+    assert.equal(f.pr.body, candidateBody(f.receipt));
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh refuses malformed or mismatched journals before writing the selected receipt", async () => {
+  await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const start = f.pr.body, [journal] = f.state.comments;
+    for (const bad of [start + start, start.slice(0, start.indexOf("\n-->")), start.replace('"number":42', '"number":43'),
+      start.replace('"branch":"release/', '"branch":"other/'), start.replace(oldHead, "invalid"), start.replace('"artifactId":20', '"artifactId":0'),
+      start.replace(f.c.repository, "other/repo"), start.replace(f.c.workflow, ".github/workflows/other.yml"),
+      start.replace('"artifactId":18', '"artifactId":19'),
+      journal.body + "\n" + start.slice(journal.body.length + 1).replace(oldHead, "6".repeat(40))]) {
+      assert.notEqual(bad, start);
+      f.pr.body = bad;
+      await assert.rejects(runReleaseContinuation("probe"));
+      assert.equal(f.pr.body, bad);
+    }
+    f.pr.body = start;
+    journal.body += "edited comment";
+    await assert.rejects(runReleaseContinuation("probe"), /Unconfirmed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh staging validates the old receipt, lease and current preparation before recording intent", async () => {
+  for (const defect of ["head", "prepared-head", "run", "attempt", "auto-merge", "merged", "receipt-head", "receipt-repo", "receipt-workflow"]) await withAdapter(async f => {
+    const head = previousRefreshHead(f);
+    if (defect === "head") process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    if (defect === "prepared-head") process.env.VERIFIED_COMMIT = head;
+    if (defect === "run") process.env.GITHUB_RUN_ID = "99";
+    if (defect === "attempt") process.env.GITHUB_RUN_ATTEMPT = "2";
+    if (defect === "auto-merge") Object.assign(f.pr, { auto_merge: {} });
+    if (defect === "merged") f.pr.merged = true;
+    if (defect === "receipt-head") f.pr.body = f.pr.body.replace(head, "7".repeat(40));
+    if (defect === "receipt-repo") f.pr.body = f.pr.body.replace(f.c.repository, "other/repo");
+    if (defect === "receipt-workflow") f.pr.body = f.pr.body.replace(f.c.workflow, ".github/workflows/other.yml");
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /identity changed/);
+    assert.equal(f.control.writes, 0, defect);
+  });
+});
+
+test("refresh tolerates an empty legacy body and refuses to finish if the journal disappeared", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    Object.assign(f.pr, { body: null });
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(await probeOutput(f), "pending=false\n");
+    f.pr.head.sha = f.c.headSha;
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /Prepared refresh receipt changed/);
+  });
+});
+
+test("refresh recovery respects an intervening merge or close and refuses an unpromoted request", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const [journal] = f.state.comments;
+    const active = candidateBody(f.receipt);
+    f.pr.head.sha = f.c.headSha;
+    await probeOutput(f);
+    const promoted = f.pr.body;
+    const other = { number: f.pr.number, branch: f.pr.head.ref, oldHead: f.c.headSha, previousDigest: releaseDigest(JSON.stringify(f.receipt)),
+      next: { candidate: f.c, artifactId: 21 } };
+    const header = journal.body.split("\n")[0];
+    Object.assign(f.pr, { body: header + "\n" + JSON.stringify(other) + "\n-->\n" + active });
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /not been promoted/);
+    Object.assign(f.pr, { body: promoted, state: "closed" });
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /closed before auto-merge/);
+    Object.assign(f.pr, { merged: true });
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh staging detects auto-merge returning before the leased push", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "PATCH") Object.assign(f.pr, { auto_merge: {} });
+      return fetch(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /receipt changed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
 });
 
 test("entry point captures npm and GitHub-only manifests without executing package bytes", async () => {

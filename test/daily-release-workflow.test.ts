@@ -39,6 +39,7 @@ const workflow = parse(source) as {
   jobs: Record<string, { if: string; needs: string[]; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
+const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_refresh"];
 const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
 
 /** Read a required executable step, failing if it was removed or renamed. */
@@ -145,6 +146,31 @@ test("unchanged callers need no restart input and retain retirement defaults", (
     assert.equal(caller.jobs.release.permissions.actions, "write");
   }
   assert.doesNotMatch(docs, /fresh preparation on the next daily run/);
+});
+
+test("the reusable request journals before pushing and resumes the same preparation without caller changes", () => {
+  const request = step("Merge release metadata through protected PR").run;
+  const disable = request.indexOf("--disable-auto");
+  const stage = request.indexOf('VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh');
+  const push = request.indexOf("--force-with-lease=");
+  const finish = request.indexOf("transition=finish-refresh");
+  assert.ok(0 < disable && disable < stage && stage < push && push < finish);
+  assert.ok(request.slice(finish).includes('node "$CONTINUATION_SCRIPT" "$transition"'));
+  assert.doesNotMatch(request.slice(finish), /--body/);
+  const job = workflow.jobs.resume_refresh;
+  assert.equal(job.if, "needs.reconcile.outputs.resume_refresh == 'true'");
+  assert.equal(job.needs, "reconcile");
+  assert.ok(workflow.jobs.alert.needs.includes("resume_refresh"));
+  const guard = job.steps.findIndex(s => s.run === "node dist/continuation-runtime.js");
+  assert.ok(guard > 0 && guard < job.steps.findIndex(s => s.run?.endsWith("resume-refresh")));
+  const download = job.steps.find(s => s.uses?.startsWith("actions/download-artifact@")) as Step & { with: Record<string, unknown> };
+  assert.equal(download.with["run-id"], "${{ needs.reconcile.outputs.runId }}");
+  assert.equal(download.with["artifact-ids"], "${{ needs.reconcile.outputs.artifact_id }}");
+  assert.equal(download.with["merge-multiple"], true);
+  const resume = step("Resume protected merge for the verified refresh");
+  assert.equal(resume.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
+  assert.equal(resume.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
+  assert.equal(resume.run, "node scripts/release-continuation.ts resume-refresh");
 });
 
 test("planning calls the measured TypeScript module and keeps PR payloads in files", () => {
@@ -289,7 +315,7 @@ esac
 
 test("completeness audit follows release and recovery even on no-change days and exposes failures to alerting", () => {
   const audit = workflow.jobs.audit;
-  assert.deepEqual(audit.needs, ["prepare", "release", "recover", "verify_bun", "reconcile", "request"]);
+  assert.deepEqual(audit.needs, ["prepare", "release", "recover", "resume_refresh", "verify_bun", "reconcile", "request"]);
   assert.match(audit.if, /^!cancelled\(\)/);
   assert.doesNotMatch(audit.if, /should_release|success\(\)|outcome/);
   assert.ok(workflow.jobs.alert.needs.includes("audit"));
@@ -684,7 +710,7 @@ test("every installing reusable job pins npm while reconciliation stays installa
     const selected = job.steps[node] as Step & { with: Record<string, unknown> };
     assert.equal(selected.with["node-version"], "${{ inputs.node-version }}");
     assert.equal(selected.with["package-manager-cache"], false);
-    if (["reconcile", "request", "restart_prepare"].includes(name)) {
+    if (installFreeJobs.includes(name)) {
       assert.equal(setup, -1);
       for (const current of job.steps) assertNoNpmInstalls(current.run ?? "");
       continue;
@@ -712,14 +738,14 @@ test("every reusable and CI npm setup refuses failed installs and wrong active v
   try {
     const installCommands = ["npm ci", "npm install -g another-package", "npm -g i another-package", "npm add another-package", "npm it another-package", "npm install-test another-package", "npm installt another-package", "npm clean-install", "npm cit", "npm sit", "npm ic", "npm install-ci-test", "npm clean-install-test", "npm in another-package", "npm ins another-package", "npm inst another-package", "npm insta another-package", "npm instal another-package", "npm isnt another-package", "npm isnta another-package", "npm isntal another-package", "npm isntall another-package", "npm install-clean", "npm isntall-clean", "npm installTest another-package", "npm installCiTest another-package", "npm --install-strategy nested ci", "npm --cpu x64 ci", "npm --audit-level high install another-package", "npm --location global ci", "npm -L user ci", "npm exec --package another-package", "npm x --package another-package", "npm exec -p another-package", "npm exec --yes --package another-package"];
     const scenarios = installCommands.flatMap(command => [command, `if ${command}; then true; fi`, `for attempt in 1; do ${command}; done`, `NPM_CONFIG_CACHE=cache ${command}`, `env NPM_CONFIG_CACHE=cache ${command}`, `command ${command}`, command.replace(/^npm /, "npm.cmd ")]);
-    for (const name of ["reconcile", "request", "restart_prepare"]) for (const current of workflow.jobs[name].steps) for (const install of scenarios) {
+    for (const name of installFreeJobs) for (const current of workflow.jobs[name].steps) for (const install of scenarios) {
       assert.throws(() => assertNoNpmInstalls((current.run ?? "") + "\n" + install), /must not install/);
     }
     writeFileSync(join(root, "npm"), '#!/bin/sh\ncase "$1" in\ninstall) exit "$INSTALL_STATUS" ;;\n--version) echo "$ACTIVE_NPM" ;;\nesac\n', { mode: 0o755 });
     for (const [file, jobs] of [["reusable", workflow.jobs], ["CI", ci.jobs]] as const) for (const [name, job] of Object.entries(jobs)) {
       const setupName = file === "reusable" ? "Use an npm that supports trusted publishing" : "Install npm 11.21.0";
       const setups = job.steps.filter((s: Step) => s.name === setupName);
-      assert.equal(setups.length, file === "reusable" && ["reconcile", "request", "restart_prepare"].includes(name) ? 0 : 1, `${file}/${name}`);
+      assert.equal(setups.length, file === "reusable" && installFreeJobs.includes(name) ? 0 : 1, `${file}/${name}`);
       for (const setup of setups) {
         assertPinnedNpmBootstrap(setup.run!);
         for (const extra of scenarios.flatMap(command => ["\n", "; ", " && "].map(separator => separator + command))) {

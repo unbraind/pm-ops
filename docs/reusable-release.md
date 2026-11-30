@@ -106,6 +106,7 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `reconcile` | `contents: read`, `pull-requests: write`, `actions: write`, `checks: read`, `issues: read` | Discover intent, inspect protection, retire owned intent and approve waiting CI. |
 | `prepare` | `contents: read`, `pull-requests: read` | Read source and candidate PRs; prepare verified artifacts. |
 | `restart_prepare` | `contents: read`, `actions: write` | Redispatch only a rejected preparation, after checking the daily cap and two-restart bound. |
+| `resume_refresh` | `actions: read`, `contents: write`, `pull-requests: write` | Read the recorded artifact and request protected auto-merge for an interrupted refresh. |
 | `request` | `contents: write`, `pull-requests: write`, `id-token: write` | Persist intent and request protected auto-merge after the npm OIDC preflight. |
 | `release` | `contents: write`, `pull-requests: write`, `actions: read`, `checks: read`, `issues: read`, `id-token: write` | Revalidate run, artifact and protection evidence; publish verified bytes and complete journals. |
 | `audit` | `contents: write` | Run package-owned completeness repair. |
@@ -292,6 +293,10 @@ coordinate predates that attempt. It never publishes, tags or deletes that
 version. Missing, invalid or newer publication timestamps retain the existing
 refusal: they cannot distinguish an unrelated artifact from delayed provenance
 for this release.
+
+### Interrupted candidate refresh
+
+Before refreshing an open PR, the request job disables auto-merge and records the old head, the prepared replacement, its run and immutable artifact ID in the PR body. The next probe retains the prior receipt if the push never happened, promotes the replacement if the leased push landed, and refuses any third head. An hourly run can finish the protected merge request after verifying the original artifact, or an operator can retire the matching unpublished candidate.
 
 ### Operator retirement
 

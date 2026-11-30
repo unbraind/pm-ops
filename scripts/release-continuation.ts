@@ -18,6 +18,7 @@ export interface CandidateReceipt { candidate: ReleaseCandidate; artifactId: num
 interface RestPr {
   number: number; body: string | null; state: string; merged: boolean; merge_commit_sha: string | null;
   merged_at?: string | null;
+  auto_merge?: unknown;
   user: { login: string }; head: { ref: string; sha: string; repo: { full_name: string } | null };
   base: { ref: string; repo: { full_name: string } };
 }
@@ -26,6 +27,7 @@ interface RestPr {
 export type ReleaseApi = (path: string, method?: string, body?: unknown) => Promise<unknown>;
 
 const marker = "<!-- pm-ops-candidate-v1\n";
+const refreshMarker = "<!-- pm-ops-refresh-v1\n";
 const retiredMarker = "<!-- pm-ops-retired-candidate-v1\n";
 const attemptMarker = "<!-- pm-ops-publication-v1\n";
 const postHookMarker = "<!-- pm-ops-post-hook-v1\n";
@@ -66,7 +68,7 @@ export async function discoverCandidatePrs(repository: string, base: string, api
     `repos/${repository}/issues?state=all&creator=github-actions%5Bbot%5D&sort=created&direction=asc`);
   const result: RestPr[] = [];
   for (const issue of issues) {
-    if (!issue.pull_request || !issue.body?.includes(marker)) continue;
+    if (!issue.pull_request || !(issue.body?.includes(marker) || issue.body?.includes(refreshMarker))) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
     if (ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
   }
@@ -80,7 +82,11 @@ export function parseCandidateReceipt(body: string, retired = false): CandidateR
   const parts = body.split(prefix);
   const end = parts[1].indexOf("\n-->");
   if (parts.length !== 2 || end < 0) throw new Error("Malformed candidate receipt");
-  const receipt = JSON.parse(parts[1].slice(0, end)) as CandidateReceipt;
+  return checkedReceipt(JSON.parse(parts[1].slice(0, end)) as CandidateReceipt);
+}
+
+/** Bind each stored or prepared candidate to a positive immutable artifact ID. */
+function checkedReceipt(receipt: CandidateReceipt): CandidateReceipt {
   validateReleaseCandidate(receipt.candidate);
   if (!Number.isSafeInteger(receipt.artifactId) || receipt.artifactId < 1) throw new Error("Missing immutable artifact ID");
   return receipt;
@@ -89,6 +95,63 @@ export function parseCandidateReceipt(body: string, retired = false): CandidateR
 /** Serialize a durable receipt before enabling auto-merge, including the immutable artifact ID. */
 export function candidateBody(receipt: CandidateReceipt): string {
   return `Verified daily release; protected squash auto-merge requested.\n${marker}${JSON.stringify(receipt)}\n-->`;
+}
+
+/** Verify the PR still owns the observed body and head before and after a refresh write. */
+async function saveRefreshBody(pr: RestPr, repository: string, body: string, requireDisabled = false): Promise<RestPr> {
+  const path = `repos/${repository}/pulls/${pr.number}`;
+  const read = async (expected: string | null) => {
+    const live = await githubApi(path) as RestPr;
+    if (!ownsContinuationPr(identity(live), repository, "main") || live.head.ref !== pr.head.ref || live.head.sha !== pr.head.sha
+      || live.state !== pr.state || live.merged !== pr.merged || (live.body ?? "") !== (expected ?? "") || (requireDisabled && live.auto_merge !== null)) throw new Error("Refresh head, ownership or receipt changed");
+    return live;
+  };
+  await read(pr.body);
+  await githubApi(path, "PATCH", { body });
+  return read(body);
+}
+
+/** The verified replacement is journaled beside the old body until the leased push has a known outcome. */
+interface CandidateRefresh { number: number; branch: string; oldHead: string; previousDigest: string; next: CandidateReceipt }
+
+/** Decode only the recorded transition for this PR, caller and previously receipted head. */
+function readRefresh(pr: RestPr, repository: string, workflow: string) {
+  const body = pr.body ?? "";
+  const [before, record, duplicate] = body.split(refreshMarker);
+  if (record === undefined) return null;
+  const end = record.indexOf("\n-->\n");
+  if (duplicate !== undefined || end < 0) throw new Error("Malformed candidate refresh");
+  const intent = JSON.parse(record.slice(0, end)) as CandidateRefresh;
+  const previousBody = before + record.slice(end + 5);
+  const previous = parseCandidateReceipt(previousBody);
+  checkedReceipt(intent.next);
+  const promoted = JSON.stringify(previous) === JSON.stringify(intent.next);
+  if (intent.number !== pr.number || intent.branch !== pr.head.ref || !/^[a-f0-9]{40}$/.test(intent.oldHead)
+    || intent.next.candidate.repository !== repository || intent.next.candidate.workflow !== workflow
+    || (!promoted && releaseDigest(JSON.stringify(previous)) !== intent.previousDigest)
+    || (previous && ((!promoted && previous.candidate.headSha !== intent.oldHead) || previous.candidate.repository !== repository || previous.candidate.workflow !== workflow))) {
+    throw new Error("Refresh receipt identity changed");
+  }
+  return { intent, previousBody, promoted, journal: refreshMarker + record.slice(0, end) + "\n-->" };
+}
+
+/** A copied or edited PR body cannot authorize a head change without the bot's record on this PR. */
+async function confirmRefreshJournal(pr: RestPr, repository: string, journal: string): Promise<void> {
+  const comments = await pages<{ user: { login: string }; body: string }>(githubApi, `repos/${repository}/issues/${pr.number}/comments`);
+  if (!comments.some(comment => comment.user.login === "github-actions[bot]" && comment.body === journal)) throw new Error("Unconfirmed candidate refresh journal");
+}
+
+/** Promote a pushed replacement or discard an unpushed intent while retaining the prior receipt. */
+async function settleRefresh(pr: RestPr, repository: string, workflow: string): Promise<RestPr> {
+  const record = readRefresh(pr, repository, workflow);
+  if (!record) return pr;
+  const { intent, previousBody } = record;
+  await confirmRefreshJournal(pr, repository, record.journal);
+  if (pr.head.sha === intent.next.candidate.headSha) {
+    return record.promoted ? pr : saveRefreshBody(pr, repository, record.journal + "\n" + candidateBody(intent.next));
+  }
+  if (!record.promoted && pr.head.sha === intent.oldHead) return saveRefreshBody(pr, repository, previousBody);
+  throw new Error("Live head is outside the recorded candidate refresh");
 }
 
 /** Preserve the exact retired candidate for audit without leaving an active discovery marker. */
@@ -460,8 +523,21 @@ async function reconcilePostHook(receipt: CandidateReceipt, pr: RestPr, reposito
   await record("complete");
 }
 
+/** Verify the downloaded immutable handoff before using the recorded candidate. */
+function verifyDownloadedReceipt(handoff: string, receipt: CandidateReceipt): void {
+  verifyReleaseHandoff(receipt.candidate, readFileSync(join(handoff, "candidate.json"), "utf8"),
+    readFileSync(join(handoff, "RELEASE_NOTES.md")), process.env.IS_RUST === "true" ? Buffer.alloc(0) : readFileSync(join(handoff, "package.tgz")));
+}
+
 /** Invoke one bounded workflow transition; every schedule starts with discovery, never preparation. */
 export async function runReleaseContinuation(mode: string | undefined, verifyProvenance?: typeof verifySigstoreBundle): Promise<void> {
+  if (mode === "resume-refresh") {
+    const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
+    const handoff = join(required("RUNNER_TEMP"), "release-artifact");
+    verifyDownloadedReceipt(handoff, receipt);
+    await requestVerifiedMerge(required("GITHUB_REPOSITORY"), required("RELEASE_PR_NUMBER"), receipt, true);
+    return;
+  }
   if (mode === "tools") {
     const prefix = mkdtempSync(join(required("RUNNER_TEMP"), "pm-ops-tools-"));
     const module = installReleaseTools(process.env.RELEASE_TOOLS_ROOT || workflowToolsRoot, prefix, required("PM_OPS_VERSION"));
@@ -523,33 +599,55 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       || !receipt || receipt.candidate.repository !== repository || receipt.candidate.headSha !== head) throw new Error("Retired release branch identity changed");
     return;
   }
-  if (mode === "request") {
+  if (mode === "request" || mode === "finish-refresh" || mode === "stage-refresh") {
     const candidate = JSON.parse(readFileSync(join(handoff, "candidate.json"), "utf8")) as ReleaseCandidate;
-    validateReleaseCandidate(candidate);
-    const receipt = { candidate, artifactId: Number(required("ARTIFACT_ID")) };
+    const receipt = checkedReceipt({ candidate, artifactId: Number(required("ARTIFACT_ID")) });
     const number = required("RELEASE_PR_NUMBER");
     const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
-    if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.sha !== candidate.headSha || pr.state !== "open") throw new Error("Release PR identity changed before auto-merge");
-    await githubApi(`repos/${repository}/pulls/${number}`, "PATCH", { body: candidateBody(receipt) });
-    // The durable receipt must be readable BEFORE the protected merge path can remove discovery state.
-    const persisted = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
-    if (JSON.stringify(parseCandidateReceipt(persisted.body ?? "")) !== JSON.stringify(receipt)) throw new Error("Candidate persistence was not confirmed");
-    execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
+    if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "open" || pr.head.ref !== required("RELEASE_BRANCH")
+      || candidate.repository !== repository || candidate.workflow !== workflow) {
+      throw new Error("Release PR identity changed before auto-merge");
+    }
+    if (mode === "stage-refresh") {
+      const oldHead = required("REMOTE_BRANCH_SHA");
+      const previousDigest = releaseDigest(JSON.stringify(parseCandidateReceipt(pr.body ?? "")));
+      const intent: CandidateRefresh = { number: pr.number, branch: pr.head.ref, oldHead, previousDigest, next: receipt };
+      if (pr.head.sha !== oldHead || pr.auto_merge !== null || pr.merged || candidate.headSha !== required("VERIFIED_COMMIT")
+        || candidate.runId !== Number(required("GITHUB_RUN_ID"))
+        || candidate.runAttempt !== Number(required("GITHUB_RUN_ATTEMPT"))) throw new Error("Refresh preparation identity changed");
+      const journal = refreshMarker + JSON.stringify(intent) + "\n-->";
+      const body = journal + "\n" + (pr.body ?? "");
+      readRefresh({ ...pr, body }, repository, workflow);
+      await githubApi(`repos/${repository}/issues/${pr.number}/comments`, "POST", { body: journal });
+      await confirmRefreshJournal(pr, repository, journal);
+      await saveRefreshBody(pr, repository, body, true);
+      return;
+    }
+    if (pr.head.sha !== candidate.headSha) throw new Error("Release PR identity changed before auto-merge");
+    if (mode === "finish-refresh") {
+      if (JSON.stringify(readRefresh(pr, repository, workflow)?.intent.next) !== JSON.stringify(receipt)) throw new Error("Prepared refresh receipt changed");
+      await settleRefresh(pr, repository, workflow);
+    } else {
+      await githubApi(`repos/${repository}/pulls/${number}`, "PATCH", { body: candidateBody(receipt) });
+    }
+    await requestVerifiedMerge(repository, number, receipt, mode === "finish-refresh");
     return;
   }
   const options = { repository, publishingWorkflowRef: process.env.PUBLISHING_WORKFLOW_REF ?? "", triggerSha: required("TRIGGER_SHA"), workflow, configDigest, timezone: required("RELEASE_TIMEZONE"), now: new Date().toISOString(), retireUnpublished: process.env.RETIRE_UNPUBLISHED === "true" };
   let receipt: CandidateReceipt;
   if (mode === "probe") {
     const prs = await discoverCandidatePrs(repository, "main", githubApi);
-    const candidates = prs.filter(pr => ownsContinuationPr(identity(pr), repository, "main") && (options.retireUnpublished || pr.state === "open" || typeof pr.merged_at === "string") && pr.body?.includes(marker));
+    const candidates = prs.filter(pr => ownsContinuationPr(identity(pr), repository, "main") && (options.retireUnpublished || pr.state === "open" || typeof pr.merged_at === "string") && (pr.body?.includes(marker) || pr.body?.includes(refreshMarker)));
     if (candidates.length > 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
     if (!candidates.length) { output("pending", "false"); return; }
-    receipt = parseCandidateReceipt(candidates[0].body!)!;
+    const pr = await settleRefresh(candidates[0], repository, workflow);
+    const active = parseCandidateReceipt(pr.body ?? "");
+    if (!active) { output("pending", "false"); return; }
+    receipt = active;
     Object.assign(options, { prNumber: candidates[0].number });
   } else {
     receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
-    verifyReleaseHandoff(receipt.candidate, readFileSync(join(handoff, "candidate.json"), "utf8"),
-      readFileSync(join(handoff, "RELEASE_NOTES.md")), process.env.IS_RUST === "true" ? Buffer.alloc(0) : readFileSync(join(handoff, "package.tgz")));
+    verifyDownloadedReceipt(handoff, receipt);
   }
   const result = await inspectCandidate(receipt, options, githubApi, registryJson, requiredProtection, verifyProvenance);
   if (result.action === "pending" || result.action === "refresh") process.stdout.write(`Release PR #${result.pr.number}: ${await releaseWaitReason(result.pr.number, receipt.candidate.headSha, repository)}\n`);
@@ -573,6 +671,13 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     else process.stdout.write("::warning::Release intent is stranded; " + (retired ? "unpublished receipt retired for fresh daily preparation." : "wait for a run triggered at current main before retirement.") + "\n");
   }
   if (mode === "verify" && !["publish", "recover", "complete"].includes(result.action)) throw new Error("Publication requires admitted current-source identity");
+  if (mode === "probe" && result.pr.body?.includes(refreshMarker)) {
+    if (result.action === "pending") output("resume_refresh", "true");
+    if (result.action === "refresh") {
+      const record = readRefresh(result.pr, repository, workflow)!;
+      await saveRefreshBody(result.pr, repository, record.previousBody);
+    }
+  }
   output("pending", result.action === "refresh" || retired ? "false" : "true");
   output("action", result.action);
   output("receipt", JSON.stringify(receipt));
@@ -593,6 +698,27 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     await reconcilePostHook(receipt, result.pr, repository, true);
     await githubApi(`repos/${repository}/pulls/${result.pr.number}`, "PATCH", { body: `Daily release ${receipt.candidate.tag} published and reconciled at ${result.pr.merge_commit_sha}.` });
   } else if (!["probe", "verify"].includes(mode ?? "")) throw new Error("Unknown continuation transition");
+}
+
+/** Request protected merge only against a fresh owned head and the exact verified receipt. */
+async function requestVerifiedMerge(repository: string, number: string, receipt: CandidateReceipt, resuming: boolean): Promise<void> {
+  const { candidate } = receipt;
+  const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
+  if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.sha !== candidate.headSha
+    || JSON.stringify(parseCandidateReceipt(pr.body ?? "")) !== JSON.stringify(receipt)
+    || (resuming && !pr.body?.includes(refreshMarker))) throw new Error("Candidate persistence was not confirmed at the verified head");
+  const refresh = readRefresh(pr, repository, candidate.workflow);
+  if (refresh) {
+    if (!refresh.promoted) throw new Error("Candidate refresh receipt has not been promoted");
+    await confirmRefreshJournal(pr, repository, refresh.journal);
+  }
+  if (pr.merged) return;
+  if (pr.state !== "open") throw new Error("Release PR closed before auto-merge");
+  if (!pr.auto_merge) execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
+  if (refresh) {
+    const live = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
+    if (!live.merged) await saveRefreshBody(pr, repository, refresh.previousBody);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

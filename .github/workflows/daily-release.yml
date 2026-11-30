@@ -157,6 +157,7 @@ jobs:
       action: ${{ steps.probe.outputs.action }}
       pending: ${{ steps.probe.outputs.pending }}
       receipt: ${{ steps.probe.outputs.receipt }}
+      resume_refresh: ${{ steps.probe.outputs.resume_refresh }}
       pr_number: ${{ steps.probe.outputs.pr_number }}
       merged_sha: ${{ steps.probe.outputs.merged_sha }}
       artifact_id: ${{ steps.probe.outputs.artifact_id }}
@@ -931,12 +932,16 @@ jobs:
 
           if [[ -n "$pr_number" ]]; then
             RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" ownership
-            gh pr merge "$pr_number" --repo "$GITHUB_REPOSITORY" --disable-auto
-            RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" ownership
+            auto_merge="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.auto_merge != null')"
+            if [[ "$auto_merge" == true ]]; then
+              gh pr merge "$pr_number" --repo "$GITHUB_REPOSITORY" --disable-auto
+            fi
+            RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh
           fi
           git push \
             --force-with-lease="refs/heads/${release_branch}:${remote_branch_sha}" \
             origin "HEAD:refs/heads/${release_branch}"
+          transition=request
           if [[ -z "$pr_number" ]]; then
             pr_url="$(gh pr create \
               --repo "$GITHUB_REPOSITORY" \
@@ -946,13 +951,13 @@ jobs:
               --body "Automated daily release metadata for \`${RELEASE_TAG}\`. The release gate passed before this PR was created; npm publication and tagging remain blocked until this protected PR is merged.")"
             pr_number="${pr_url##*/}"
           else
+            transition=finish-refresh
             if ! edit_error="$(gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" \
-              --title "Release ${REPO_NAME} ${RELEASE_TAG}" \
-              --body "Automated daily release metadata for \`${RELEASE_TAG}\`, rebuilt from current main. The release gate passed before refresh; publication and tagging wait for the protected PR." 2>&1)"; then
+              --title "Release ${REPO_NAME} ${RELEASE_TAG}" 2>&1)"; then
               edit_error="${edit_error//$'\n'/ }"
               edit_error="${edit_error//$'\r'/ }"
               edit_error="${edit_error//%/%25}"
-              echo "::warning::Could not refresh title/body of release PR #${pr_number}: ${edit_error}"
+              echo "::warning::Could not refresh title of release PR #${pr_number}: ${edit_error}"
             fi
           fi
 
@@ -981,7 +986,7 @@ jobs:
               done <<< "$unresolved"
             fi
 
-          RELEASE_PR_NUMBER="$pr_number" node "$CONTINUATION_SCRIPT" request
+          RELEASE_PR_NUMBER="$pr_number" node "$CONTINUATION_SCRIPT" "$transition"
           printf 'pr_number=%s\n' "$pr_number" >> "$GITHUB_OUTPUT"
       - name: Close superseded release PRs
         if: needs.prepare.outputs.should_release == 'true'
@@ -992,6 +997,41 @@ jobs:
           SUPERSEDED_PR_NUMBERS: ${{ needs.prepare.outputs.superseded_pr_numbers }}
         run: node "$CONTINUATION_SCRIPT" supersede
     needs: prepare
+  resume_refresh:
+    needs: reconcile
+    if: needs.reconcile.outputs.resume_refresh == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: unbraind/pm-ops
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Enforce continuation runtime floor
+        run: node dist/continuation-runtime.js
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.reconcile.outputs.artifact_id }}
+          run-id: ${{ needs.reconcile.outputs.runId }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-artifact
+          merge-multiple: true
+      - name: Resume protected merge for the verified refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
+          CANDIDATE_RECEIPT: ${{ needs.reconcile.outputs.receipt }}
+          IS_RUST: ${{ inputs.rust }}
+        run: node scripts/release-continuation.ts resume-refresh
+
   restart_prepare:
     needs: [prepare, request]
     if: >-
@@ -1420,6 +1460,7 @@ jobs:
       - prepare
       - release
       - recover
+      - resume_refresh
       - verify_bun
       - reconcile
       - request
@@ -1480,6 +1521,7 @@ jobs:
       - prepare
       - release
       - recover
+      - resume_refresh
       - verify_bun
       - audit
       - reconcile

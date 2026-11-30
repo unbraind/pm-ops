@@ -1,0 +1,42 @@
+id: ops-github-db3225403a4b-320
+title: "Daily Release: a candidate refresh interrupted between the force-push and the receipt update blocks the release, and retire-unpublished cannot clear it"
+description: "GH issue #320: https://github.com/unbraind/pm-ops/issues/320 · author @unbraind · created 2026-11-24T21:57:31Z · updated 2026-11-25T00:19:52Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
+created_at: "2026-11-24T21:57:31Z"
+updated_at: "2026-11-30T17:48:28.046Z"
+author: pm-github
+repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
+resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
+expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
+actual_result: Both probes refuse the old receipt against the new branch head.
+comments[7]{created_at,author,text}:
+  "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
+  "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
+  "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
+  "2026-11-30T17:12:23.840Z",codex-agent,"The reusable request journals the exact transition before its leased push. A scheduled probe accepts only an authenticated prior or prepared head. A separate recovery job verifies the original artifact and re-reads the exact PR receipt before protected auto-merge, keeping repository contents read-only for ordinary probes. Operator retirement uses the recovered receipt directly."
+  "2026-11-30T17:24:04.411Z",codex-agent,"Behavioral revert proof in disposable source copies: omitting pre-push journal persistence failed both interrupted-refresh cases (0/2), bypassing settlement in the next probe failed both (0/2), accepting a third head failed its refusal/preservation case (0/1), omitting the live-head comparison allowed the protected merge request and failed its case (0/1), and restoring ownership-only workflow wiring failed the reusable caller contract (0/1). No revert was applied to the package worktree."
+  "2026-11-30T17:34:38.475Z",codex-agent,"All five isolated reverts reproduced on the final implementation and the restored refresh selectors passed 13/13. A three-way integration check against PR #342 at 954af3b merged the workflow, adapter, recovery docs and adapter tests cleanly. The single textual conflict is the test list of installation-free jobs. Preserve both resume_refresh and resume_merged in that list."
+  "2026-11-30T17:48:13.362Z",codex-agent,"Final pinned tracker run passed 1/1 linked commands covering 15 named files: 661 tests passed, zero failed, skipped or canceled. Both type checks and lint passed. The identity/privacy file contributed four passing tests. Duplication found zero clone pairs across 154 TypeScript sources, and the docstring check documented 383 declarations across 50 files. The full release and coverage gates are delegated to exact-head CI."
+files[4]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  scripts/release-continuation.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/changelog-sections.test.ts test/compatibility-floor.test.ts test/daily-release-workflow.test.ts test/dependency-contract.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-discovery-evidence.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-review.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-sections.test.ts test/identity-audit.test.ts,project,1200,codex-agent,"2026-11-30T17:21:25.328Z",local_mutation,fix/candidate-refresh-interrupted-receipt
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-24T21:57:31Z"
+github_link_only: false
+github_number: 320
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-25T00:19:52Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/320"
+body: "## Summary\n\nReview of a new caller of the reusable Daily Release (pm-ado#131, pinned to v2026.11.22, `1d9f9daba721f2cb8bec4aef69ca54402b08350e`) raised an interruption point in `daily-release.ts` that the callers cannot fix:\n\nIf a candidate refresh is cancelled **after the force-push of the release branch and before the release PR body (the receipt) is updated**, the PR points at the new head while its receipt still names the old head. The next run refuses the head mismatch. `retire-unpublished` applies the same head check, so it cannot clear the state either. The release stays blocked after the original cause is gone.\n\nThis is a sibling of #314 (an interrupted `retire-unpublished` cannot be completed by a retry): both are a two-step transition with no record that lets a later run finish or roll back the first step.\n\n## Acceptance\n\n- The refresh records its intended head transition (old head, new head, run id) before the force-push, in a place the next run reads, so a later run can finish the receipt update for exactly that transition or roll the branch back.\n- An unrelated head change is still refused, and auto-merge is never enabled while the live head and the verified receipt differ.\n- A test interrupts the refresh between the push and the body update and proves that the next scheduled run completes the transition, and that `retire-unpublished` can retire the candidate.\n- All callers get the fix through the normal pin bump; no caller change is needed.\n\n## Scope\n\nEvery package that calls the reusable flow (28 repositories at the moment) inherits this."
