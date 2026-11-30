@@ -6,9 +6,10 @@ import { mergeChangelog } from "pm-changelog";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 
-/** Retain empty releases without adding an empty Unreleased window after tagging. */
+/** Normalize rendered line endings and retain empty dated releases. */
 export function describeEmptyReleases(markdown: string): string {
   return markdown
+    .replaceAll("\r\n", "\n")
     .replace(/^## Unreleased\n\nNo changes\.\n\n(?=## \d)/m, "")
     .replace(/(^## [^\n]+\n\n)No changes\.\n(?=\n## |$)/gm, "$1No tracked changes.\n");
 }
@@ -42,7 +43,7 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   const generator = createRequire(import.meta.url).resolve("pm-changelog/cli");
   const markdown = describeEmptyReleases(execFileSync(process.execPath, [generator, ...forwarded, "--stdout"], { cwd, env, encoding: "utf8" }));
   const destination = resolve(cwd, output);
-  const existing = existsSync(destination) ? readFileSync(destination, "utf8") : "";
+  const existing = existsSync(destination) ? readFileSync(destination, "utf8").replaceAll("\r\n", "\n") : "";
   const result = mode === "prepend" ? mergeChangelog(existing, markdown).markdown : markdown;
   if (summary) appendFileSync(env.GITHUB_STEP_SUMMARY!, result);
   if (stdout) process.stdout.write(result);

@@ -670,6 +670,9 @@ The release job and local changelog scripts retain empty release windows with
 membership to the pinned generator, then renders empty sections as
 `No tracked changes.` for file generation, drift checks and release notes. The
 generator currently hardcodes `No changes.` and has no empty-message option.
+Replace and prepend checks accept a CRLF checkout when the rendered content
+matches. Checks leave the changelog file untouched and fail on content drift
+within the sections they regenerate.
 Every tag gets one section, including consecutive empty releases and same-day
 suffixes; a pending release also gets its section before its tag exists.
 The adapter omits an empty `Unreleased` window above release history, so creating
