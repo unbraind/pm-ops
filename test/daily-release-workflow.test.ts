@@ -204,6 +204,45 @@ test("documented npm callers forward only the declared branch lock secret", () =
   assert.equal(githubOnlyCallers, 1);
 });
 
+test("release guides describe the executable caller refs and scoped credential", () => {
+  const guide = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../docs/release-migration.md", import.meta.url), "utf8");
+  const section = guide.split("## Caller refs and credentials\n")[1]?.split("\n## ")[0];
+  assert.ok(section, "document caller refs and credentials");
+  const expected: Record<string, string[]> = { "Main only": [], "Main or exact bot dispatch": [], "Main or successful release": [] };
+  for (const [id, job] of Object.entries(workflow.jobs)) {
+    assert.match(job.if, /inputs\.release-enabled/);
+    assert.ok(job.if.includes("github.ref == 'refs/heads/main'"));
+    if (job.if.includes("refs/heads/pm-ops-publish/")) expected["Main or exact bot dispatch"].push(id);
+    else if (job.if.includes("github.ref == 'refs/heads/main' || needs.release.result == 'success'")) expected["Main or successful release"].push(id);
+    else expected["Main only"].push(id);
+  }
+  const rows = [...section.matchAll(/^\| (Main[^|]+) \| ([^|]+) \|$/gm)];
+  assert.deepEqual(rows.map(([, label]) => label), Object.keys(expected));
+  for (const [, label, jobs] of rows) {
+    const documented = [...jobs.matchAll(/`([a-z_]+)`/g)].map(([, id]) => id).sort();
+    assert.deepEqual(documented, expected[label].sort(), label);
+  }
+  for (const term of ["workflow_dispatch", "github-actions[bot]", "refs/heads/pm-ops-publish/<merge-sha>", "github.sha", "retire-unpublished", "GITHUB_TOKEN", "Administration: read"]) {
+    assert.ok(section.includes("`" + term + "`"), "missing documented caller constraint or grant: " + term);
+  }
+  const readers = Object.entries(workflow.jobs).flatMap(([id, job]) => job.steps.flatMap(step => {
+    const reference = step.env?.PUBLICATION_LOCK_TOKEN?.match(/^\$\{\{ secrets\.(\w+) \}\}$/);
+    return reference ? [[id, reference[1], job.environment?.name]] : [];
+  }));
+  assert.equal(readers.length, 1, "lock credential must have exactly one reader");
+  const [, ...documented] = section.match(/The `([^`]+)` job reads `([^`]+)` from `([^`]+)`/) ?? [];
+  assert.deepEqual(documented, readers[0]);
+  assert.deepEqual(Object.keys(workflow.on.workflow_call.secrets ?? {}), [documented[1]]);
+  const npmGateJobs = Object.entries(workflow.jobs).filter(([, job]) => job.steps.some(step => step.run?.includes('npm run "$VERIFY_SCRIPT"')));
+  assert.deepEqual(npmGateJobs.map(([id]) => id), ["prepare"]);
+  assert.match(guide, /`verify-script`[^\n]*Required npm gate for release preparation/);
+  assert.doesNotMatch(source, /run before commit and at merged main/);
+  for (const docs of [guide, migration]) {
+    assert.doesNotMatch(docs, /privileged jobs require the caller's main ref|workflow requests no secrets|no Administration token is required|workflow path and default-branch ref/i);
+  }
+});
+
 test("publication continues only when trigger, merged main, package version, provenance and tag agree", () => {
   assert.match(step("Revalidate trusted merged candidate").run, /node "\$CONTINUATION_SCRIPT" verify/);
   for (const name of ["Publish npm package", "Publish extra targets", "Push release tag"]) assert.match(step(name).if!, /steps.continue.outputs.action != 'complete'/);
