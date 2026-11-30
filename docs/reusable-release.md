@@ -33,19 +33,23 @@ Before this fix, release defaults used Node 22.18.0 (bundled npm 10.9.3); caller
 
 ## Diagnose an npm OIDC exchange 404
 
-The `request` and `release` jobs fail when the authenticated npm OIDC token exchange returns HTTP 404. Each checks public package metadata separately with an unauthenticated GET. The HTTP result describes public visibility. The package's npm settings and caller identity determine whether trusted publishing is configured correctly.
+The `request` and `release` jobs fail when the authenticated npm OIDC token exchange returns HTTP 404. Each checks public package metadata separately with an unauthenticated GET. HTTP 200 confirms the registry returned a document. The document must identify the requested package and show a currently published version before the jobs advise checking trusted publishing.
 
 | Public metadata result | What to check |
 | --- | --- |
-| HTTP 200 | The package is public. Verify or configure the npm trusted publisher for the caller's organization, repository, workflow filename and environment. Verify that it allows the `npm publish` action. |
+| HTTP 200 with a matching package and a published version entry | Verify or configure the npm trusted publisher for the caller's organization, repository, workflow filename and environment. Verify that it allows the `npm publish` action. |
+| HTTP 200 with a matching package's unpublish record and no versions | Check npm's unpublish policy before selecting a package name or version. |
 | HTTP 404 | The package is not visible publicly. Confirm the exact package name and intended visibility. For a new public package, arrange its first public publish before configuring trusted publishing. |
-| Any other status or a transport error | The public lookup is inconclusive. Retry it when the registry is reachable. |
+| HTTP 200 with incomplete, invalid, or conflicting metadata, any other status, or a transport error | The public lookup is inconclusive. Retry it when the registry is reachable. |
 
-To repeat the visibility check locally, replace the example name with the package name. For scoped packages, keep the leading `@` and encode the slash as `%2f`.
+To inspect the registry's version and unpublish records locally, replace the example name with the package name. For scoped packages, keep the leading `@` and encode the single slash as `%2f`.
 
 ```sh
-curl -q -sS --max-time 30 --globoff -o /dev/null -w '%{http_code}\n' -- 'https://registry.npmjs.org/@scope%2fpackage'
+curl -q -fsS --max-time 30 --globoff -- 'https://registry.npmjs.org/@scope%2fpackage' |
+  jq '{name, unpublished: .time.unpublished, versions: (.versions // {} | keys)}'
 ```
+
+See the [npm unpublish policy](https://docs.npmjs.com/policies/unpublish/) for rules on reusing an unpublished package name or version.
 
 ## Inventory
 

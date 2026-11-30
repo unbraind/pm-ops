@@ -66,7 +66,22 @@ test("the request and release jobs use identical npm OIDC preflight scripts", ()
 
 for (const { job, step } of oidcPreflights) {
   const scenarios = [
-    { name: "public hit", exchange: "404", metadata: "200", expected: /Public npm metadata lookup returned HTTP 200.*package is public/ },
+    { name: "public hit", exchange: "404", metadata: "200", publicHit: true, expected: /Public npm metadata lookup returned HTTP 200.*package is public/ },
+    { name: "public unpublished tombstone", exchange: "404", metadata: "200", packageName: "api-types",
+      document: { versions: undefined, time: { unpublished: { time: "2020-09-27T15:31:17.123Z", versions: ["1.0.0", "1.0.1"] } } },
+      expected: /HTTP 200.*package was unpublished.*Check npm's unpublish policy/ },
+    { name: "public empty versions", exchange: "404", metadata: "200", document: { versions: {} },
+      expected: /lookup was inconclusive \(HTTP 200.*Retry/ },
+    { name: "public wrong package", exchange: "404", metadata: "200", document: { name: "another-package" },
+      expected: /lookup was inconclusive \(HTTP 200.*Retry/ },
+    { name: "public malformed JSON", exchange: "404", metadata: "200", rawDocument: "<html>registry proxy</html>",
+      expected: /lookup was inconclusive \(HTTP 200.*Retry/ },
+    { name: "public invalid version manifests", exchange: "404", metadata: "200",
+      document: { versions: { "1.0.0": {}, "2.0.0": { name: "another-package", version: "2.0.0", dist: { tarball: "https://registry.npmjs.org/example.tgz" } } } },
+      expected: /lookup was inconclusive \(HTTP 200.*Retry/ },
+    { name: "public contradictory unpublish record", exchange: "404", metadata: "200",
+      document: { time: { unpublished: { time: "2020-09-27T15:31:17.123Z", versions: ["1.0.0"] } } },
+      expected: /lookup was inconclusive \(HTTP 200.*Retry/ },
     { name: "public miss", exchange: "404", metadata: "404", expected: /Public npm metadata lookup returned HTTP 404.*first public publish/ },
     { name: "public rate limit", exchange: "404", metadata: "429", expected: /Public npm metadata lookup was inconclusive \(HTTP 429\).*Retry/ },
     { name: "public outage", exchange: "404", metadata: "503", expected: /Public npm metadata lookup was inconclusive \(HTTP 503\).*Retry/ },
@@ -76,6 +91,8 @@ for (const { job, step } of oidcPreflights) {
     { name: "exchange timeout", exchange: "000", expected: /Could not reach npm.*HTTP 000/ },
     { name: "exchange rate limit", exchange: "429", expected: /Could not reach npm.*HTTP 429/ },
     { name: "exchange outage", exchange: "503", expected: /Could not reach npm.*HTTP 503/ },
+    { name: "invalid package path", exchange: "invalid-name", packageName: "@example-org/nested/package",
+      expected: /npm package name contains more than one slash/ },
   ];
 
   for (const scenario of scenarios) {
@@ -83,19 +100,29 @@ for (const { job, step } of oidcPreflights) {
       assert.equal(step["continue-on-error"], undefined);
       const root = mkdtempSync(join(tmpdir(), "release-oidc-lookup-"));
       try {
-        const name = job === "request" ? "example-package" : "@example-org/example-package";
-        const url = `https://registry.npmjs.org/${name.replace("/", "%2f")}`;
+        const name = scenario.packageName ?? (job === "request" ? "example-package" : "@example-org/example-package");
+        const registryPath = scenario.packageName ?? (job === "request" ? "example-package" : "@example-org%2fexample-package");
+        const url = `https://registry.npmjs.org/${registryPath}`;
         writeFileSync(join(root, "package.json"), JSON.stringify({ name }));
+        writeFileSync(join(root, "packument"), scenario.rawDocument ?? JSON.stringify({
+          name,
+          versions: { "1.0.0": { name, version: "1.0.0", dist: { tarball: "https://registry.npmjs.org/example.tgz" } } },
+          ...scenario.document,
+        }));
         writeFileSync(join(root, "curl"), `#!/bin/sh
+: > curl-called
 case "$*" in
   *example.invalid*) printf '%s' '{"value":"synthetic-identity"}' ;;
   *token/exchange/package/*)
+    printf '%s\\n' "$@" > exchange-args
     if [ "$EXCHANGE_STATUS" = 000 ]; then exit 28; fi
     while [ "$1" != "-o" ]; do shift; done
     printf '%s' '{"message":"OIDC token exchange error - package not found","token":"synthetic-exchange-token"}' > "$2"
     printf '%s' "$EXCHANGE_STATUS" ;;
   *)
     printf '%s\\n' "$@" > public-args
+    while [ "$1" != "-o" ]; do shift; done
+    cat packument > "$2"
     printf '%s' "$METADATA_STATUS"
     exit "$METADATA_EXIT" ;;
 esac
@@ -106,7 +133,8 @@ esac
             CALLER_WORKFLOW: "example-org/example-package/.github/workflows/publish-package.yaml@refs/heads/main",
             ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.invalid/oidc?request=1",
             ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-request-token",
-            EXCHANGE_STATUS: scenario.exchange, METADATA_STATUS: scenario.metadata ?? "",
+            EXCHANGE_STATUS: scenario.exchange === "invalid-name" ? "404" : scenario.exchange,
+            METADATA_STATUS: scenario.metadata ?? "",
             METADATA_EXIT: scenario.failTransfer ? "28" : "0",
           },
         });
@@ -114,19 +142,30 @@ esac
         assert.equal(result.status, scenario.exchange === "201" ? 0 : 1, output);
         assert.match(output, scenario.expected);
         assert.doesNotMatch(output, /synthetic-(?:identity|request-token|exchange-token)/);
+        if (scenario.exchange === "invalid-name") {
+          assert.throws(() => readFileSync(join(root, "curl-called")), { code: "ENOENT" });
+          return;
+        }
+        const exchangeArgs = readFileSync(join(root, "exchange-args"), "utf8").trimEnd().split("\n");
+        assert.ok(exchangeArgs.includes(`https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${registryPath}`));
         const publicArgs = join(root, "public-args");
         if (scenario.exchange === "404") {
           assert.match(output, /npm OIDC token exchange refused .*\(HTTP 404\)/);
           assert.match(output, /before publication can proceed/);
           assert.doesNotMatch(output, /package not found/);
-          assert.deepEqual(readFileSync(publicArgs, "utf8").trimEnd().split("\n"),
-            ["-q", "-sS", "--max-time", "30", "--globoff", "-o", "/dev/null", "-w", "%{http_code}", "--", url]);
-          if (scenario.metadata === "200" && !scenario.failTransfer) {
+          const args = readFileSync(publicArgs, "utf8").trimEnd().split("\n");
+          const responseFile = args[6];
+          assert.ok(responseFile && responseFile !== "/dev/null");
+          assert.deepEqual(args, ["-q", "-sS", "--max-time", "30", "--globoff", "-o", responseFile, "-w", "%{http_code}", "--", url]);
+          assert.throws(() => readFileSync(responseFile), { code: "ENOENT" });
+          if (scenario.publicHit) {
             assert.match(output, /Verify or configure a trusted publisher/);
             assert.match(output, /organization 'example-org', repository 'example-package', workflow 'publish-package.yaml', no environment/);
             assert.doesNotMatch(output, /first public publish/);
           } else {
             assert.doesNotMatch(output, /Verify or configure a trusted publisher/);
+            assert.doesNotMatch(output, /The package is public/);
+            if (scenario.metadata === "200") assert.doesNotMatch(output, /first public publish/);
           }
         } else {
           assert.throws(() => readFileSync(publicArgs), { code: "ENOENT" });
