@@ -945,6 +945,14 @@ test("moved-main handoff runs only for an admitted merge and automatic merged re
   assert.equal(rejected.status, 1); assert.match(rejected.stdout, /receipt, preparation artifact.*retry reconciliation on main/);
   const failure = step("Report unpublished merged retirement");
   assert.equal(failure.if, `steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)`);
-  const result = spawnSync("bash", ["-c", failure.run], { encoding: "utf8" });
-  assert.equal(result.status, 1); assert.match(result.stdout, /Inspect the PR receipt.*daily preparation on main/);
+  assert.equal(failure.env?.RECEIPT_RETIRED, "${{ steps.probe.outputs.retired }}");
+  for (const retired of ["true", "false", ""]) {
+    const result = spawnSync("bash", ["-c", failure.run], { encoding: "utf8", env: { ...process.env, RECEIPT_RETIRED: retired } });
+    assert.equal(result.status, 1);
+    if (retired === "true") assert.match(result.stdout, /Inspect the PR receipt.*retirement reason.*daily preparation on main/);
+    else {
+      assert.match(result.stdout, /active receipt was retained.*retry from current main/);
+      assert.doesNotMatch(result.stdout, /retirement reason|daily preparation/);
+    }
+  }
 });

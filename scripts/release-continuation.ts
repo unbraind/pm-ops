@@ -603,6 +603,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if (mode === "verify" && !["publish", "recover", "complete"].includes(result.action)) throw new Error("Publication requires admitted current-source identity");
   output("pending", result.action === "refresh" || retired ? "false" : "true");
   output("action", result.action);
+  output("retired", retired ? "true" : "false");
   output("receipt", JSON.stringify(receipt));
   output("merged", String(result.pr.merged));
   output("pr_number", result.pr.number);

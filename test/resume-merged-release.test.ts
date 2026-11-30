@@ -7,20 +7,24 @@ import type { ReleaseApi } from "../scripts/release-continuation.ts";
 const repo = "unbraind/pm-ops", workflow = ".github/workflows/release.yml", commit = "1".repeat(40), main = "2".repeat(40);
 const branch = "pm-ops-publish/" + commit;
 const reference = { ref: "refs/heads/" + branch, object: { type: "commit", sha: commit } };
+const rules = ["update", "deletion"].map(type => ({ type, ruleset_id: 41 }));
+const policy = { id: 41, target: "branch", enforcement: "active", bypass_actors: [], rules };
 const run = { status: "completed", conclusion: "failure", head_sha: commit, head_branch: branch };
 
 /** Return independent REST evidence while recording each dispatch. */
 function fixture() {
-  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown };
+  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, rules: rules as unknown, policy: policy as unknown };
   const calls: string[] = [];
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push(path);
+    if (path.endsWith("/rules/branches/" + encodeURIComponent(branch))) return state.rules;
+    if (path.endsWith("/rulesets/41")) return state.policy;
     if (path.includes("/contents/")) return path.endsWith("?ref=" + main) ? { sha: main } : state.blob;
     if (path.includes("/git/ref/heads/")) return state.ref;
     if (path.endsWith("/git/refs") && method === "POST") return {};
     if (path.includes("/runs?")) return state.history;
     assert.equal(method, "POST"); assert.ok(path.endsWith("/actions/workflows/release.yml/dispatches"));
-    assert.deepEqual(body, { ref: branch }); return {};
+    assert.deepEqual(body, { ref: reference.ref }); return {};
   };
   return { state, calls, api, resume: () => resumeMergedRelease(repo, workflow, commit, main, api) };
 }
@@ -58,4 +62,33 @@ test("unpublishable dispatch fails with a remedy and preserves the original ref"
     await assert.rejects(f.resume(), /Inspect/);
   }
   assert.ok(!f.calls.some(path => path.endsWith("/dispatches")));
+});
+
+test("a dispatch cannot race a ref move, deletion or recreation without authority that locks the exact namespace", async () => {
+  const cases: [unknown, unknown][] = [
+    [null, policy], [[], policy], [[rules[0]], policy], [[rules[1]], policy], [rules, null], [rules, {}],
+    [rules.map(rule => ({ ...rule, ruleset_id: "41" })), policy], [rules.map(rule => ({ ...rule, ruleset_id: 0 })), policy],
+    [rules, { ...policy, id: 42 }], [rules, { ...policy, target: "tag" }],
+    [rules, { ...policy, enforcement: "evaluate" }], [rules, { ...policy, bypass_actors: undefined }],
+    [rules, { ...policy, bypass_actors: [{ actor_type: "Integration" }] }],
+    [rules, { ...policy, rules: null }],
+    [rules, { ...policy, rules: [rules[0]] }], [rules, { ...policy, rules: [rules[1]] }],
+  ];
+  for (const [applied, configured] of cases) {
+    const f = fixture();
+    Object.assign(f.state, { rules: applied, policy: configured });
+    await assert.rejects(f.resume(), /publication branch lock.*retry reconciliation/);
+    assert.ok(!f.calls.some(path => path.includes("/git/ref") || path.endsWith("/dispatches")));
+  }
+  const f = fixture();
+  const race: ReleaseApi = async (path, method, body) => {
+    if (path.endsWith("/dispatches")) {
+      assert.ok(f.calls.includes("repos/" + repo + "/rules/branches/" + encodeURIComponent(branch)));
+      // The server refuses the update and deletion under the verified policy.
+      assert.deepEqual(f.state.policy, policy);
+      assert.deepEqual(f.state.ref, reference);
+    }
+    return f.api(path, method, body);
+  };
+  assert.match(await resumeMergedRelease(repo, workflow, commit, main, race), /Requested/);
 });

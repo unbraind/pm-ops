@@ -945,9 +945,8 @@ test("fresh daily probe retires a changed squash tree with unpublished intent an
     advanceWithChangedSquash(f);
     await assert.rejects(runReleaseContinuation("verify"), /current-source identity/);
     await assert.rejects(runReleaseContinuation("attempt"), /not admitted/);
-    await runReleaseContinuation("probe");
-    assert.match(readFileSync(join(f.root, "output"), "utf8"), /action=stranded/);
-    assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=false/);
+    const output = await probeOutput(f);
+    assert.match(output, /pending=false\naction=stranded\nretired=true\n/);
     assert.equal(parseCandidateReceipt(f.pr.body), null);
     assert.deepEqual(parseCandidateReceipt(f.pr.body, true), f.receipt);
     assert.ok(f.state.comments.some(comment => comment.body.includes("Retired unpublished release")));
@@ -961,6 +960,7 @@ test("old delivery cannot retire a stranded receipt and attested repair survives
     f.state.main = "9".repeat(40);
     await runReleaseContinuation("probe");
     assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=true/);
+    assert.match(readFileSync(join(f.root, "output"), "utf8"), /retired=false/);
     assert.equal(f.calls.filter(call => call.method !== "GET").length, 0);
     assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
     Object.assign(f.state, { registry: true });
@@ -1176,6 +1176,7 @@ test("changed caller config retires open or merged unpublished intent even when 
     process.env.NPM_PROJECT_DIR = "new-project";
     await runReleaseContinuation("probe");
     assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=false/);
+    assert.match(readFileSync(join(f.root, "output"), "utf8"), /retired=true/);
     assert.equal(parseCandidateReceipt(f.pr.body), null);
     assert.ok(!f.calls.some(call => call.path.includes("contents/new-project")));
     if (!merged) {
@@ -1608,8 +1609,11 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     const ref = "refs/heads/pm-ops-publish/" + merged;
     const transport = globalThis.fetch;
     let anchored = false, dispatches = 0;
+    const rules = ["update", "deletion"].map(type => ({ type, ruleset_id: 41 }));
     globalThis.fetch = async (input, init) => {
       const url = String(input);
+      if (url.endsWith("/rules/branches/" + encodeURIComponent(ref.slice(11)))) return Response.json(rules);
+      if (url.endsWith("/rulesets/41")) return Response.json({ id: 41, target: "branch", enforcement: "active", bypass_actors: [], rules });
       if (url.endsWith("/git/ref/" + ref.slice(5))) return anchored
         ? Response.json({ ref, object: { type: "commit", sha: merged } }) : new Response("{}", { status: 404 });
       if (url.endsWith("/git/refs")) {
@@ -1617,7 +1621,7 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
       }
       if (url.includes("/workflows/release.yml/runs?")) return Response.json({ total_count: 0, workflow_runs: [] });
       if (url.endsWith("/workflows/release.yml/dispatches")) {
-        assert.ok(anchored); assert.deepEqual(JSON.parse(String(init?.body)), { ref: ref.slice(11) });
+        assert.ok(anchored); assert.deepEqual(JSON.parse(String(init?.body)), { ref });
         dispatches++;
         return dispatches === 1 ? new Response("{}", { status: 503 }) : Response.json({});
       }
@@ -1627,7 +1631,8 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*Retry.*503/);
     await runReleaseContinuation("resume-merged");
     assert.equal(dispatches, 2); assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
-    Object.assign(process.env, { TRIGGER_SHA: merged, GITHUB_REF: ref });
+    f.options.publishingWorkflowRef = "unbraind/pm-ops/.github/workflows/daily-release.yml@" + f.c.toolsSha;
+    Object.assign(process.env, { TRIGGER_SHA: merged, GITHUB_REF: ref, PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef });
     assert.match(await probeOutput(f), /action=publish/);
     await runReleaseContinuation("verify");
     const workflow = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8"));
@@ -1642,7 +1647,8 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     execute(publish + "\npublish_with_provenance");
     assert.equal(releaseDigest(readFileSync(join(f.root, "registry.tgz"))), f.c.packageSha256);
     f.state.registry = true;
-    Object.assign(f.publicationRun, { head_branch: ref.slice(11), event: "workflow_dispatch", path: f.c.workflow + "@" + ref });
+    Object.assign(f.publicationRun, { head_branch: ref.slice(11), event: "workflow_dispatch", path: f.c.workflow + "@" + ref, actor: { login: "github-actions[bot]" },
+      referenced_workflows: [{ path: f.options.publishingWorkflowRef, sha: f.options.publishingWorkflowRef.split("@")[1] }] });
     // Retry on main after npm accepted the package but before either GitHub effect.
     Object.assign(process.env, { TRIGGER_SHA: advanced, GITHUB_REF: "refs/heads/main" });
     assert.match(await probeOutput(f), /action=recover/);

@@ -6,10 +6,11 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#341","github_author:unbraind"
 created_at: "2026-11-30T16:03:24Z"
-updated_at: "2026-11-30T16:10:00.703Z"
+updated_at: "2026-11-30T18:04:00.327Z"
 author: pm-github
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-11-30T16:10:00.703Z",codex-agent,Follow-up to #334. Historical repair selects the signed workflow ref in release-repair.ts. The consumer workflow pins and the independent repair acceptance are recorded on the linked issue for separate review.
+  "2026-11-30T18:04:00.311Z",codex-agent,"Re-review confirms evidenceFromAudit in release-repair.ts rejects the commit-named ref after the active receipt is cleared. Keep the historical package reader in this follow-up. Caller rollout also needs verified update and deletion protection without bypass actors on the continuation branch namespace, plus end-to-end proof that the job can read the policy and GitHub accepts the qualified dispatch ref."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-30T16:03:24Z"

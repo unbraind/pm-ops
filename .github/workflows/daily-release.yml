@@ -218,8 +218,14 @@ jobs:
       - name: Report unpublished merged retirement
         if: steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)
         shell: bash
+        env:
+          RECEIPT_RETIRED: ${{ steps.probe.outputs.retired }}
         run: |
-          echo "::error::Merged release could not be published. Inspect the PR receipt and its retirement reason, then run daily preparation on main to include the unpublished changes."
+          if [[ "$RECEIPT_RETIRED" == true ]]; then
+            echo "::error::Merged release could not be published. Inspect the PR receipt and its retirement reason, then run daily preparation on main to include the unpublished changes."
+          else
+            echo "::error::Merged release could not be published. The active receipt was retained. Inspect the reconciliation diagnostic and retry from current main."
+          fi
           exit 1
       - name: Approve currently waiting release CI once
         if: steps.probe.outputs.action == 'pending'

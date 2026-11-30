@@ -15,6 +15,29 @@ export async function assertPublicationWorkflow(repository: string, workflow: st
   }
 }
 
+/** Require GitHub to enforce ref immutability while resolving the dispatch, including deletion/recreation. */
+async function assertPublicationBranchLocked(repo: string, branch: string, api: ReleaseApi): Promise<void> {
+  const remedy = "Cannot verify the publication branch lock. Require active update and deletion rules with no bypass actors, and retry reconciliation on main.";
+  try {
+    const applied = await api(repo + "/rules/branches/" + encodeURIComponent(branch)) as { type: string; ruleset_id: number }[];
+    for (const type of ["update", "deletion"]) {
+      const ids = new Set(applied.filter(rule => rule.type === type && Number.isSafeInteger(rule.ruleset_id) && rule.ruleset_id > 0).map(rule => rule.ruleset_id));
+      let enforced = false;
+      for (const id of ids) {
+        const policy = await api(repo + "/rulesets/" + id) as { id: number; target: string; enforcement: string; bypass_actors?: unknown[]; rules: { type: string }[] } | null;
+        if (policy?.id === id && policy.target === "branch" && policy.enforcement === "active" && Array.isArray(policy.bypass_actors)
+          && policy.bypass_actors.length === 0 && Array.isArray(policy.rules) && policy.rules.some(rule => rule.type === type)) {
+          enforced = true;
+          break;
+        }
+      }
+      if (!enforced) throw new Error("Missing enforced rule: " + type);
+    }
+  } catch (cause) {
+    throw new Error(remedy, { cause });
+  }
+}
+
 /** Create a deterministic ref once. A retry can reuse it only at the admitted commit. */
 export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, api: ReleaseApi): Promise<string> {
   const branch = publicationBranch(commit);
@@ -22,6 +45,7 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
     || !/^[a-f0-9]{40}$/.test(trigger)) throw new Error("Invalid release continuation dispatch identity");
   const repo = "repos/" + repository;
   await assertPublicationWorkflow(repository, workflow, commit, trigger, api);
+  await assertPublicationBranchLocked(repo, branch, api);
   const refPath = `${repo}/git/ref/heads/${branch}`;
   if (await api(refPath) === null) await api(repo + "/git/refs", "POST", { ref: "refs/heads/" + branch, sha: commit });
   const ref = await api(refPath) as { ref: string; object: { type: string; sha: string } } | null;
@@ -40,6 +64,6 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
     if (["queued", "in_progress", "waiting", "pending", "requested"].includes(latest.status)) return "Exact-commit publication is pending for " + commit;
     if (latest.status !== "completed" || !["failure", "cancelled", "timed_out"].includes(latest.conclusion ?? "")) throw new Error("Previous dispatch did not complete the active release receipt. Inspect its release job and retry the exact-commit run.");
   }
-  await api(caller + "/dispatches", "POST", { ref: branch });
+  await api(caller + "/dispatches", "POST", { ref: "refs/heads/" + branch });
   return "Requested exact-commit publication for " + commit;
 }
