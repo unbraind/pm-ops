@@ -1418,6 +1418,27 @@ test("refresh journal terminal records preserve description and remain terminal 
   });
 });
 
+test("operator retirement discovers the comment-backed candidate after a manual close", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    const description = "Maintainer explanation for closing the PR";
+    Object.assign(f.pr, { body: description, state: "closed" });
+    f.artifact.expired = true;
+    assert.equal(await probeOutput(f), "pending=false\n");
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const output = await probeOutput(f);
+    assert.match(output, /action=retire/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    assert.equal(f.pr.body, description);
+    assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+    process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    await assertRetiredBranchReusable(f);
+    assert.equal(f.calls.some(call => call.method === "PATCH"), false);
+  });
+});
+
 test("squash refuses base movement or a different auto-merge method during final authentication", async () => {
   for (const change of ["base", "method"]) await withAdapter(async f => {
     await promoteRefreshFixture(f);

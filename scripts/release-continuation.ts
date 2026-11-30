@@ -67,16 +67,16 @@ function terminalCandidateBody(body: string): boolean {
   return body.includes(retiredMarker) || /^Daily release v[\d.-]+ published and reconciled at [a-f0-9]{40}\./.test(body);
 }
 
-/** Discover bot-created PRs with a receipt or a state that can require journal recovery. */
-export async function discoverCandidatePrs(repository: string, base: string, api: ReleaseApi, includeRecoveryPrs = false): Promise<RestPr[]> {
+/** Discover bot PRs by receipt and widen journal discovery for scheduled or operator recovery. */
+export async function discoverCandidatePrs(repository: string, base: string, api: ReleaseApi, scope: "receipted" | "active" | "operator" = "receipted"): Promise<RestPr[]> {
   const issues = await pages<{ number: number; body: string | null; state?: string; pull_request?: { merged_at?: string | null } }>(api,
     `repos/${repository}/issues?state=all&creator=github-actions%5Bbot%5D&sort=created&direction=asc`);
   const result: RestPr[] = [];
   for (const issue of issues) {
     if (!issue.pull_request) continue;
     const body = issue.body ?? "";
-    const mayNeedJournal = includeRecoveryPrs && (issue.state === "open" ||
-      (!terminalCandidateBody(body) && typeof issue.pull_request.merged_at === "string"));
+    const mayNeedJournal = scope !== "receipted" && (issue.state === "open" ||
+      (!terminalCandidateBody(body) && (scope === "operator" || typeof issue.pull_request.merged_at === "string")));
     if (!mayNeedJournal && !body.includes(marker) && !body.includes(refreshMarker)) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
     if (ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
@@ -422,7 +422,7 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   const repo = `repos/${options.repository}`;
   const metadata = await api(repo) as { default_branch: string };
   if (options.prNumber !== undefined && (!Number.isSafeInteger(options.prNumber) || options.prNumber < 1)) throw new Error("Invalid candidate PR number");
-  const pulls = options.prNumber === undefined ? await discoverCandidatePrs(options.repository, metadata.default_branch, api, true)
+  const pulls = options.prNumber === undefined ? await discoverCandidatePrs(options.repository, metadata.default_branch, api, options.retireUnpublished ? "operator" : "active")
     : [await api(`${repo}/pulls/${options.prNumber}`) as RestPr];
   const matching: RestPr[] = [];
   for (const pr of pulls) {
@@ -768,7 +768,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const options = { repository, publishingWorkflowRef: process.env.PUBLISHING_WORKFLOW_REF ?? "", triggerSha: required("TRIGGER_SHA"), workflow, configDigest, timezone: required("RELEASE_TIMEZONE"), now: new Date().toISOString(), retireUnpublished: process.env.RETIRE_UNPUBLISHED === "true" };
   let receipt: CandidateReceipt;
   if (mode === "probe") {
-    const prs = await discoverCandidatePrs(repository, "main", githubApi, true);
+    const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active");
     const candidates: { number: number; receipt: CandidateReceipt }[] = [];
     for (const pr of prs) {
       if (!(options.retireUnpublished || pr.state === "open" || typeof pr.merged_at === "string")) continue;
