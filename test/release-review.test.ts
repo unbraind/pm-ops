@@ -51,6 +51,91 @@ esac
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+const oidcWorkflow = parse(read(".github/workflows/daily-release.yml")) as {
+  jobs: Record<string, { steps: { name: string; run: string; "continue-on-error"?: boolean }[] }>;
+};
+const oidcPreflights = ["request", "release"].map(job => {
+  const step = oidcWorkflow.jobs[job].steps.find(step => step.name === "Verify npm will accept this workflow's OIDC identity");
+  assert.ok(step, `${job} must have an npm OIDC preflight`);
+  return { job, step };
+});
+
+test("the request and release jobs use identical npm OIDC preflight scripts", () => {
+  assert.equal(oidcPreflights[0].step.run, oidcPreflights[1].step.run);
+});
+
+for (const { job, step } of oidcPreflights) {
+  const scenarios = [
+    { name: "public hit", exchange: "404", metadata: "200", expected: /Public npm metadata lookup returned HTTP 200.*package is public/ },
+    { name: "public miss", exchange: "404", metadata: "404", expected: /Public npm metadata lookup returned HTTP 404.*first public publish/ },
+    { name: "public rate limit", exchange: "404", metadata: "429", expected: /Public npm metadata lookup was inconclusive \(HTTP 429\).*Retry/ },
+    { name: "public outage", exchange: "404", metadata: "503", expected: /Public npm metadata lookup was inconclusive \(HTTP 503\).*Retry/ },
+    { name: "public redirect", exchange: "404", metadata: "302", expected: /Public npm metadata lookup was inconclusive \(HTTP 302\).*Retry/ },
+    { name: "public transfer fails after headers", exchange: "404", metadata: "200", failTransfer: true, expected: /Public npm metadata lookup was inconclusive \(no HTTP result\).*Retry/ },
+    { name: "exchange success", exchange: "201", expected: /npm accepted this workflow's identity/ },
+    { name: "exchange timeout", exchange: "000", expected: /Could not reach npm.*HTTP 000/ },
+    { name: "exchange rate limit", exchange: "429", expected: /Could not reach npm.*HTTP 429/ },
+    { name: "exchange outage", exchange: "503", expected: /Could not reach npm.*HTTP 503/ },
+  ];
+
+  for (const scenario of scenarios) {
+    test(`${job} OIDC preflight handles ${scenario.name}`, () => {
+      assert.equal(step["continue-on-error"], undefined);
+      const root = mkdtempSync(join(tmpdir(), "release-oidc-lookup-"));
+      try {
+        const name = job === "request" ? "example-package" : "@example-org/example-package";
+        const url = `https://registry.npmjs.org/${name.replace("/", "%2f")}`;
+        writeFileSync(join(root, "package.json"), JSON.stringify({ name }));
+        writeFileSync(join(root, "curl"), `#!/bin/sh
+case "$*" in
+  *example.invalid*) printf '%s' '{"value":"synthetic-identity"}' ;;
+  *token/exchange/package/*)
+    if [ "$EXCHANGE_STATUS" = 000 ]; then exit 28; fi
+    while [ "$1" != "-o" ]; do shift; done
+    printf '%s' '{"message":"OIDC token exchange error - package not found","token":"synthetic-exchange-token"}' > "$2"
+    printf '%s' "$EXCHANGE_STATUS" ;;
+  *)
+    printf '%s\\n' "$@" > public-args
+    printf '%s' "$METADATA_STATUS"
+    exit "$METADATA_EXIT" ;;
+esac
+`, { mode: 0o755 });
+        const result = runBashFixture(step.run, {
+          cwd: root, encoding: "utf8", env: {
+            ...process.env, PATH: `${root}:${process.env.PATH}`, GITHUB_REPOSITORY: "example-org/example-package",
+            CALLER_WORKFLOW: "example-org/example-package/.github/workflows/publish-package.yaml@refs/heads/main",
+            ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.invalid/oidc?request=1",
+            ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-request-token",
+            EXCHANGE_STATUS: scenario.exchange, METADATA_STATUS: scenario.metadata ?? "",
+            METADATA_EXIT: scenario.failTransfer ? "28" : "0",
+          },
+        });
+        const output = result.stdout + result.stderr;
+        assert.equal(result.status, scenario.exchange === "201" ? 0 : 1, output);
+        assert.match(output, scenario.expected);
+        assert.doesNotMatch(output, /synthetic-(?:identity|request-token|exchange-token)/);
+        const publicArgs = join(root, "public-args");
+        if (scenario.exchange === "404") {
+          assert.match(output, /npm OIDC token exchange refused .*\(HTTP 404\)/);
+          assert.match(output, /before publication can proceed/);
+          assert.doesNotMatch(output, /package not found/);
+          assert.deepEqual(readFileSync(publicArgs, "utf8").trimEnd().split("\n"),
+            ["-q", "-sS", "--max-time", "30", "--globoff", "-o", "/dev/null", "-w", "%{http_code}", "--", url]);
+          if (scenario.metadata === "200" && !scenario.failTransfer) {
+            assert.match(output, /Verify or configure a trusted publisher/);
+            assert.match(output, /organization 'example-org', repository 'example-package', workflow 'publish-package.yaml', no environment/);
+            assert.doesNotMatch(output, /first public publish/);
+          } else {
+            assert.doesNotMatch(output, /Verify or configure a trusted publisher/);
+          }
+        } else {
+          assert.throws(() => readFileSync(publicArgs), { code: "ENOENT" });
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+  }
+}
+
 test("the shared release selector resolves only complete threads from explicitly trusted Bot accounts", () => {
   const trusted = ["sourcery-ai", "cubic-dev-ai", "coderabbitai"];
   /** Build one fetched comment, including unavailable author identities. */

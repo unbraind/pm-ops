@@ -882,15 +882,39 @@ jobs:
             echo "Note: this verifies identity, not the allowed action. The trusted publisher must have 'npm publish' selected."
             exit 0
           fi
-          reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
-          if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
-            echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
-            exit 1
+          if [ "${status}" = "404" ]; then
+            echo "::error::npm OIDC token exchange refused this workflow's identity for ${pkg_name} (HTTP 404). The exchange must succeed before publication can proceed."
+            # Disable curl config and discard the body. This probe uses public metadata only.
+            if ! public_status="$(curl -q -sS --max-time 30 --globoff -o /dev/null -w '%{http_code}' \
+              -- "https://registry.npmjs.org/${pkg_path}")" || [ -z "${public_status}" ]; then
+              public_status="000"
+            fi
+            case "${public_status}" in
+              200)
+                echo "::error::Public npm metadata lookup returned HTTP 200 for ${pkg_name}. The package is public."
+                ;;
+              404)
+                echo "::error::Public npm metadata lookup returned HTTP 404 for ${pkg_name}. Confirm the package name and visibility. For a new package, arrange its first public publish before configuring trusted publishing."
+                exit 1
+                ;;
+              *)
+                lookup_result="HTTP ${public_status}"
+                [ "${public_status}" != "000" ] || lookup_result="no HTTP result"
+                echo "::error::Public npm metadata lookup was inconclusive (${lookup_result}) for ${pkg_name}. Retry the public lookup when the registry is reachable."
+                exit 1
+                ;;
+            esac
+          else
+            reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
+            if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
+              echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              exit 1
+            fi
+            echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
           fi
-          echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-          echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
-          echo "::error::Configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
+          echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
           caller_workflow="${caller_workflow%@*}"
           echo "::error::organization '${GITHUB_REPOSITORY%/*}', repository '${GITHUB_REPOSITORY#*/}', workflow '${caller_workflow}', no environment."
@@ -1208,15 +1232,39 @@ jobs:
             echo "Note: this verifies identity, not the allowed action. The trusted publisher must have 'npm publish' selected."
             exit 0
           fi
-          reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
-          if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
-            echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
-            exit 1
+          if [ "${status}" = "404" ]; then
+            echo "::error::npm OIDC token exchange refused this workflow's identity for ${pkg_name} (HTTP 404). The exchange must succeed before publication can proceed."
+            # Disable curl config and discard the body. This probe uses public metadata only.
+            if ! public_status="$(curl -q -sS --max-time 30 --globoff -o /dev/null -w '%{http_code}' \
+              -- "https://registry.npmjs.org/${pkg_path}")" || [ -z "${public_status}" ]; then
+              public_status="000"
+            fi
+            case "${public_status}" in
+              200)
+                echo "::error::Public npm metadata lookup returned HTTP 200 for ${pkg_name}. The package is public."
+                ;;
+              404)
+                echo "::error::Public npm metadata lookup returned HTTP 404 for ${pkg_name}. Confirm the package name and visibility. For a new package, arrange its first public publish before configuring trusted publishing."
+                exit 1
+                ;;
+              *)
+                lookup_result="HTTP ${public_status}"
+                [ "${public_status}" != "000" ] || lookup_result="no HTTP result"
+                echo "::error::Public npm metadata lookup was inconclusive (${lookup_result}) for ${pkg_name}. Retry the public lookup when the registry is reachable."
+                exit 1
+                ;;
+            esac
+          else
+            reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
+            if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
+              echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              exit 1
+            fi
+            echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
           fi
-          echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-          echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
-          echo "::error::Configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
+          echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
           caller_workflow="${caller_workflow%@*}"
           echo "::error::organization '${GITHUB_REPOSITORY%/*}', repository '${GITHUB_REPOSITORY#*/}', workflow '${caller_workflow}', no environment."
