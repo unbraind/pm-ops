@@ -125,10 +125,13 @@ export function decideReleaseContinuation(c, e) {
         throw new Error("Daily automatic publication cap reached");
     if (e.registry === "verified")
         return "recover";
-    if (e.mainSha !== e.pr.mergedSha || e.triggerSha !== e.pr.mergedSha) {
+    if (e.mainSha !== e.pr.mergedSha && e.mergeIsAncestorOfMain !== true) {
+        throw new Error("Cannot prove the protected release merge is on current main. Restore its ancestry or explicitly retire the unpublished receipt.");
+    }
+    if (e.triggerSha !== e.pr.mergedSha && c.npmPublish) {
         if (e.tagSha !== null)
             throw new Error("Stranded publication has a tag; operator reconciliation is required");
-        return "stranded";
+        return "resume";
     }
     return "publish";
 }

@@ -46,6 +46,8 @@ export interface ContinuationEvidence {
   defaultBranch: string;
   mainSha: string;
   triggerSha: string;
+  /** A fresh comparison of the exact merge and main object IDs proves continued reachability. */
+  mergeIsAncestorOfMain?: boolean;
   workflow: string;
   configDigest: string;
   pr: ContinuationPr;
@@ -152,7 +154,7 @@ export function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEv
 }
 
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
-export function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" {
+export function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume" {
   assertContinuationIdentity(c, e);
   if (e.retireUnpublished === true) return decideUnpublishedRetirement(c, e);
   if (e.run.repository !== c.repository || e.run.branch !== c.defaultBranch || e.run.sha !== c.baseSha || e.run.workflow !== c.workflow
@@ -184,9 +186,12 @@ export function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEv
   if (e.attempted && e.registry === "absent") throw new Error("Publication outcome is ambiguous; reconcile registry visibility before retry");
   if (e.publishedToday && (e.registry === "absent" || !c.npmPublish)) throw new Error("Daily automatic publication cap reached");
   if (e.registry === "verified") return "recover";
-  if (e.mainSha !== e.pr.mergedSha || e.triggerSha !== e.pr.mergedSha) {
+  if (e.mainSha !== e.pr.mergedSha && e.mergeIsAncestorOfMain !== true) {
+    throw new Error("Cannot prove the protected release merge is on current main. Restore its ancestry or explicitly retire the unpublished receipt.");
+  }
+  if (e.triggerSha !== e.pr.mergedSha && c.npmPublish) {
     if (e.tagSha !== null) throw new Error("Stranded publication has a tag; operator reconciliation is required");
-    return "stranded";
+    return "resume";
   }
   return "publish";
 }

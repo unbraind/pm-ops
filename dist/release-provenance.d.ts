@@ -23,6 +23,10 @@ export declare function verifyCertificateSource(certificate: {
 export declare function sigstoreRuntimePath(root?: string): string;
 /** Verify Fulcio identity, signature, transparency evidence and authenticated signing time. */
 export declare function verifySigstoreBundle(bundle: unknown, identity: ProvenanceIdentity): Promise<void>;
+/** Exact dispatch branch for signing the protected merge after the default branch advances. */
+export declare function publicationBranch(commit: string): string;
+/** Select the signed source ref only from the two legal identities for this exact commit. */
+export declare function publicationIdentity(bundle: unknown, identity: ProvenanceIdentity): ProvenanceIdentity;
 /** Resolve a reusable signer from the original publication run; decoded claims are only a read-only lookup hint. */
 export declare function originalPublicationSigner(bundle: unknown, identity: ProvenanceIdentity, readRun: (path: string) => Promise<unknown>): Promise<string>;
 /** Accept only cryptographically verified SLSA from the exact repository, workflow and ref. */

@@ -39,6 +39,7 @@ const workflow = parse(source) as {
   jobs: Record<string, { if: string; needs: string[]; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
+const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_merged"];
 const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
 
 /** Read a required executable step, failing if it was removed or renamed. */
@@ -60,7 +61,7 @@ test("shared workflow grants permissions per job, pins actions, and gates every 
   assert.deepEqual(workflow.jobs.release.permissions, { contents: "write", "pull-requests": "write", actions: "read", checks: "read", issues: "read", "id-token": "write" });
   assert.deepEqual(workflow.jobs.prepare.permissions, { contents: "read", "pull-requests": "read" });
   assert.deepEqual(workflow.jobs.alert.permissions, { contents: "read", issues: "write" });
-  assert.match(workflow.jobs.release.if, /inputs.release-enabled && github.ref == 'refs\/heads\/main'/);
+  assert.match(workflow.jobs.release.if, /inputs.release-enabled && \(github.ref == 'refs\/heads\/main' \|\| \(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions\[bot\]'/);
   assert.equal(workflow.concurrency.group, "daily-release");
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
   assert.equal(workflow.concurrency.queue, "max");
@@ -660,7 +661,8 @@ test("every continuation job enforces its runtime floor before executing TypeScr
 });
 
 test("private runtime CI installs and executes its own lockfile after root-installation gates", () => {
-  const steps = ci.jobs.test.steps, index = steps.findIndex(s => s.name === "Verify private provenance runtime");
+  const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_merged"];
+const steps = ci.jobs.test.steps, index = steps.findIndex(s => s.name === "Verify private provenance runtime");
   assert.ok(index > steps.findIndex(s => s.name === "Quick npm release gate"));
   assert.match(steps[index].run!, /npm ci --prefix \.github\/release-runtime .*--ignore-scripts --engine-strict/);
   assert.match(steps[index].run!, /node --test --test-concurrency=2 test\/release-provenance.test.ts/);
@@ -684,7 +686,7 @@ test("every installing reusable job pins npm while reconciliation stays installa
     const selected = job.steps[node] as Step & { with: Record<string, unknown> };
     assert.equal(selected.with["node-version"], "${{ inputs.node-version }}");
     assert.equal(selected.with["package-manager-cache"], false);
-    if (["reconcile", "request", "restart_prepare"].includes(name)) {
+    if (installFreeJobs.includes(name)) {
       assert.equal(setup, -1);
       for (const current of job.steps) assertNoNpmInstalls(current.run ?? "");
       continue;
@@ -712,14 +714,14 @@ test("every reusable and CI npm setup refuses failed installs and wrong active v
   try {
     const installCommands = ["npm ci", "npm install -g another-package", "npm -g i another-package", "npm add another-package", "npm it another-package", "npm install-test another-package", "npm installt another-package", "npm clean-install", "npm cit", "npm sit", "npm ic", "npm install-ci-test", "npm clean-install-test", "npm in another-package", "npm ins another-package", "npm inst another-package", "npm insta another-package", "npm instal another-package", "npm isnt another-package", "npm isnta another-package", "npm isntal another-package", "npm isntall another-package", "npm install-clean", "npm isntall-clean", "npm installTest another-package", "npm installCiTest another-package", "npm --install-strategy nested ci", "npm --cpu x64 ci", "npm --audit-level high install another-package", "npm --location global ci", "npm -L user ci", "npm exec --package another-package", "npm x --package another-package", "npm exec -p another-package", "npm exec --yes --package another-package"];
     const scenarios = installCommands.flatMap(command => [command, `if ${command}; then true; fi`, `for attempt in 1; do ${command}; done`, `NPM_CONFIG_CACHE=cache ${command}`, `env NPM_CONFIG_CACHE=cache ${command}`, `command ${command}`, command.replace(/^npm /, "npm.cmd ")]);
-    for (const name of ["reconcile", "request", "restart_prepare"]) for (const current of workflow.jobs[name].steps) for (const install of scenarios) {
+    for (const name of installFreeJobs) for (const current of workflow.jobs[name].steps) for (const install of scenarios) {
       assert.throws(() => assertNoNpmInstalls((current.run ?? "") + "\n" + install), /must not install/);
     }
     writeFileSync(join(root, "npm"), '#!/bin/sh\ncase "$1" in\ninstall) exit "$INSTALL_STATUS" ;;\n--version) echo "$ACTIVE_NPM" ;;\nesac\n', { mode: 0o755 });
     for (const [file, jobs] of [["reusable", workflow.jobs], ["CI", ci.jobs]] as const) for (const [name, job] of Object.entries(jobs)) {
       const setupName = file === "reusable" ? "Use an npm that supports trusted publishing" : "Install npm 11.21.0";
       const setups = job.steps.filter((s: Step) => s.name === setupName);
-      assert.equal(setups.length, file === "reusable" && ["reconcile", "request", "restart_prepare"].includes(name) ? 0 : 1, `${file}/${name}`);
+      assert.equal(setups.length, file === "reusable" && installFreeJobs.includes(name) ? 0 : 1, `${file}/${name}`);
       for (const setup of setups) {
         assertPinnedNpmBootstrap(setup.run!);
         for (const extra of scenarios.flatMap(command => ["\n", "; ", " && "].map(separator => separator + command))) {
@@ -925,4 +927,23 @@ test("publication provenance expectation comes from the executing job independen
     // job context is available in step env, not in job-level env.
     assert.doesNotMatch(JSON.stringify(job.env), /job\.workflow_ref|signer_workflow/);
   }
+});
+
+test("moved-main handoff runs only for an admitted merge and automatic merged retirement fails the run with a remedy", () => {
+  const dispatch = workflow.jobs.resume_merged;
+  assert.equal(dispatch.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'");
+  assert.deepEqual(dispatch.permissions, { contents: "write", actions: "write" });
+  const handoff = step("Dispatch publication at the protected merge");
+  assert.equal(handoff.run, "node scripts/release-continuation.ts resume-merged");
+  assert.equal(handoff.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
+  const exact = "(github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))";
+  for (const job of ["reconcile", "release", "verify_bun"]) assert.ok(workflow.jobs[job].if.includes(exact), job);
+  for (const job of ["prepare", "request", "restart_prepare", "recover"]) assert.ok(!workflow.jobs[job].if.includes("pm-ops-publish"), job);
+  const rejected = spawnSync("bash", ["-c", step("Reconcile durable release intent").run], { encoding: "utf8",
+    env: { PATH: process.env.PATH, CONTINUATION_SCRIPT: "missing-continuation-fixture.ts" } });
+  assert.equal(rejected.status, 1); assert.match(rejected.stdout, /receipt, preparation artifact.*retry reconciliation on main/);
+  const failure = step("Report unpublished merged retirement");
+  assert.equal(failure.if, `steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)`);
+  const result = spawnSync("bash", ["-c", failure.run], { encoding: "utf8" });
+  assert.equal(result.status, 1); assert.match(result.stdout, /Inspect the PR receipt.*daily preparation on main/);
 });

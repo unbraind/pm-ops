@@ -121,3 +121,25 @@ test('original publishing identity uses the recorded OIDC ref independently of i
   run.referenced_workflows[0].ref = 'refs/heads/main'; run.referenced_workflows[0].path = canonical + 'refs/tags/v2026.11.06';
   await assert.rejects(originalPublicationSigner(fixture(), identity, async () => run), /Untrusted original reusable signer/);
 });
+
+test('commit-named publication binds the original dispatch, source ref, certificate and local reusable signer', async () => {
+  await withIdentity(async () => {
+    const ref = 'refs/heads/pm-ops-publish/' + identity.commit;
+    const expected = { ...identity, ref }, envelope = fixture(expected);
+    const run = { ...publicationRun(), head_branch: ref.slice(11), path: identity.workflow + '@' + ref };
+    const verified: ProvenanceIdentity[] = [];
+    assert.equal(await runVerifyRegistryProvenance(envelope, async () => run, async (_bundle, source) => { verified.push(source); }), true);
+    assert.equal(verified.at(-1)?.ref, ref); assert.equal(verified.at(-1)?.commit, identity.commit);
+    for (const change of [{ event: 'schedule' }, { head_branch: 'main' }]) {
+      await assert.rejects(originalPublicationSigner(envelope, expected, async () => ({ ...run, ...change })), /Untrusted original/);
+    }
+    const foreign = { ...identity, ref: 'refs/heads/other' };
+    await assert.rejects(originalPublicationSigner(fixture(foreign), foreign, async () => run), /Untrusted original/);
+    const self = { ...expected, repository: 'unbraind/pm-ops' };
+    const local = { ...run, repository: { full_name: self.repository }, referenced_workflows: [{ path: canonical + identity.commit, sha: identity.commit, ref }] };
+    assert.equal(await originalPublicationSigner(fixture(self), self, async () => local), canonical + ref);
+    await assert.rejects(originalPublicationSigner(fixture(self), self, async () => ({ ...local, referenced_workflows: [{ path: canonical + sha, sha, ref }] })), /Untrusted original reusable/);
+    envelope.attestations.push(fixture().attestations.find(entry => entry.predicateType === 'https://slsa.dev/provenance/v1')!);
+    await assert.rejects(runVerifyRegistryProvenance(envelope, async () => run), /Ambiguous publication source ref/);
+  });
+});

@@ -135,7 +135,7 @@ concurrency:
   queue: max
 jobs:
   reconcile:
-    if: inputs.release-enabled && github.ref == 'refs/heads/main'
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -210,7 +210,17 @@ jobs:
       - name: Reconcile durable release intent
         id: probe
         shell: bash
-        run: node "$CONTINUATION_SCRIPT" probe
+        run: |
+          node "$CONTINUATION_SCRIPT" probe || {
+            echo "::error::Inspect the release PR receipt, preparation artifact and publication evidence. Correct the reported failure and retry reconciliation on main."
+            exit 1
+          }
+      - name: Report unpublished merged retirement
+        if: steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)
+        shell: bash
+        run: |
+          echo "::error::Merged release could not be published. Inspect the PR receipt and its retirement reason, then run daily preparation on main to include the unpublished changes."
+          exit 1
       - name: Approve currently waiting release CI once
         if: steps.probe.outputs.action == 'pending'
         shell: bash
@@ -220,6 +230,33 @@ jobs:
         run: |
           set -euo pipefail
           node "$CONTINUATION_SCRIPT" approve
+
+  resume_merged:
+    needs: reconcile
+    if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: unbraind/pm-ops
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Dispatch publication at the protected merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALLER_PATH: ${{ needs.reconcile.outputs.workflow }}
+          MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
+          TRIGGER_SHA: ${{ github.sha }}
+        run: node scripts/release-continuation.ts resume-merged
 
   prepare:
     if: inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && needs.reconcile.outputs.pending == 'false'
@@ -1026,7 +1063,7 @@ jobs:
         run: node scripts/release-prepare-restart.ts
 
   release:
-    if: inputs.release-enabled && github.ref == 'refs/heads/main' && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha))) && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1423,7 +1460,7 @@ jobs:
       - verify_bun
       - reconcile
       - request
-    if: "!cancelled() && inputs.audit-script != '' && inputs.release-enabled && github.ref == 'refs/heads/main' && (!inputs.reconcile-only || needs.release.result == 'success')"
+    if: "!cancelled() && inputs.audit-script != '' && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1477,6 +1514,7 @@ jobs:
           npm run "$AUDIT_SCRIPT"
   alert:
     needs:
+      - resume_merged
       - prepare
       - release
       - recover
@@ -1687,7 +1725,7 @@ jobs:
     needs:
       - reconcile
       - release
-    if: inputs.release-enabled && github.ref == 'refs/heads/main' && inputs.npm-publish && inputs.bun-verify && needs.release.outputs.published == 'success'
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha))) && inputs.npm-publish && inputs.bun-verify && needs.release.outputs.published == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -41,6 +41,8 @@ export interface ContinuationEvidence {
     defaultBranch: string;
     mainSha: string;
     triggerSha: string;
+    /** A fresh comparison of the exact merge and main object IDs proves continued reachability. */
+    mergeIsAncestorOfMain?: boolean;
     workflow: string;
     configDigest: string;
     pr: ContinuationPr;
@@ -96,5 +98,5 @@ export declare const publicationSettleMs: number;
 /** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
 export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): "retire";
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
-export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied";
+export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
 //# sourceMappingURL=release-continuation.d.ts.map

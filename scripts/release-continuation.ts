@@ -3,8 +3,9 @@ import { execFileSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { assertPublicationWorkflow, resumeMergedRelease } from "./resume-merged-release.ts";
 import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./release-runtime.ts";
-import { originalPublicationSigner, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
+import { originalPublicationSigner, publicationBranch, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
 import { pathToFileURL } from "node:url";
 import {
   cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, releaseConfigDigest, releaseDigest, validateReleaseCandidate, verifyReleaseHandoff,
@@ -158,7 +159,7 @@ async function registryProof(c: ReleaseCandidate, merged: string, readRegistry: 
   if (metadata.dist.integrity !== c.packageIntegrity || !url?.startsWith("https://registry.npmjs.org/")) return { state: "unverified" };
   const envelope = await readRegistry(url.slice("https://registry.npmjs.org/".length));
   if (!verify) ensureReleaseRuntime();
-  const identity: ProvenanceIdentity = { repository: c.repository, workflow: c.workflow, ref: "refs/heads/" + c.defaultBranch, commit: merged, integrity: c.packageIntegrity, signerWorkflow };
+  const identity: ProvenanceIdentity = publicationIdentity(envelope, { repository: c.repository, workflow: c.workflow, ref: "refs/heads/" + c.defaultBranch, commit: merged, integrity: c.packageIntegrity, signerWorkflow });
   identity.signerWorkflow = await originalPublicationSigner(envelope, identity, api);
   return { state: await verifyRegistryProvenance(envelope, identity, verify) ? "verified" : "unverified", signerWorkflow: identity.signerWorkflow };
 }
@@ -188,7 +189,8 @@ async function preparationConclusion(api: ReleaseApi, repository: string, c: Rel
 }
 
 /** Bind the signer to GitHub's executing reusable job ref, independently of preparation tools. */
-export function publishingSignerWorkflow(workflowRef: string): string {
+export function publishingSignerWorkflow(workflowRef: string, selfPublicationCommit?: string): string {
+  if (selfPublicationCommit && workflowRef === "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/" + publicationBranch(selfPublicationCommit)) return workflowRef;
   if (!/^unbraind\/pm-ops\/\.github\/workflows\/daily-release\.yml@(refs\/heads\/main|[a-f0-9]{40})$/.test(workflowRef)) {
     throw new Error("Untrusted publishing job workflow ref");
   }
@@ -287,7 +289,12 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   const referenced = run.referenced_workflows?.filter(item => item.path.startsWith("unbraind/pm-ops/.github/workflows/daily-release.yml@")) ?? [];
   const toolsSha = referenced.length === 1 ? referenced[0].sha : referenced.length === 0 && options.repository === "unbraind/pm-ops" ? c.baseSha : "";
   if (!/^[a-f0-9]{40}$/.test(toolsSha) || (c.toolsSha !== undefined && c.toolsSha !== toolsSha)) throw new Error("Trusted release tools commit is missing or changed");
-  let signerWorkflow = publishingSignerWorkflow(options.publishingWorkflowRef);
+  const dispatchRef = "refs/heads/" + publicationBranch(options.triggerSha);
+  const isResumeRun = process.env.GITHUB_REF === dispatchRef;
+  if (isResumeRun && (!pr.merged || pr.merge_commit_sha !== options.triggerSha || configChanged)) {
+    throw new Error("Exact-commit dispatch no longer matches the active release. Retry reconciliation on main.");
+  }
+  let signerWorkflow = publishingSignerWorkflow(options.publishingWorkflowRef, isResumeRun && options.repository === "unbraind/pm-ops" ? options.triggerSha : undefined);
   const tools = await api("repos/unbraind/pm-ops/contents/package.json?ref=" + toolsSha) as { content: string } | null;
   if (!tools) throw new Error("Trusted release tools package is unavailable");
   const toolsPackage = JSON.parse(Buffer.from(tools.content, "base64").toString("utf8")) as { name: string; version: string };
@@ -338,12 +345,21 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
       publishedToday ||= Object.entries(pkg?.time ?? {}).some(([key, value]) => !["created", "modified", c.version].includes(key) && day(value, options.timezone) === today);
     }
   }
-  const action = decideReleaseContinuation(c, { ...options, defaultBranch: metadata.default_branch, mainSha: main.object.sha, pr: identity(pr),
+  const advanced = pr.merged && main.object.sha !== pr.merge_commit_sha;
+  let mergeIsAncestorOfMain = false;
+  if (advanced && !configChanged && registry === "absent") {
+    const comparison = await api(`${repo}/compare/${pr.merge_commit_sha}...${main.object.sha}?per_page=1`) as { status: string; merge_base_commit?: { sha: string } } | null;
+    mergeIsAncestorOfMain = comparison?.status === "ahead" && comparison.merge_base_commit?.sha === pr.merge_commit_sha;
+  }
+  const action = decideReleaseContinuation(c, { ...options, mergeIsAncestorOfMain, defaultBranch: metadata.default_branch, mainSha: main.object.sha, pr: identity(pr),
     run: { repository: run.repository.full_name, branch: run.head_branch, sha: run.head_sha, workflow: normalizeWorkflowPath(run.path, options.repository, metadata.default_branch, c.baseSha), event: run.event, conclusion: prepared, attempt: run.run_attempt },
     artifactAvailable: artifact?.expired === false && artifact.workflow_run?.id === c.runId && artifact.name === `verified-daily-release-${c.headSha}`,
     mergedTree: merged?.tree.sha ?? "", mergedParents: merged?.parents.map(parent => parent.sha) ?? [], requiredChecks: protection.states, reviewDecision: protection.review,
     version, tagSha, releaseSha: release ? tagSha : null, registry, registryPredatesPreparation, attempted, publishedToday,
   });
+  if (isResumeRun || (advanced && (action === "publish" || action === "resume"))) {
+    await assertPublicationWorkflow(options.repository, c.workflow, pr.merge_commit_sha!, main.object.sha, api);
+  }
   return { action, pr, mainSha: main.object.sha, toolsSha, signerWorkflow };
 }
 
@@ -469,6 +485,14 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     return;
   }
   const repository = required("GITHUB_REPOSITORY");
+  if (mode === "resume-merged") {
+    try {
+      console.log(await resumeMergedRelease(repository, required("CALLER_PATH"), required("MERGED_SHA"), required("TRIGGER_SHA"), githubApi));
+    } catch (cause) {
+      throw new Error("Release receipt retained. Retry reconciliation on main after resolving the error: " + String(cause), { cause });
+    }
+    return;
+  }
   const output = (key: string, value: string | number) => appendFileSync(required("GITHUB_OUTPUT"), `${key}=${value}\n`);
   const configDigest = releaseConfigDigest(JSON.parse(required("RELEASE_CONFIG")) as Record<string, unknown>);
   const workflow = required("CALLER_WORKFLOW").split(`${repository}/`)[1]?.split("@")[0];
@@ -553,13 +577,17 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   }
   const result = await inspectCandidate(receipt, options, githubApi, registryJson, requiredProtection, verifyProvenance);
   if (result.action === "pending" || result.action === "refresh") process.stdout.write(`Release PR #${result.pr.number}: ${await releaseWaitReason(result.pr.number, receipt.candidate.headSha, repository)}\n`);
+  if (process.env.GITHUB_REF === "refs/heads/" + publicationBranch(options.triggerSha)
+    && !["publish", "recover", "complete"].includes(result.action)) throw new Error("Exact-commit dispatch cannot change release intent. Retry reconciliation on main.");
   let retired = false;
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
       if (result.pr.state === "open" && !result.pr.merged) execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
       const reason = result.action === "occupied"
         ? `Retired release ${receipt.candidate.tag}: npm already held ${receipt.candidate.packageName}@${receipt.candidate.version} before this candidate was prepared, without matching provenance. Fresh daily preparation is required; npm and tags were left untouched.`
-        : unpublishedRetirementReason(receipt.candidate, result.action === "retire");
+        : result.action === "stranded" && result.pr.merged
+          ? `Retired unpublished release ${receipt.candidate.tag}: ${receipt.candidate.configDigest !== options.configDigest ? "caller configuration changed" : "the squash parent, tree or package version differs from preparation"}. Fresh preparation is required and uses the previous published tag.`
+          : unpublishedRetirementReason(receipt.candidate, result.action === "retire");
       await retireReceipt(result.pr, repository, reason, githubApi);
       if (result.pr.state === "open") {
         await githubApi(`repos/${repository}/pulls/${result.pr.number}`, "PATCH", { state: "closed" });
@@ -576,6 +604,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   output("pending", result.action === "refresh" || retired ? "false" : "true");
   output("action", result.action);
   output("receipt", JSON.stringify(receipt));
+  output("merged", String(result.pr.merged));
   output("pr_number", result.pr.number);
   output("merged_sha", result.pr.merge_commit_sha ?? "");
   for (const [key, value] of Object.entries(receipt.candidate)) output(key, String(value));
