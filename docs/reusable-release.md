@@ -316,7 +316,24 @@ for this release.
 
 ### Interrupted candidate refresh
 
-Before refreshing an open PR, the request job disables auto-merge and records the old head, the prepared replacement, its run and immutable artifact ID. The PR body announces the transition and a workflow-authored comment keeps it recoverable if clearing the marker races a push. A probe retains the prior receipt if the push never happened, promotes the replacement if the leased push landed, and refuses any third head. An hourly run verifies the original artifact, checks the prepared base against live main, and confirms that protected squash auto-merge is active before clearing its marker. The leased push requires a fresh check that auto-merge is disabled, including when a request reuses an existing journal. Receipt promotion and journal cleanup preserve unrelated PR text. If a PR merges after someone removes the receipt from its body, the next probe restores the receipt from the bot journal for the exact merged PR head and applies the usual publication checks. An operator can retire the matching unpublished candidate. Rerunning only the request uses the attempt from the successful preparation outputs.
+Before refreshing an open PR, the request job disables auto-merge and appends a
+workflow-authored comment with the previous receipt, both branch heads, the
+preparation run and the immutable artifact ID. It verifies the journal and
+checks again that auto-merge is disabled before the leased push. The probe
+selects the previous receipt if the push never happened. It selects the
+journaled replacement when the lease lands and refuses an unrelated open head
+even if someone removed the description markers.
+
+The request and scheduled recovery both check the prepared base against live
+main and recheck the selected receipt before requesting exact-head squash.
+Scheduled recovery verifies the original artifact and repeats the request if
+squash auto-merge is still disabled. The journal stays available through merge.
+Reconciliation and operator retirement use the authenticated receipt for the
+merged head even when the description names the previous candidate. Staging,
+receipt selection and squash confirmation leave the description available for
+maintainer notes. Journaled publication and retirement append their final status
+to the same PR conversation. Rerunning only the request uses the attempt from the
+successful preparation outputs.
 
 ### Operator retirement
 

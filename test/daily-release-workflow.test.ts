@@ -174,6 +174,7 @@ test("the reusable request journals before pushing and resumes the same preparat
   assert.equal(resume.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
   assert.equal(resume.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
   assert.equal(resume.run, "node scripts/release-continuation.ts resume-refresh");
+  assert.equal(workflow.jobs.release.env.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
 });
 
 test("request and refresh recovery execute the same guarded bot thread cleanup before submitting a merge", () => {

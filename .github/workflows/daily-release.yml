@@ -1240,6 +1240,7 @@ jobs:
       RELEASE_CONFIG: ${{ toJSON(inputs) }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       TRIGGER_SHA: ${{ github.sha }}
+      RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
       CANDIDATE_RECEIPT: ${{ needs.reconcile.outputs.receipt }}
     steps:
       - name: Setup Node.js
