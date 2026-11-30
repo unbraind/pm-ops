@@ -173,6 +173,15 @@ test("the reusable request journals before pushing and resumes the same preparat
   assert.equal(resume.run, "node scripts/release-continuation.ts resume-refresh");
 });
 
+test("the refresh request binds the successful prepare attempt across a failed-job rerun", () => {
+  const prepare = workflow.jobs.prepare as typeof workflow.jobs.prepare & { outputs: Record<string, string> };
+  const manifest = step("Record immutable release candidate");
+  assert.equal(prepare.outputs.prepare_attempt, "${{ steps.preparation.outputs.attempt }}");
+  assert.equal(manifest.id, "preparation");
+  assert.match(manifest.run, /node "\$CONTINUATION_SCRIPT" manifest[\s\S]*"\$GITHUB_RUN_ATTEMPT" >> "\$GITHUB_OUTPUT"/);
+  assert.equal(step("Merge release metadata through protected PR").env?.PREPARE_ATTEMPT, "${{ needs.prepare.outputs.prepare_attempt }}");
+});
+
 test("planning calls the measured TypeScript module and keeps PR payloads in files", () => {
   const plan = step("Decide release");
   assert.match(plan.run, /--limit 1000/);
@@ -668,7 +677,7 @@ test("all tool bootstraps use trusted source, and publication replays the record
   const recorded = workflow.jobs.release.steps.find(s => s.name === "Checkout recorded release tools") as Step & { with: Record<string, string> };
   assert.equal(recorded.with.repository, "unbraind/pm-ops");
   assert.equal(recorded.with.ref, "${{ needs.reconcile.outputs.tools_sha }}");
-  assert.equal(workflow.jobs.prepare.steps.find(s => s.run?.trim() === 'node "$CONTINUATION_SCRIPT" manifest')!.env?.WORKFLOW_TOOLS_SHA, "${{ job.workflow_sha }}");
+  assert.equal(workflow.jobs.prepare.steps.find(s => s.run?.includes('node "$CONTINUATION_SCRIPT" manifest'))!.env?.WORKFLOW_TOOLS_SHA, "${{ job.workflow_sha }}");
   assert.match(step("Publish npm package").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.match(step("Repair missing GitHub Release").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.doesNotMatch(source, /npm install .*pm-ops@/);

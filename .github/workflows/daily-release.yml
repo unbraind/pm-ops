@@ -275,6 +275,7 @@ jobs:
       cli_version: ${{ steps.pack.outputs.cli_version }}
       ops_version: ${{ steps.ops_version.outputs.version }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      prepare_attempt: ${{ steps.preparation.outputs.attempt }}
     steps:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -724,6 +725,7 @@ jobs:
           printf 'handoff=%s\n' "$handoff" >> "$GITHUB_OUTPUT"
       - name: Record immutable release candidate
         if: steps.decide.outputs.should_release == 'true'
+        id: preparation
         shell: bash
         env:
           RELEASE_BASE_SHA: ${{ steps.decide.outputs.base_sha }}
@@ -735,7 +737,10 @@ jobs:
           PACKAGE_NAME: ${{ steps.pack.outputs.package_name }}
           CLI_VERSION: ${{ steps.pack.outputs.cli_version }}
           NPM_PUBLISH: ${{ inputs.npm-publish }}
-        run: node "$CONTINUATION_SCRIPT" manifest
+        run: |
+          set -euo pipefail
+          node "$CONTINUATION_SCRIPT" manifest
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Upload verified release
         if: steps.decide.outputs.should_release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -910,6 +915,7 @@ jobs:
           RELEASE_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
           REPO_NAME: ${{ github.event.repository.name }}
           ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.prepare_attempt }}
         run: |
           set -euo pipefail
           git fetch origin main --force

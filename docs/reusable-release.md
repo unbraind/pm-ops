@@ -296,7 +296,7 @@ for this release.
 
 ### Interrupted candidate refresh
 
-Before refreshing an open PR, the request job disables auto-merge and records the old head, the prepared replacement, its run and immutable artifact ID in the PR body. The next probe retains the prior receipt if the push never happened, promotes the replacement if the leased push landed, and refuses any third head. An hourly run can finish the protected merge request after verifying the original artifact, or an operator can retire the matching unpublished candidate.
+Before refreshing an open PR, the request job disables auto-merge and records the old head, the prepared replacement, its run and immutable artifact ID. The PR body announces the transition and a workflow-authored comment keeps it recoverable if clearing the marker races a push. A probe retains the prior receipt if the push never happened, promotes the replacement if the leased push landed, and refuses any third head. An hourly run verifies the original artifact, checks the prepared base against live main, and confirms that protected squash auto-merge is active before clearing its marker. An operator can retire the matching unpublished candidate. Rerunning only the request uses the attempt from the successful preparation outputs.
 
 ### Operator retirement
 
