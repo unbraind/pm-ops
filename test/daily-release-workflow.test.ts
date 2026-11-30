@@ -155,7 +155,10 @@ test("the reusable request journals before pushing and resumes the same preparat
   const push = request.indexOf("--force-with-lease=");
   const finish = request.indexOf("transition=finish-refresh");
   assert.ok(0 < disable && disable < stage && stage < push && push < finish);
-  assert.ok(request.slice(finish).includes('node "$CONTINUATION_SCRIPT" "$transition"'));
+  assert.match(request.slice(finish), /transition=%s/);
+  const submit = step("Request protected squash for verified candidate");
+  assert.equal(submit.env?.RELEASE_TRANSITION, "${{ steps.release_pr.outputs.transition }}");
+  assert.ok(submit.run.includes('node "$CONTINUATION_SCRIPT" "$RELEASE_TRANSITION"'));
   assert.doesNotMatch(request.slice(finish), /--body/);
   const job = workflow.jobs.resume_refresh;
   assert.equal(job.if, "needs.reconcile.outputs.resume_refresh == 'true'");
@@ -171,6 +174,58 @@ test("the reusable request journals before pushing and resumes the same preparat
   assert.equal(resume.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
   assert.equal(resume.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
   assert.equal(resume.run, "node scripts/release-continuation.ts resume-refresh");
+});
+
+test("request and refresh recovery execute the same guarded bot thread cleanup before submitting a merge", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-bot-cleanup-"));
+  const head = "b".repeat(40), repository = "example/package";
+  try {
+    writeFileSync(join(root, "gh"), `#!/bin/sh
+if [ "$2" != graphql ]; then cat "$REVIEW_FIXTURE/pull.json"; exit; fi
+if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
+  printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/resolved"
+  exit
+fi
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--jq" ]; then exec jq -r "$2" "$REVIEW_FIXTURE/threads.json"; fi
+  shift
+done
+exit 9
+`, { mode: 0o755 });
+    const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
+    const earlier = { id: "eligible", isResolved: false, comments: { totalCount: 1, nodes: [bot] } };
+    const threadList = [
+      earlier,
+      { ...earlier, id: "human-reply", comments: { totalCount: 2, nodes: [bot, { author: { login: "maintainer", __typename: "User" } }] } },
+      { ...earlier, id: "incomplete", comments: { totalCount: 2, nodes: [bot] } },
+    ];
+    writeFileSync(join(root, "threads.json"), JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threadList } } } } }));
+    const pr = { state: "open", merged: false, user: { login: "github-actions[bot]" }, base: { ref: "main", repo: { full_name: repository } },
+      head: { ref: "release/2026.11.06", sha: head, repo: { full_name: repository } } };
+    const jobs = [
+      ["request", "Request protected squash for verified candidate", "${{ steps.release_pr.outputs.pr_number }}", "${{ needs.prepare.outputs.commit }}"],
+      ["resume_refresh", "Resume protected merge for the verified refresh", "${{ needs.reconcile.outputs.pr_number }}", "${{ needs.reconcile.outputs.headSha }}"],
+    ] as const;
+    for (const [job, submit, number, commit] of jobs) {
+      const jobSteps = workflow.jobs[job].steps;
+      const cleanup = jobSteps.findIndex(s => s.name === "Resolve eligible bot review threads");
+      assert.ok(cleanup >= 0 && cleanup < jobSteps.findIndex(s => s.name === submit), job);
+      assert.equal(jobSteps[cleanup].env?.RELEASE_PR_NUMBER, number);
+      assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
+      assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
+      for (const eligible of [true, false]) {
+        const observedHead = eligible ? head : "c".repeat(40);
+        writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
+        writeFileSync(join(root, "resolved"), "");
+        const result = runBashFixture(jobSteps[cleanup].run!, {
+          encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
+            GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("the refresh request binds the successful prepare attempt across a failed-job rerun", () => {
