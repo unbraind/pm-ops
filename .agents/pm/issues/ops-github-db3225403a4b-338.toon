@@ -1,0 +1,36 @@
+id: ops-github-db3225403a4b-338
+title: Changelog wrapper rejects a CRLF-only checkout after rendering
+description: "GH issue #338: https://github.com/unbraind/pm-ops/issues/338 · author @unbraind · created 2026-11-29T17:31:56Z · updated 2026-11-29T17:31:56Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#338","github_author:unbraind"
+created_at: "2026-11-29T17:31:56Z"
+updated_at: "2026-11-30T20:21:54.795Z"
+author: pm-github
+comments[7]{created_at,author,text}:
+  "2026-11-30T20:01:42.398Z",codex-agent,"Inspect the wrapper on the base revision, reproduce with a Git CRLF checkout, then verify both render modes against unchanged bytes and a real release edit."
+  "2026-11-30T20:03:10.192Z",codex-agent,"Reproduced on the unchanged wrapper in both replace and prepend. Git indexed the generated LF changelog and checked it out with core.autocrlf=true. The CRLF bytes were verified and both checks returned 1 for the otherwise identical content. Normalize CRLF at the destination read, before prepend merge and final comparison against rendered output."
+  "2026-11-30T20:04:57.855Z",codex-agent,The wrapper has one check decision shared by the npm and Bun scripts. Its package commands emit Markdown and a text verdict. The separately published pm-changelog engine pin still reports CRLF-only drift in replace and prepend. pm-ops#346 tracks adopting the upstream engine fix for direct callers and the downstream packages that now delegate to it. Pending-section policy remains tracked in pm-changelog#385.
+  "2026-11-30T20:07:39.316Z",codex-agent,"Revert proof: with only the destination CRLF normalization removed, the replace and prepend CRLF regression cases each failed because the unchanged checkout returned 1 instead of 0. Three independent mutations also failed both cases: accepting genuine drift, writing in check mode, and removing the project empty-release wording. Restored the production source bytes after each proof run."
+  "2026-11-30T20:07:52.379Z",codex-agent,"The open gated sync PR pm-ops#332 also carries the imported issue item and history. If it lands first, refresh from main and replay the tracker updates with the pinned CLI to preserve the incoming history prefix."
+  "2026-11-30T20:12:08.767Z",codex-agent,The generator can emit CRLF from a multiline --title even with LF Markdown separators. Reproduced an out-of-date verdict immediately after generating that file with only the destination fix. The adapter now normalizes rendered text before the empty-release policy. Reverting just that normalization fails the no-Git multiline-title regression 1/1; restored control passed 1/1.
+  "2026-11-30T20:21:45.293Z",codex-agent,"Local validation passed: typecheck, test typecheck, lint, 103 named tests and the pinned pm linked run with 10/10 tests. npm and Bun changelog checks both accepted the CRLF file with exact bytes preserved. Local runs stayed within the named-test budget. CI owns coverage and package-wide release gates at the repository thresholds."
+files[2]{path,scope,note}:
+  scripts/pm-changelog.ts,project,Normalize checkout line endings at the destination read
+  test/changelog-sections.test.ts,project,Git CRLF replace and prepend regression
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/changelog-sections.test.ts,project,600,codex-agent,"2026-11-30T20:05:37.502Z",local_mutation,fix/changelog-wrapper-crlf-checkout
+docs[1]{path,scope,note}:
+  README.md,project,CRLF check contract for replace and prepend
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-29T17:31:56Z"
+github_link_only: false
+github_number: 338
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-29T17:31:56Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/338"
+body: "The pm-ops changelog wrapper compares its rendered Markdown with the raw destination. A checkout with CRLF line endings therefore fails even when every line matches. The comparison happens after pm-ops applies its own rendering policy. [Wrapper comparison](https://github.com/unbraind/pm-ops/blob/e5c9fd92c1877e70a66f8c61eee467f825cce475/scripts/pm-changelog.ts#L43-L53)\n\nReproduced with that revision and a synthetic completed feature in a plain directory. The wrapper generated the file and passed its own check. After converting only LF to CRLF, the same wrapper check exited 1. The corrected pm-changelog CLI from the work for unbraind/pm-changelog#363 accepted the same file and reported `changed: false`.\n\nThe wrapper should accept CRLF-only differences without modifying the file and still fail on a real release edit. Exercise both replace and prepend modes and retain the pm-ops wording for empty releases. unbraind/pm-changelog#385 tracks a separate Unreleased-section behavior in downstream wrappers."
