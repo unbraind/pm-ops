@@ -2,6 +2,10 @@
 name: Reusable daily release
 on:
   workflow_call:
+    secrets:
+      PM_OPS_PUBLICATION_LOCK_TOKEN:
+        description: Repository-scoped Administration-read credential used for moved-main npm continuation
+        required: false
     inputs:
       release-enabled:
         description: Approval gate; pass the existing repository variable comparison for unapproved packages

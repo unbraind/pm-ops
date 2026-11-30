@@ -33,7 +33,7 @@ interface Step {
 
 const source = readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8");
 const workflow = parse(source) as {
-  on: { workflow_call: { inputs: Record<string, { type: string; default: unknown }> } };
+  on: { workflow_call: { inputs: Record<string, { type: string; default: unknown }>; secrets?: Record<string, { required?: boolean }> } };
   permissions: Record<string, string>;
   concurrency: { group: string; "cancel-in-progress": boolean; queue: string };
   jobs: Record<string, { if: string; needs: string[]; environment?: { name: string; deployment?: boolean }; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
@@ -178,6 +178,30 @@ test("caller template and migration examples cover the union of every nested job
       }
     }
   }
+});
+
+test("documented npm callers forward only the declared branch lock secret", () => {
+  const name = "PM_OPS_PUBLICATION_LOCK_TOKEN";
+  assert.equal(workflow.on.workflow_call.secrets?.[name]?.required, false);
+  let npmCallers = 0, githubOnlyCallers = 0;
+  for (const file of ["reusable-release.md", "release-migration.md"]) {
+    const docs = readFileSync(new URL("../docs/" + file, import.meta.url), "utf8");
+    for (const [, example] of docs.matchAll(/```yaml\n([\s\S]*?)```/g)) {
+      const caller = parse(example) as { jobs: Record<string, { uses?: string; secrets?: unknown; with?: Record<string, unknown> }> };
+      for (const [job, config] of Object.entries(caller.jobs)) {
+        if (!config.uses?.includes(".github/workflows/daily-release.yml")) continue;
+        if (config.with?.["npm-publish"] === false) {
+          githubOnlyCallers++;
+          assert.equal(config.secrets, undefined, file + " GitHub-only job " + job);
+        } else {
+          npmCallers++;
+          assert.deepEqual(config.secrets, { [name]: "${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}" }, file + " npm job " + job);
+        }
+      }
+    }
+  }
+  assert.equal(npmCallers, 2);
+  assert.equal(githubOnlyCallers, 1);
 });
 
 test("publication continues only when trigger, merged main, package version, provenance and tag agree", () => {

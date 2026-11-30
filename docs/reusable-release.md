@@ -178,9 +178,13 @@ Run `npx pm ops policy --policy release-policy.json --repos . --strict`. It is o
 
 **The pm-ops self-pilot calls the local workflow at the same trusted commit; other repositories remain unchanged.** The zero SHA in the template and examples is an explicit substitution marker and is rejected by the check. Resolve a real release SHA containing the continuation implementation after it is reviewed, merged and released by the orchestrator. Do not pin today's old release, the feature branch, or a nonexistent guessed future release.
 
-First merge the automated Dependabot upgrade of the package's pm-ops dependency to the release introducing caller-delegation recognition (or newer). This is a one-time migration prerequisite for existing attestation shims; older versions correctly reject a caller with no local publisher. Do not hand-bump consumer dependencies in this PR. Future workflow fixes require only the GitHub Actions SHA update, not a second pm-ops version input. Preparation restarts require no new caller inputs or template changes: dispatch sends only `ref: main`, so `retire-unpublished` keeps its default `false` and the run performs full preparation. Caller configuration and its durable candidate digest are unchanged by a restart.
+First merge the automated Dependabot upgrade of the package's pm-ops dependency to the release introducing caller-delegation recognition (or newer). This is a one-time migration prerequisite for existing attestation shims; older versions correctly reject a caller with no local publisher. Do not hand-bump consumer dependencies in this PR. Once the caller contract is configured, routine workflow upgrades update the GitHub Actions SHA and canonical tag comment together. Preparation restarts require no new caller inputs or template changes: dispatch sends only `ref: main`, so `retire-unpublished` keeps its default `false` and the run performs full preparation. Caller configuration and its durable candidate digest are unchanged by a restart.
 
 The wave script must resolve the first approved release tag containing this workflow, substitute that peeled SHA and exact canonical tag comment, including its `v` prefix, zero padding and any `-N` suffix, and verify that the workflow exists at that commit. Enable Dependabot's `github-actions` ecosystem for the repository. For `npm-publish: true`, configure npm trusted publishing for the caller repository and its actual workflow filename (`release.yml` in these examples), with the npm publish action enabled; [npm documents that reusable workflow validation uses the caller workflow identity](https://github.com/npm/documentation/blob/main/content/packages-and-modules/securing-your-code/trusted-publishers.mdx); the live OIDC preflight must still pass before enabling an npm-publishing pilot. GitHub-only callers need no npm trusted publisher and skip that preflight. No NPM_TOKEN is passed. Test the resulting caller with the check before committing it.
+
+For npm callers, add the named secret mapping shown below as part of the rollout. GitHub loads the value from the environment used by the called job after the caller forwards its name. The secret is required only when npm publication needs to resume after main advances. [GitHub reusable workflow secrets](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#using-inputs-and-secrets-in-a-reusable-workflow)
+
+The current `inspectReleaseCaller` rejects job-level `secrets`, including this exact mapping. Update the caller verifier to recognize this one named mapping on the new workflow contract before rolling out the examples. [Caller rollout #341](https://github.com/unbraind/pm-ops/issues/341)
 
 Exact pm-csv caller after those two mechanical pin substitutions:
 
@@ -207,6 +211,8 @@ jobs:
       id-token: write
       issues: write
     uses: unbraind/pm-ops/.github/workflows/daily-release.yml@0000000000000000000000000000000000000000 # v2026.10.19
+    secrets:
+      PM_OPS_PUBLICATION_LOCK_TOKEN: ${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}
     with:
       # Keep this comparison in sync with the hourly cron above when staggering schedules.
       reconcile-only: ${{ (github.event_name == 'schedule' && github.event.schedule == '41 * * * *') || inputs.retire-unpublished == true }}
@@ -222,7 +228,7 @@ node --input-type=module -e "import {readFileSync} from 'node:fs'; import {inspe
 
 Apply the same one-time conversion wherever consumer tests assert a private workflow's step names, including Rust workflow guards. Do not delete those checks without replacing them with caller assertions. The publisher implementation's regressions live in pm-ops and do not get copied back into consumers.
 
-Preserve its current alert by adding the npm script `"release:alert": "bash scripts/alert-on-release-failure.sh"` in the same migration PR. The package's current `changelog:full`, `changelog:check` and `release:notes` scripts remain the pm-changelog contract. The other npm packages use `templates/release-caller.yml`, adding only their documented inputs and any existing approval expression.
+Preserve its current alert by adding the npm script `"release:alert": "bash scripts/alert-on-release-failure.sh"` in the same migration PR. The package's current `changelog:full`, `changelog:check` and `release:notes` scripts remain the pm-changelog contract. For other npm packages, apply the same named secret mapping when adopting `templates/release-caller.yml`, together with the documented inputs and any existing approval expression.
 
 Exact pm-rust caller after the same pin substitutions:
 
@@ -262,7 +268,7 @@ jobs:
       bun-verify: false
 ```
 
-Rust keeps its justfile recipes and existing approval guard. It publishes a GitHub Release only; no npm package or new crate registry target is invented. The caller permissions are the ceiling for the shared workflow; the GitHub-only path does not perform an npm OIDC exchange. Because a called workflow can keep or reduce the caller's permissions, the caller template grants `issues: write` up front to meet that ceiling for the nested `alert` job, even for callers whose alert hook stays empty.
+Rust keeps its justfile recipes and existing approval guard. It publishes a GitHub Release only; no npm package or new crate registry target is invented. The caller permissions are the ceiling for the shared workflow; the GitHub-only path does not perform an npm OIDC exchange. It can publish a verified ancestor directly and does not need the lock credential. Because a called workflow can keep or reduce the caller's permissions, the caller template grants `issues: write` up front to meet that ceiling for the nested `alert` job, even for callers whose alert hook stays empty.
 
 After pm-csv and pm-rust pass their own unchanged gates and a controlled daily-release run, migrate the remaining approved packages in waves. Keep unapproved packages disabled. Verify actual npm/GitHub publication, exact tag/provenance commit, Bun acceptance, alerts and retry behavior separately from local tests. Local gates do not establish live trusted-publisher acceptance.
 

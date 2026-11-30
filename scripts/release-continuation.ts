@@ -478,7 +478,8 @@ async function reconcilePostHook(receipt: CandidateReceipt, pr: RestPr, reposito
 
 /** Give the administration reader only a GET to the verified repository's protection endpoint. */
 function publicationProtectionReader(): (path: string) => Promise<unknown> {
-  const token = required("PUBLICATION_LOCK_TOKEN");
+  const token = process.env.PUBLICATION_LOCK_TOKEN;
+  if (!token) throw new Error("Forward PM_OPS_PUBLICATION_LOCK_TOKEN by name from the caller job and configure the pm-ops-publication-policy environment");
   if (token === required("GH_TOKEN")) throw new Error("Configure a separate Administration-read credential for the publication branch lock");
   return async path => {
     const response = await fetch("https://api.github.com/" + path, {

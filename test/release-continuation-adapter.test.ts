@@ -1636,9 +1636,13 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
       return transport(input, init);
     };
     Object.assign(process.env, { CALLER_PATH: f.c.workflow, MERGED_SHA: merged });
-    for (const PUBLICATION_LOCK_TOKEN of ["", "synthetic-token"]) {
-      process.env.PUBLICATION_LOCK_TOKEN = PUBLICATION_LOCK_TOKEN;
-      await assert.rejects(runReleaseContinuation("resume-merged"), /PUBLICATION_LOCK_TOKEN|separate Administration-read/);
+    const refusedCredentials = [
+      ["", /Forward PM_OPS_PUBLICATION_LOCK_TOKEN by name.*pm-ops-publication-policy/],
+      ["synthetic-token", /separate Administration-read/],
+    ] as const;
+    for (const [token, remedy] of refusedCredentials) {
+      process.env.PUBLICATION_LOCK_TOKEN = token;
+      await assert.rejects(runReleaseContinuation("resume-merged"), remedy);
       assert.equal(anchored, false);
     }
     process.env.PUBLICATION_LOCK_TOKEN = "synthetic-lock-reader";
