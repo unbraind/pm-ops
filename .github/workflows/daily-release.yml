@@ -1522,7 +1522,7 @@ jobs:
       - audit
       - reconcile
       - request
-    if: failure() && inputs.alert-script != '' && inputs.release-enabled && github.ref == 'refs/heads/main'
+    if: failure() && inputs.alert-script != '' && inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))
     runs-on: ubuntu-latest
     permissions:
       contents: read

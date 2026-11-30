@@ -937,7 +937,8 @@ test("moved-main handoff runs only for an admitted merge and automatic merged re
   assert.equal(handoff.run, "node scripts/release-continuation.ts resume-merged");
   assert.equal(handoff.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
   const exact = "(github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))";
-  for (const job of ["reconcile", "release", "verify_bun"]) assert.ok(workflow.jobs[job].if.includes(exact), job);
+  for (const job of ["reconcile", "release", "verify_bun", "alert"]) assert.ok(workflow.jobs[job].if.includes(exact), job);
+  assert.equal(workflow.jobs.alert.if, "failure() && inputs.alert-script != '' && inputs.release-enabled && " + exact);
   for (const job of ["prepare", "request", "restart_prepare", "recover"]) assert.ok(!workflow.jobs[job].if.includes("pm-ops-publish"), job);
   const rejected = spawnSync("bash", ["-c", step("Reconcile durable release intent").run], { encoding: "utf8",
     env: { PATH: process.env.PATH, CONTINUATION_SCRIPT: "missing-continuation-fixture.ts" } });
