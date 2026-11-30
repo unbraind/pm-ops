@@ -476,6 +476,20 @@ async function reconcilePostHook(receipt: CandidateReceipt, pr: RestPr, reposito
   await record("complete");
 }
 
+/** Give the administration reader only a GET to the verified repository's protection endpoint. */
+function publicationProtectionReader(): (path: string) => Promise<unknown> {
+  const token = required("PUBLICATION_LOCK_TOKEN");
+  if (token === required("GH_TOKEN")) throw new Error("Configure a separate Administration-read credential for the publication branch lock");
+  return async path => {
+    const response = await fetch("https://api.github.com/" + path, {
+      method: "GET", headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" },
+      redirect: "error", signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) throw new Error("Publication branch protection read failed: " + response.status);
+    return response.json();
+  };
+}
+
 /** Invoke one bounded workflow transition; every schedule starts with discovery, never preparation. */
 export async function runReleaseContinuation(mode: string | undefined, verifyProvenance?: typeof verifySigstoreBundle): Promise<void> {
   if (mode === "tools") {
@@ -487,7 +501,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const repository = required("GITHUB_REPOSITORY");
   if (mode === "resume-merged") {
     try {
-      console.log(await resumeMergedRelease(repository, required("CALLER_PATH"), required("MERGED_SHA"), required("TRIGGER_SHA"), githubApi));
+      console.log(await resumeMergedRelease(repository, required("CALLER_PATH"), required("MERGED_SHA"), required("TRIGGER_SHA"), githubApi, publicationProtectionReader()));
     } catch (cause) {
       throw new Error("Release receipt retained. Retry reconciliation on main after resolving the error: " + String(cause), { cause });
     }

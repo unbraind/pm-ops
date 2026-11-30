@@ -7,18 +7,18 @@ import type { ReleaseApi } from "../scripts/release-continuation.ts";
 const repo = "unbraind/pm-ops", workflow = ".github/workflows/release.yml", commit = "1".repeat(40), main = "2".repeat(40);
 const branch = "pm-ops-publish/" + commit;
 const reference = { ref: "refs/heads/" + branch, object: { type: "commit", sha: commit } };
-const rules = ["update", "deletion"].map(type => ({ type, ruleset_id: 41 }));
-const policy = { id: 41, target: "branch", enforcement: "active", bypass_actors: [], rules };
+const lock = { lock_branch: { enabled: true }, enforce_admins: { enabled: true }, allow_deletions: { enabled: false },
+  allow_force_pushes: { enabled: false }, allow_fork_syncing: { enabled: false } };
+const lockPath = "repos/" + repo + "/branches/" + encodeURIComponent(branch) + "/protection";
 const run = { status: "completed", conclusion: "failure", head_sha: commit, head_branch: branch };
 
 /** Return independent REST evidence while recording each dispatch. */
 function fixture() {
-  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, rules: rules as unknown, policy: policy as unknown };
+  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, policy: lock as unknown };
   const calls: string[] = [];
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push(path);
-    if (path.endsWith("/rules/branches/" + encodeURIComponent(branch))) return state.rules;
-    if (path.endsWith("/rulesets/41")) return state.policy;
+    assert.doesNotMatch(path, /\/rulesets|\/protection$/);
     if (path.includes("/contents/")) return path.endsWith("?ref=" + main) ? { sha: main } : state.blob;
     if (path.includes("/git/ref/heads/")) return state.ref;
     if (path.endsWith("/git/refs") && method === "POST") return {};
@@ -26,7 +26,13 @@ function fixture() {
     assert.equal(method, "POST"); assert.ok(path.endsWith("/actions/workflows/release.yml/dispatches"));
     assert.deepEqual(body, { ref: reference.ref }); return {};
   };
-  return { state, calls, api, resume: () => resumeMergedRelease(repo, workflow, commit, main, api) };
+  const readProtection = async (path: string) => {
+    calls.push(path);
+    assert.equal(path, lockPath);
+    if (state.policy instanceof Error) throw state.policy;
+    return state.policy;
+  };
+  return { state, calls, api, readProtection, resume: () => resumeMergedRelease(repo, workflow, commit, main, api, readProtection) };
 }
 
 test("exact-commit dispatch reuses an active run and retries a failed run with the same ref", async () => {
@@ -44,7 +50,7 @@ test("exact-commit dispatch reuses an active run and retries a failed run with t
 test("unpublishable dispatch fails with a remedy and preserves the original ref", async () => {
   const f = fixture();
   for (const [repository, file, sha, trigger] of [["bad", workflow, commit, main], [repo, "../x", commit, main], [repo, workflow, "x", main], [repo, workflow, commit, "bad"]]) {
-    await assert.rejects(resumeMergedRelease(repository, file, sha, trigger, f.api), /Invalid/);
+    await assert.rejects(resumeMergedRelease(repository, file, sha, trigger, f.api, f.readProtection), /Invalid/);
   }
   for (const blob of [null, { sha: "invalid" }, { sha: commit }]) {
     f.state.blob = blob; await assert.rejects(f.resume(), /workflow changed.*reconcile the retained receipt/);
@@ -65,48 +71,39 @@ test("unpublishable dispatch fails with a remedy and preserves the original ref"
 });
 
 test("a dispatch cannot race a ref move, deletion or recreation without authority that locks the exact namespace", async () => {
-  const cases: [unknown, unknown][] = [
-    [null, policy], [[], policy], [[rules[0]], policy], [[rules[1]], policy], [rules, null], [rules, {}],
-    [rules.map(rule => ({ ...rule, ruleset_id: "41" })), policy], [rules.map(rule => ({ ...rule, ruleset_id: 0 })), policy],
-    [rules, { ...policy, id: 42 }], [rules, { ...policy, target: "tag" }],
-    [rules, { ...policy, enforcement: "evaluate" }], [rules, { ...policy, bypass_actors: undefined }],
-    [rules, { ...policy, bypass_actors: [{ actor_type: "Integration" }] }],
-    [rules, { ...policy, rules: null }],
-    [rules, { ...policy, rules: [rules[0]] }], [rules, { ...policy, rules: [rules[1]] }],
-  ];
-  for (const [applied, configured] of cases) {
+  const cases: unknown[] = [null, [], {}, new Error("Cannot read protection")];
+  for (const [name, flag] of Object.entries(lock)) {
+    for (const entry of [undefined, null, {}, { enabled: String(flag.enabled) }, { enabled: !flag.enabled }]) {
+      cases.push({ ...lock, [name]: entry });
+    }
+  }
+  for (const policy of cases) {
     const f = fixture();
-    Object.assign(f.state, { rules: applied, policy: configured });
+    f.state.policy = policy;
     await assert.rejects(f.resume(), /publication branch lock.*retry reconciliation/);
-    assert.ok(!f.calls.some(path => path.includes("/git/ref") || path.endsWith("/dispatches")));
+    assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
   }
   const f = fixture();
   const race: ReleaseApi = async (path, method, body) => {
     if (path.endsWith("/dispatches")) {
-      assert.ok(f.calls.includes("repos/" + repo + "/rules/branches/" + encodeURIComponent(branch)));
-      // The server refuses the update and deletion under the verified policy.
-      assert.deepEqual(f.state.policy, policy);
-      assert.deepEqual(f.state.ref, reference);
+      const firstLock = f.calls.indexOf(lockPath);
+      // The exact SHA is read back after proving the platform lock.
+      assert.ok(firstLock >= 0);
+      assert.match(f.calls[firstLock + 1], /\/git\/ref\/heads\//);
+      assert.deepEqual(f.state.policy, lock);
     }
     return f.api(path, method, body);
   };
-  assert.match(await resumeMergedRelease(repo, workflow, commit, main, race), /Requested/);
+  assert.match(await resumeMergedRelease(repo, workflow, commit, main, race, f.readProtection), /Requested/);
 });
 
 test("fetch-and-merge cannot move the dispatch branch through an otherwise locked policy", async () => {
-  const ruleWithFetch = (value: unknown) => ({ ...rules[0], parameters: { update_allows_fetch_and_merge: value } });
-  for (const parameters of [{ update_allows_fetch_and_merge: true }, { update_allows_fetch_and_merge: "false" }, {}, null]) {
-    const unlocked = [{ ...rules[0], parameters }, rules[1]];
-    for (const applied of [true, false]) {
-      const f = fixture();
-      if (applied) f.state.rules = unlocked;
-      else f.state.policy = { ...policy, rules: unlocked };
-      await assert.rejects(f.resume(), /publication branch lock/);
-      assert.ok(!f.calls.some(path => path.includes("/git/ref") || path.endsWith("/dispatches")));
-    }
+  for (const allow_fork_syncing of [{ enabled: true }, { enabled: "false" }, {}, null, undefined]) {
+    const f = fixture();
+    f.state.policy = { ...lock, allow_fork_syncing };
+    await assert.rejects(f.resume(), /publication branch lock/);
+    assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
   }
   const f = fixture();
-  f.state.rules = [ruleWithFetch(false), rules[1]];
-  f.state.policy = { ...policy, rules: f.state.rules };
   assert.match(await f.resume(), /Requested/);
 });

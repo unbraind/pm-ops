@@ -36,7 +36,7 @@ const workflow = parse(source) as {
   on: { workflow_call: { inputs: Record<string, { type: string; default: unknown }> } };
   permissions: Record<string, string>;
   concurrency: { group: string; "cancel-in-progress": boolean; queue: string };
-  jobs: Record<string, { if: string; needs: string[]; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
+  jobs: Record<string, { if: string; needs: string[]; environment?: { name: string; deployment?: boolean }; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
 const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_merged"];
@@ -933,7 +933,12 @@ test("moved-main handoff runs only for an admitted merge and automatic merged re
   const dispatch = workflow.jobs.resume_merged;
   assert.equal(dispatch.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'");
   assert.deepEqual(dispatch.permissions, { contents: "write", actions: "write" });
+  assert.deepEqual(dispatch.environment, { name: "pm-ops-publication-policy", deployment: false });
   const handoff = step("Dispatch publication at the protected merge");
+  assert.equal(handoff.env?.PUBLICATION_LOCK_TOKEN, "${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}");
+  assert.equal(handoff.env?.GH_TOKEN, "${{ github.token }}");
+  const proofCredentialUses = source.match(/secrets\.PM_OPS_PUBLICATION_LOCK_TOKEN/g);
+  assert.equal(proofCredentialUses?.length, 1);
   assert.equal(handoff.run, "node scripts/release-continuation.ts resume-merged");
   assert.equal(handoff.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
   const exact = "(github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))";

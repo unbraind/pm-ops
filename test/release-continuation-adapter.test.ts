@@ -93,7 +93,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
     PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
-  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA"].map(key => [key, process.env[key]]));
+  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_LOCK_TOKEN"].map(key => [key, process.env[key]]));
   Object.assign(process.env, values);
   process.env.GITHUB_REF = "refs/heads/main";
   const refresh = () => {
@@ -1608,12 +1608,19 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     assertIntentRetained(f);
     const ref = "refs/heads/pm-ops-publish/" + merged;
     const transport = globalThis.fetch;
-    let anchored = false, dispatches = 0;
-    const rules = ["update", "deletion"].map(type => ({ type, ruleset_id: 41 }));
+    let anchored = false, dispatches = 0, lockReads = 0, lockStatus = 200;
     globalThis.fetch = async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/rules/branches/" + encodeURIComponent(ref.slice(11)))) return Response.json(rules);
-      if (url.endsWith("/rulesets/41")) return Response.json({ id: 41, target: "branch", enforcement: "active", bypass_actors: [], rules });
+      const url = String(input), authorization = new Headers(init?.headers).get("Authorization");
+      if (url.endsWith("/branches/" + encodeURIComponent(ref.slice(11)) + "/protection")) {
+        assert.ok(anchored);
+        assert.equal(init?.method, "GET"); assert.equal(authorization, "Bearer synthetic-lock-reader"); assert.equal(init?.redirect, "error");
+        if (lockStatus !== 200) return new Response("{}", { status: lockStatus });
+        lockReads++;
+        return Response.json({ lock_branch: { enabled: true }, enforce_admins: { enabled: true }, allow_deletions: { enabled: false },
+          allow_force_pushes: { enabled: false }, allow_fork_syncing: { enabled: false } });
+      }
+      assert.equal(authorization, url.startsWith("https://api.github.com/") ? "Bearer synthetic-token" : null);
+      assert.doesNotMatch(url, /\/rulesets\/|\/rules\/branches\/pm-ops-publish/);
       if (url.endsWith("/git/ref/" + ref.slice(5))) return anchored
         ? Response.json({ ref, object: { type: "commit", sha: merged } }) : new Response("{}", { status: 404 });
       if (url.endsWith("/git/refs")) {
@@ -1623,11 +1630,24 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
       if (url.endsWith("/workflows/release.yml/dispatches")) {
         assert.ok(anchored); assert.deepEqual(JSON.parse(String(init?.body)), { ref });
         dispatches++;
+        assert.equal(lockReads, dispatches);
         return dispatches === 1 ? new Response("{}", { status: 503 }) : Response.json({});
       }
       return transport(input, init);
     };
     Object.assign(process.env, { CALLER_PATH: f.c.workflow, MERGED_SHA: merged });
+    for (const PUBLICATION_LOCK_TOKEN of ["", "synthetic-token"]) {
+      process.env.PUBLICATION_LOCK_TOKEN = PUBLICATION_LOCK_TOKEN;
+      await assert.rejects(runReleaseContinuation("resume-merged"), /PUBLICATION_LOCK_TOKEN|separate Administration-read/);
+      assert.equal(anchored, false);
+    }
+    process.env.PUBLICATION_LOCK_TOKEN = "synthetic-lock-reader";
+    for (lockStatus of [403, 404]) {
+      await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*publication branch lock/);
+      assert.equal(dispatches, 0);
+      assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+    }
+    lockStatus = 200;
     await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*Retry.*503/);
     await runReleaseContinuation("resume-merged");
     assert.equal(dispatches, 2); assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);

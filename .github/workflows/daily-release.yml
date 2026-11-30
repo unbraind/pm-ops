@@ -239,6 +239,9 @@ jobs:
 
   resume_merged:
     needs: reconcile
+    environment:
+      name: pm-ops-publication-policy
+      deployment: false
     if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -259,6 +262,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLICATION_LOCK_TOKEN: ${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}
           CALLER_PATH: ${{ needs.reconcile.outputs.workflow }}
           MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
           TRIGGER_SHA: ${{ github.sha }}
