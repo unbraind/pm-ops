@@ -1,0 +1,24 @@
+id: ops-github-db3225403a4b-345
+title: Roll out separate npm OIDC 404 diagnostics to fleet release callers
+description: "GH issue #345: https://github.com/unbraind/pm-ops/issues/345 · author @unbraind · created 2026-11-30T19:58:35Z · updated 2026-11-30T19:58:35Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#345","github_author:unbraind"
+created_at: "2026-11-30T19:58:35Z"
+updated_at: "2026-11-30T19:59:51.890Z"
+author: pm-github
+repro_steps: "Read the affected default-branch workflow and its pinned reusable workflow, then replay an exchange 404."
+resolution: Adopt the released canonical preflight in affected callers and migrate or align the remaining inline workflow.
+expected_result: Each caller reports the exchange refusal separately from credential-free public package visibility and keeps the preflight failed.
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-30T19:58:35Z"
+github_link_only: false
+github_number: 345
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-30T19:58:35Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/345"
+body: "The canonical preflight fix is tracked in #336. On the public fleet default branches checked on 2026-11-30, the callers below still execute workflow code that passes through npm's exchange 404 as “package not found” and gives publisher setup guidance without looking up public package metadata. The [pm-rlm failure](https://github.com/unbraind/pm-rlm/issues/69) shows this can happen after a package is public.\n\n- SHA-pinned callers whose pinned workflow still has the old diagnostic (34): pm-ado, pm-beads, pm-brand, pm-brief, pm-case, pm-changelog, pm-context, pm-csv, pm-evidence, pm-gantt-chart, pm-github, pm-glossary, pm-graph, pm-http, pm-hypothesis, pm-jev, pm-jira, pm-linear, pm-memory, pm-presets, pm-reduce, pm-review, pm-rl, pm-rlm, pm-screen, pm-slack, pm-slack-standup, pm-starter, pm-swarm, pm-todos, pm-ts-starter, pm-unit, pm-vcs, pm-web.\n- [pm-lint inline preflight](https://github.com/unbraind/pm-lint/blob/aca82a01f237b33275f271f683deaecdf63fcdfc/.github/workflows/release.yml#L372) has the same diagnostic independently of a pm-ops pin.\n\n**Expected / acceptance:** After a reviewed pm-ops release contains #336, update the affected callers to the released SHA and its canonical tag comment. Migrate the inline preflight through the canonical caller path or apply equivalent diagnostics if the caller still needs the inline workflow. Verify the exchange 404 and the separate credential-free public hit, miss and inconclusive results before treating the rollout as delivered. Each exchange refusal must still stop publication. Package-specific trusted publishing setup remains tracked separately. Related fleet migration: #272."
