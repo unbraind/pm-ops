@@ -92,3 +92,21 @@ test("a dispatch cannot race a ref move, deletion or recreation without authorit
   };
   assert.match(await resumeMergedRelease(repo, workflow, commit, main, race), /Requested/);
 });
+
+test("fetch-and-merge cannot move the dispatch branch through an otherwise locked policy", async () => {
+  const ruleWithFetch = (value: unknown) => ({ ...rules[0], parameters: { update_allows_fetch_and_merge: value } });
+  for (const parameters of [{ update_allows_fetch_and_merge: true }, { update_allows_fetch_and_merge: "false" }, {}, null]) {
+    const unlocked = [{ ...rules[0], parameters }, rules[1]];
+    for (const applied of [true, false]) {
+      const f = fixture();
+      if (applied) f.state.rules = unlocked;
+      else f.state.policy = { ...policy, rules: unlocked };
+      await assert.rejects(f.resume(), /publication branch lock/);
+      assert.ok(!f.calls.some(path => path.includes("/git/ref") || path.endsWith("/dispatches")));
+    }
+  }
+  const f = fixture();
+  f.state.rules = [ruleWithFetch(false), rules[1]];
+  f.state.policy = { ...policy, rules: f.state.rules };
+  assert.match(await f.resume(), /Requested/);
+});

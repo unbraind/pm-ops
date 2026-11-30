@@ -15,18 +15,29 @@ export async function assertPublicationWorkflow(repository: string, workflow: st
   }
 }
 
+/** Branch rule data used to prove that GitHub will keep the resolved ref fixed. */
+interface RefRule {
+  type: string;
+  parameters?: { update_allows_fetch_and_merge?: boolean };
+}
+
+/** Refuse an update rule that leaves fetch-and-merge enabled or cannot prove the exception is disabled. */
+function preventsRefChange(rule: RefRule, type: string): boolean {
+  return rule.type === type && (type !== "update" || rule.parameters === undefined || rule.parameters?.update_allows_fetch_and_merge === false);
+}
+
 /** Require GitHub to enforce ref immutability while resolving the dispatch, including deletion/recreation. */
 async function assertPublicationBranchLocked(repo: string, branch: string, api: ReleaseApi): Promise<void> {
-  const remedy = "Cannot verify the publication branch lock. Require active update and deletion rules with no bypass actors, and retry reconciliation on main.";
+  const remedy = "Cannot verify the publication branch lock. Require active update and deletion rules with no bypass actors or fetch-and-merge exception, and retry reconciliation on main.";
   try {
-    const applied = await api(repo + "/rules/branches/" + encodeURIComponent(branch)) as { type: string; ruleset_id: number }[];
+    const applied = await api(repo + "/rules/branches/" + encodeURIComponent(branch)) as (RefRule & { ruleset_id: number })[];
     for (const type of ["update", "deletion"]) {
-      const ids = new Set(applied.filter(rule => rule.type === type && Number.isSafeInteger(rule.ruleset_id) && rule.ruleset_id > 0).map(rule => rule.ruleset_id));
+      const ids = new Set(applied.filter(rule => preventsRefChange(rule, type) && Number.isSafeInteger(rule.ruleset_id) && rule.ruleset_id > 0).map(rule => rule.ruleset_id));
       let enforced = false;
       for (const id of ids) {
-        const policy = await api(repo + "/rulesets/" + id) as { id: number; target: string; enforcement: string; bypass_actors?: unknown[]; rules: { type: string }[] } | null;
+        const policy = await api(repo + "/rulesets/" + id) as { id: number; target: string; enforcement: string; bypass_actors?: unknown[]; rules: RefRule[] } | null;
         if (policy?.id === id && policy.target === "branch" && policy.enforcement === "active" && Array.isArray(policy.bypass_actors)
-          && policy.bypass_actors.length === 0 && Array.isArray(policy.rules) && policy.rules.some(rule => rule.type === type)) {
+          && policy.bypass_actors.length === 0 && Array.isArray(policy.rules) && policy.rules.some(rule => preventsRefChange(rule, type))) {
           enforced = true;
           break;
         }
