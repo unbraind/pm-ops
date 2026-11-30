@@ -968,13 +968,14 @@ jobs:
           fi
 
           printf 'pr_number=%s\ntransition=%s\n' "$pr_number" "$transition" >> "$GITHUB_OUTPUT"
+      # Keep this block identical in request and resume_refresh. The workflow safety audit rejects aliases in run fields.
       - name: Resolve eligible bot review threads
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ steps.release_pr.outputs.pr_number }}
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: &resolve_release_bot_threads |
+        run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY%/*}"
           repo="${GITHUB_REPOSITORY#*/}"
@@ -1059,13 +1060,48 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/release-artifact
           merge-multiple: true
+      # Keep this block identical in request and resume_refresh. The workflow safety audit rejects aliases in run fields.
       - name: Resolve eligible bot review threads
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
           RELEASE_COMMIT: ${{ needs.reconcile.outputs.headSha }}
-        run: *resolve_release_bot_threads
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%/*}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          pr_number="$RELEASE_PR_NUMBER"
+          [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" 2>/dev/null |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
+              .state == "open" and .merged == false and .user.login == "github-actions[bot]"
+              and .base.repo.full_name == $repo and .base.ref == "main"
+              and .head.repo.full_name == $repo and .head.sha == $head
+              and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
+            ' >/dev/null; then
+            exit 0
+          fi
+          unresolved="$(gh api graphql \
+              -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}' \
+              -F o="$owner" -F r="$repo" -F n="$pr_number" \
+              --jq '.data.repository.pullRequest.reviewThreads.nodes[]?
+                    | select(.isResolved==false)
+                    | select(.comments.totalCount ==
+                             ([.comments.nodes[]?] | length))
+                    | select(.comments.nodes | length > 0)
+                    | select(all(.comments.nodes[];
+                        .author.__typename == "Bot" and
+                        (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+                    | .id' 2>/dev/null || true)"
+            if [[ -n "$unresolved" ]]; then
+              while IFS= read -r thread_id; do
+                [[ -z "$thread_id" ]] && continue
+                gh api graphql \
+                  -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
+                  -F t="$thread_id" >/dev/null 2>&1 || true
+              done <<< "$unresolved"
+            fi
       - name: Resume protected merge for the verified refresh
         env:
           GH_TOKEN: ${{ github.token }}
