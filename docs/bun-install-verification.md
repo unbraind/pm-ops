@@ -1,0 +1,29 @@
+# Verify a Bun-installed release
+
+Run the verifier from a disposable Bun project after `bun add` succeeds. Use a
+pm-ops checkout with its locked dependencies installed and pass the same exact
+npm name and version to both commands.
+
+```bash
+bun add --ignore-scripts --exact pm-brand@2026.11.19
+node "$ops_checkout/scripts/verify-bun-install.ts" pm-brand 2026.11.19
+```
+
+The verifier checks the installed `package.json` before running package code.
+A library's root export is imported with Bun and automatic installation disabled.
+For standalone packages, pass `--bin <name>` to run a declared executable with
+`--help`. A library check needs no PM tracker or PM CLI in the consumer project.
+
+For a package with `pm.extensions` entries or a conventional PM manifest, install
+the caller's exact `@unbrained/pm-cli` pin in the disposable project first. The
+verifier runs that CLI with Bun to initialize a tracker, activate the installed
+artifact and check strict health. It attributes tracker writes to
+`pm-ops-release-verifier`. A declared extension with a missing manifest surfaces
+the CLI's missing-manifest error.
+
+An unsuccessful `bun add` belongs to the registry/install step. The verifier
+labels its own failures `bun-install` for argument or installed-identity errors,
+`pm-activation` for extension discovery, activation or health errors, and
+`bun-library-smoke` for failures running a library entry point. Each fails with
+a nonzero exit. These checks are available from the standalone verifier. Daily
+Release integration is tracked in [pm-ops#304](https://github.com/unbraind/pm-ops/issues/304).

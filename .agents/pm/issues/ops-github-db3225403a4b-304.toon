@@ -1,0 +1,32 @@
+id: ops-github-db3225403a4b-304
+title: Verify Bun-installed libraries without requiring PM extension activation
+description: "GH issue #304: https://github.com/unbraind/pm-ops/issues/304 · author @unbraind · created 2026-11-19T08:34:22Z · updated 2026-11-19T08:34:22Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#304","github_author:unbraind"
+created_at: "2026-11-19T08:34:22Z"
+updated_at: "2026-12-01T05:15:36.685Z"
+author: pm-github
+comments[3]{created_at,author,text}:
+  "2026-12-01T05:00:28.475Z",codex-agent,"Reproduced in a plain disposable project with the published pm-brand@2026.11.19 artifact. Bun installed the exact version and loaded its root import. Tracker init succeeded, then package install exited 2 with the missing extension manifest diagnostic. The reusable workflow still does unconditional activation and labels the failure a mirror problem. Both excluded PRs modify that workflow; this change will deliver an independently runnable post-install verifier and behavioral tests, with workflow wiring tracked by #304."
+  "2026-12-01T05:12:48.281Z",codex-agent,"The standalone verifier loaded the published Brand artifact. npm archives for Brand 2026.10.17 and 2026.11.19 have identical 152-path inventories. Packed Bun fixtures cover the public import, standalone bin, declared and conventional extension paths, and distinct failure stages. The pinned CLI needs an explicit automation author for strict health after activation in a fresh non-git tracker. The verifier attributes those disposable writes to pm-ops-release-verifier. The existing Brand caller still pins the affected revision. Its rollout is tracked in ops-cnyf and https://github.com/unbraind/pm-brand/issues/81."
+  "2026-12-01T05:15:18.117Z",codex-agent,"Revert proof for scripts/verify-bun-install.ts with node --test --test-concurrency=2 test/verify-bun-install.test.ts filtered by test name. Eight independent behavior reversions produced nine expected assertion failures: bypass exact installed version (1), force activation for libraries as in the old workflow (1), bypass standalone bin smoke (1), skip extension activation (1), ignore conventional manifests (1), ignore a declared extension when its manifest is absent (1), remove the disposable activation author and fail strict health (1), and collapse all diagnostics to bun-install (2). After restoration, the same test file passed 8/8 with zero skipped via pm test --run --progress. Both TypeScript checks and lint passed. Daily Release wiring and its overall job diagnostic remain open in #304 because the protected workflow files are in #342 and #344."
+files[2]{path,scope}:
+  scripts/verify-bun-install.ts,project
+  test/verify-bun-install.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/verify-bun-install.test.ts,project,180,codex-agent,"2026-12-01T05:06:12.694Z",local_mutation,fix/bun-library-verify-without-activation
+docs[1]{path,scope}:
+  docs/bun-install-verification.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-19T08:34:22Z"
+github_link_only: false
+github_number: 304
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-19T08:34:22Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/304"
+body: "[PM Brand release 44483605182](https://github.com/unbraind/pm-brand/actions/runs/44483605182) published `pm-brand@2026.11.19`. The [post-publication Bun job](https://github.com/unbraind/pm-brand/actions/runs/44483605182/job/135423724499) completed `bun add` and tracker initialization, then `pm package install ./node_modules/pm-brand --project` exited 2 because there was no extension manifest. The final diagnostic labeled this a mirror problem although Bun had installed the package.\n\n[Brand’s release source](https://github.com/unbraind/pm-brand/tree/612269272d95affdccead5016f71797e546110c6) documents an asset/SDK library and standalone CLI, not a PM extension. The public npm archives for 2026.10.17 and 2026.11.19 have the same 152 file paths; neither declares `pm` metadata in `package.json` or ships an `extensions/` directory. This is archive inspection, not a runtime test.\n\n[The shared Ops verifier at the caller’s pinned revision](https://github.com/unbraind/pm-ops/blob/c46a2419c63af3b348e6b559b0733ab0d9942cc7/.github/workflows/daily-release.yml#L1706-L1749) activates every Bun-installed artifact as a PM extension. A library that meets its documented contract can therefore fail and never reach caller-specific acceptance.\n\nAcceptance: retain exact-version Bun install verification; use a supported import or standalone executable smoke check for library artifacts and require activation for extension artifacts. Cover one fixture of each type and keep the missing-manifest error for a declared extension. Distinguish registry/install failures from activation or post-install smoke failures in the final diagnostic."
