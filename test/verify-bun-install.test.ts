@@ -71,6 +71,21 @@ function fixture(t: TestContext, manifest: object, files: Record<string, string>
   };
 }
 
+/** Execute the installed PM CLI activation path with the pinned fixture host. */
+function verifyActivation(extension: ReturnType<typeof fixture>) {
+  extension.usePm();
+  return extension.verify(name, version);
+}
+
+/** Confirm discovery reaches the failing extension after initializing its tracker. */
+function assertActivationFailsAfterInit(extension: ReturnType<typeof fixture>): void {
+  const result = verifyActivation(extension);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^pm-activation:/m);
+  assert.ok(existsSync(extension.tracker));
+  assert.doesNotMatch(result.stdout, /library entry ran/);
+}
+
 test("Bun loads the exact library export with no project PM CLI or tracker", (t) => {
   const lib = fixture(t, { exports: "./index.js", pm: { docs: ["README.md"] } }, { "index.js": module });
   const result = lib.verify(name, version);
@@ -139,8 +154,7 @@ test("a root asset manifest cannot hide a real conventional or declared extensio
       "extensions/real/manifest.json": JSON.stringify({ name: "nested-extension", version, entry: "./extension.js", pm_min_version: "2026.11.24" }),
       "extensions/real/extension.js": "export default { name: 'nested-extension', activate() {} };",
     });
-    extension.usePm();
-    const result = extension.verify(name, version);
+    const result = verifyActivation(extension);
     assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
     assert.match(result.stdout, /1\.2\.3 with PM activation/);
     assert.ok(existsSync(join(extension.tracker, "extensions", "nested-extension", "manifest.json")));
@@ -166,12 +180,7 @@ test("an undeclared root manifest with PM identity and entry still activates", (
     "index.js": module,
     "manifest.json": JSON.stringify({ name: "root-extension", version, entry: "./missing.js" }),
   });
-  extension.usePm();
-  const result = extension.verify(name, version);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /^pm-activation:/m);
-  assert.ok(existsSync(extension.tracker));
-  assert.doesNotMatch(result.stdout, /library entry ran/);
+  assertActivationFailsAfterInit(extension);
 });
 
 test("consumer aliases cannot replace the installed Bun export with a successful decoy", (t) => {
@@ -271,8 +280,7 @@ test("a valid PM extension activates and passes strict health in a plain directo
     "manifest.json": JSON.stringify({ name, version, entry: "./extension.js", capabilities: [], pm_min_version: "2026.11.24" }),
     "extension.js": "export default { name: 'fixture-extension', activate() {} };",
   });
-  extension.usePm();
-  const result = extension.verify(name, version);
+  const result = verifyActivation(extension);
   assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
   assert.match(result.stdout, /"ok": true[\s\S]*1\.2\.3 with PM activation/);
   assert.ok(existsSync(join(extension.tracker, "extensions", ".managed-extensions.json")));
@@ -283,12 +291,7 @@ test("a conventional extension reaches activation without package.json PM metada
     "index.js": module,
     "extensions/conventional/manifest.json": JSON.stringify({ name: "conventional", version, entry: "./missing.js" }),
   });
-  extension.usePm();
-  const result = extension.verify(name, version);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /^pm-activation:/m);
-  assert.ok(existsSync(extension.tracker));
-  assert.doesNotMatch(result.stdout, /library entry ran/);
+  assertActivationFailsAfterInit(extension);
 });
 
 test("a declared extension retains the missing-manifest error even with a working library export", (t) => {
