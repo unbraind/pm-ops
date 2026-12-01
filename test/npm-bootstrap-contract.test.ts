@@ -180,12 +180,14 @@ test("shell assignments and wrapper options keep their role before npm runners",
 
 test("Windows runner paths use the same shell positions as slash paths", () => {
   for (const root of [".", "C:\\Program Files\\nodejs", "\\\\server\\tools"]) {
-    const npm = `'${root}\\npm.cmd'`;
+    const npmPath = `${root}\\npm.cmd`;
+    const npm = `'${npmPath}'`;
     const npx = `'${root}\\npx.cmd'`;
     const timeout = `'${root}\\timeout'`;
     assert.deepEqual(npmInstalls(`& ${npm} ci`), [["npm", "ci"]]);
     assert.deepEqual(npmInstalls(`& ${npx} --no-install npm ci`), [["npm", "ci"]]);
-    assert.equal(npmInstalls(`& ${npx} --no-install ${npm} ci`).length, 1);
+    // An explicit path can be a directory spec even if its name ends in .cmd.
+    assert.deepEqual(npmInstalls(`& ${npx} --no-install ${npm} ci`), [["npx", "--no-install", npmPath, "ci"]]);
     assert.deepEqual(npmInstalls(`& ${timeout} 1 ${npm} ci`), [["npm", "ci"]]);
     assert.deepEqual(npmInstalls(`CACHE="${root}\\npm.cmd" npm ci`), [["npm", "ci"]]);
     assertNoNpmInstalls(`echo ${npm} ci`);
