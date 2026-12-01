@@ -1,6 +1,6 @@
 /** Exercise the post-install verifier with local Bun installs and a real PM CLI. */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -39,6 +39,13 @@ function fixture(t: TestContext, manifest: object, files: Record<string, string>
     BUN_INSTALL_CACHE_DIR: join(root, "bun-cache"),
     PM_TELEMETRY_DISABLED: "1",
     PM_SENTRY_DISABLED: "1",
+    ...(process.platform === "win32" ? {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      TEMP: process.env.TEMP,
+      TMP: process.env.TMP,
+      USERPROFILE: home,
+    } : {}),
   };
   const packed = spawnSync("bun", ["pm", "pack", "--ignore-scripts", "--filename", "artifact.tgz"], {
     cwd: pkg, env, encoding: "utf8", timeout: 30_000,
@@ -48,6 +55,7 @@ function fixture(t: TestContext, manifest: object, files: Record<string, string>
   assert.equal(installed.status, 0, installed.stderr);
   const tracker = join(cwd, ".agents", "pm");
   return {
+    cwd,
     tracker,
     packageDir: join(cwd, "node_modules", ...name.split("/")),
     /** Expose the repository's exact PM pin as the fixture's consumer CLI. */
@@ -72,6 +80,141 @@ test("Bun loads the exact library export with no project PM CLI or tracker", (t)
   assert.equal(existsSync(lib.tracker), false);
 });
 
+test("ordinary root and convention-directory asset manifests stay on the library path", (t) => {
+  const lib = fixture(t, { exports: "./index.js" }, {
+    "index.js": module,
+    "manifest.json": JSON.stringify({ name: "Web app", version, icons: [] }),
+    "extensions/assets/manifest.json": JSON.stringify({ name: "Assets", entry: "icons.svg" }),
+    "extensions/opaque/manifest.json": "asset compiler metadata",
+    "extensions/null/manifest.json": "null",
+    "extensions/string/manifest.json": '"asset metadata"',
+    "extensions/NOTICE": "This directory contains library assets.",
+  });
+  const result = lib.verify(name, version);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /library entry ran/);
+  assert.equal(existsSync(lib.tracker), false);
+});
+
+test("extension discovery rejects ambiguous or escaping sources and preserves explicit activation", (t) => {
+  const ambiguous = fixture(t, { main: "./index.js" }, {
+    "index.js": module,
+    "extensions/one/manifest.json": JSON.stringify({ name: "one", version, entry: "./one.js" }),
+    "extensions/two/manifest.json": JSON.stringify({ name: "two", version, entry: "./two.js" }),
+  });
+  const multiple = ambiguous.verify(name, version);
+  assert.equal(multiple.status, 1);
+  assert.match(multiple.stderr, /^pm-activation:.*multiple PM extension manifests/m);
+  assert.equal(existsSync(ambiguous.tracker), false);
+
+  const files = { "manifest.json": '{"icons":[]}', "index.js": module };
+  const escaped = fixture(t, { pm: { extensions: ["../sibling"] } }, files);
+  const invalid = escaped.verify(name, version);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /^pm-activation:.*outside the installed package/m);
+
+  const declared = fixture(t, { pm: { extensions: ["."] } }, files);
+  declared.usePm();
+  const activated = declared.verify(name, version);
+  assert.equal(activated.status, 1);
+  assert.match(activated.stderr, /Extension manifest .* is invalid/);
+  assert.ok(existsSync(declared.tracker));
+  assert.doesNotMatch(activated.stdout, /library entry ran/);
+});
+
+test("a root asset manifest cannot hide a real conventional or declared extension", (t) => {
+  for (const [metadata, rootAsset] of [
+    [{}, true], [{ pm: { extensions: ["extensions/real"] } }, true],
+    [{ pm: { extensions: ["extensions"] } }, true], [{ pm: { extensions: ["extensions/real"] } }, false],
+  ] as const) {
+    const extension = fixture(t, metadata, {
+      ...(rootAsset ? { "manifest.json": JSON.stringify({ name: "Web app", start_url: "/" }) } : {}),
+      "extensions/assets/manifest.json": JSON.stringify({ icons: [] }),
+      "extensions/real/manifest.json": JSON.stringify({ name: "nested-extension", version, entry: "./extension.js", pm_min_version: "2026.11.24" }),
+      "extensions/real/extension.js": "export default { name: 'nested-extension', activate() {} };",
+    });
+    extension.usePm();
+    const result = extension.verify(name, version);
+    assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+    assert.match(result.stdout, /1\.2\.3 with PM activation/);
+    assert.ok(existsSync(join(extension.tracker, "extensions", "nested-extension", "manifest.json")));
+  }
+});
+
+test("declared activation sources cannot escape the installed package through links", (t) => {
+  for (const path of ["external", "manifest.json"]) {
+    const extension = fixture(t, { pm: { extensions: ["external"] } });
+    const outside = join(extension.cwd, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "manifest.json"), JSON.stringify({ name: "outside", version, entry: "./index.js" }));
+    symlinkSync(outside, join(extension.packageDir, path), "junction");
+    const result = extension.verify(name, version);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^pm-activation:.*resolves outside the installed package/m);
+    assert.equal(existsSync(extension.tracker), false);
+  }
+});
+
+test("an undeclared root manifest with PM identity and entry still activates", (t) => {
+  const extension = fixture(t, { main: "./index.js" }, {
+    "index.js": module,
+    "manifest.json": JSON.stringify({ name: "root-extension", version, entry: "./missing.js" }),
+  });
+  extension.usePm();
+  const result = extension.verify(name, version);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^pm-activation:/m);
+  assert.ok(existsSync(extension.tracker));
+  assert.doesNotMatch(result.stdout, /library entry ran/);
+});
+
+test("consumer aliases cannot replace the installed Bun export with a successful decoy", (t) => {
+  const lib = fixture(t, { exports: { bun: "./index.js", import: "./decoy.js", require: "./decoy.js" } }, {
+    "index.js": 'throw new Error("installed Bun export ran");',
+    "decoy.js": module,
+  });
+  writeFileSync(join(lib.cwd, "outside.js"), module);
+  for (const alias of ["./outside.js", `./node_modules/${name}/decoy.js`]) {
+    writeFileSync(join(lib.cwd, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { [name]: [alias] } } }));
+    const result = lib.verify(name, version);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /installed Bun export ran/);
+    assert.match(result.stderr, /^bun-library-smoke:/m);
+    assert.doesNotMatch(result.stdout, /library entry ran|Verified/);
+  }
+});
+
+test("a canonical Bun entry outside the verified package never runs", (t) => {
+  const lib = fixture(t, { exports: "./nested/index.js" });
+  const outside = join(lib.cwd, "outside");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "index.js"), module);
+  symlinkSync(outside, join(lib.packageDir, "nested"), "junction");
+  const result = lib.verify(name, version);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^bun-library-smoke:.*resolves outside the installed package/m);
+  assert.doesNotMatch(result.stdout, /library entry ran|Verified/);
+});
+
+test("exact SemVer build identifiers survive validation and remain part of identity", (t) => {
+  const built = "1.2.3-rc.2+001.Build.7";
+  const lib = fixture(t, { version: built, exports: "./index.js" }, { "index.js": module });
+  const result = lib.verify(name, built);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /1\.2\.3-rc\.2\+001\.Build\.7 with a Bun library smoke check/);
+  for (const other of ["1.2.3-rc.2", "1.2.3-rc.2+001.build.7", "1.2.3-rc.2+001.Build.8"]) {
+    const mismatch = lib.verify(name, other);
+    assert.equal(mismatch.status, 1);
+    assert.match(mismatch.stderr, /^bun-install: Error: Installed manifest does not match/m);
+    assert.doesNotMatch(mismatch.stdout, /library entry ran/);
+  }
+  for (const invalid of [`v${built}`, `${built}.`, ` ${built}`]) {
+    const rejected = lib.verify(name, invalid);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /^bun-install: Error: Usage/m);
+  }
+});
+
 test("Bun-loaded standalone artifacts can smoke-test a JavaScript bin without a shebang or shim", (t) => {
   const cli = fixture(t, { bin: "./cli.js" }, {
     "cli.js": 'if (process.argv[2] !== "--help") process.exit(1); console.log("standalone help ran");',
@@ -86,11 +229,15 @@ test("Bun-loaded standalone artifacts can smoke-test a JavaScript bin without a 
 });
 
 test("standalone smoke uses Bun for an extensionless Node script and preserves direct executable launch", (t) => {
-  const cli = fixture(t, { bin: { script: "./script", direct: "./direct" } }, {
+  const windows = process.platform === "win32";
+  const direct = windows ? "direct.exe" : "direct";
+  const cli = fixture(t, { bin: { script: "./script", direct: `./${direct}` } }, {
     script: '#!/usr/bin/env node\nif (!globalThis.Bun || process.argv[2] !== "--help") process.exit(1); console.log("extensionless help ran");',
-    direct: '#!/bin/sh\n[ "$1" = "--help" ] || exit 1\nprintf "direct executable ran\\n"\n',
+    [direct]: '#!/bin/sh\n[ "$1" = "--help" ] || exit 1\nprintf "direct executable ran\\n"\n',
   });
-  for (const [binary, marker] of [["script", /extensionless help ran/], ["direct", /direct executable ran/]] as const) {
+  if (windows) copyFileSync(process.execPath, join(cli.packageDir, direct));
+  const directMarker = windows ? /Usage: node/ : /direct executable ran/;
+  for (const [binary, marker] of [["script", /extensionless help ran/], ["direct", directMarker]] as const) {
     const result = cli.verify(name, version, "--bin", binary);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, marker);
