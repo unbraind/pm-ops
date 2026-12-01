@@ -318,16 +318,18 @@ for this release.
 
 Before refreshing an open PR, the request job disables auto-merge and appends a
 workflow-authored comment with the previous receipt, both branch heads, the
-preparation run and the immutable artifact ID. It verifies the journal and
+preparation run, the immutable artifact ID and any superseded PR numbers. It verifies the journal and
 checks again that auto-merge is disabled before the leased push. The probe
 selects the previous receipt if the push never happened. It selects the
 journaled replacement when the lease lands and refuses an unrelated open head
 even if someone removed the description markers.
 
 The request and scheduled recovery both check the prepared base against live
-main and recheck the selected receipt before requesting exact-head squash.
-Scheduled recovery verifies the original artifact and repeats the request if
-squash auto-merge is still disabled. The journal stays available through merge.
+main, then recheck the exact workflow journal and verify the downloaded
+manifest, release notes and packed package against its receipt before requesting
+exact-head squash. Both paths check all review-thread pages before resolving
+eligible bot-only threads. Scheduled recovery repeats the request if squash
+auto-merge is still disabled. The journal stays available through merge.
 Reconciliation and operator retirement use the authenticated receipt for the
 merged head even when the description names the previous candidate. Staging,
 receipt selection and squash confirmation leave the description available for
@@ -344,9 +346,11 @@ comment pages. It re-reads each live candidate before acting. Unreadable or inco
 A terminal receipt stays terminal after a caller workflow rename. Active candidates
 still require the current caller identity.
 
-A journaled supersession can retry an interrupted close for the same successor
-and candidate head. If a staged push finishes during closure, retry explicit
-retirement to verify and record the actual closed head.
+After the replacement head has confirmed squash auto-merge or has merged,
+scheduled recovery can replay its recorded supersession plan. It can retry an
+interrupted close for the same successor and candidate head. If a staged push
+finishes during closure, retry explicit retirement to verify and record the
+actual closed head.
 
 ### Operator retirement
 

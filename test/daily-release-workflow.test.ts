@@ -188,20 +188,36 @@ if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
   printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/resolved"
   exit
 fi
+selector='.[0]'
+if [ "$3" = "--paginate" ]; then
+  case "$5" in
+    *'after:$endCursor'*'pageInfo{hasNextPage endCursor}'*) selector='.[]' ;;
+    *) exit 9 ;;
+  esac
+fi
 while [ "$#" -gt 1 ]; do
-  if [ "$1" = "--jq" ]; then exec jq -r "$2" "$REVIEW_FIXTURE/threads.json"; fi
+  if [ "$1" = "--jq" ]; then
+    jq -r "$selector | $2" "$REVIEW_FIXTURE/threads.json" || exit
+    if [ "$selector" = '.[]' ]; then
+      jq -e 'last.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage == false' "$REVIEW_FIXTURE/threads.json" >/dev/null
+    fi
+    exit
+  fi
   shift
 done
 exit 9
 `, { mode: 0o755 });
     const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
     const earlier = { id: "eligible", isResolved: false, comments: { totalCount: 1, nodes: [bot] } };
-    const threadList = [
-      earlier,
+    const excluded = [
       { ...earlier, id: "human-reply", comments: { totalCount: 2, nodes: [bot, { author: { login: "maintainer", __typename: "User" } }] } },
       { ...earlier, id: "incomplete", comments: { totalCount: 2, nodes: [bot] } },
     ];
-    writeFileSync(join(root, "threads.json"), JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threadList } } } } }));
+    const page = (nodes: typeof excluded, hasNextPage: boolean) => ({
+      data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor: "first-page" } } } } },
+    });
+    const first = page(Array.from({ length: 100 }, (_, index) => ({ ...excluded[index % excluded.length], id: `excluded-${index}` })), true);
+    const second = page([earlier], false);
     const pr = { state: "open", merged: false, user: { login: "github-actions[bot]" }, base: { ref: "main", repo: { full_name: repository } },
       head: { ref: "release/2026.11.06", sha: head, repo: { full_name: repository } } };
     const jobs = [
@@ -215,6 +231,7 @@ exit 9
       assert.equal(jobSteps[cleanup].env?.RELEASE_PR_NUMBER, number);
       assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
+      writeFileSync(join(root, "threads.json"), JSON.stringify([first, second]));
       for (const eligible of [true, false]) {
         const observedHead = eligible ? head : "c".repeat(40);
         writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
@@ -234,6 +251,11 @@ exit 9
           }
         }
       }
+      writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
+      writeFileSync(join(root, "threads.json"), JSON.stringify([page([earlier], true)]));
+      assert.equal(runBashFixture(jobSteps[cleanup].run!, { encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH,
+        REVIEW_FIXTURE: root, GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } }).status, 0);
+      assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", "an incomplete walk cannot authorize a resolution");
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

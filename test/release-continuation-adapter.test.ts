@@ -667,7 +667,7 @@ test("pilot schedules the shared workflow hourly and daily; empty reconciliation
   for (const current of [...reconcile, ...shared.jobs.request.steps]) assertNoNpmInstalls(current.run ?? "");
   assert.doesNotMatch(JSON.stringify(shared.jobs.request.steps), /sleep |1800|did not merge within 30 minutes|awaiting_approval/);
   const adapter = readFileSync(new URL("../scripts/release-continuation.ts", import.meta.url), "utf8");
-  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt);');
+  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded);');
   assert.ok(durable >= 0 && durable < adapter.indexOf('"--auto", "--squash"'));
   assert.ok(adapter.includes('"--match-head-commit", candidate.headSha'));
 });
@@ -1312,6 +1312,169 @@ for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
   });
 }
 
+/** Put each squash entry point at the same live verified head. */
+async function prepareSquashFixture(f: ReturnType<typeof remoteFixture> & { root: string }, mode: string): Promise<void> {
+  if (mode === "request") {
+    setMergeState(f, false);
+    f.state.main = f.c.baseSha;
+  } else await promoteRefreshFixture(f);
+}
+
+/** Inject a change while the last live-main read is in flight. */
+function changeDuringFinalBaseRead(change: () => void): () => number {
+  const transport = globalThis.fetch;
+  let baseReads = 0;
+  globalThis.fetch = async (input, init) => {
+    const response = await transport(input, init);
+    if (String(input).endsWith("/git/ref/heads/main") && ++baseReads === 2) change();
+    return response;
+  };
+  return () => baseReads;
+}
+
+for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
+  test(`squash refuses a journal lost during the last base read (${mode})`, async () => {
+    await withAdapter(async f => {
+      await prepareSquashFixture(f, mode);
+      const baseReads = changeDuringFinalBaseRead(() => f.state.comments.splice(0));
+      await assert.rejects(runReleaseContinuation(mode), /persistence was not confirmed|journal changed/i);
+      assert.equal(baseReads(), 2);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    });
+  });
+  test(`squash binds the final notes, manifest and packed bytes (${mode})`, async () => {
+    for (const [file, message] of [
+      ["RELEASE_NOTES.md", /Stale release notes/], ["candidate.json", /Stale candidate artifact/],
+      ["package.tgz", /Stale package artifact/],
+    ] as const) await withAdapter(async f => {
+      await prepareSquashFixture(f, mode);
+      changeDuringFinalBaseRead(() => writeFileSync(join(f.handoff, file), "changed after preflight"));
+      await assert.rejects(runReleaseContinuation(mode), message);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    });
+  });
+}
+
+test("staging refuses invalid handoff bytes before recording a branch lease", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    writeFileSync(join(f.handoff, "RELEASE_NOTES.md"), "changed");
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /Stale release notes/);
+    assert.equal(f.control.writes, 0);
+  });
+});
+
+test("squash refuses a different journal that names the same receipt", async () => {
+  for (const boundary of ["entry", "final"]) await withAdapter(async f => {
+    await prepareSquashFixture(f, "request");
+    const transport = globalThis.fetch;
+    let baseReads = 0, replaced = false;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      const replace = boundary === "entry" ? path.endsWith("/pulls/42") && f.state.comments.length > 0
+        : path.endsWith("/git/ref/heads/main") && ++baseReads === 2;
+      if (!replaced && replace) {
+        const journal = f.state.comments[0], [marker, json] = journal.body.split("\n");
+        journal.body = marker + "\n" + JSON.stringify({ ...JSON.parse(json), superseded: [43] }) + "\n-->";
+        replaced = true;
+      }
+      return transport(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("request"), /journal changed before auto-merge/);
+    assert.equal(replaced, true);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh recovery closes only prepared supersession targets across interruption boundaries", async () => {
+  for (const phase of ["before-squash", "after-squash", "after-merge", "conflict", "operator", "stripped-journal"]) await withAdapter(async f => {
+    process.env.SUPERSEDED_PR_NUMBERS = "43";
+    await promoteRefreshFixture(f);
+    if (phase === "after-merge") {
+      setMergeState(f, true);
+      f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    } else if (phase !== "before-squash") Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+    const target = { ...f.pr, number: 43, state: "open", merged: false, merged_at: null,
+      head: { ...f.pr.head, sha: "7".repeat(40) } };
+    target.body = candidateBody({ candidate: { ...f.c, headSha: target.head.sha }, artifactId: 21 });
+    const unrelated = { ...target, number: 44, body: phase === "conflict" ? target.body : "Unreceipted release PR" };
+    const transport = globalThis.fetch;
+    const mutations: { path: string; method: string }[] = [];
+    globalThis.fetch = async (input, init) => {
+      const { pathname: path } = new URL(String(input));
+      const method = init?.method ?? "GET";
+      if (path.endsWith("/issues")) return new Response(JSON.stringify([f.pr, target, unrelated].map(pr => ({ ...pr, pull_request: { merged_at: pr.merged_at } }))));
+      if (path.endsWith("/issues/43/comments") || path.endsWith("/issues/44/comments")) {
+        if (method === "POST") mutations.push({ path, method });
+        return new Response("[]");
+      }
+      if (path.endsWith("/pulls/43") || path.endsWith("/pulls/44")) {
+        const pr = path.endsWith("/43") ? target : unrelated;
+        if (method === "PATCH") {
+          mutations.push({ path, method });
+          Object.assign(pr, JSON.parse(String(init?.body)));
+        }
+        return new Response(JSON.stringify(pr));
+      }
+      return transport(input, init);
+    };
+    if (phase === "operator") process.env.RETIRE_UNPUBLISHED = "true";
+    if (phase === "stripped-journal") {
+      const api = globalThis.fetch;
+      let successorJournalReads = 0;
+      globalThis.fetch = async (input, init) => {
+        if (String(input).includes("/issues/42/comments?") && ++successorJournalReads === 5) {
+          const journal = f.state.comments[0];
+          const stripped = JSON.parse(journal.body.split("\n")[1]);
+          delete stripped.superseded;
+          journal.body = "<!-- pm-ops-refresh-v1\n" + JSON.stringify(stripped) + "\n-->";
+        }
+        return api(input, init);
+      };
+    }
+    if (["conflict", "operator", "stripped-journal"].includes(phase)) {
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents|Untrusted successor refresh/);
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    const output = await probeOutput(f);
+    assert.match(output, phase === "after-merge" ? /action=publish/ : /action=pending/);
+    if (phase === "before-squash") {
+      assert.match(output, /resume_refresh=true/);
+      assert.equal(target.state, "open");
+      await runReleaseContinuation("resume-refresh");
+    }
+    assert.equal(target.state, "closed");
+    assert.match(target.body, /Superseded by release PR #42/);
+    assert.ok(mutations.every(call => call.path.includes("/43")));
+    assert.equal(unrelated.state, "open");
+    const writes = mutations.length;
+    await runReleaseContinuation("probe");
+    assert.equal(mutations.length, writes);
+  });
+});
+
+test("refresh staging retries require the same well-formed supersession plan and a retained journal", async () => {
+  for (const plan of ["43 43", "42", "0", "bogus", "retry", "lost"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    if (plan === "retry") {
+      process.env.SUPERSEDED_PR_NUMBERS = "43";
+      await runReleaseContinuation("stage-refresh");
+      process.env.SUPERSEDED_PR_NUMBERS = "44";
+    } else if (plan === "lost") {
+      const transport = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const response = await transport(input, init);
+        if (String(input).endsWith("/pulls/42") && f.state.comments.length) f.state.comments.splice(0);
+        return response;
+      };
+    } else process.env.SUPERSEDED_PR_NUMBERS = plan;
+    await assert.rejects(runReleaseContinuation("stage-refresh"),
+      plan === "retry" ? /supersession plan changed/ : plan === "lost" ? /Unconfirmed candidate refresh journal/ : /Invalid refresh supersession plan/);
+    assert.equal(f.control.writes, ["retry", "lost"].includes(plan) ? 1 : 0);
+  });
+});
+
 for (const mode of ["stage-refresh", "probe", "finish-refresh", "resume-refresh", "request", "retirement", "complete"]) {
   test(`refresh preserves a maintainer edit at the shared-body write boundary (${mode})`, async () => {
     await withAdapter(async f => {
@@ -1478,8 +1641,10 @@ test("legacy journal recovery requires a complete comment and an exact old recei
     const previous = parseCandidateReceipt(f.pr.body ?? "");
     process.env.RETIRE_UNPUBLISHED = "true";
     if (defect === "none" || defect === "closed") {
+      if (defect === "closed") Object.assign(f.pr, { state: "closed", merged: false, merged_at: null });
       assert.match(await probeOutput(f), /action=retire/);
       assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), previous);
+      assert.equal(f.calls.filter(call => call.method === "PATCH").length, defect === "closed" ? 0 : 1);
       if (defect === "closed") assert.equal(await probeOutput(f), "pending=false\n");
     } else if (defect === "legacy") {
       assert.equal(await probeOutput(f), "pending=false\n");
@@ -1643,7 +1808,9 @@ test("idle discovery batches 499 terminal PRs without hiding pending exact-head 
         const page = Number(url.searchParams.get("page"));
         const all = [...fixture, ...(discoverPending ? [{ pr: f.pr, comments: f.state.comments }] : [])];
         return new Response(JSON.stringify(all.slice((page - 1) * 100, page * 100)
-          .map(({ pr, comments }) => ({ ...pr, comments: comments.length, pull_request: { merged_at: pr.merged_at } }))));
+          .map(({ pr, comments }) => ({ ...pr, comments: comments.length,
+            ...(fault === "reopened" && pr.number === f.pr.number ? { state: "closed" } : {}),
+            pull_request: { merged_at: fault === "reopened" && pr.number === f.pr.number ? "2026-11-06T04:00:00Z" : pr.merged_at } }))));
       }
       if (url.pathname === "/graphql") {
         archiveRequests++;
@@ -1660,13 +1827,15 @@ test("idle discovery batches 499 terminal PRs without hiding pending exact-head 
           const cursor = variables["before" + index];
           const previous = number === 100 && (cursor === null || fault === "limit");
           if (number === 100 && !previous) assert.equal(cursor, "older");
-          const page = number !== 100 ? comments : previous ? comments.slice(1) : comments.slice(0, 1);
+          const reopened = fault === "reopened" && number === f.pr.number;
+          const page = reopened ? [] : number !== 100 ? comments : previous ? comments.slice(1) : comments.slice(0, 1);
           return ["pr" + index, {
             number, body: fault === "moving" && number === 100 && cursor ? "Changed archive" : pr.body, merged: pr.merged,
-            state: fault === "reopened" && number === f.pr.number ? "OPEN" : pr.merged ? "MERGED" : "CLOSED",
+            state: reopened ? "OPEN" : pr.merged ? "MERGED" : "CLOSED",
             author: number === 101 ? null : { login: "github-actions", __typename: "Bot" },
-            mergeCommit: fault === "reopened" && number === f.pr.number ? null : { oid: pr.merge_commit_sha }, headRefName: pr.head.ref, headRefOid: pr.head.sha,
-            headRepository: { nameWithOwner: pr.head.repo.full_name }, baseRefName: pr.base.ref, baseRepository: { nameWithOwner: pr.base.repo.full_name },
+            mergeCommit: reopened ? null : { oid: pr.merge_commit_sha }, headRefName: pr.head.ref, headRefOid: pr.head.sha,
+            headRepository: { nameWithOwner: pr.head.repo.full_name }, baseRefName: pr.base.ref,
+            baseRepository: number === 102 ? null : { nameWithOwner: pr.base.repo.full_name },
             comments: {
               pageInfo: { hasPreviousPage: previous, startCursor: previous && fault !== "cursor" ? fault === "limit" ? String(archiveRequests) : "older" : null },
               nodes: page.map(comment => ({ author: { login: "github-actions", __typename: comment.user.login === "github-actions[bot]" ? "Bot" : "User" }, body: comment.body })),
@@ -1691,7 +1860,13 @@ test("idle discovery batches 499 terminal PRs without hiding pending exact-head 
     assert.match(output, /action=publish/);
     assert.deepEqual(outputReceipt(output), f.receipt);
     fault = "reopened";
-    assert.match(await probeOutput(f), /action=publish/);
+    setMergeState(f, false);
+    f.state.main = f.c.baseSha;
+    const recoveryReads = reads.length;
+    const pending = await probeOutput(f);
+    assert.match(pending, /action=pending/);
+    assert.deepEqual(outputReceipt(pending), f.receipt);
+    assert.ok(reads.slice(recoveryReads).some(path => path.endsWith("/pulls/42")));
     for (const [kind, message] of [
       ["api", /Unreadable release archive/], ["missing", /Incomplete release archive evidence/],
       ["cursor", /Incomplete release archive cursor/], ["moving", /changed during pagination/], ["limit", /bounded pagination limit/],

@@ -85,7 +85,7 @@ interface ArchivedPrPage {
   number: number; body: string; state: "OPEN" | "MERGED" | "CLOSED"; merged: boolean;
   author: ArchiveActor | null; mergeCommit: { oid: string } | null;
   headRefName: string; headRefOid: string; headRepository: { nameWithOwner: string } | null;
-  baseRefName: string; baseRepository: { nameWithOwner: string };
+  baseRefName: string; baseRepository: { nameWithOwner: string } | null;
   comments: { pageInfo: { hasPreviousPage: boolean; startCursor: string | null }; nodes: { author: ArchiveActor | null; body: string }[] };
 }
 
@@ -125,7 +125,7 @@ async function journalArchives(repository: string, numbers: number[], api: Relea
           number, body: value.body, state: value.state === "OPEN" ? "open" : "closed", merged: value.merged,
           merge_commit_sha: value.mergeCommit?.oid ?? null, user: { login: isWorkflowActor(value.author) ? "github-actions[bot]" : "" },
           head: { ref: value.headRefName, sha: value.headRefOid, repo: value.headRepository && { full_name: value.headRepository.nameWithOwner } },
-          base: { ref: value.baseRefName, repo: { full_name: value.baseRepository.nameWithOwner } },
+          base: { ref: value.baseRefName, repo: { full_name: value.baseRepository?.nameWithOwner ?? "" } },
         };
         const previous = result.get(number);
         if (previous && JSON.stringify(previous.pr) !== JSON.stringify(pr)) throw new Error("Release archive changed during pagination");
@@ -192,6 +192,13 @@ export function candidateBody(receipt: CandidateReceipt): string {
 /** An append-only receipt binds the previous verified head and the prepared replacement to this PR. */
 interface CandidateRefresh {
   number: number; branch: string; oldHead: string; previousDigest: string; previous?: CandidateReceipt | null; next: CandidateReceipt;
+  superseded?: number[];
+}
+
+/** Allow only distinct positive PR numbers other than the successor in a supersession plan. */
+function validSupersession(numbers: unknown, successor: number): numbers is number[] {
+  return Array.isArray(numbers) && numbers.every(number => Number.isSafeInteger(number) && number > 0 && number !== successor)
+    && new Set(numbers).size === numbers.length;
 }
 
 /** Separate legacy machine markers from prose so changes to notes do not invalidate stable evidence. */
@@ -213,6 +220,7 @@ function decodeRefresh(journal: string, pr: RestPr, repository: string): Candida
   if (intent.number !== pr.number || intent.branch !== pr.head.ref || !/^[a-f0-9]{40}$/.test(intent.oldHead)
     || !/^[a-f0-9]{64}$/.test(intent.previousDigest)
     || intent.next.candidate.repository !== repository
+    || (intent.superseded !== undefined && !validSupersession(intent.superseded, pr.number))
     || (intent.previous !== undefined && releaseDigest(JSON.stringify(intent.previous)) !== intent.previousDigest)
     || (intent.previous && (intent.previous.candidate.headSha !== intent.oldHead
       || intent.previous.candidate.repository !== repository || intent.previous.candidate.workflow !== intent.next.candidate.workflow))) {
@@ -330,14 +338,16 @@ async function checkCandidateState(pr: RestPr, repository: string, api: ReleaseA
 }
 
 /** Persist immutable workflow evidence without replacing a concurrently edited description. */
-async function recordCandidateJournal(pr: RestPr, repository: string, previous: CandidateReceipt | null, next: CandidateReceipt): Promise<void> {
+async function recordCandidateJournal(pr: RestPr, repository: string, previous: CandidateReceipt | null, next: CandidateReceipt, superseded: number[] = []): Promise<string> {
   const previousDigest = releaseDigest(JSON.stringify(previous));
-  const intent: CandidateRefresh = { number: pr.number, branch: pr.head.ref, oldHead: pr.head.sha, previousDigest, previous, next };
+  const intent: CandidateRefresh = { number: pr.number, branch: pr.head.ref, oldHead: pr.head.sha, previousDigest, previous, next,
+    ...(superseded.length ? { superseded } : {}) };
   const journal = refreshMarker + JSON.stringify(intent) + "\n-->";
   decodeRefresh(journal, pr, repository);
   await githubApi(`repos/${repository}/issues/${pr.number}/comments`, "POST", { body: journal });
   const comments = await workflowComments(pr, repository, githubApi);
   if (comments.filter(comment => comment.startsWith(refreshMarker)).at(-1) !== journal) throw new Error("Unconfirmed candidate refresh journal");
+  return journal;
 }
 
 /** Preserve the exact retired candidate for audit without leaving an active discovery marker. */
@@ -738,11 +748,14 @@ export async function approveRequiredWorkflowRuns(number: number, head: string, 
 }
 
 /** Retire owned superseded receipts before closing; every failed mutation remains visible. */
-export async function closeSuperseded(numbers: number[], successor: number, repository: string, api: ReleaseApi = githubApi, workflow?: string): Promise<void> {
+export async function closeSuperseded(numbers: number[], successor: number, repository: string, api: ReleaseApi = githubApi, workflow?: string, expectedJournal?: string): Promise<void> {
   const current = await api(`repos/${repository}/pulls/${successor}`) as RestPr;
   if (!ownsContinuationPr(identity(current), repository, "main") || (current.state !== "open" && !current.merged)) throw new Error("Untrusted successor PR");
-  const successorReceipt = workflow ? (await selectCandidate(current, repository, workflow, api)).receipt : parseCandidateReceipt(current.body ?? "");
+  const selectedSuccessor = workflow ? await selectCandidate(current, repository, workflow, api) : null;
+  const successorReceipt = selectedSuccessor ? selectedSuccessor.receipt : parseCandidateReceipt(current.body ?? "");
   if (!successorReceipt || successorReceipt.candidate.repository !== repository || successorReceipt.candidate.headSha !== current.head.sha) throw new Error("Untrusted successor receipt");
+  if (expectedJournal !== undefined && (selectedSuccessor?.journal !== expectedJournal || !selectedSuccessor.pushed
+    || (!current.merged && current.auto_merge?.merge_method !== "squash"))) throw new Error("Untrusted successor refresh");
   for (const number of numbers) {
     if (number === successor) continue;
     try {
@@ -788,7 +801,11 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
     const handoff = join(required("RUNNER_TEMP"), "release-artifact");
     verifyDownloadedReceipt(handoff, receipt);
-    await requestVerifiedMerge(required("GITHUB_REPOSITORY"), required("RELEASE_PR_NUMBER"), receipt, true);
+    const repository = required("GITHUB_REPOSITORY"), number = required("RELEASE_PR_NUMBER");
+    const selected = await requestVerifiedMerge(repository, number, receipt, handoff);
+    if (selected.journal && selected.pushed && selected.intent?.superseded?.length) {
+      await closeSuperseded(selected.intent.superseded, Number(number), repository, githubApi, receipt.candidate.workflow, selected.journal);
+    }
     return;
   }
   if (mode === "tools") {
@@ -874,46 +891,61 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
         || candidate.runAttempt !== Number(required("PREPARE_ATTEMPT"))) throw new Error("Refresh preparation identity changed");
       const existing = await selectCandidate(pr, repository, workflow, githubApi);
       const prior = existing.intent;
+      const superseded = (process.env.SUPERSEDED_PR_NUMBERS ?? "").split(" ").filter(Boolean).map(Number);
+      if (!validSupersession(superseded, pr.number)) throw new Error("Invalid refresh supersession plan");
+      verifyDownloadedReceipt(handoff, receipt);
+      let journal: string;
       if (prior && JSON.stringify(prior.next) === JSON.stringify(receipt)) {
+        if (JSON.stringify(prior.superseded ?? []) !== JSON.stringify(superseded)) throw new Error("Prepared refresh supersession plan changed");
+        journal = existing.journal!;
+      } else {
+        if (prior && prior.next.candidate.baseSha === candidate.baseSha &&
+          (existing.pushed || prior.next.candidate.runId === candidate.runId)) throw new Error("Prepared refresh receipt changed");
+        if (terminalCandidateBody(pr.body ?? "")) throw new Error("Refresh receipt identity changed");
         await checkCandidateState(pr, repository, githubApi, true);
-        return;
+        journal = await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded);
       }
-      if (prior && prior.next.candidate.baseSha === candidate.baseSha &&
-        (existing.pushed || prior.next.candidate.runId === candidate.runId)) throw new Error("Prepared refresh receipt changed");
-      if (terminalCandidateBody(pr.body ?? "")) throw new Error("Refresh receipt identity changed");
+      const live = await checkCandidateState(pr, repository, githubApi, true);
+      if ((await selectCandidate(live, repository, workflow, githubApi)).journal !== journal) throw new Error("Unconfirmed candidate refresh journal");
       await checkCandidateState(pr, repository, githubApi, true);
-      await recordCandidateJournal(pr, repository, existing.receipt, receipt);
-      await checkCandidateState(pr, repository, githubApi, true);
+      verifyDownloadedReceipt(handoff, receipt);
       return;
     }
     if (pr.head.sha !== candidate.headSha) throw new Error("Release PR identity changed before auto-merge");
     const selected = await selectCandidate(pr, repository, workflow, githubApi);
+    let journal = selected.journal;
     if (mode === "finish-refresh") {
       if (!selected.pushed || JSON.stringify(selected.receipt) !== JSON.stringify(receipt)) throw new Error("Prepared refresh receipt changed");
     } else {
       if (terminalCandidateBody(pr.body ?? "") || (selected.receipt && selected.receipt.candidate.headSha !== pr.head.sha)
         || (selected.intent && JSON.stringify(selected.receipt) !== JSON.stringify(receipt))) throw new Error("Prepared release receipt changed");
+      verifyDownloadedReceipt(handoff, receipt);
       await checkCandidateState(pr, repository, githubApi);
-      if (!selected.journal) await recordCandidateJournal(pr, repository, selected.receipt, receipt);
+      journal ??= await recordCandidateJournal(pr, repository, selected.receipt, receipt);
     }
-    await requestVerifiedMerge(repository, number, receipt, mode === "finish-refresh");
+    await requestVerifiedMerge(repository, number, receipt, handoff, journal);
     return;
   }
   const options = { repository, publishingWorkflowRef: process.env.PUBLISHING_WORKFLOW_REF ?? "", triggerSha: required("TRIGGER_SHA"), workflow, configDigest, timezone: required("RELEASE_TIMEZONE"), now: new Date().toISOString(), retireUnpublished: process.env.RETIRE_UNPUBLISHED === "true" };
   let receipt: CandidateReceipt;
+  const open = new Set<number>();
   if (mode === "probe") {
     const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
-    const candidates: { number: number; receipt: CandidateReceipt }[] = [];
+    const candidates: { number: number; receipt: CandidateReceipt; superseded: number[] }[] = [];
     for (const pr of prs) {
       if (!(options.retireUnpublished || pr.state === "open" || typeof pr.merged_at === "string")) continue;
-      const selected = await selectCandidate(pr, repository, workflow, githubApi, options.retireUnpublished);
+      if (pr.state === "open") open.add(pr.number);
+      const selected = await selectCandidate(pr, repository, workflow, githubApi, true);
       if (selected.journal) await checkCandidateState(pr, repository, githubApi);
-      if (selected.receipt) candidates.push({ number: pr.number, receipt: selected.receipt });
+      if (selected.receipt) candidates.push({ number: pr.number, receipt: selected.receipt,
+        superseded: selected.pushed ? selected.intent?.superseded ?? [] : [] });
     }
-    if (candidates.length > 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
     if (!candidates.length) { output("pending", "false"); return; }
-    receipt = candidates[0].receipt;
-    Object.assign(options, { prNumber: candidates[0].number });
+    const leaders = candidates.filter(candidate => candidates.every(other => other === candidate
+      || (!options.retireUnpublished && open.has(other.number) && candidate.superseded.includes(other.number))));
+    if (leaders.length !== 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
+    receipt = leaders[0].receipt;
+    Object.assign(options, { prNumber: leaders[0].number });
   } else {
     receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
     verifyDownloadedReceipt(handoff, receipt);
@@ -922,6 +954,14 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const result = await inspectCandidate(receipt, options, githubApi, registryJson, requiredProtection, verifyProvenance);
   if (result.action === "pending" || result.action === "refresh") process.stdout.write(`Release PR #${result.pr.number}: ${await releaseWaitReason(result.pr.number, receipt.candidate.headSha, repository)}\n`);
   const live = result.journal ? await confirmSelectedCandidate(result.pr, receipt, result.journal, options.retireUnpublished) : result.pr;
+  if (mode === "probe" && result.journal && !options.retireUnpublished
+    && ((result.action === "pending" && live.auto_merge?.merge_method === "squash") || ["publish", "recover", "complete"].includes(result.action))) {
+    const intent = decodeRefresh(result.journal, live, repository);
+    const targets = intent.superseded?.filter(number => open.has(number));
+    if (intent.next.candidate.headSha === live.head.sha && targets?.length) {
+      await closeSuperseded(targets, live.number, repository, githubApi, workflow, result.journal);
+    }
+  }
   let retired = false;
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
@@ -977,7 +1017,7 @@ async function verifyMergeBase(candidate: ReleaseCandidate): Promise<void> {
 }
 
 /** Request protected squash only with a fresh owned head, exact receipt and current base. */
-async function requestVerifiedMerge(repository: string, number: string, receipt: CandidateReceipt, resuming: boolean): Promise<void> {
+async function requestVerifiedMerge(repository: string, number: string, receipt: CandidateReceipt, handoff: string, expectedJournal?: string | null): Promise<CandidateSelection> {
   const { candidate } = receipt, path = `repos/${repository}/pulls/${number}`;
   const authenticate = async (pr: RestPr) => {
     if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.sha !== candidate.headSha) {
@@ -985,15 +1025,16 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
     }
     const selected = await selectCandidate(pr, repository, candidate.workflow, githubApi);
     if (JSON.stringify(selected.receipt) !== JSON.stringify(receipt)
-      || (resuming && !selected.journal && pr.auto_merge?.merge_method !== "squash")) {
+      || (!selected.journal && pr.auto_merge?.merge_method !== "squash")) {
       throw new Error("Candidate persistence was not confirmed for auto-merge");
     }
-    return selected.journal;
+    return selected;
   };
   const initial = await githubApi(path) as RestPr;
-  const journal = await authenticate(initial);
+  const selected = await authenticate(initial), { journal } = selected;
+  if (expectedJournal !== undefined && expectedJournal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   let pr = await checkCandidateState(initial, repository, githubApi);
-  if (pr.merged) return;
+  if (pr.merged) return selected;
   if (pr.state !== "open") throw new Error("Release PR closed before auto-merge");
   if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") {
     execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--disable-auto"], { stdio: "inherit" });
@@ -1001,17 +1042,19 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
     if (pr.auto_merge !== null) throw new Error("Previous auto-merge request was not disabled on the open release PR");
   }
   await verifyMergeBase(candidate);
-  const liveJournal = await authenticate(pr);
-  if (liveJournal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
+  if ((await authenticate(pr)).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   await verifyMergeBase(candidate);
   pr = await checkCandidateState(pr, repository, githubApi);
   if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") throw new Error("Auto-merge method changed before protected squash submission");
+  if ((await authenticate(pr)).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
+  verifyDownloadedReceipt(handoff, receipt);
   if (!pr.auto_merge) {
     execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
   }
   const live = await githubApi(path) as RestPr;
-  if (await authenticate(live) !== journal) throw new Error("Candidate refresh journal changed after auto-merge submission");
+  if ((await authenticate(live)).journal !== journal) throw new Error("Candidate refresh journal changed after auto-merge submission");
   if (!live.merged && (live.state !== "open" || live.auto_merge?.merge_method !== "squash")) throw new Error("Protected squash auto-merge was not confirmed");
+  return selected;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
