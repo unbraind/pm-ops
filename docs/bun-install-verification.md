@@ -12,12 +12,15 @@ node "$ops_checkout/scripts/verify-bun-install.ts" pm-brand 2026.11.19
 The verifier checks the installed `package.json` before running package code.
 A library's root export is imported with Bun and automatic installation disabled.
 For standalone packages, pass `--bin <name>` to run a declared executable with
-`--help`. A library check needs no PM tracker or PM CLI in the consumer project.
+`--help`. JavaScript and TypeScript bins run through Bun, including extensionless
+scripts with a Node or Bun shebang. Other executables run directly. A library
+check needs no PM tracker or PM CLI in the consumer project.
 
 For a package with `pm.extensions` entries or a conventional PM manifest, install
 the caller's exact `@unbrained/pm-cli` pin in the disposable project first. The
-verifier runs that CLI with Bun to initialize a tracker, activate the installed
-artifact and check strict health. It attributes tracker writes to
+verifier resolves that CLI through its package's bin declaration and runs it
+with Bun to initialize a tracker, activate the installed artifact and check
+strict health. It attributes tracker writes to
 `pm-ops-release-verifier`. A declared extension with a missing manifest surfaces
 the CLI's missing-manifest error.
 

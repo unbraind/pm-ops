@@ -8,7 +8,7 @@ import { spawnSync } from "../subprocess.ts";
 import { testTime } from "./support/time.ts";
 
 const verifier = resolve(import.meta.dirname, "../scripts/verify-bun-install.ts");
-const pinnedCli = resolve(import.meta.dirname, "../node_modules/@unbrained/pm-cli/dist/cli.js");
+const pinnedCli = resolve(import.meta.dirname, "../node_modules/@unbrained/pm-cli");
 const name = "@fixture/release-artifact";
 const version = "1.2.3";
 const module = 'console.log("library entry ran"); export const value = 42;';
@@ -52,9 +52,9 @@ function fixture(t: TestContext, manifest: object, files: Record<string, string>
     packageDir: join(cwd, "node_modules", ...name.split("/")),
     /** Expose the repository's exact PM pin as the fixture's consumer CLI. */
     usePm() {
-      const bin = join(cwd, "node_modules", ".bin");
-      mkdirSync(bin, { recursive: true });
-      symlinkSync(pinnedCli, join(bin, "pm"));
+      const scope = join(cwd, "node_modules", "@unbrained");
+      mkdirSync(scope, { recursive: true });
+      symlinkSync(pinnedCli, join(scope, "pm-cli"), "junction");
     },
     /** Execute the real verifier from the installed consumer. */
     verify(...args: string[]) {
@@ -72,9 +72,9 @@ test("Bun loads the exact library export with no project PM CLI or tracker", (t)
   assert.equal(existsSync(lib.tracker), false);
 });
 
-test("Bun-loaded standalone artifacts can smoke-test their declared executable", (t) => {
+test("Bun-loaded standalone artifacts can smoke-test a JavaScript bin without a shebang or shim", (t) => {
   const cli = fixture(t, { bin: "./cli.js" }, {
-    "cli.js": '#!/usr/bin/env bun\nif (process.argv[2] !== "--help") process.exit(1); console.log("standalone help ran");',
+    "cli.js": 'if (process.argv[2] !== "--help") process.exit(1); console.log("standalone help ran");',
   });
   const result = cli.verify(name, version, "--bin", "release-artifact");
   assert.equal(result.status, 0, result.stderr);
@@ -83,6 +83,18 @@ test("Bun-loaded standalone artifacts can smoke-test their declared executable",
   const missing = cli.verify(name, version, "--bin", "other");
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /^bun-library-smoke: Error: No bin entry declared for other/m);
+});
+
+test("standalone smoke uses Bun for an extensionless Node script and preserves direct executable launch", (t) => {
+  const cli = fixture(t, { bin: { script: "./script", direct: "./direct" } }, {
+    script: '#!/usr/bin/env node\nif (!globalThis.Bun || process.argv[2] !== "--help") process.exit(1); console.log("extensionless help ran");',
+    direct: '#!/bin/sh\n[ "$1" = "--help" ] || exit 1\nprintf "direct executable ran\\n"\n',
+  });
+  for (const [binary, marker] of [["script", /extensionless help ran/], ["direct", /direct executable ran/]] as const) {
+    const result = cli.verify(name, version, "--bin", binary);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, marker);
+  }
 });
 
 test("the executable must be declared by and contained in the installed artifact", (t) => {
