@@ -98,17 +98,41 @@ test("Bun loads the exact library export with no project PM CLI or tracker", (t)
 test("ordinary root and convention-directory asset manifests stay on the library path", (t) => {
   const lib = fixture(t, { exports: "./index.js" }, {
     "index.js": module,
-    "manifest.json": JSON.stringify({ name: "Web app", version, icons: [] }),
+    "manifest.json": JSON.stringify({ name: "Web app", version, manifest_version: 3, permissions: [], icons: [] }),
     "extensions/assets/manifest.json": JSON.stringify({ name: "Assets", entry: "icons.svg" }),
     "extensions/opaque/manifest.json": "asset compiler metadata",
     "extensions/null/manifest.json": "null",
     "extensions/string/manifest.json": '"asset metadata"',
     "extensions/NOTICE": "This directory contains library assets.",
+    "extensions/plain/README.txt": "No manifest here.",
+    ".custom/pm-extensions": "An ordinary file at a conventional directory path.",
   });
   const result = lib.verify(name, version);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /library entry ran/);
   assert.equal(existsSync(lib.tracker), false);
+});
+
+test("library verification ignores unrelated PM metadata without an extension declaration", (t) => {
+  const lib = fixture(t, { pm: "library build label", exports: "./index.js" }, { "index.js": module });
+  for (const pm of ["library build label", false, null, [], { docs: false }, { extensions: null }, { extensions: [] }]) {
+    writeFileSync(join(lib.packageDir, "package.json"), JSON.stringify({ name, version, pm, exports: "./index.js", type: "module" }));
+    const smoke = lib.verify(name, version);
+    assert.equal(smoke.status, 0, smoke.stderr);
+    assert.match(smoke.stdout, /library entry ran/);
+    assert.equal(existsSync(lib.tracker), false);
+  }
+});
+
+test("broken manifests with PM intent fail activation despite a working library export", (t) => {
+  for (const [path, fields] of [
+    ["manifest.json", { name, version, pm_min_version: "2026.11.24" }],
+    ["extensions/broken/manifest.json", { name, entry: "./index.js", pm_max_version: null }],
+    ["extensions/broken/manifest.json", { name, version, entry: false }],
+  ] as const) {
+    const extension = fixture(t, { exports: "./index.js" }, { [path]: JSON.stringify(fields), "index.js": module });
+    assertActivationFailsAfterInit(extension);
+  }
 });
 
 test("extension discovery rejects ambiguous or escaping sources and preserves explicit activation", (t) => {
@@ -136,17 +160,30 @@ test("extension discovery rejects ambiguous or escaping sources and preserves ex
   assert.ok(existsSync(declared.tracker));
   assert.doesNotMatch(activated.stdout, /library entry ran/);
 
-  const missing = fixture(t, { pm: { extensions: ["missing"] } }, files);
-  const absent = missing.verify(name, version);
-  assert.equal(absent.status, 1);
-  assert.match(absent.stderr, /^pm-activation:.*Unable to locate a pm extension manifest/m);
-  assert.equal(existsSync(missing.tracker), false);
+  for (const [path, assets] of [
+    ["missing", files], ["extensions", { "extensions/assets/manifest.json": '{"icons":[]}', "index.js": module }],
+  ] as const) {
+    const missing = fixture(t, { pm: { extensions: [path] } }, assets);
+    const absent = missing.verify(name, version);
+    assert.equal(absent.status, 1);
+    assert.match(absent.stderr, /^pm-activation:.*Unable to locate a pm extension manifest/m);
+    assert.equal(existsSync(missing.tracker), false);
+  }
+
+  for (const extensions of [false, ["  "], ["extensions/*"], ["!extensions"]]) {
+    const invalidDeclaration = fixture(t, { pm: { extensions }, main: "./index.js" }, { "index.js": module });
+    const result = invalidDeclaration.verify(name, version);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^pm-activation:.*(?:string paths|concrete extension paths)/m);
+    assert.equal(existsSync(invalidDeclaration.tracker), false);
+  }
 });
 
 test("a root asset manifest cannot hide a real conventional or declared extension", (t) => {
   for (const [metadata, rootAsset] of [
     [{}, true], [{ pm: { extensions: ["extensions/real"] } }, true],
     [{ pm: { extensions: ["extensions"] } }, true], [{ pm: { extensions: ["extensions/real"] } }, false],
+    [{ pm: { extensions: " extensions " } }, false],
   ] as const) {
     const extension = fixture(t, metadata, {
       ...(rootAsset ? { "manifest.json": JSON.stringify({ name: "Web app", start_url: "/" }) } : {}),

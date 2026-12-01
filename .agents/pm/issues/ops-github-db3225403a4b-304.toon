@@ -2,13 +2,14 @@ id: ops-github-db3225403a4b-304
 title: Verify Bun-installed libraries without requiring PM extension activation
 description: "GH issue #304: https://github.com/unbraind/pm-ops/issues/304 · author @unbraind · created 2026-11-19T08:34:22Z · updated 2026-11-19T08:34:22Z"
 type: Issue
+pm_format_version: 2
 status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#304","github_author:unbraind"
 created_at: "2026-11-19T08:34:22Z"
-updated_at: "2026-12-01T07:05:25.255Z"
+updated_at: "2026-12-01T08:13:34.006Z"
 author: pm-github
-comments[11]{created_at,author,text}:
+comments[13]{created_at,author,text}:
   "2026-12-01T05:00:28.475Z",codex-agent,"Reproduced in a plain disposable project with the published pm-brand@2026.11.19 artifact. Bun installed the exact version and loaded its root import. Tracker init succeeded, then package install exited 2 with the missing extension manifest diagnostic. The reusable workflow still does unconditional activation and labels the failure a mirror problem. Both excluded PRs modify that workflow; this change will deliver an independently runnable post-install verifier and behavioral tests, with workflow wiring tracked by #304."
   "2026-12-01T05:12:48.281Z",codex-agent,"The standalone verifier loaded the published Brand artifact. npm archives for Brand 2026.10.17 and 2026.11.19 have identical 152-path inventories. Packed Bun fixtures cover the public import, standalone bin, declared and conventional extension paths, and distinct failure stages. The pinned CLI needs an explicit automation author for strict health after activation in a fresh non-git tracker. The verifier attributes those disposable writes to pm-ops-release-verifier. The existing Brand caller still pins the affected revision. Its rollout is tracked in ops-cnyf and https://github.com/unbraind/pm-brand/issues/81."
   "2026-12-01T05:15:18.117Z",codex-agent,"Revert proof for scripts/verify-bun-install.ts with node --test --test-concurrency=2 test/verify-bun-install.test.ts filtered by test name. Eight independent behavior reversions produced nine expected assertion failures: bypass exact installed version (1), force activation for libraries as in the old workflow (1), bypass standalone bin smoke (1), skip extension activation (1), ignore conventional manifests (1), ignore a declared extension when its manifest is absent (1), remove the disposable activation author and fail strict health (1), and collapse all diagnostics to bun-install (2). After restoration, the same test file passed 8/8 with zero skipped via pm test --run --progress. Both TypeScript checks and lint passed. Daily Release wiring and its overall job diagnostic remain open in #304 because the protected workflow files are in #342 and #344."
@@ -20,11 +21,13 @@ comments[11]{created_at,author,text}:
   "2026-12-01T07:01:27.862Z",codex-agent,"Exact head 8cc8c87 passed TypeScript and lint in CI. The release gate stopped before coverage at the unchanged 0% duplication threshold, which reported two repeated activation assertion blocks in the verifier test file. Sharing the assertions within that test file preserves every behavioral check. CI evidence: https://github.com/unbraind/pm-ops/actions/runs/46594559166."
   "2026-12-01T07:03:11.804Z",codex-agent,Shared activation checks removed both duplication findings without changing the verifier or dropping any assertion. The named verifier test passed 17/17 with zero skipped. Duplication passed at 0% and zero clone pairs across 156 sources. Both TypeScript checks and lint passed.
   "2026-12-01T07:05:14.037Z",codex-agent,"Cubic review 4750416105 correctly notes that the verifier reports the missing-manifest error itself when an unrelated root manifest would mask a missing declared source. The original CLI would select the asset manifest and report it as invalid. The issue requires the missing-manifest error, which the packed regression and revert proof already enforce. Clarified the operator documentation to distinguish this preflight diagnostic from the CLI path."
+  "2026-12-01T08:10:10.229Z",codex-agent,"Round 2 reproduced all three findings on 5982aa8. General rules: classify PM intent independently of manifest validity; use the same content-aware scan for every discovered directory candidate; interpret metadata only when it declares the capability being verified. Revert proof: restoring validity-as-intent passed a malformed extension as a library and failed its regression; restoring filename-first discovery for declared containers without a root manifest reintroduced asset ambiguity and failed the mixed-container regression; restoring unconditional SDK metadata validation rejected a library string label and failed the metadata matrix. Three independent restorations produced three expected assertion failures. The pinned SDK collector and generic metadata consumers elsewhere remain follow-up candidates. The original 180-second linked-test watchdog timed out on this host. The stored wrapper limit is now 300 seconds with the same test file, concurrency, tests, and assertions."
+  "2026-12-01T08:13:17.319Z",codex-agent,"Restored source passed 19/19 linked verifier tests with zero skipped in 206 seconds under the 300-second wrapper. Both TypeScript checks, lint, and duplication passed, with zero clone pairs across 156 sources. Revalidated code, docs and test links. Scope stays within the verifier, its tests and documentation, and issue history."
 files[2]{path,scope}:
   scripts/verify-bun-install.ts,project
   test/verify-bun-install.test.ts,project
-tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
-  node --test --test-concurrency=2 test/verify-bun-install.test.ts,project,180,codex-agent,"2026-12-01T05:06:12.694Z",local_mutation,fix/bun-library-verify-without-activation
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},updated_by,updated_at}:
+  node --test --test-concurrency=2 test/verify-bun-install.test.ts,project,300,codex-agent,"2026-12-01T05:06:12.694Z",local_mutation,fix/bun-library-verify-without-activation,codex-agent,"2026-12-01T08:09:29.884Z"
 docs[1]{path,scope}:
   docs/bun-install-verification.md,project
 github_close_reason: ""

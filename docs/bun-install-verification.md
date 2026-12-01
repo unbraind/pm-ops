@@ -21,13 +21,18 @@ check needs no PM tracker or PM CLI in the consumer project.
 
 For a package with `pm.extensions` entries or a conventional PM manifest, install
 the caller's exact `@unbrained/pm-cli` pin in the disposable project first. The
-verifier recognizes implicit manifests by their PM name, version and entry
-fields. A generic asset manifest can coexist with a library or a nested extension.
+verifier recognizes PM intent from `pm_min_version`, `pm_max_version`, or the
+combination of `name`, `version`, and `entry` keys. PM activation validates the
+values, so a broken extension still fails verification even if its library
+export works. Declared directory containers and conventional directories use
+the same content check on child manifests. An explicitly named manifest
+directory still requires activation. Library metadata under `pm` is ignored
+unless it declares extension paths.
 The verifier resolves that CLI through its package's bin declaration and runs it
 with Bun to initialize a tracker, activate the installed artifact and check
 strict health. It attributes tracker writes to
 `pm-ops-release-verifier`. A declared extension with a missing manifest reports
-a missing-manifest error. When an unrelated root manifest would mask the missing
+a missing-manifest error. When an unrelated manifest would mask the missing
 declared source in the CLI, the verifier reports the error before activation.
 
 An unsuccessful `bun add` belongs to the registry/install step. The verifier
