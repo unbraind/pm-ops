@@ -4,9 +4,9 @@ import { commandArguments, commandName, tokenizeCommands, type ShellCommand, typ
 
 /** Operand behavior for npm 11 configuration names and shorthand expansions. */
 type NpmOption = "value" | "string" | "strings" | "call" | "flag" | "fixed" | "browser" | "color" | "nullable" |
-  "package" | "short-p" | "yes" | "no-yes" | "no-install";
+  "package" | "short-p" | "yes" | "no-yes" | "no-install" | "removed-flag" | "removed-value";
 
-/** Canonical npm 11.21.0 config names and aliases. Alias keys carry a leading hyphen. */
+/** Canonical npm 11.21.0 names, aliases with a leading hyphen, and npx-only handling. */
 const NPM_OPTIONS = new Map<string, NpmOption>([
   ...[
     "access", "allow-directory", "allow-file", "allow-git", "allow-remote", "also", "audit-level", "auth-type", "before",
@@ -17,7 +17,7 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
     "min-release-age", "node-gyp", "omit", "only", "orgs-permission", "packages-and-scopes-permission", "prefix",
     "provenance-file", "proxy", "registry", "sbom-format", "sbom-type", "searchlimit", "searchstaleness", "umask",
     "userconfig", "which",
-    "-C", "-L", "-reg", "-enjoy-by", "-archive", "-from", "-to", "-max-sockets",
+    "-C", "-L", "-reg", "-enjoy-by",
   ].map((name): [string, NpmOption] => [name, "value"]),
   ...[
     "diff-dst-prefix", "diff-src-prefix", "editor", "git", "heading", "init-author-email", "init-author-name",
@@ -57,6 +57,8 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
   ["-no", "no-yes"],
   ["-n", "no-yes"],
   ["-no-install", "no-install"], // npx translates this to --yes=false
+  ...["always-spawn", "ignore-existing", "shell-auto-fallback"].map((name): [string, NpmOption] => ["npx:" + name, "removed-flag"]),
+  ...["npm", "node-arg", "n"].map((name): [string, NpmOption] => ["npx:" + name, "removed-value"]),
 ]);
 
 /** Index exact names and unique prefixes without guessing at ambiguous spellings. */
@@ -72,13 +74,13 @@ function optionPrefixes(names: string[]): ReadonlyMap<string, string | undefined
   return prefixes;
 }
 
-const CONFIG_PREFIXES = optionPrefixes([...NPM_OPTIONS.keys()].filter(name => !name.startsWith("-")));
+const CONFIG_PREFIXES = optionPrefixes([...NPM_OPTIONS.keys()].filter(name => !name.startsWith("-") && !name.startsWith("npx:")));
 const ALIAS_PREFIXES = optionPrefixes([...NPM_OPTIONS.keys()].filter(name => name.startsWith("-")).map(name => name.slice(1)));
 
 /** Resolve npm config names before shorthand prefixes, with negation kept separate from operand type. */
 function npmOption(name: string): { option?: NpmOption; negated?: boolean; abbreviated: boolean } {
   const key = name.replace(/^-+/, "");
-  const exact = NPM_OPTIONS.get(key) ?? NPM_OPTIONS.get("-" + key);
+  const exact = key.startsWith("npx:") ? undefined : NPM_OPTIONS.get(key) ?? NPM_OPTIONS.get("-" + key);
   if (exact !== undefined) return { option: exact, abbreviated: false };
   let canonical = key;
   let negated: boolean | undefined;
@@ -148,9 +150,17 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
       const equals = word.indexOf("=");
       const name = equals < 0 ? word : word.slice(0, equals);
       const inline = equals < 0 ? undefined : word.slice(equals + 1);
+      const key = name.replace(/^-+/, "");
+      // npx strips retired switches from the original argv before npm
+      // expands groups or parses values. A later synthetic token is npm-owned.
+      const removed = isNpx && word === args[argumentIndex] ? NPM_OPTIONS.get("npx:" + key) : undefined;
+      if (removed === "removed-flag" || removed === "removed-value") {
+        if (removed === "removed-value" && inline === undefined && words[index + 1] !== undefined) index++;
+        continue;
+      }
       const { option, negated, abbreviated } = npmOption(name);
-      if (option === undefined && /^-[A-Za-z]{2,}$/.test(name)) {
-        const group = Array.from(name.slice(1), letter => "-" + letter);
+      if ((option === undefined || abbreviated) && key.length > 1) {
+        const group = Array.from(key, letter => "-" + letter);
         if (group.every(short => NPM_OPTIONS.has(short))) {
           if (inline !== undefined) group[group.length - 1] += "=" + inline;
           words.splice(index, 1, ...group.map(value => ({ value, argumentIndex })));
@@ -258,11 +268,13 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
     const words = args.map(token => originalWords.get(token) ?? token.value);
     const classification = classifyNpm(program, words);
     if (classification.installs) return [[program, ...words]];
-    if (classification.call?.value) {
+    if (classification.call !== undefined) {
       // The shared shell tokenizer stops after eight evaluation levels.
       // Refuse an unreadable call rather than treating it as install-free.
-      if (depth >= 8 || args[classification.call.argumentIndex]?.unresolved) return [[program, ...words]];
-      return scanNpmInstalls(classification.call.value, depth + 1);
+      if (args[classification.call.argumentIndex]?.unresolved) return [[program, ...words]];
+      if (classification.call.value) {
+        return depth >= 8 ? [[program, ...words]] : scanNpmInstalls(classification.call.value, depth + 1);
+      }
     }
     if (classification.child === undefined) return [];
     executing = classification.child.map(({ value, argumentIndex }) => {

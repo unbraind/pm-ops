@@ -241,7 +241,7 @@ test("disabling prompts still permits acquisition of npm directory specs", () =>
 
 test("npm exec call operands are inspected as child shell commands", () => {
   for (const runner of ["npm exec", "npm x", "npx --no-install"]) {
-    for (const option of ["--call=", "--call ", "-c=", "-c ", "--cal="]) {
+    for (const option of ["--call=", "--call ", "-c=", "-c "]) {
       const script = `${runner} ${option}'npm ci && npm update'`;
       assert.deepEqual(npmInstalls(script), [["npm", "ci"], ["npm", "update"]], script);
     }
@@ -249,6 +249,8 @@ test("npm exec call operands are inspected as child shell commands", () => {
     assertNoNpmInstalls(`${runner} --call='npm ci' --call='echo npm ci'`);
   }
   assert.deepEqual(npmInstalls(`npm exec --call='npx --no-install -c "npm ci"'`), [["npm", "ci"]]);
+  // npm groups c, a and l before considering config abbreviations.
+  assert.deepEqual(npmInstalls("npm exec --cal='npm ci'"), [["npm", "exec", "--cal=npm ci"]]);
   assert.throws(() => assertNoNpmInstalls('npm exec --call="$BOOTSTRAP_CHILD"'), /must not install/);
   let nested = "npm ci";
   for (let depth = 0; depth < 10; depth++) nested = "npm exec --call=" + JSON.stringify(nested);
@@ -256,6 +258,47 @@ test("npm exec call operands are inspected as child shell commands", () => {
   assertNoNpmInstalls("npx --no-install node --call='npm ci'");
   assertNoNpmInstalls("npm exec --no-yes -- node --call='npm ci'");
   assertNoNpmInstalls("npm run print --call='npm ci'");
+});
+
+test("unknown former npm config spellings leave the next command positional", () => {
+  for (const name of ["archive", "from", "max-sockets"]) for (const dash of ["-", "--"]) {
+    assert.deepEqual(npmInstalls(`npm ${dash}${name} ci`), [["npm", `${dash}${name}`, "ci"]]);
+    assertNoNpmInstalls(`npm ${dash}${name}=ci view fixture`);
+  }
+});
+
+test("npx removes obsolete options before finding its child", () => {
+  for (const option of ["--node-arg", "--npm", "-n"]) {
+    for (const operand of [" unused", "=unused"]) {
+      assert.deepEqual(npmInstalls(`npx --no-install ${option}${operand} npm ci`), [["npm", "ci"]]);
+      assertNoNpmInstalls(`npx --no-install ${option}${operand} echo npm ci`);
+    }
+  }
+  for (const option of ["--always-spawn", "--ignore-existing", "--shell-auto-fallback"]) {
+    assert.deepEqual(npmInstalls(`npx --no-install ${option} npm ci`), [["npm", "ci"]]);
+  }
+  assertNoNpmInstalls("npm -n exec fixture");
+  assertNoNpmInstalls("npx --no-install echo --node-arg unused npm ci");
+});
+
+test("npm groups shorthands regardless of dash count", () => {
+  for (const dash of ["-", "--", "---"]) for (const group of ["lC", "gC", "fw"]) {
+    for (const separator of [" ", "="]) {
+      assert.equal(npmInstalls(`npm ${dash}${group}${separator}fixture ci`).length, 1, group);
+      assertNoNpmInstalls(`npm ${dash}${group}${separator}ci view fixture`);
+    }
+  }
+});
+
+test("empty unresolved call values are refused while literal empty values are inert", () => {
+  for (const runner of ["npm exec", "npm x", "npx --no-install"]) {
+    for (const flag of ["--call=", "--call ", "-c="]) {
+      const script = runner + " " + flag + '"$(printf \'%s\' \'npm ci\')"';
+      assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+      assertNoNpmInstalls(runner + " " + flag + '""');
+    }
+  }
+  assert.deepEqual(npmInstalls('npm exec --no-yes --call="" npm ci'), [["npm", "ci"]]);
 });
 
 test("the release and CI setup steps still allow exactly the pinned npm bootstrap", () => {
