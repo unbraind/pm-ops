@@ -1080,7 +1080,7 @@ jobs:
                     | select(all(.comments.nodes[];
                         .author.__typename == "Bot" and
                         (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-                    | .id' 2>/dev/null)"; then
+                    | .id')"; then
             echo "::error::Could not read all review-thread pages for release PR #$pr_number"
             exit 1
           fi
@@ -1180,7 +1180,7 @@ jobs:
                     | select(all(.comments.nodes[];
                         .author.__typename == "Bot" and
                         (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-                    | .id' 2>/dev/null)"; then
+                    | .id')"; then
             echo "::error::Could not read all review-thread pages for release PR #$pr_number"
             exit 1
           fi

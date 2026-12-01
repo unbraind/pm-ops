@@ -325,8 +325,9 @@ selects the previous receipt if the push never happened. It selects the
 journaled replacement when the lease lands and refuses an unrelated open head
 even if someone removed the description markers.
 
-The request and scheduled recovery both read live main, the PR and all journal
-pages together before requesting exact-head squash. They verify the downloaded
+The request and scheduled recovery check that live main still matches the
+prepared base. They read live main, the PR and all journal pages together
+before requesting exact-head squash. They verify the downloaded
 manifest, release notes and packed package against the selected receipt. Both
 paths require a complete review-thread read before resolving eligible bot-only
 threads and proceeding to squash. Scheduled recovery repeats the request if squash
@@ -350,6 +351,7 @@ still require the current caller identity.
 After the replacement head has confirmed squash auto-merge or has merged,
 scheduled recovery can replay its recorded supersession plan. Only targets
 still at their prepared heads qualify, including on an interrupted close retry.
+Each retirement and close also rechecks the successor.
 Older number-only plans remain readable but cannot authorize a close. If a staged push
 finishes during closure, retry explicit retirement to verify and record the
 actual closed head.

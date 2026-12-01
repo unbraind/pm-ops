@@ -183,7 +183,8 @@ export async function discoverCandidatePrs(repository: string, base: string, api
   for (const issue of eligible) {
     const snapshot = history.get(issue.number);
     if (workflow && snapshot?.pr.state === "closed" &&
-      (!ownsContinuationPr(identity(snapshot.pr), repository, base) ||
+      ((scope === "active" && !snapshot.pr.merged) ||
+        !ownsContinuationPr(identity(snapshot.pr), repository, base) ||
         !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments, scope === "operator").receipt)) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
     if (ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
@@ -799,25 +800,36 @@ interface SupersessionAuthorization { successorHead: string; journal?: string; h
 
 /** Retire owned superseded receipts before closing; every failed mutation remains visible. */
 export async function closeSuperseded(numbers: number[], successor: number, repository: string, api: ReleaseApi = githubApi, workflow?: string, authorization?: SupersessionAuthorization): Promise<void> {
-  const current = await api(`repos/${repository}/pulls/${successor}`) as RestPr;
-  if (!ownsContinuationPr(identity(current), repository, "main") || (current.state !== "open" && !current.merged)) throw new Error("Untrusted successor PR");
-  const selectedSuccessor = workflow ? await selectCandidate(current, repository, workflow, api) : null;
-  const successorReceipt = selectedSuccessor ? selectedSuccessor.receipt : parseCandidateReceipt(current.body ?? "");
-  if (!successorReceipt || successorReceipt.candidate.repository !== repository || successorReceipt.candidate.headSha !== current.head.sha) throw new Error("Untrusted successor receipt");
-  if (authorization && (current.head.sha !== authorization.successorHead || !selectedSuccessor?.pushed
-    || (authorization.journal !== undefined && selectedSuccessor.journal !== authorization.journal)
-    || (!current.merged && current.auto_merge?.merge_method !== "squash"))) throw new Error("Untrusted successor refresh");
-  const preparedHeads = selectedSuccessor?.intent?.supersededHeads;
+  const readSuccessor = async () => {
+    let current = await api(`repos/${repository}/pulls/${successor}`) as RestPr;
+    if (!ownsContinuationPr(identity(current), repository, "main") || (current.state !== "open" && !current.merged)) throw new Error("Untrusted successor PR");
+    const selected = workflow ? await selectCandidate(current, repository, workflow, api) : null;
+    const receipt = selected ? selected.receipt : parseCandidateReceipt(current.body ?? "");
+    if (!receipt || receipt.candidate.repository !== repository || receipt.candidate.headSha !== current.head.sha) throw new Error("Untrusted successor receipt");
+    if (authorization) {
+      current = await checkCandidateState(current, repository, api);
+      if (current.head.sha !== authorization.successorHead || !selected?.pushed
+        || (authorization.journal !== undefined && selected.journal !== authorization.journal)
+        || (!current.merged && current.auto_merge?.merge_method !== "squash")) throw new Error("Untrusted successor refresh");
+    }
+    return { receipt, journal: selected?.journal, preparedHeads: selected?.intent?.supersededHeads };
+  };
+  const admitted = await readSuccessor();
+  const assertCurrentSuccessor = async () => {
+    if (JSON.stringify(await readSuccessor()) !== JSON.stringify(admitted)) throw new Error("Supersession successor evidence changed");
+  };
   for (const number of numbers) {
     if (number === successor) continue;
     try {
       const pr = await api(`repos/${repository}/pulls/${number}`) as RestPr;
       if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "open") continue;
-      if (authorization && (preparedHeads?.[number] !== pr.head.sha
+      if (authorization && (admitted.preparedHeads?.[number] !== pr.head.sha
         || (authorization.heads && authorization.heads[number] !== pr.head.sha))) continue;
       const reason = `Superseded by release PR #${successor}.`;
       const selected = workflow ? await selectCandidate(pr, repository, workflow, api, reason) : undefined;
+      await assertCurrentSuccessor();
       const retirement = await retireReceipt(pr, repository, reason, api, selected?.receipt ?? undefined, selected?.journal);
+      await assertCurrentSuccessor();
       await closeRetiredCandidate(pr, repository, retirement, api, selected?.journal);
     } catch (error) { throw new Error(`Could not retire or close superseded release PR #${number}`, { cause: error }); }
   }

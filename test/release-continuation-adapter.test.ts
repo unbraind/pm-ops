@@ -2,7 +2,7 @@
 import "./provenance-trust-fixture.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "../subprocess.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -112,7 +112,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
   // there than in PR CI (2026-11-10: the default-cwd branch went uncovered only in the daily release's coverage gate).
   delete process.env.POST_RELEASE_SCRIPT; delete process.env.NPM_PROJECT_PATH;
   writeFileSync(join(root, "npm"), '#!/bin/sh\necho "$*" >> "$RELEASE_FIXTURE/hooks"\n'); chmodSync(join(root, "npm"), 0o755);
-  writeFileSync(join(root, "gh"), '#!/bin/sh\ncase "$1 $2" in\n"api graphql") cat "$RELEASE_FIXTURE/protection.json" ;;\napi\\ repos/*/rules/branches/main) printf "[]" ;;\napi\\ repos/*/branches/main) cat "$RELEASE_FIXTURE/branch-policy.json" ;;\n"pr merge") echo merge >> "$RELEASE_FIXTURE/merges"; echo "$*" >> "$RELEASE_FIXTURE/merge-args" ;;\n*) exit 9 ;;\nesac\n'); chmodSync(join(root, "gh"), 0o755);
+  writeFileSync(join(root, "gh"), '#!/bin/sh\ncase "$1 $2" in\n"api graphql") cat "$RELEASE_FIXTURE/protection.json" ;;\napi\\ repos/*/rules/branches/main) printf "[]" ;;\napi\\ repos/*/branches/main) cat "$RELEASE_FIXTURE/branch-policy.json" ;;\n"pr merge") echo merge >> "$RELEASE_FIXTURE/merges"; echo "$*" >> "$RELEASE_FIXTURE/merge-args"; echo merge >> "$RELEASE_FIXTURE/transitions" ;;\n*) exit 9 ;;\nesac\n'); chmodSync(join(root, "gh"), 0o755);
   let lastMergeArgs = "";
   globalThis.fetch = async (input, init) => {
     const mergeArgs = join(root, "merge-args");
@@ -1409,6 +1409,7 @@ test("squash rechecks all journal pages together with the live base and PR", asy
     const transport = globalThis.fetch;
     let confirmed = false;
     globalThis.fetch = async (input, init) => {
+      // before0 is used by cursor discovery. before1 is present only in the joint authorizing read.
       if (String(input).endsWith("/graphql") && JSON.parse(String(init?.body)).variables.before1 !== undefined) {
         confirmed = true;
         if (change === "base") Object.assign(f.state, { main: "7".repeat(40) });
@@ -1871,6 +1872,38 @@ test("supersession retires the authenticated earlier candidate without editing i
   });
 });
 
+test("supersession rechecks the successor independently for every predecessor", async () => {
+  for (const successor of ["closed", "merged", "different-receipt", "during-retirement"]) {
+    const f = remoteFixture();
+    Object.assign(f.pr, { state: "open", merged: false });
+    const first = supersededPr(f.pr);
+    const second = { ...structuredClone(first), number: 40 };
+    const mutated: number[] = [];
+    const api: ReleaseApi = async (path, method, body) => {
+      const pr = path.endsWith("/41") ? first : path.endsWith("/40") ? second : f.pr;
+      if (method === "PATCH") {
+        mutated.push(pr.number);
+        Object.assign(pr, body);
+        if (pr === first && pr.state === "closed") {
+          if (successor === "different-receipt") f.pr.body = candidateBody({ ...f.receipt, artifactId: 21 });
+          else Object.assign(f.pr, { state: "closed", merged: successor === "merged" });
+        }
+      } else if (method === "POST") {
+        mutated.push(Number(path.split("/").at(-2)));
+        if (successor === "during-retirement") Object.assign(f.pr, { state: "closed", merged: false });
+      }
+      return pr;
+    };
+    const merged = successor === "merged", replay = closeSuperseded([41, 40], 42, f.c.repository, api);
+    if (merged) await replay;
+    else await assert.rejects(replay, (error: unknown) =>
+      error instanceof Error && error.cause instanceof Error && /Untrusted successor PR|Supersession successor evidence changed/.test(error.cause.message));
+    assert.equal(first.state, successor === "during-retirement" ? "open" : "closed");
+    assert.equal(second.state, merged ? "closed" : "open");
+    assert.equal(mutated.includes(40), merged);
+  }
+});
+
 test("a supersession retry closes only the exact retirement it recorded", async () => {
   await withAdapter(async f => {
     await promoteRefreshFixture(f);
@@ -1969,12 +2002,14 @@ test("idle discovery batches 499 terminal PRs without hiding pending exact-head 
           const previous = number === 100 && (cursor === null || fault === "limit");
           if (number === 100 && !previous) assert.equal(cursor, "older");
           const reopened = fault === "reopened" && number === f.pr.number;
+          const closedUnmerged = fault === "closed-unmerged" && number === 103;
           const page = reopened ? [] : number !== 100 ? comments : previous ? comments.slice(1) : comments.slice(0, 1);
           return ["pr" + index, {
-            number, body: fault === "moving" && number === 100 && cursor ? "Changed archive" : pr.body, merged: pr.merged,
-            state: reopened ? "OPEN" : pr.merged ? "MERGED" : "CLOSED",
+            number, body: fault === "moving" && number === 100 && cursor ? "Changed archive" : pr.body, merged: !closedUnmerged && pr.merged,
+            state: reopened ? "OPEN" : pr.merged && !closedUnmerged ? "MERGED" : "CLOSED",
             author: number === 101 ? null : { login: "github-actions", __typename: "Bot" },
-            mergeCommit: reopened ? null : { oid: pr.merge_commit_sha }, headRefName: pr.head.ref, headRefOid: pr.head.sha,
+            mergeCommit: reopened || closedUnmerged ? null : { oid: pr.merge_commit_sha }, headRefName: pr.head.ref,
+            headRefOid: closedUnmerged ? "7".repeat(40) : pr.head.sha,
             headRepository: { nameWithOwner: pr.head.repo.full_name }, baseRefName: pr.base.ref,
             baseRepository: number === 102 ? null : { nameWithOwner: pr.base.repo.full_name },
             comments: {
@@ -2000,6 +2035,11 @@ test("idle discovery batches 499 terminal PRs without hiding pending exact-head 
     const output = await probeOutput(f);
     assert.match(output, /action=publish/);
     assert.deepEqual(outputReceipt(output), f.receipt);
+    fault = "closed-unmerged";
+    assert.match(await probeOutput(f), /action=publish/);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    await assert.rejects(runReleaseContinuation("probe"), /outside the recorded candidate refresh/);
+    delete process.env.RETIRE_UNPUBLISHED;
     fault = "reopened";
     setMergeState(f, false);
     f.state.main = f.c.baseSha;
@@ -2116,11 +2156,22 @@ test("entry point captures npm and GitHub-only manifests without executing packa
 test("entry point confirms durable receipt before enabling exact-head protected squash auto-merge", async () => {
   await withAdapter(async f => {
     f.pr.state = "open"; f.pr.merged = false; f.pr.body = "ordinary bot PR"; f.state.main = f.c.baseSha;
+    const transport = globalThis.fetch, events = join(f.root, "transitions");
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (String(input).endsWith("/graphql")) {
+        const proof = await response.clone().json() as { data: { repository: { pr0: { comments: { nodes: { body: string; author: { login: string } }[] } } } } };
+        assert.ok(proof.data.repository.pr0.comments.nodes.some(node =>
+          node.author.login === "github-actions" && node.body === f.state.comments[0]?.body && node.body.includes(JSON.stringify(f.receipt))));
+        appendFileSync(events, "journal-confirmed\n");
+      }
+      return response;
+    };
     await runReleaseContinuation("ownership"); await runReleaseContinuation("request");
     assert.deepEqual(JSON.parse(f.state.comments[0].body.split("\n")[1]).next, f.receipt);
     assert.equal(f.pr.body, "ordinary bot PR");
     assert.equal(readFileSync(join(f.root, "merges"), "utf8"), "merge\n");
-    assert.ok(f.calls.findIndex(call => call.method === "POST") < f.calls.length - 1);
+    assert.equal(readFileSync(events, "utf8"), "journal-confirmed\nmerge\n");
     assert.equal(f.calls.some(call => call.method === "PATCH"), false);
     process.env.SUPERSEDED_PR_NUMBERS = "42"; await runReleaseContinuation("supersede");
     delete process.env.SUPERSEDED_PR_NUMBERS; await runReleaseContinuation("supersede");

@@ -199,7 +199,10 @@ while [ "$#" -gt 1 ]; do
   if [ "$1" = "--jq" ]; then
     jq -r "$selector | $2" "$REVIEW_FIXTURE/threads.json" || exit
     if [ "$selector" = '.[]' ]; then
-      jq -e 'last.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage == false' "$REVIEW_FIXTURE/threads.json" >/dev/null
+      if ! jq -e 'last.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage == false' "$REVIEW_FIXTURE/threads.json" >/dev/null; then
+        echo 'review pagination was interrupted' >&2
+        exit 9
+      fi
     fi
     exit
   fi
@@ -253,8 +256,10 @@ exit 9
       }
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
       writeFileSync(join(root, "threads.json"), JSON.stringify([page([earlier], true)]));
-      assert.equal(runBashFixture(jobSteps[cleanup].run!, { encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH,
-        REVIEW_FIXTURE: root, GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } }).status, 1);
+      const partial = runBashFixture(jobSteps[cleanup].run!, { encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH,
+        REVIEW_FIXTURE: root, GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } });
+      assert.equal(partial.status, 1);
+      assert.match(partial.stderr, /review pagination was interrupted/);
       assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", "an incomplete walk cannot authorize a resolution");
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -264,6 +269,7 @@ test("the in-scope release guide includes authenticated comments in active-inten
   const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
   assert.match(docs, /active-intent inventory[\s\S]*workflow-authored comments[\s\S]*description-only count is a lower bound/);
   assert.match(docs, /exact-head\s+terminal proof[\s\S]*incomplete pages block the inventory/);
+  assert.match(docs, /check that live main still matches the\s+prepared base/);
 });
 
 test("the refresh request binds the successful prepare attempt across a failed-job rerun", () => {
@@ -308,7 +314,7 @@ test("the workflow binds superseded targets to the exact planning snapshot", () 
     for (const head of [older.headRefOid, "missing-head"]) {
       writeFileSync(prs, JSON.stringify([{ ...older, headRefOid: head }, newer]));
       const result: { status: number | null; stdout: string; stderr: string } = spawnSync(process.execPath, ["--input-type=module", "-", prs, tags], { input: program, encoding: "utf8", env: { ...process.env,
-        PM_OPS_MODULE: new URL("../dist/daily-release.js", import.meta.url).pathname, RELEASE_TODAY: "2026.11.04", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
+        PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)), RELEASE_TODAY: "2026.11.04", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
       if (head === older.headRefOid) {
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stdout, /^superseded_pr_numbers=41$/m);
