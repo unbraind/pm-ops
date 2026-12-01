@@ -226,7 +226,10 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
 
 /** Replace only the basename so shell assignments, options and redirections keep their role. */
 function protectProgram(token: ShellToken, originalWords: Map<ShellToken, string>): ShellToken {
-  const value = token.value.replace(/(^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/, "$1npm-check-$2");
+  // The shared walker splits basenames on slashes. Normalize the final
+  // separator while preserving the original argv for the contract result.
+  const value = token.value.replace(/(^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/,
+    (_match, separator: string, program: string) => (separator ? "/" : "") + "npm-check-" + program);
   if (value === token.value) return token;
   const protectedToken = { ...token, value };
   originalWords.set(protectedToken, token.value);

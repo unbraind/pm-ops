@@ -178,6 +178,20 @@ test("shell assignments and wrapper options keep their role before npm runners",
   }
 });
 
+test("Windows runner paths use the same shell positions as slash paths", () => {
+  for (const root of [".", "C:\\Program Files\\nodejs", "\\\\server\\tools"]) {
+    const npm = `'${root}\\npm.cmd'`;
+    const npx = `'${root}\\npx.cmd'`;
+    const timeout = `'${root}\\timeout'`;
+    assert.deepEqual(npmInstalls(`& ${npm} ci`), [["npm", "ci"]]);
+    assert.deepEqual(npmInstalls(`& ${npx} --no-install npm ci`), [["npm", "ci"]]);
+    assert.equal(npmInstalls(`& ${npx} --no-install ${npm} ci`).length, 1);
+    assert.deepEqual(npmInstalls(`& ${timeout} 1 ${npm} ci`), [["npm", "ci"]]);
+    assert.deepEqual(npmInstalls(`CACHE="${root}\\npm.cmd" npm ci`), [["npm", "ci"]]);
+    assertNoNpmInstalls(`echo ${npm} ci`);
+  }
+});
+
 test("npm string operands leave following switches available to the parser", () => {
   for (const runner of ["npm exec", "npm x", "npx"]) {
     for (const option of ["--tag", "--scope", "--user-agent", "--call", "-c"]) {
@@ -208,6 +222,7 @@ test("negated switches preserve attached operands outside their boolean type", (
   }
   assertNoNpmInstalls("npm --unknown=ci");
   assert.throws(() => assertNoNpmInstalls("npm exec --no-package=semver"), /must not install/);
+  assert.throws(() => assertNoNpmInstalls("npm exec --no-package semver --no-yes"), /must not install/);
 });
 
 test("disabling prompts still permits acquisition of npm directory specs", () => {
