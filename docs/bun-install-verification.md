@@ -26,8 +26,9 @@ fields. A generic asset manifest can coexist with a library or a nested extensio
 The verifier resolves that CLI through its package's bin declaration and runs it
 with Bun to initialize a tracker, activate the installed artifact and check
 strict health. It attributes tracker writes to
-`pm-ops-release-verifier`. A declared extension with a missing manifest surfaces
-the CLI's missing-manifest error.
+`pm-ops-release-verifier`. A declared extension with a missing manifest reports
+a missing-manifest error. When an unrelated root manifest would mask the missing
+declared source in the CLI, the verifier reports the error before activation.
 
 An unsuccessful `bun add` belongs to the registry/install step. The verifier
 labels its own failures `bun-install` for argument or installed-identity errors,
