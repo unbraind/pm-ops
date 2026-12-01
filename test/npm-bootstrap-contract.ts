@@ -2,66 +2,95 @@
 import assert from "node:assert/strict";
 import { commandArguments, commandName, tokenizeCommands, type ShellCommand, type ShellToken } from "../shell-scan.ts";
 
-/** How an npm option consumes argv, including options that affect exec acquisition. */
-type NpmOption = "value" | "flag" | "fixed" | "browser" | "color" | "nullable" | "package" | "short-p" |
-  "yes" | "no-yes" | "no-install";
+/** Operand behavior for npm 11 configuration names and shorthand expansions. */
+type NpmOption = "value" | "string" | "strings" | "call" | "flag" | "fixed" | "browser" | "color" | "nullable" |
+  "package" | "short-p" | "yes" | "no-yes" | "no-install";
 
-/** npm 11 configuration names and shorthand expansions, grouped by operand behavior. */
+/** Canonical npm 11.21.0 config names and aliases. Alias keys carry a leading hyphen. */
 const NPM_OPTIONS = new Map<string, NpmOption>([
   ...[
-    "access", "allow-directory", "allow-file", "allow-git", "allow-remote", "allow-scripts", "also", "archive",
-    "audit-level", "auth-type", "before", "ca", "cache", "cache-max", "cache-min", "cafile", "call", "cert", "cidr",
-    "cpu", "depth", "diff", "diff-dst-prefix", "diff-src-prefix", "diff-unified", "editor", "expect-result-count", "expires",
-    "fetch-retries", "fetch-retry-factor", "fetch-retry-maxtimeout", "fetch-retry-mintimeout", "fetch-timeout",
-    "from", "git", "globalconfig", "heading", "https-proxy", "_auth", "include", "init-author-email", "init-author-name",
-    "init-author-url", "init-license", "init-module", "init-type", "init-version", "init.author.email", "init.author.name",
-    "init.author.url", "init.license", "init.module", "init.version", "install-strategy", "key", "libc", "local-address",
-    "location", "lockfile-version", "loglevel", "logs-dir", "logs-max", "maxsockets", "max-sockets", "message",
-    "min-release-age", "min-release-age-exclude", "name", "node-gyp", "node-options", "noproxy", "omit", "only", "orgs",
-    "orgs-permission", "os", "otp", "pack-destination", "packages", "packages-and-scopes-permission", "password",
-    "prefix", "preid", "provenance-file", "proxy", "registry", "replace-registry-host", "save-prefix", "sbom-format",
-    "sbom-type", "scope", "scopes", "script-shell", "searchexclude", "searchlimit", "searchopts", "searchstaleness",
-    "shell", "tag", "tag-version-prefix", "to", "token-description", "umask", "user-agent", "userconfig", "viewer",
-    "which", "workspace",
-  ].map((name): [string, NpmOption] => ["--" + name, "value"]),
-  ...[
-    "-C", "-L", "-c", "-m", "-w", "-reg", "--reg", "-enjoy-by", "--enjoy-by",
+    "access", "allow-directory", "allow-file", "allow-git", "allow-remote", "also", "audit-level", "auth-type", "before",
+    "cache", "cache-max", "cache-min", "cafile", "depth", "diff-unified", "expect-result-count", "expires", "fetch-retries",
+    "fetch-retry-factor", "fetch-retry-maxtimeout", "fetch-retry-mintimeout", "fetch-timeout", "globalconfig", "https-proxy",
+    "include", "init-author-url", "init-module", "init-version", "init.author.url", "init.module", "init.version",
+    "install-strategy", "local-address", "location", "lockfile-version", "loglevel", "logs-dir", "logs-max", "maxsockets",
+    "min-release-age", "node-gyp", "omit", "only", "orgs-permission", "packages-and-scopes-permission", "prefix",
+    "provenance-file", "proxy", "registry", "sbom-format", "sbom-type", "searchlimit", "searchstaleness", "umask",
+    "userconfig", "which",
+    "-C", "-L", "-reg", "-enjoy-by", "-archive", "-from", "-to", "-max-sockets",
   ].map((name): [string, NpmOption] => [name, "value"]),
   ...[
-    "--all", "--audit", "--dry-run", "--engine-strict", "--force", "--fund", "--global", "--ignore-scripts",
-    "--json", "--legacy-peer-deps", "--offline", "--package-lock", "--parseable", "--silent", "--strict-peer-deps",
-    "--usage", "--version",
-    "-?", "-B", "-D", "-E", "-H", "-O", "-P", "-S", "-a", "-f", "-g", "-h", "-l", "-v",
-    "-desc", "--desc", "-help", "--help", "-iwr", "--iwr", "-porcelain", "--porcelain",
-    "-readonly", "--readonly", "-local", "--local",
-  ].map((name): [string, NpmOption] => [name, "flag"]),
+    "diff-dst-prefix", "diff-src-prefix", "editor", "git", "heading", "init-author-email", "init-author-name",
+    "init-license", "init-type", "init.author.email", "init.author.name", "init.license", "message", "pack-destination",
+    "preid", "save-prefix", "scope", "searchexclude", "searchopts", "shell", "tag", "tag-version-prefix", "user-agent",
+    "viewer", "-m",
+  ].map((name): [string, NpmOption] => [name, "string"]),
   ...[
-    "-d", "-dd", "-ddd", "-q", "-s", "-quiet", "--quiet", "-silent", "--silent", "-verbose", "--verbose",
-  ].map((name): [string, NpmOption] => [name, "fixed"]),
-  ["--browser", "browser"],
-  ["--no-browser", "browser"],
-  ["--color", "color"],
-  ["--no-color", "color"],
-  ["--workspaces", "nullable"],
-  ["--no-workspaces", "nullable"],
-  ["-ws", "nullable"],
-  ["--ws", "nullable"],
-  ["--expect-results", "nullable"],
-  ["--no-expect-results", "nullable"],
-  ["--optional", "nullable"],
-  ["--no-optional", "nullable"],
-  ["--production", "nullable"],
-  ["--no-production", "nullable"],
-  ["--package", "package"],
+    "_auth", "allow-scripts", "ca", "cert", "cidr", "cpu", "diff", "key", "libc", "min-release-age-exclude", "name",
+    "node-options", "noproxy", "orgs", "os", "otp", "packages", "password", "replace-registry-host", "scopes",
+    "script-shell", "token-description", "workspace", "-w",
+  ].map((name): [string, NpmOption] => [name, "strings"]),
+  ...[
+    "all", "allow-same-version", "allow-scripts-pending", "allow-scripts-pin", "audit", "bin-links", "bypass-2fa",
+    "commit-hooks", "dangerously-allow-all-scripts", "description", "dev", "diff-ignore-all-space", "diff-name-only",
+    "diff-no-prefix", "diff-text", "dry-run", "engine-strict", "force", "foreground-scripts", "format-package-lock",
+    "fund", "git-tag-version", "global", "global-style", "if-present", "ignore-scripts", "include-attestations",
+    "include-staged", "include-workspace-root", "init-private", "install-links", "json", "legacy-bundling",
+    "legacy-peer-deps", "link", "long", "offline", "omit-lockfile-registry-resolved", "package-lock",
+    "package-lock-only", "packages-all", "parseable", "prefer-dedupe", "prefer-offline", "prefer-online", "progress",
+    "provenance", "read-only", "rebuild-bundle", "save", "save-bundle", "save-dev", "save-exact", "save-optional",
+    "save-peer", "save-prod", "shrinkwrap", "sign-git-commit", "sign-git-tag", "strict-allow-scripts", "strict-peer-deps",
+    "strict-ssl", "timing", "unicode", "update-notifier", "usage", "version", "versions", "workspaces-update",
+    "-?", "-B", "-D", "-E", "-H", "-O", "-P", "-S", "-a", "-f", "-g", "-h", "-l", "-v",
+    "-desc", "-help", "-iwr", "-porcelain", "-readonly", "-local",
+  ].map((name): [string, NpmOption] => [name, "flag"]),
+  ...["-d", "-dd", "-ddd", "-q", "-s", "-quiet", "-silent", "-verbose"].map((name): [string, NpmOption] => [name, "fixed"]),
+  ...["expect-results", "optional", "production", "workspaces", "-ws"].map((name): [string, NpmOption] => [name, "nullable"]),
+  ["browser", "browser"],
+  ["color", "color"],
+  ["call", "call"],
+  ["-c", "call"],
+  ["package", "package"],
   ["-p", "short-p"], // npx --package, npm --parseable
-  ["--yes", "yes"],
+  ["yes", "yes"],
   ["-y", "yes"],
-  ["--no-yes", "no-yes"],
-  ["--no", "no-yes"],
   ["-no", "no-yes"],
   ["-n", "no-yes"],
-  ["--no-install", "no-install"], // npx translates this to --yes=false
+  ["-no-install", "no-install"], // npx translates this to --yes=false
 ]);
+
+/** Index exact names and unique prefixes without guessing at ambiguous spellings. */
+function optionPrefixes(names: string[]): ReadonlyMap<string, string | undefined> {
+  const prefixes = new Map<string, string | undefined>();
+  for (const name of names) {
+    for (let length = 1; length <= name.length; length++) {
+      const prefix = name.slice(0, length);
+      prefixes.set(prefix, prefixes.has(prefix) ? undefined : name);
+    }
+  }
+  for (const name of names) prefixes.set(name, name);
+  return prefixes;
+}
+
+const CONFIG_PREFIXES = optionPrefixes([...NPM_OPTIONS.keys()].filter(name => !name.startsWith("-")));
+const ALIAS_PREFIXES = optionPrefixes([...NPM_OPTIONS.keys()].filter(name => name.startsWith("-")).map(name => name.slice(1)));
+
+/** Resolve npm config names before shorthand prefixes, with negation kept separate from operand type. */
+function npmOption(name: string): { option?: NpmOption; negated?: boolean; abbreviated: boolean } {
+  const key = name.replace(/^-+/, "");
+  const exact = NPM_OPTIONS.get(key) ?? NPM_OPTIONS.get("-" + key);
+  if (exact !== undefined) return { option: exact, abbreviated: false };
+  let canonical = key;
+  let negated: boolean | undefined;
+  while (canonical.toLowerCase().startsWith("no-")) {
+    canonical = canonical.slice(3);
+    negated = !negated;
+  }
+  const config = CONFIG_PREFIXES.get(canonical);
+  const alias = negated === undefined ? ALIAS_PREFIXES.get(key) : undefined;
+  const option = config !== undefined ? NPM_OPTIONS.get(config) : NPM_OPTIONS.get("-" + (alias ?? ""));
+  return { option, negated, abbreviated: config !== canonical };
+}
 
 /** Install aliases also used as bare target names in the protected workflow corpus. */
 const INSTALL_SUBCOMMANDS = new Set([
@@ -80,11 +109,23 @@ interface NpmArgument {
 }
 
 /** Acquisition by this npm invocation or the arguments passed to its child. */
-type NpmInvocation = { installs: true } | { installs: false; child?: NpmArgument[] };
+type NpmInvocation = { installs: true } | { installs: false; child?: NpmArgument[]; call?: NpmArgument };
 
 /** Normalize npm's camel-case command aliases. */
 function normalizeSubcommand(word: string): string {
   return word.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
+}
+
+/** Directory package specs can populate the exec cache even with prompts disabled. */
+function isDirectorySpec(target: string): boolean {
+  const named = /^(?:@[^/]+\/[^@/]+|[^/@\\:]+)@(.+)$/.exec(target);
+  const spec = named?.[1] ?? target;
+  if (/\.(?:tgz|tar\.gz|tar)$/i.test(spec)) return false;
+  if (/^(?:file:|[.]|~[/\\]|[/\\]|[a-z]:)/i.test(spec)) return true;
+  // An unscoped owner/repository shorthand is git, whereas a deeper
+  // filesystem path or a path with a trailing slash is a directory.
+  return !spec.startsWith("@") && !/^[a-z][a-z+.-]*:/i.test(spec) && /[/\\]/.test(spec) &&
+    !/^[^/\\]+\/[^/\\]+$/.test(spec);
 }
 
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
@@ -94,11 +135,12 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   let optionsEnded = false;
   let explicitPackage = false;
   let allowImplicit: boolean | undefined;
+  let call: NpmArgument | undefined;
   const words: NpmArgument[] = args.map((value, argumentIndex) => ({ value, argumentIndex }));
   const child: NpmArgument[] = [];
   for (let index = 0; index < words.length; index++) {
     const { value: word, argumentIndex } = words[index]!;
-    if (!optionsEnded && word === "--") {
+    if (!optionsEnded && /^-{2,}$/.test(word)) {
       optionsEnded = true;
       continue;
     }
@@ -106,7 +148,7 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
       const equals = word.indexOf("=");
       const name = equals < 0 ? word : word.slice(0, equals);
       const inline = equals < 0 ? undefined : word.slice(equals + 1);
-      const option = NPM_OPTIONS.get(name);
+      const { option, negated, abbreviated } = npmOption(name);
       if (option === undefined && /^-[A-Za-z]{2,}$/.test(name)) {
         const group = Array.from(name.slice(1), letter => "-" + letter);
         if (group.every(short => NPM_OPTIONS.has(short))) {
@@ -118,30 +160,42 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
       }
       const next = words[index + 1]?.value;
       const takesPackage = option === "package" || (option === "short-p" && isNpx);
-      if (takesPackage || option === "value") {
+      const scalarString = option === "string" || option === "call";
+      if (negated === undefined && (takesPackage || scalarString || option === "value" || option === "strings")) {
         explicitPackage ||= takesPackage;
-        if (inline === undefined && next !== undefined && next !== "--") index++;
+        const operand = inline ?? next;
+        const consumes = operand !== undefined && !/^-{2,}$/.test(operand) &&
+          (!scalarString || !/^-{1,2}[^-]+/.test(operand));
+        if (option === "call") {
+          call = consumes ? { value: operand, argumentIndex: inline === undefined ? words[index + 1]!.argumentIndex : argumentIndex } : undefined;
+        }
+        if (consumes && inline === undefined) index++;
+        if (!consumes && inline !== undefined) words.splice(index + 1, 0, { value: inline, argumentIndex });
       } else {
         // The npx front end inserts its delimiter before the word following
         // a known switch. Negated config names can still reach npm's parser
         // as a pair, except for npx's own no-install rewrite.
-        const npxSwitch = isNpx && option !== "no-yes" &&
-          (!name.startsWith("--no-") || option === "no-install");
+        const npxSwitch = isNpx && !abbreviated && negated === undefined && option !== "no-yes";
         const operand = inline ?? (npxSwitch ? undefined : next);
+        const optionalString = option === "browser" ||
+          (negated !== undefined && (option === "strings" || option === "package"));
         const takesOptionalValue = option !== "fixed" && (operand === "true" || operand === "false" ||
-          (option === "browser" && operand !== undefined && (inline !== undefined || operand !== "--") && !/^-[^-]/.test(operand)) ||
+          (optionalString && operand !== undefined && (inline !== undefined || !/^-{2,}$/.test(operand)) && !/^-[^-]/.test(operand)) ||
           (option === "color" && operand === "always") ||
           ((option === "nullable" || option === "yes" || option === "no-yes") && operand === "null"));
         const value = takesOptionalValue ? operand : undefined;
         if (inline === undefined && takesOptionalValue) index++;
         // npm splits an attached value before checking its type. An operand
         // the option cannot take is still parsed as its own argument.
-        if (inline !== undefined && !takesOptionalValue && option !== undefined && !(isNpx && option === "no-install")) {
+        if (inline !== undefined && !takesOptionalValue && (option !== undefined || negated !== undefined) &&
+          !(isNpx && option === "no-install")) {
           words.splice(index + 1, 0, { value: inline, argumentIndex });
         }
-        if (option === "yes") allowImplicit = value !== "false";
+        if (option === "yes") allowImplicit = negated ? value === "false" : value !== "false";
         if (option === "no-yes") allowImplicit = value === "false";
         if (option === "no-install" && isNpx) allowImplicit = false;
+        if (option === "package" && value !== undefined) explicitPackage = true;
+        if (option === "call") call = undefined;
       }
       continue;
     }
@@ -164,21 +218,23 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   // without a delimiter or opt-in. Explicit requests always override it.
   const legacyAlias = !isNpx && !optionsEnded && allowImplicit === undefined &&
     child.length === 1 && target !== undefined && INSTALL_SUBCOMMANDS.has(normalizeSubcommand(target));
-  if (explicitPackage || (target !== undefined && allowImplicit !== false && !legacyAlias)) return { installs: true };
-  return { installs: false, child };
+  if (explicitPackage || (target !== undefined && !legacyAlias && (allowImplicit !== false || isDirectorySpec(target)))) {
+    return { installs: true };
+  }
+  return { installs: false, child, call };
 }
 
-/** Retain runner names that the shared shell walker would otherwise unwrap. */
+/** Replace only the basename so shell assignments, options and redirections keep their role. */
 function protectProgram(token: ShellToken, originalWords: Map<ShellToken, string>): ShellToken {
-  const program = /(?:^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/.exec(token.value)?.[1];
-  if (program === undefined) return token;
-  const protectedToken = { ...token, value: `npm-check-${program}` };
+  const value = token.value.replace(/(^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/, "$1npm-check-$2");
+  if (value === token.value) return token;
+  const protectedToken = { ...token, value };
   originalWords.set(protectedToken, token.value);
   return protectedToken;
 }
 
-/** Follow shell wrappers and installed runners until an invocation acquires packages. */
-function installingCommand(command: ShellCommand, originalWords: Map<ShellToken, string>): string[] | undefined {
+/** Follow shell wrappers and installed runners to an install or an exec shell payload. */
+function installingCommand(command: ShellCommand, originalWords: Map<ShellToken, string>, depth: number): string[][] {
   let executing = command;
   while (executing.length > 0) {
     const name = commandName(executing);
@@ -194,32 +250,42 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
       executing = args.slice(index + 1);
       continue;
     }
-    if (name !== "npm-check-npm" && name !== "npm-check-npx") return undefined;
+    if (name !== "npm-check-npm" && name !== "npm-check-npx") return [];
     const program = name === "npm-check-npm" ? "npm" : "npx";
     const words = args.map(token => originalWords.get(token) ?? token.value);
     const classification = classifyNpm(program, words);
-    if (classification.installs) return [program, ...words];
-    if (classification.child === undefined) return undefined;
+    if (classification.installs) return [[program, ...words]];
+    if (classification.call?.value) {
+      // The shared shell tokenizer stops after eight evaluation levels.
+      // Refuse an unreadable call rather than treating it as install-free.
+      if (depth >= 8 || args[classification.call.argumentIndex]?.unresolved) return [[program, ...words]];
+      return scanNpmInstalls(classification.call.value, depth + 1);
+    }
+    if (classification.child === undefined) return [];
     executing = classification.child.map(({ value, argumentIndex }) => {
       const token = args[argumentIndex]!;
       return value === words[argumentIndex] ? token : protectProgram({ ...token, value }, originalWords);
     });
   }
-  return undefined;
+  return [];
 }
 
-/** Enumerate npm installation commands across shell separators and install aliases. */
-export function npmInstalls(script: string): string[][] {
+/** Inspect top-level and exec shell payloads with the shell scanner's depth budget. */
+function scanNpmInstalls(script: string, depth: number): string[][] {
   const installs: string[][] = [];
-  for (const command of tokenizeCommands(script)) {
+  for (const command of tokenizeCommands(script, depth)) {
     // Keep npm and npx in command position instead of letting the shared
     // shell scanner consume their runner prefixes. Printed arguments stay inert.
     const originalWords = new Map<ShellToken, string>();
     const protectedCommand = command.map(token => protectProgram(token, originalWords));
-    const install = installingCommand(protectedCommand, originalWords);
-    if (install !== undefined) installs.push(install);
+    installs.push(...installingCommand(protectedCommand, originalWords, depth));
   }
   return installs;
+}
+
+/** Enumerate npm installation commands across shell separators and install aliases. */
+export function npmInstalls(script: string): string[][] {
+  return scanNpmInstalls(script, 0);
 }
 
 /** Keep every metadata-only reconciliation step free of dependency installation. */

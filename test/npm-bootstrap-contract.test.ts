@@ -164,6 +164,83 @@ test("npm config operands left positional are still classified", () => {
   assertNoNpmInstalls("npm exec -p=true");
 });
 
+test("shell assignments and wrapper options keep their role before npm runners", () => {
+  for (const suffix of ["npm", "npx", "npm.cmd", "npx.cmd", "timeout"]) {
+    for (const prefix of [`CACHE=./cache/${suffix}`, `env CACHE="./cache/${suffix}"`, `CACHE+="./cache/${suffix}"`]) {
+      assert.deepEqual(npmInstalls(`${prefix} npm ci`), [["npm", "ci"]], prefix);
+      assertNoNpmInstalls(`${prefix} echo npm ci`);
+    }
+    assert.deepEqual(npmInstalls(`env --chdir=./cache/${suffix} npm ci`), [["npm", "ci"]], suffix);
+    for (const operator of [">", "2>", "<", ">> "]) {
+      assert.deepEqual(npmInstalls(`${operator}./cache/${suffix} npm ci`), [["npm", "ci"]], operator);
+      assertNoNpmInstalls(`${operator}./cache/${suffix} echo npm ci`);
+    }
+  }
+});
+
+test("npm string operands leave following switches available to the parser", () => {
+  for (const runner of ["npm exec", "npm x", "npx"]) {
+    for (const option of ["--tag", "--scope", "--user-agent", "--call", "-c"]) {
+      for (const join of [" ", "="]) {
+        const script = `${runner} ${option}${join}--package=semver`;
+        assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+      }
+    }
+  }
+  assert.equal(npmInstalls("npm --tag --prefix fixture ci").length, 1);
+  assertNoNpmInstalls("npm exec --cache --package");
+  assertNoNpmInstalls("npm exec --tag ci");
+});
+
+test("npm abbreviates unique option names and preserves ambiguous operands", () => {
+  for (const option of ["--prefi", "-prefi", "--pack-destinatio", "--script-shel", "--cache-ma"]) {
+    assert.equal(npmInstalls(`npm ${option} 0 ci`).length, 1, option);
+    assertNoNpmInstalls(`npm ${option} ci view fixture`);
+  }
+  assert.equal(npmInstalls("npm --pre ci view fixture").length, 1);
+  assertNoNpmInstalls("npm exec --packag=semver");
+});
+
+test("negated switches preserve attached operands outside their boolean type", () => {
+  for (const option of ["--no-audit", "--no-no-audit", "--no-unknown", "--foreground-scripts", "--foreground-scrip"]) {
+    assert.equal(npmInstalls(`npm ${option}=ci`).length, 1, option);
+    assertNoNpmInstalls(`npm ${option}=false view fixture`);
+  }
+  assertNoNpmInstalls("npm --unknown=ci");
+  assert.throws(() => assertNoNpmInstalls("npm exec --no-package=semver"), /must not install/);
+});
+
+test("disabling prompts still permits acquisition of npm directory specs", () => {
+  for (const runner of ["npm exec --no-yes --", "npm x --yes=false", "npx --no-install", "npx --no-install=false --"]) {
+    for (const target of [".", "..", "./fixture", "../fixture", "fixture/", "nested/path/fixture", "file:fixture", "fixture@./local", "@scope/pkg@file:local"]) {
+      const script = `${runner} ${target}`;
+      assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+    }
+    for (const target of ["node", "@scope/pkg", "semver@7.8.6", "./fixture.tgz", "file:fixture.tar.gz", "owner/repo"]) {
+      assertNoNpmInstalls(`${runner} ${target}`);
+    }
+  }
+});
+
+test("npm exec call operands are inspected as child shell commands", () => {
+  for (const runner of ["npm exec", "npm x", "npx --no-install"]) {
+    for (const option of ["--call=", "--call ", "-c=", "-c ", "--cal="]) {
+      const script = `${runner} ${option}'npm ci && npm update'`;
+      assert.deepEqual(npmInstalls(script), [["npm", "ci"], ["npm", "update"]], script);
+    }
+    assertNoNpmInstalls(`${runner} --call='echo npm ci'`);
+    assertNoNpmInstalls(`${runner} --call='npm ci' --call='echo npm ci'`);
+  }
+  assert.deepEqual(npmInstalls(`npm exec --call='npx --no-install -c "npm ci"'`), [["npm", "ci"]]);
+  assert.throws(() => assertNoNpmInstalls('npm exec --call="$BOOTSTRAP_CHILD"'), /must not install/);
+  let nested = "npm ci";
+  for (let depth = 0; depth < 10; depth++) nested = "npm exec --call=" + JSON.stringify(nested);
+  assert.throws(() => assertNoNpmInstalls(nested), /must not install/);
+  assertNoNpmInstalls("npx --no-install node --call='npm ci'");
+  assertNoNpmInstalls("npm exec --no-yes -- node --call='npm ci'");
+  assertNoNpmInstalls("npm run print --call='npm ci'");
+});
+
 test("the release and CI setup steps still allow exactly the pinned npm bootstrap", () => {
   for (const [file, name] of [
     ["daily-release.yml", "Use an npm that supports trusted publishing"],
