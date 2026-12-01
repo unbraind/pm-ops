@@ -318,17 +318,18 @@ for this release.
 
 Before refreshing an open PR, the request job disables auto-merge and appends a
 workflow-authored comment with the previous receipt, both branch heads, the
-preparation run, the immutable artifact ID and any superseded PR numbers. It verifies the journal and
+preparation run, the immutable artifact ID and the prepared heads of any
+superseded PRs. It verifies the journal and
 checks again that auto-merge is disabled before the leased push. The probe
 selects the previous receipt if the push never happened. It selects the
 journaled replacement when the lease lands and refuses an unrelated open head
 even if someone removed the description markers.
 
-The request and scheduled recovery both check the prepared base against live
-main, then recheck the exact workflow journal and verify the downloaded
-manifest, release notes and packed package against its receipt before requesting
-exact-head squash. Both paths check all review-thread pages before resolving
-eligible bot-only threads. Scheduled recovery repeats the request if squash
+The request and scheduled recovery both read live main, the PR and all journal
+pages together before requesting exact-head squash. They verify the downloaded
+manifest, release notes and packed package against the selected receipt. Both
+paths require a complete review-thread read before resolving eligible bot-only
+threads and proceeding to squash. Scheduled recovery repeats the request if squash
 auto-merge is still disabled. The journal stays available through merge.
 Reconciliation and operator retirement use the authenticated receipt for the
 merged head even when the description names the previous candidate. Staging,
@@ -347,8 +348,9 @@ A terminal receipt stays terminal after a caller workflow rename. Active candida
 still require the current caller identity.
 
 After the replacement head has confirmed squash auto-merge or has merged,
-scheduled recovery can replay its recorded supersession plan. It can retry an
-interrupted close for the same successor and candidate head. If a staged push
+scheduled recovery can replay its recorded supersession plan. Only targets
+still at their prepared heads qualify, including on an interrupted close retry.
+Older number-only plans remain readable but cannot authorize a close. If a staged push
 finishes during closure, retry explicit retirement to verify and record the
 actual closed head.
 

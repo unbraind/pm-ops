@@ -254,7 +254,7 @@ exit 9
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
       writeFileSync(join(root, "threads.json"), JSON.stringify([page([earlier], true)]));
       assert.equal(runBashFixture(jobSteps[cleanup].run!, { encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH,
-        REVIEW_FIXTURE: root, GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } }).status, 0);
+        REVIEW_FIXTURE: root, GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } }).status, 1);
       assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", "an incomplete walk cannot authorize a resolution");
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -289,6 +289,36 @@ test("planning calls the measured TypeScript module and keeps PR payloads in fil
   const merge = step("Merge release metadata through protected PR").run;
   assert.match(merge, /--force-with-lease="refs\/heads\/\$\{release_branch\}:\$\{remote_branch_sha\}"/);
   assert.ok(merge.indexOf('release_commit="$(git rev-parse HEAD)"') < merge.indexOf('remote_branch_sha='));
+});
+
+test("the workflow binds superseded targets to the exact planning snapshot", () => {
+  const plan = step("Decide release").run;
+  assert.match(plan, /--json [^\n]*headRefOid/);
+  const program = /<<'NODE'[^\n]*\n([\s\S]*?)\nNODE/.exec(plan)?.[1];
+  assert.ok(program);
+  assert.equal(step("Merge release metadata through protected PR").env?.SUPERSEDED_PR_HEADS, "${{ needs.prepare.outputs.superseded_pr_heads }}");
+  assert.equal(step("Close superseded release PRs").env?.SUPERSEDED_PR_HEADS, "${{ needs.prepare.outputs.superseded_pr_heads }}");
+  assert.equal(step("Close superseded release PRs").env?.RELEASE_COMMIT, "${{ needs.prepare.outputs.commit }}");
+  const root = mkdtempSync(join(tmpdir(), "release-supersession-plan-"));
+  try {
+    const prs = join(root, "prs.json"), tags = join(root, "tags");
+    const older = { number: 41, headRefName: "release/2026.11.02", headRefOid: "a".repeat(40), isCrossRepository: false, author: { login: "app/github-actions" } };
+    const newer = { ...older, number: 42, headRefName: "release/2026.11.03", headRefOid: "b".repeat(40) };
+    writeFileSync(tags, "");
+    for (const head of [older.headRefOid, "missing-head"]) {
+      writeFileSync(prs, JSON.stringify([{ ...older, headRefOid: head }, newer]));
+      const result: { status: number | null; stdout: string; stderr: string } = spawnSync(process.execPath, ["--input-type=module", "-", prs, tags], { input: program, encoding: "utf8", env: { ...process.env,
+        PM_OPS_MODULE: new URL("../dist/daily-release.js", import.meta.url).pathname, RELEASE_TODAY: "2026.11.04", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
+      if (head === older.headRefOid) {
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /^superseded_pr_numbers=41$/m);
+        assert.ok(result.stdout.includes("superseded_pr_heads=" + JSON.stringify({ 41: head })));
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Missing prepared head for superseded release PR #41/);
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("caller template and migration examples cover the union of every nested job permission", () => {

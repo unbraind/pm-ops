@@ -267,6 +267,7 @@ jobs:
       release_branch: ${{ steps.decide.outputs.release_branch }}
       pr_number: ${{ steps.decide.outputs.pr_number }}
       superseded_pr_numbers: ${{ steps.decide.outputs.superseded_pr_numbers }}
+      superseded_pr_heads: ${{ steps.decide.outputs.superseded_pr_heads }}
       commit: ${{ steps.pack.outputs.commit }}
       tree: ${{ steps.pack.outputs.tree }}
       package_sha256: ${{ steps.pack.outputs.package_sha256 }}
@@ -508,7 +509,7 @@ jobs:
           release_prs_file="$(mktemp "${RUNNER_TEMP}/release-prs.XXXXXX")"
           trap 'rm -f -- "$release_prs_file" "$tags_file" || echo "::warning::Could not remove release planning files."' EXIT
           gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 1000 \
-            --json number,headRefName,isCrossRepository,author > "$release_prs_file"
+            --json number,headRefName,headRefOid,isCrossRepository,author > "$release_prs_file"
           node --input-type=module - "$release_prs_file" "$tags_file" <<'NODE' >> "$GITHUB_OUTPUT"
           import { readFileSync } from 'node:fs';
           import { createRequire } from 'node:module';
@@ -525,6 +526,14 @@ jobs:
             releaseTags: readFileSync(process.argv[3], 'utf8').split('\n').filter(Boolean),
             lastRelease: e.RELEASE_LAST_TAG ? { tag: e.RELEASE_LAST_TAG, sha: e.RELEASE_LAST_SHA } : null,
           });
+          const prHeads = new Map(prs.map(pr => [pr.number, pr.headRefOid]));
+          const supersededHeads = Object.fromEntries(plan.superseded_pr_numbers.split(' ').filter(Boolean).map(number => {
+            const head = prHeads.get(Number(number));
+            const validHead = typeof head === 'string' && head.length === 40 && head.split('').every(char => '0123456789abcdef'.includes(char));
+            if (!validHead) throw new Error('Missing prepared head for superseded release PR #' + number);
+            return [number, head];
+          }));
+          console.log('superseded_pr_heads=' + JSON.stringify(supersededHeads));
           for (const [key, value] of Object.entries(plan)) console.log(key + '=' + value);
           NODE
       - name: Generate recovery notes
@@ -982,6 +991,7 @@ jobs:
           ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
           PREPARE_ATTEMPT: ${{ needs.prepare.outputs.prepare_attempt }}
           SUPERSEDED_PR_NUMBERS: ${{ needs.prepare.outputs.superseded_pr_numbers }}
+          SUPERSEDED_PR_HEADS: ${{ needs.prepare.outputs.superseded_pr_heads }}
         run: |
           set -euo pipefail
           git fetch origin main --force
@@ -1071,7 +1081,8 @@ jobs:
                         .author.__typename == "Bot" and
                         (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
                     | .id' 2>/dev/null)"; then
-            exit 0
+            echo "::error::Could not read all review-thread pages for release PR #$pr_number"
+            exit 1
           fi
             if [[ -n "$unresolved" ]]; then
               while IFS= read -r thread_id; do
@@ -1102,6 +1113,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ steps.release_pr.outputs.pr_number }}
           SUPERSEDED_PR_NUMBERS: ${{ needs.prepare.outputs.superseded_pr_numbers }}
+          SUPERSEDED_PR_HEADS: ${{ needs.prepare.outputs.superseded_pr_heads }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: node "$CONTINUATION_SCRIPT" supersede
     needs: prepare
   resume_refresh:
@@ -1168,7 +1181,8 @@ jobs:
                         .author.__typename == "Bot" and
                         (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
                     | .id' 2>/dev/null)"; then
-            exit 0
+            echo "::error::Could not read all review-thread pages for release PR #$pr_number"
+            exit 1
           fi
             if [[ -n "$unresolved" ]]; then
               while IFS= read -r thread_id; do

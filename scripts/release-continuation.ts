@@ -86,23 +86,32 @@ interface ArchivedPrPage {
   author: ArchiveActor | null; mergeCommit: { oid: string } | null;
   headRefName: string; headRefOid: string; headRepository: { nameWithOwner: string } | null;
   baseRefName: string; baseRepository: { nameWithOwner: string } | null;
+  autoMergeRequest?: { mergeMethod: string } | null;
   comments: { pageInfo: { hasPreviousPage: boolean; startCursor: string | null }; nodes: { author: ArchiveActor | null; body: string }[] };
 }
 
 const archiveBatchSize = 25;
 const archiveRequestLimit = 500;
 
-/** Fetch expandable comment pages for several archives at once, keeping GitHub's oldest-first order. */
-async function journalArchives(repository: string, numbers: number[], api: ReleaseApi): Promise<Map<number, { pr: RestPr; comments: string[] }>> {
+/** Fetch complete comment pages, optionally binding a live PR and its journal to the prepared base. */
+async function journalArchives(repository: string, numbers: number[], api: ReleaseApi, prepared?: ReleaseCandidate): Promise<Map<number, { pr: RestPr; comments: string[] }>> {
   const result = new Map<number, { pr: RestPr; comments: string[] }>();
   const [owner, repo] = repository.split("/");
   let requests = 0;
   for (let start = 0; start < numbers.length; start += archiveBatchSize) {
     let remaining = numbers.slice(start, start + archiveBatchSize).map(number => ({ number, before: null as string | null }));
+    const mergePages: typeof remaining = [];
     while (remaining.length) {
       if (requests++ === archiveRequestLimit) throw new Error("Release archive evidence exceeds the bounded pagination limit");
       const variables: Record<string, string | number | null> = { owner, repo };
       const definitions = ["$owner:String!", "$repo:String!"];
+      const liveBase = prepared ? "liveBase:ref(qualifiedName:$baseRef){target{oid}}" : "";
+      const confirming = prepared && remaining.length > 1;
+      if (prepared) {
+        variables.baseRef = "refs/heads/" + prepared.defaultBranch;
+        definitions.push("$baseRef:String!");
+        if (!confirming) mergePages.push(...remaining);
+      }
       const fields = remaining.map(({ number, before }, index) => {
         variables["number" + index] = number;
         variables["before" + index] = before;
@@ -110,22 +119,27 @@ async function journalArchives(repository: string, numbers: number[], api: Relea
         return `pr${index}:pullRequest(number:$number${index}){
           number body state merged author{login __typename} mergeCommit{oid}
           headRefName headRefOid headRepository{nameWithOwner} baseRefName baseRepository{nameWithOwner}
+          ${prepared ? "autoMergeRequest{mergeMethod}" : ""}
           comments(last:50,before:$before${index}){pageInfo{hasPreviousPage startCursor} nodes{author{login __typename} body}}
         }`;
       });
       const response = await api("graphql", "POST", {
-        query: `query(${definitions.join(",")}){repository(owner:$owner,name:$repo){${fields.join("\n")}}}`, variables,
-      }) as { errors?: unknown[]; data?: { repository?: Record<string, ArchivedPrPage | null> } };
+        query: `query(${definitions.join(",")}){repository(owner:$owner,name:$repo){${liveBase} ${fields.join("\n")}}}`, variables,
+      }) as { errors?: unknown[]; data?: { repository?: Record<string, unknown> & { liveBase?: { target?: { oid?: string } } } } };
       if (response.errors?.length || !response.data?.repository) throw new Error("Unreadable release archive evidence");
+      if (prepared) assertPreparedBase(prepared, response.data.repository.liveBase?.target?.oid);
       const next: typeof remaining = [];
       for (const [index, { number, before }] of remaining.entries()) {
-        const value = response.data.repository["pr" + index];
-        if (!value || value.number !== number || !value.comments || !Array.isArray(value.comments.nodes)) throw new Error("Incomplete release archive evidence");
+        const value = response.data.repository["pr" + index] as ArchivedPrPage | null;
+        if (!value || value.number !== number || !Array.isArray(value.comments?.nodes)
+          || typeof value.comments.pageInfo?.hasPreviousPage !== "boolean"
+          || (prepared && value.autoMergeRequest === undefined)) throw new Error("Incomplete release archive evidence");
         const pr: RestPr = {
           number, body: value.body, state: value.state === "OPEN" ? "open" : "closed", merged: value.merged,
           merge_commit_sha: value.mergeCommit?.oid ?? null, user: { login: isWorkflowActor(value.author) ? "github-actions[bot]" : "" },
           head: { ref: value.headRefName, sha: value.headRefOid, repo: value.headRepository && { full_name: value.headRepository.nameWithOwner } },
           base: { ref: value.baseRefName, repo: { full_name: value.baseRepository?.nameWithOwner ?? "" } },
+          ...(prepared ? { auto_merge: value.autoMergeRequest && { merge_method: value.autoMergeRequest.mergeMethod.toLowerCase() } } : {}),
         };
         const previous = result.get(number);
         if (previous && JSON.stringify(previous.pr) !== JSON.stringify(pr)) throw new Error("Release archive changed during pagination");
@@ -137,7 +151,17 @@ async function journalArchives(repository: string, numbers: number[], api: Relea
           next.push({ number, before: info.startCursor });
         }
       }
-      remaining = next;
+      if (confirming) {
+        if (JSON.stringify(remaining.slice(1)) !== JSON.stringify(next)) throw new Error("Release journal pages changed before auto-merge");
+        break;
+      }
+      if (prepared && next.length === 0 && mergePages.length > 1) {
+        // The cursor walk discovers pages. Authorize from one response that re-reads all of them.
+        result.delete(numbers[start]);
+        remaining = mergePages;
+      } else {
+        remaining = next;
+      }
     }
   }
   return result;
@@ -192,13 +216,27 @@ export function candidateBody(receipt: CandidateReceipt): string {
 /** An append-only receipt binds the previous verified head and the prepared replacement to this PR. */
 interface CandidateRefresh {
   number: number; branch: string; oldHead: string; previousDigest: string; previous?: CandidateReceipt | null; next: CandidateReceipt;
-  superseded?: number[];
+  superseded?: number[]; supersededHeads?: Record<string, string>;
 }
 
 /** Allow only distinct positive PR numbers other than the successor in a supersession plan. */
 function validSupersession(numbers: unknown, successor: number): numbers is number[] {
   return Array.isArray(numbers) && numbers.every(number => Number.isSafeInteger(number) && number > 0 && number !== successor)
     && new Set(numbers).size === numbers.length;
+}
+
+/** Bind every planned PR number to one complete SHA from the preparation snapshot. */
+function validSupersessionHeads(numbers: number[], heads: unknown): heads is Record<string, string> {
+  if (!heads || typeof heads !== "object" || Array.isArray(heads) || Object.keys(heads).length !== numbers.length) return false;
+  const recorded = heads as Record<string, unknown>;
+  return numbers.every(number => typeof recorded[number] === "string" && /^[a-f0-9]{40}$/.test(recorded[number]));
+}
+
+/** Read the prepared target heads passed between workflow jobs. */
+function preparedSupersessionHeads(numbers: number[]): Record<string, string> {
+  const heads: unknown = JSON.parse(process.env.SUPERSEDED_PR_HEADS || "{}");
+  if (!validSupersessionHeads(numbers, heads)) throw new Error("Invalid refresh supersession plan");
+  return heads;
 }
 
 /** Separate legacy machine markers from prose so changes to notes do not invalidate stable evidence. */
@@ -221,6 +259,7 @@ function decodeRefresh(journal: string, pr: RestPr, repository: string): Candida
     || !/^[a-f0-9]{64}$/.test(intent.previousDigest)
     || intent.next.candidate.repository !== repository
     || (intent.superseded !== undefined && !validSupersession(intent.superseded, pr.number))
+    || (intent.supersededHeads !== undefined && !validSupersessionHeads(intent.superseded ?? [], intent.supersededHeads))
     || (intent.previous !== undefined && releaseDigest(JSON.stringify(intent.previous)) !== intent.previousDigest)
     || (intent.previous && (intent.previous.candidate.headSha !== intent.oldHead
       || intent.previous.candidate.repository !== repository || intent.previous.candidate.workflow !== intent.next.candidate.workflow))) {
@@ -325,23 +364,28 @@ async function selectCandidate(pr: RestPr, repository: string, workflow: string,
   return selectFromJournal(pr, repository, workflow, comments, finishRetirement);
 }
 
-/** Verify ownership, state and machine markers after an independent remote lookup. */
-async function checkCandidateState(pr: RestPr, repository: string, api: ReleaseApi, disabled = false): Promise<RestPr> {
-  const live = await api(`repos/${repository}/pulls/${pr.number}`) as RestPr;
+/** Compare fresh ownership, state and machine markers with the observed PR. */
+function assertCandidateState(pr: RestPr, live: RestPr, repository: string, disabled: boolean): void {
   if (!ownsContinuationPr(identity(live), repository, "main") || live.head.ref !== pr.head.ref || live.head.sha !== pr.head.sha
     || live.state !== pr.state || live.merged !== pr.merged || (disabled && live.auto_merge !== null)
     || JSON.stringify(descriptionEvidence(live.body ?? "")) !== JSON.stringify(descriptionEvidence(pr.body ?? ""))
     || terminalCandidateBody(live.body ?? "") !== terminalCandidateBody(pr.body ?? "")) {
     throw new Error("Candidate PR head, ownership or receipt changed. Candidate persistence was not confirmed.");
   }
+}
+
+/** Re-read the PR before using its exact receipt and state. */
+async function checkCandidateState(pr: RestPr, repository: string, api: ReleaseApi, disabled = false): Promise<RestPr> {
+  const live = await api(`repos/${repository}/pulls/${pr.number}`) as RestPr;
+  assertCandidateState(pr, live, repository, disabled);
   return live;
 }
 
 /** Persist immutable workflow evidence without replacing a concurrently edited description. */
-async function recordCandidateJournal(pr: RestPr, repository: string, previous: CandidateReceipt | null, next: CandidateReceipt, superseded: number[] = []): Promise<string> {
+async function recordCandidateJournal(pr: RestPr, repository: string, previous: CandidateReceipt | null, next: CandidateReceipt, superseded: number[] = [], supersededHeads?: Record<string, string>): Promise<string> {
   const previousDigest = releaseDigest(JSON.stringify(previous));
   const intent: CandidateRefresh = { number: pr.number, branch: pr.head.ref, oldHead: pr.head.sha, previousDigest, previous, next,
-    ...(superseded.length ? { superseded } : {}) };
+    ...(superseded.length ? { superseded, supersededHeads } : {}) };
   const journal = refreshMarker + JSON.stringify(intent) + "\n-->";
   decodeRefresh(journal, pr, repository);
   await githubApi(`repos/${repository}/issues/${pr.number}/comments`, "POST", { body: journal });
@@ -379,6 +423,10 @@ function unpublishedRetirementReason(candidate: ReleaseCandidate, operator: bool
 
 /** Retire only a freshly owned intent and confirm persistence before allowing new admission. */
 async function retireReceipt(pr: RestPr, repository: string, reason: string, api: ReleaseApi, selected?: CandidateReceipt, journal?: string | null): Promise<string> {
+  const receipt = selected ?? parseCandidateReceipt(pr.body ?? "");
+  if (receipt && (receipt.candidate.repository !== repository || receipt.candidate.headSha !== pr.head.sha)) {
+    throw new Error("Release receipt does not match the retirement head");
+  }
   if (selected && journal) {
     const body = retiredCandidateBody(selected, reason);
     await recordTerminalJournal(pr, repository, body, api);
@@ -397,7 +445,6 @@ async function retireReceipt(pr: RestPr, repository: string, reason: string, api
       throw new Error("Supersession retirement belongs to a different candidate or successor");
     }
   }
-  const receipt = selected ?? parseCandidateReceipt(originalBody ?? "");
   const body = receipt ? retiredCandidateBody(receipt, reason) : reason;
   await api("repos/" + repository + "/issues/" + pr.number + "/comments", "POST", { body: reason });
   await api("repos/" + repository + "/pulls/" + pr.number, "PATCH", { body });
@@ -747,20 +794,27 @@ export async function approveRequiredWorkflowRuns(number: number, head: string, 
   }
 }
 
+/** Bind supersession to the exact protected successor and, on replay, its selected journal. */
+interface SupersessionAuthorization { successorHead: string; journal?: string; heads?: Record<string, string> }
+
 /** Retire owned superseded receipts before closing; every failed mutation remains visible. */
-export async function closeSuperseded(numbers: number[], successor: number, repository: string, api: ReleaseApi = githubApi, workflow?: string, expectedJournal?: string): Promise<void> {
+export async function closeSuperseded(numbers: number[], successor: number, repository: string, api: ReleaseApi = githubApi, workflow?: string, authorization?: SupersessionAuthorization): Promise<void> {
   const current = await api(`repos/${repository}/pulls/${successor}`) as RestPr;
   if (!ownsContinuationPr(identity(current), repository, "main") || (current.state !== "open" && !current.merged)) throw new Error("Untrusted successor PR");
   const selectedSuccessor = workflow ? await selectCandidate(current, repository, workflow, api) : null;
   const successorReceipt = selectedSuccessor ? selectedSuccessor.receipt : parseCandidateReceipt(current.body ?? "");
   if (!successorReceipt || successorReceipt.candidate.repository !== repository || successorReceipt.candidate.headSha !== current.head.sha) throw new Error("Untrusted successor receipt");
-  if (expectedJournal !== undefined && (selectedSuccessor?.journal !== expectedJournal || !selectedSuccessor.pushed
+  if (authorization && (current.head.sha !== authorization.successorHead || !selectedSuccessor?.pushed
+    || (authorization.journal !== undefined && selectedSuccessor.journal !== authorization.journal)
     || (!current.merged && current.auto_merge?.merge_method !== "squash"))) throw new Error("Untrusted successor refresh");
+  const preparedHeads = selectedSuccessor?.intent?.supersededHeads;
   for (const number of numbers) {
     if (number === successor) continue;
     try {
       const pr = await api(`repos/${repository}/pulls/${number}`) as RestPr;
       if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "open") continue;
+      if (authorization && (preparedHeads?.[number] !== pr.head.sha
+        || (authorization.heads && authorization.heads[number] !== pr.head.sha))) continue;
       const reason = `Superseded by release PR #${successor}.`;
       const selected = workflow ? await selectCandidate(pr, repository, workflow, api, reason) : undefined;
       const retirement = await retireReceipt(pr, repository, reason, api, selected?.receipt ?? undefined, selected?.journal);
@@ -804,7 +858,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const repository = required("GITHUB_REPOSITORY"), number = required("RELEASE_PR_NUMBER");
     const selected = await requestVerifiedMerge(repository, number, receipt, handoff);
     if (selected.journal && selected.pushed && selected.intent?.superseded?.length) {
-      await closeSuperseded(selected.intent.superseded, Number(number), repository, githubApi, receipt.candidate.workflow, selected.journal);
+      await closeSuperseded(selected.intent.superseded, Number(number), repository, githubApi, receipt.candidate.workflow,
+        { successorHead: receipt.candidate.headSha, journal: selected.journal });
     }
     return;
   }
@@ -845,7 +900,10 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     return;
   }
   if (mode === "supersede") {
-    await closeSuperseded((process.env.SUPERSEDED_PR_NUMBERS ?? "").split(" ").filter(Boolean).map(Number), Number(required("RELEASE_PR_NUMBER")), repository, githubApi, workflow);
+    const successor = Number(required("RELEASE_PR_NUMBER"));
+    const numbers = (process.env.SUPERSEDED_PR_NUMBERS ?? "").split(" ").filter(Boolean).map(Number).filter(number => number !== successor);
+    if (numbers.length) await closeSuperseded(numbers, successor, repository, githubApi, workflow,
+      { successorHead: required("RELEASE_COMMIT"), heads: preparedSupersessionHeads(numbers) });
     return;
   }
   if (mode === "approve") {
@@ -893,17 +951,22 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       const prior = existing.intent;
       const superseded = (process.env.SUPERSEDED_PR_NUMBERS ?? "").split(" ").filter(Boolean).map(Number);
       if (!validSupersession(superseded, pr.number)) throw new Error("Invalid refresh supersession plan");
+      const supersededHeads = preparedSupersessionHeads(superseded);
       verifyDownloadedReceipt(handoff, receipt);
       let journal: string;
       if (prior && JSON.stringify(prior.next) === JSON.stringify(receipt)) {
-        if (JSON.stringify(prior.superseded ?? []) !== JSON.stringify(superseded)) throw new Error("Prepared refresh supersession plan changed");
+        const priorHeads = prior.supersededHeads;
+        if (JSON.stringify(prior.superseded ?? []) !== JSON.stringify(superseded)
+          || (priorHeads && superseded.some(target => priorHeads[target] !== supersededHeads[target]))) {
+          throw new Error("Prepared refresh supersession plan changed");
+        }
         journal = existing.journal!;
       } else {
         if (prior && prior.next.candidate.baseSha === candidate.baseSha &&
           (existing.pushed || prior.next.candidate.runId === candidate.runId)) throw new Error("Prepared refresh receipt changed");
         if (terminalCandidateBody(pr.body ?? "")) throw new Error("Refresh receipt identity changed");
         await checkCandidateState(pr, repository, githubApi, true);
-        journal = await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded);
+        journal = await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded, supersededHeads);
       }
       const live = await checkCandidateState(pr, repository, githubApi, true);
       if ((await selectCandidate(live, repository, workflow, githubApi)).journal !== journal) throw new Error("Unconfirmed candidate refresh journal");
@@ -931,18 +994,18 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const open = new Set<number>();
   if (mode === "probe") {
     const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
-    const candidates: { number: number; receipt: CandidateReceipt; superseded: number[] }[] = [];
+    const candidates: { number: number; head: string; receipt: CandidateReceipt; supersededHeads?: Record<string, string> }[] = [];
     for (const pr of prs) {
       if (!(options.retireUnpublished || pr.state === "open" || typeof pr.merged_at === "string")) continue;
       if (pr.state === "open") open.add(pr.number);
       const selected = await selectCandidate(pr, repository, workflow, githubApi, true);
       if (selected.journal) await checkCandidateState(pr, repository, githubApi);
-      if (selected.receipt) candidates.push({ number: pr.number, receipt: selected.receipt,
-        superseded: selected.pushed ? selected.intent?.superseded ?? [] : [] });
+      if (selected.receipt) candidates.push({ number: pr.number, head: pr.head.sha, receipt: selected.receipt,
+        supersededHeads: selected.pushed ? selected.intent?.supersededHeads : undefined });
     }
     if (!candidates.length) { output("pending", "false"); return; }
     const leaders = candidates.filter(candidate => candidates.every(other => other === candidate
-      || (!options.retireUnpublished && open.has(other.number) && candidate.superseded.includes(other.number))));
+      || (!options.retireUnpublished && open.has(other.number) && candidate.supersededHeads?.[other.number] === other.head)));
     if (leaders.length !== 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
     receipt = leaders[0].receipt;
     Object.assign(options, { prNumber: leaders[0].number });
@@ -959,7 +1022,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const intent = decodeRefresh(result.journal, live, repository);
     const targets = intent.superseded?.filter(number => open.has(number));
     if (intent.next.candidate.headSha === live.head.sha && targets?.length) {
-      await closeSuperseded(targets, live.number, repository, githubApi, workflow, result.journal);
+      await closeSuperseded(targets, live.number, repository, githubApi, workflow, { successorHead: live.head.sha, journal: result.journal });
     }
   }
   let retired = false;
@@ -1010,20 +1073,26 @@ async function confirmSelectedCandidate(pr: RestPr, receipt: CandidateReceipt, j
   return checkCandidateState(pr, repository, githubApi);
 }
 
-/** Re-read the prepared base immediately before any request to merge an open release PR. */
+/** Refuse an unavailable or stale prepared base. */
+function assertPreparedBase(candidate: ReleaseCandidate, sha: string | undefined): void {
+  if (sha !== candidate.baseSha) throw new Error("Release base advanced before auto-merge. The next daily run must prepare a new candidate.");
+}
+
+/** Check the live base before collecting the final joint merge evidence. */
 async function verifyMergeBase(candidate: ReleaseCandidate): Promise<void> {
   const main = await githubApi(`repos/${candidate.repository}/git/ref/heads/${candidate.defaultBranch}`) as { object?: { sha: string } } | null;
-  if (main?.object?.sha !== candidate.baseSha) throw new Error("Release base advanced before auto-merge. The next daily run must prepare a new candidate.");
+  assertPreparedBase(candidate, main?.object?.sha);
 }
 
 /** Request protected squash only with a fresh owned head, exact receipt and current base. */
 async function requestVerifiedMerge(repository: string, number: string, receipt: CandidateReceipt, handoff: string, expectedJournal?: string | null): Promise<CandidateSelection> {
   const { candidate } = receipt, path = `repos/${repository}/pulls/${number}`;
-  const authenticate = async (pr: RestPr) => {
+  const authenticate = async (pr: RestPr, comments?: string[]) => {
     if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.sha !== candidate.headSha) {
       throw new Error("Candidate persistence was not confirmed at the verified head");
     }
-    const selected = await selectCandidate(pr, repository, candidate.workflow, githubApi);
+    const selected = comments ? selectFromJournal(pr, repository, candidate.workflow, comments, false)
+      : await selectCandidate(pr, repository, candidate.workflow, githubApi);
     if (JSON.stringify(selected.receipt) !== JSON.stringify(receipt)
       || (!selected.journal && pr.auto_merge?.merge_method !== "squash")) {
       throw new Error("Candidate persistence was not confirmed for auto-merge");
@@ -1045,8 +1114,12 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
   if ((await authenticate(pr)).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   await verifyMergeBase(candidate);
   pr = await checkCandidateState(pr, repository, githubApi);
-  if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") throw new Error("Auto-merge method changed before protected squash submission");
   if ((await authenticate(pr)).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
+  const observed = (await journalArchives(repository, [pr.number], githubApi, candidate)).get(pr.number)!;
+  assertCandidateState(pr, observed.pr, repository, false);
+  pr = observed.pr;
+  if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") throw new Error("Auto-merge method changed before protected squash submission");
+  if ((await authenticate(pr, observed.comments)).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   verifyDownloadedReceipt(handoff, receipt);
   if (!pr.auto_merge) {
     execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });

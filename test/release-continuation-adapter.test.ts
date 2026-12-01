@@ -92,7 +92,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", PREPARE_ATTEMPT: "1", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
     PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
-  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT"].map(key => [key, process.env[key]]));
+  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "SUPERSEDED_PR_HEADS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT"].map(key => [key, process.env[key]]));
   Object.assign(process.env, values);
   const refresh = () => {
     f.c.configDigest = releaseConfigDigest({}); f.c.packageSha256 = releaseDigest("verified bytes"); f.c.notesSha256 = releaseDigest("verified notes");
@@ -129,6 +129,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     let data: unknown;
     if (url.startsWith("https://api.github.com/")) {
       const path = url.slice("https://api.github.com/".length), body = init?.body ? JSON.parse(String(init.body)) as { body?: string; state?: string } : undefined;
+      if (path === "graphql") return liveMergeGraphQL(f, body as unknown as { query: string; variables: Record<string, unknown> });
       if (init?.method !== "GET") {
         control.writes++;
         if (control.write404 || control.writes === control.failWriteAt) return new Response("{}", { status: 404 });
@@ -143,6 +144,32 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
   };
   try { await callback({ ...f, root, handoff, refresh, control }); }
   finally { Object.assign(globalThis, { fetch: originalFetch }); for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true, force: true }); }
+}
+
+/** Serve the PR, journal page and current base from one fixture response. */
+function liveMergeGraphQL(f: ReturnType<typeof remoteFixture>, { query, variables }: { query: string; variables: Record<string, unknown> }): Response {
+  const { pr, state } = f;
+  assert.match(query, /liveBase:ref\(qualifiedName:\$baseRef\)\{target\{oid\}\}/);
+  assert.match(query, /comments\(last:50,before:\$before0\)/);
+  assert.match(query, /autoMergeRequest\{mergeMethod\}/);
+  assert.equal(variables.baseRef, "refs/heads/main");
+  const pages = Object.fromEntries(Object.keys(variables).filter(key => key.startsWith("number")).map(key => {
+    const index = key.slice(6), before = variables["before" + index];
+    assert.equal(variables[key], pr.number);
+    const end = before === null ? state.comments.length : Number(before);
+    const start = Math.max(end - 50, 0);
+    return ["pr" + index, { number: pr.number, body: pr.body, state: pr.state.toUpperCase(), merged: pr.merged,
+      author: { login: "github-actions", __typename: pr.user.login === "github-actions[bot]" ? "Bot" : "User" },
+      mergeCommit: pr.merged ? { oid: pr.merge_commit_sha } : null,
+      headRefName: pr.head.ref, headRefOid: pr.head.sha, headRepository: { nameWithOwner: pr.head.repo.full_name },
+      baseRefName: pr.base.ref, baseRepository: { nameWithOwner: pr.base.repo.full_name },
+      autoMergeRequest: pr.auto_merge && { mergeMethod: pr.auto_merge.merge_method?.toUpperCase() },
+      comments: { pageInfo: { hasPreviousPage: start > 0, startCursor: String(start) },
+        nodes: state.comments.slice(start, end).map(comment => ({ body: comment.body,
+          author: { login: "github-actions", __typename: comment.user.login === "github-actions[bot]" ? "Bot" : "User" } })) },
+    }];
+  }));
+  return new Response(JSON.stringify({ data: { repository: { liveBase: { target: { oid: state.main } }, ...pages } } }));
 }
 
 /** Assert that a refusal retained the exact durable receipt without a remote mutation. */
@@ -667,7 +694,7 @@ test("pilot schedules the shared workflow hourly and daily; empty reconciliation
   for (const current of [...reconcile, ...shared.jobs.request.steps]) assertNoNpmInstalls(current.run ?? "");
   assert.doesNotMatch(JSON.stringify(shared.jobs.request.steps), /sleep |1800|did not merge within 30 minutes|awaiting_approval/);
   const adapter = readFileSync(new URL("../scripts/release-continuation.ts", import.meta.url), "utf8");
-  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded);');
+  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded, supersededHeads);');
   assert.ok(durable >= 0 && durable < adapter.indexOf('"--auto", "--squash"'));
   assert.ok(adapter.includes('"--match-head-commit", candidate.headSha'));
 });
@@ -1342,6 +1369,25 @@ for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
       assert.equal(existsSync(join(f.root, "merges")), false);
     });
   });
+  test(`squash refuses main movement during final journal authentication (${mode})`, async () => {
+    await withAdapter(async f => {
+      await prepareSquashFixture(f, mode);
+      let advanced = false, finalBaseRead = false;
+      changeDuringFinalBaseRead(() => { finalBaseRead = true; });
+      const transport = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const path = String(input);
+        if (finalBaseRead && !advanced && path.includes("/issues/42/comments?")) {
+          f.state.main = "7".repeat(40);
+          advanced = true;
+        }
+        return transport(input, init);
+      };
+      await assert.rejects(runReleaseContinuation(mode), /base advanced/i);
+      assert.equal(advanced, true);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    });
+  });
   test(`squash binds the final notes, manifest and packed bytes (${mode})`, async () => {
     for (const [file, message] of [
       ["RELEASE_NOTES.md", /Stale release notes/], ["candidate.json", /Stale candidate artifact/],
@@ -1354,6 +1400,40 @@ for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
     });
   });
 }
+
+test("squash rechecks all journal pages together with the live base and PR", async () => {
+  for (const change of ["none", "base", "journal", "different-journal", "cursor", "method", "receipt", "unreadable"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    // Keep an authentic journal on page two and enough other comments to make page boundaries observable.
+    f.state.comments.push(...Array.from({ length: 50 }, (_, index) => ({ user: { login: "maintainer" }, body: "note " + index })));
+    const transport = globalThis.fetch;
+    let confirmed = false;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/graphql") && JSON.parse(String(init?.body)).variables.before1 !== undefined) {
+        confirmed = true;
+        if (change === "base") Object.assign(f.state, { main: "7".repeat(40) });
+        if (change === "journal") f.state.comments[0].body = "Unjournaled";
+        if (change === "different-journal") {
+          const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
+          journal.body = prefix + "\n" + JSON.stringify({ ...JSON.parse(json), superseded: [43] }) + "\n-->";
+        }
+        if (change === "cursor") f.state.comments.shift();
+        if (change === "method") Object.assign(f.pr, { auto_merge: { merge_method: "merge" } });
+        if (change === "receipt") Object.assign(f.pr, { body: candidateBody(f.receipt) });
+        if (change === "unreadable") return new Response(JSON.stringify({ data: { repository: {} }, errors: [{ message: "incomplete" }] }));
+      }
+      return transport(input, init);
+    };
+    if (change === "none") {
+      await runReleaseContinuation("resume-refresh");
+      assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), /--auto --squash/);
+    } else {
+      await assert.rejects(runReleaseContinuation("resume-refresh"), /base advanced|persistence was not confirmed|journal (pages )?changed|auto-merge method changed|receipt changed|Unconfirmed|Unreadable release archive/i);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    }
+    assert.equal(confirmed, true, change);
+  });
+});
 
 test("staging refuses invalid handoff bytes before recording a branch lease", async () => {
   await withAdapter(async f => {
@@ -1387,19 +1467,31 @@ test("squash refuses a different journal that names the same receipt", async () 
 });
 
 test("refresh recovery closes only prepared supersession targets across interruption boundaries", async () => {
-  for (const phase of ["before-squash", "after-squash", "after-merge", "conflict", "operator", "stripped-journal"]) await withAdapter(async f => {
+  for (const phase of ["before-squash", "after-squash", "after-merge", "conflict", "operator", "stripped-journal", "advanced-target",
+    "late-advanced-target", "stale-receipt", "request", "advanced-request", "changed-request-plan", "wrong-successor", "unqueued-successor",
+    "advanced-resume", "legacy-unbound"]) await withAdapter(async f => {
     process.env.SUPERSEDED_PR_NUMBERS = "43";
+    process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "7".repeat(40) });
     await promoteRefreshFixture(f);
     if (phase === "after-merge") {
       setMergeState(f, true);
       f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
-    } else if (phase !== "before-squash") Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+    } else if (!["before-squash", "advanced-resume", "unqueued-successor"].includes(phase)) Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
     const target = { ...f.pr, number: 43, state: "open", merged: false, merged_at: null,
       head: { ...f.pr.head, sha: "7".repeat(40) } };
-    target.body = candidateBody({ candidate: { ...f.c, headSha: target.head.sha }, artifactId: 21 });
+    target.body = candidateBody({ candidate: { ...f.c, headSha: phase === "stale-receipt" ? "6".repeat(40) : target.head.sha }, artifactId: 21 });
+    if (["advanced-target", "advanced-request"].includes(phase)) target.head.sha = "8".repeat(40);
+    if (phase === "legacy-unbound") {
+      const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
+      const intent = JSON.parse(json);
+      delete intent.supersededHeads;
+      journal.body = prefix + "\n" + JSON.stringify(intent) + "\n-->";
+      target.body = "Legacy unreceipted target";
+    }
     const unrelated = { ...target, number: 44, body: phase === "conflict" ? target.body : "Unreceipted release PR" };
     const transport = globalThis.fetch;
     const mutations: { path: string; method: string }[] = [];
+    let targetReads = 0;
     globalThis.fetch = async (input, init) => {
       const { pathname: path } = new URL(String(input));
       const method = init?.method ?? "GET";
@@ -1410,6 +1502,10 @@ test("refresh recovery closes only prepared supersession targets across interrup
       }
       if (path.endsWith("/pulls/43") || path.endsWith("/pulls/44")) {
         const pr = path.endsWith("/43") ? target : unrelated;
+        if (pr === target && method === "GET" && ++targetReads === 2 && phase === "late-advanced-target") {
+          pr.head.sha = "8".repeat(40);
+          pr.body = "No stale receipt to protect the moved target";
+        }
         if (method === "PATCH") {
           mutations.push({ path, method });
           Object.assign(pr, JSON.parse(String(init?.body)));
@@ -1421,28 +1517,51 @@ test("refresh recovery closes only prepared supersession targets across interrup
     if (phase === "operator") process.env.RETIRE_UNPUBLISHED = "true";
     if (phase === "stripped-journal") {
       const api = globalThis.fetch;
-      let successorJournalReads = 0;
+      let successorJournalReads = 0, stripped = false;
       globalThis.fetch = async (input, init) => {
         if (String(input).includes("/issues/42/comments?") && ++successorJournalReads === 5) {
-          const journal = f.state.comments[0];
-          const stripped = JSON.parse(journal.body.split("\n")[1]);
-          delete stripped.superseded;
-          journal.body = "<!-- pm-ops-refresh-v1\n" + JSON.stringify(stripped) + "\n-->";
+          f.state.comments.splice(0);
+          stripped = true;
         }
         return api(input, init);
       };
-    }
-    if (["conflict", "operator", "stripped-journal"].includes(phase)) {
-      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents|Untrusted successor refresh/);
+      await assert.rejects(runReleaseContinuation("probe"), /Untrusted successor receipt/);
+      assert.equal(stripped, true, "the journal must disappear at the closure boundary");
       assert.deepEqual(mutations, []);
+      return;
+    }
+    if (["conflict", "operator", "advanced-target"].includes(phase)) {
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (phase === "stale-receipt") {
+      await assert.rejects(runReleaseContinuation("probe"), (error: unknown) =>
+        error instanceof Error && error.cause instanceof Error && error.cause.message === "Release receipt does not match the retirement head");
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (["request", "advanced-request", "changed-request-plan", "wrong-successor", "unqueued-successor"].includes(phase)) {
+      process.env.RELEASE_COMMIT = phase === "wrong-successor" ? "9".repeat(40) : f.c.headSha;
+      if (phase === "changed-request-plan") process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "8".repeat(40) });
+      if (phase.endsWith("-successor")) await assert.rejects(runReleaseContinuation("supersede"), /Untrusted successor refresh/);
+      else await runReleaseContinuation("supersede");
+      assert.equal(target.state, phase === "request" ? "closed" : "open");
+      assert.ok(phase === "request" ? mutations.length > 0 : mutations.length === 0);
       return;
     }
     const output = await probeOutput(f);
     assert.match(output, phase === "after-merge" ? /action=publish/ : /action=pending/);
-    if (phase === "before-squash") {
+    if (["before-squash", "advanced-resume"].includes(phase)) {
       assert.match(output, /resume_refresh=true/);
       assert.equal(target.state, "open");
+      if (phase === "advanced-resume") target.head.sha = "8".repeat(40);
       await runReleaseContinuation("resume-refresh");
+    }
+    if (["advanced-resume", "late-advanced-target", "legacy-unbound"].includes(phase)) {
+      assert.deepEqual(mutations, []);
+      assert.equal(target.state, "open");
+      return;
     }
     assert.equal(target.state, "closed");
     assert.match(target.body, /Superseded by release PR #42/);
@@ -1455,12 +1574,15 @@ test("refresh recovery closes only prepared supersession targets across interrup
 });
 
 test("refresh staging retries require the same well-formed supersession plan and a retained journal", async () => {
-  for (const plan of ["43 43", "42", "0", "bogus", "retry", "lost"]) await withAdapter(async f => {
+  for (const plan of ["43 43", "42", "0", "bogus", "retry", "retry-head", "lost"]) await withAdapter(async f => {
     previousRefreshHead(f);
-    if (plan === "retry") {
+    if (plan === "retry" || plan === "retry-head") {
       process.env.SUPERSEDED_PR_NUMBERS = "43";
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "7".repeat(40) });
       await runReleaseContinuation("stage-refresh");
-      process.env.SUPERSEDED_PR_NUMBERS = "44";
+      const target = plan === "retry" ? 44 : 43;
+      process.env.SUPERSEDED_PR_NUMBERS = String(target);
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ [target]: "8".repeat(40) });
     } else if (plan === "lost") {
       const transport = globalThis.fetch;
       globalThis.fetch = async (input, init) => {
@@ -1470,8 +1592,27 @@ test("refresh staging retries require the same well-formed supersession plan and
       };
     } else process.env.SUPERSEDED_PR_NUMBERS = plan;
     await assert.rejects(runReleaseContinuation("stage-refresh"),
-      plan === "retry" ? /supersession plan changed/ : plan === "lost" ? /Unconfirmed candidate refresh journal/ : /Invalid refresh supersession plan/);
-    assert.equal(f.control.writes, ["retry", "lost"].includes(plan) ? 1 : 0);
+      plan.startsWith("retry") ? /supersession plan changed/ : plan === "lost" ? /Unconfirmed candidate refresh journal/ : /Invalid refresh supersession plan/);
+    assert.equal(f.control.writes, ["retry", "retry-head", "lost"].includes(plan) ? 1 : 0);
+  });
+});
+
+test("new supersession plans require one valid prepared head per target", async () => {
+  for (const heads of [null, [], 42, {}, { 44: "a".repeat(40) }, { 43: "bad-sha" }, { 43: "a".repeat(40), 44: "b".repeat(40) }]) {
+    await withAdapter(async f => {
+      previousRefreshHead(f);
+      process.env.SUPERSEDED_PR_NUMBERS = "43";
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify(heads);
+      await assert.rejects(runReleaseContinuation("stage-refresh"), /Invalid refresh supersession plan/);
+      assert.equal(f.control.writes, 0);
+    });
+  }
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
+    journal.body = prefix + "\n" + JSON.stringify({ ...JSON.parse(json), supersededHeads: { 43: "7".repeat(40) } }) + "\n-->";
+    await assert.rejects(runReleaseContinuation("probe"), /Refresh receipt identity changed/);
+    assert.equal(f.control.writes, 1, "only the preparation journal was written");
   });
 });
 
