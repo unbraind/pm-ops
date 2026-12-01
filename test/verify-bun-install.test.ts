@@ -120,6 +120,12 @@ test("extension discovery rejects ambiguous or escaping sources and preserves ex
   assert.match(activated.stderr, /Extension manifest .* is invalid/);
   assert.ok(existsSync(declared.tracker));
   assert.doesNotMatch(activated.stdout, /library entry ran/);
+
+  const missing = fixture(t, { pm: { extensions: ["missing"] } }, files);
+  const absent = missing.verify(name, version);
+  assert.equal(absent.status, 1);
+  assert.match(absent.stderr, /^pm-activation:.*Unable to locate a pm extension manifest/m);
+  assert.equal(existsSync(missing.tracker), false);
 });
 
 test("a root asset manifest cannot hide a real conventional or declared extension", (t) => {

@@ -102,7 +102,9 @@ async function extensionSource(root: string): Promise<string | undefined> {
     }
   }
   if (sources.size > 1) throw new Error("Installed package contains multiple PM extension manifests");
-  return [...sources][0] ?? (declared.length ? root : undefined);
+  const [source] = sources;
+  if (!source && declared.length) throw new Error("Unable to locate a pm extension manifest in the declared package source");
+  return source;
 }
 
 /** Resolve a declared bin to its canonical path within the installed artifact. */
