@@ -33,11 +33,10 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
     "--usage", "--version",
     "-?", "-B", "-D", "-E", "-H", "-O", "-P", "-S", "-a", "-f", "-g", "-h", "-l", "-v",
     "-desc", "--desc", "-help", "--help", "-iwr", "--iwr", "-porcelain", "--porcelain",
-    "-readonly", "--readonly",
+    "-readonly", "--readonly", "-local", "--local",
   ].map((name): [string, NpmOption] => [name, "flag"]),
   ...[
     "-d", "-dd", "-ddd", "-q", "-s", "-quiet", "--quiet", "-silent", "--silent", "-verbose", "--verbose",
-    "-local", "--local",
   ].map((name): [string, NpmOption] => [name, "fixed"]),
   ["--browser", "browser"],
   ["--no-browser", "browser"],
@@ -74,8 +73,14 @@ const INSTALL_SUBCOMMANDS = new Set([
 /** npm update and its aliases also acquire packages. */
 const UPDATE_SUBCOMMANDS = new Set(["update", "up", "u", "upgrade", "udpate"]);
 
-/** Acquisition by this npm invocation or the positions of its child arguments. */
-type NpmInvocation = { installs: true } | { installs: false; child?: number[] };
+/** An npm argument and the shell token it originated from. */
+interface NpmArgument {
+  value: string;
+  argumentIndex: number;
+}
+
+/** Acquisition by this npm invocation or the arguments passed to its child. */
+type NpmInvocation = { installs: true } | { installs: false; child?: NpmArgument[] };
 
 /** Normalize npm's camel-case command aliases. */
 function normalizeSubcommand(word: string): string {
@@ -89,8 +94,8 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   let optionsEnded = false;
   let explicitPackage = false;
   let allowImplicit: boolean | undefined;
-  const words = args.map((value, argumentIndex) => ({ value, argumentIndex }));
-  const child: number[] = [];
+  const words: NpmArgument[] = args.map((value, argumentIndex) => ({ value, argumentIndex }));
+  const child: NpmArgument[] = [];
   for (let index = 0; index < words.length; index++) {
     const { value: word, argumentIndex } = words[index]!;
     if (!optionsEnded && word === "--") {
@@ -116,18 +121,24 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
       if (takesPackage || option === "value") {
         explicitPackage ||= takesPackage;
         if (inline === undefined && next !== undefined && next !== "--") index++;
-      } else if (option !== "fixed") {
+      } else {
         // The npx front end inserts its delimiter before the word following
         // a known switch. Negated config names can still reach npm's parser
         // as a pair, except for npx's own no-install rewrite.
         const npxSwitch = isNpx && option !== "no-yes" &&
           (!name.startsWith("--no-") || option === "no-install");
-        const takesOptionalValue = !npxSwitch && (next === "true" || next === "false" ||
-          (option === "browser" && next !== undefined && next !== "--" && !/^-[^-]/.test(next)) ||
-          (option === "color" && next === "always") ||
-          ((option === "nullable" || option === "yes" || option === "no-yes") && next === "null"));
-        const value = inline ?? (takesOptionalValue ? next : undefined);
+        const operand = inline ?? (npxSwitch ? undefined : next);
+        const takesOptionalValue = option !== "fixed" && (operand === "true" || operand === "false" ||
+          (option === "browser" && operand !== undefined && (inline !== undefined || operand !== "--") && !/^-[^-]/.test(operand)) ||
+          (option === "color" && operand === "always") ||
+          ((option === "nullable" || option === "yes" || option === "no-yes") && operand === "null"));
+        const value = takesOptionalValue ? operand : undefined;
         if (inline === undefined && takesOptionalValue) index++;
+        // npm splits an attached value before checking its type. An operand
+        // the option cannot take is still parsed as its own argument.
+        if (inline !== undefined && !takesOptionalValue && option !== undefined && !(isNpx && option === "no-install")) {
+          words.splice(index + 1, 0, { value: inline, argumentIndex });
+        }
         if (option === "yes") allowImplicit = value !== "false";
         if (option === "no-yes") allowImplicit = value === "false";
         if (option === "no-install" && isNpx) allowImplicit = false;
@@ -141,14 +152,14 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
       }
       continue;
     }
-    child.push(argumentIndex);
+    child.push({ value: word, argumentIndex });
     if (isNpx) {
-      for (let tail = argumentIndex + 1; tail < args.length; tail++) child.push(tail);
+      for (let tail = index + 1; tail < words.length; tail++) child.push(words[tail]!);
       break;
     }
   }
   if (subcommand === undefined) return { installs: false };
-  const target = child[0] === undefined ? undefined : args[child[0]];
+  const target = child[0]?.value;
   // The protected historical corpus accepts a single install-alias target
   // without a delimiter or opt-in. Explicit requests always override it.
   const legacyAlias = !isNpx && !optionsEnded && allowImplicit === undefined &&
@@ -157,8 +168,17 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   return { installs: false, child };
 }
 
+/** Retain runner names that the shared shell walker would otherwise unwrap. */
+function protectProgram(token: ShellToken, originalWords: Map<ShellToken, string>): ShellToken {
+  const program = /(?:^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/.exec(token.value)?.[1];
+  if (program === undefined) return token;
+  const protectedToken = { ...token, value: `npm-check-${program}` };
+  originalWords.set(protectedToken, token.value);
+  return protectedToken;
+}
+
 /** Follow shell wrappers and installed runners until an invocation acquires packages. */
-function installingCommand(command: ShellCommand, originalWords: ReadonlyMap<ShellToken, string>): string[] | undefined {
+function installingCommand(command: ShellCommand, originalWords: Map<ShellToken, string>): string[] | undefined {
   let executing = command;
   while (executing.length > 0) {
     const name = commandName(executing);
@@ -180,7 +200,10 @@ function installingCommand(command: ShellCommand, originalWords: ReadonlyMap<She
     const classification = classifyNpm(program, words);
     if (classification.installs) return [program, ...words];
     if (classification.child === undefined) return undefined;
-    executing = classification.child.map(index => args[index]!);
+    executing = classification.child.map(({ value, argumentIndex }) => {
+      const token = args[argumentIndex]!;
+      return value === words[argumentIndex] ? token : protectProgram({ ...token, value }, originalWords);
+    });
   }
   return undefined;
 }
@@ -192,13 +215,7 @@ export function npmInstalls(script: string): string[][] {
     // Keep npm and npx in command position instead of letting the shared
     // shell scanner consume their runner prefixes. Printed arguments stay inert.
     const originalWords = new Map<ShellToken, string>();
-    const protectedCommand = command.map(token => {
-      const program = /(?:^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/.exec(token.value)?.[1];
-      const value = program === undefined ? token.value : `npm-check-${program}`;
-      const protectedToken = { ...token, value };
-      originalWords.set(protectedToken, token.value);
-      return protectedToken;
-    });
+    const protectedCommand = command.map(token => protectProgram(token, originalWords));
     const install = installingCommand(protectedCommand, originalWords);
     if (install !== undefined) installs.push(install);
   }

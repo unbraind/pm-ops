@@ -151,6 +151,19 @@ test("npm optional negated values match the pinned CLI", () => {
   assertNoNpmInstalls("npx --no-install --no-browser npm ci");
 });
 
+test("npm config operands left positional are still classified", () => {
+  for (const option of ["--global", "--color", "--parseable", "-p", "-dd"]) {
+    assert.equal(npmInstalls(`npm ${option}=ci`).length, 1, option);
+    for (const verb of ["exec", "x"]) {
+      assert.equal(npmInstalls(`npm ${verb} ${option}=fixture`).length, 1, `${verb} ${option}`);
+      assertNoNpmInstalls(`npm ${verb} ${option}=fixture --no-yes`);
+    }
+  }
+  assert.deepEqual(npmInstalls("npm exec --no-yes --global=npm ci"), [["npm", "ci"]]);
+  assertNoNpmInstalls("npm --color=always view fixture");
+  assertNoNpmInstalls("npm exec -p=true");
+});
+
 test("the release and CI setup steps still allow exactly the pinned npm bootstrap", () => {
   for (const [file, name] of [
     ["daily-release.yml", "Use an npm that supports trusted publishing"],
