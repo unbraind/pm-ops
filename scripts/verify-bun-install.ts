@@ -89,7 +89,8 @@ function extensionSource(root: string, pm: unknown): string | undefined {
   const declared = declaredExtensionPaths(pm);
   const rootManifest = join(root, "manifest.json");
   const rootKind = manifestKind(rootManifest);
-  if (rootKind === "extension") return root;
+  const hasRootExtension = rootKind === "extension";
+  if (hasRootExtension && !declared.length) return root;
   if (declared.length && rootKind === "asset") {
     artifactPath(root, rootManifest, "PM extension manifest");
   }
@@ -108,6 +109,7 @@ function extensionSource(root: string, pm: unknown): string | undefined {
       sources.add(sourceDirectory);
       continue;
     }
+    if (hasRootExtension) continue;
     for (const child of readdirSync(sourceDirectory, { withFileTypes: true })) {
       if (!child.isDirectory()) continue;
       const source = join(sourceDirectory, child.name);
@@ -116,6 +118,8 @@ function extensionSource(root: string, pm: unknown): string | undefined {
       if (kind === "extension") sources.add(artifactPath(root, source, "PM extension directory"));
     }
   }
+  // Root precedence must not bypass checks on declared paths or direct manifests.
+  if (hasRootExtension) return root;
   if (sources.size > 1) throw new Error("Installed package contains multiple PM extension manifests");
   const [source] = sources;
   if (source || !declared.length) return source;

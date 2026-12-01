@@ -26,8 +26,9 @@ combination of `name`, `version`, and `entry` keys. PM activation validates the
 values, so a broken extension still fails verification even if its library
 export works. Declared directory containers and conventional directories use
 the same content check on child manifests. An explicitly named manifest
-directory still requires activation. Library metadata under `pm` is ignored
-unless it declares extension paths.
+directory still requires activation. Declared paths must stay inside the
+installed package even when the root manifest takes precedence. Library
+metadata under `pm` is ignored unless it declares extension paths.
 The verifier resolves that CLI through its package's bin declaration and runs it
 with Bun to initialize a tracker, activate the installed artifact and check
 strict health. It attributes tracker writes to

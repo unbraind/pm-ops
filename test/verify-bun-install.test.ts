@@ -199,8 +199,12 @@ test("a root asset manifest cannot hide a real conventional or declared extensio
 });
 
 test("declared activation sources cannot escape the installed package through links", (t) => {
-  for (const path of ["external", "manifest.json"]) {
-    const extension = fixture(t, { pm: { extensions: ["external"] } });
+  for (const [path, rootManifest] of [["external", false], ["manifest.json", false], ["external", true]] as const) {
+    const files: Record<string, string> = rootManifest ? {
+      "manifest.json": JSON.stringify({ name, version, entry: "./index.js" }),
+      "index.js": module,
+    } : {};
+    const extension = fixture(t, { pm: { extensions: ["external"] } }, files);
     const outside = join(extension.cwd, "outside");
     mkdirSync(outside);
     writeFileSync(join(outside, "manifest.json"), JSON.stringify({ name: "outside", version, entry: "./index.js" }));
@@ -210,6 +214,17 @@ test("declared activation sources cannot escape the installed package through li
     assert.match(result.stderr, /^pm-activation:.*resolves outside the installed package/m);
     assert.equal(existsSync(extension.tracker), false);
   }
+});
+
+test("a root extension still rejects declared paths that escape lexically", (t) => {
+  const extension = fixture(t, { pm: { extensions: [".", "../outside"] } }, {
+    "manifest.json": JSON.stringify({ name, version, entry: "./index.js" }),
+    "index.js": module,
+  });
+  const invalid = extension.verify(name, version);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /^pm-activation:.*Declared extension path resolves outside the installed package/m);
+  assert.equal(existsSync(extension.tracker), false);
 });
 
 test("an undeclared root manifest with PM identity and entry still activates", (t) => {
@@ -313,9 +328,10 @@ test("the executable must be declared by and contained in the installed artifact
 });
 
 test("a valid PM extension activates and passes strict health in a plain directory", (t) => {
-  const extension = fixture(t, { pm: { extensions: ["."] } }, {
+  const extension = fixture(t, { pm: { extensions: [".", "assets"] } }, {
     "manifest.json": JSON.stringify({ name, version, entry: "./extension.js", capabilities: [], pm_min_version: "2026.11.24" }),
     "extension.js": "export default { name: 'fixture-extension', activate() {} };",
+    "assets/README.txt": "A declared container without any manifests.",
   });
   const result = verifyActivation(extension);
   assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
