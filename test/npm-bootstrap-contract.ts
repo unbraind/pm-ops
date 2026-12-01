@@ -33,7 +33,7 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
     "--usage", "--version",
     "-?", "-B", "-D", "-E", "-H", "-O", "-P", "-S", "-a", "-f", "-g", "-h", "-l", "-v",
     "-desc", "--desc", "-help", "--help", "-iwr", "--iwr", "-porcelain", "--porcelain",
-    "-readonly", "--readonly", "-ws", "--ws",
+    "-readonly", "--readonly",
   ].map((name): [string, NpmOption] => [name, "flag"]),
   ...[
     "-d", "-dd", "-ddd", "-q", "-s", "-quiet", "--quiet", "-silent", "--silent", "-verbose", "--verbose",
@@ -45,9 +45,16 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
   ["--no-color", "color"],
   ["--workspaces", "nullable"],
   ["--no-workspaces", "nullable"],
+  ["-ws", "nullable"],
+  ["--ws", "nullable"],
   ["--expect-results", "nullable"],
+  ["--no-expect-results", "nullable"],
+  ["--optional", "nullable"],
+  ["--no-optional", "nullable"],
+  ["--production", "nullable"],
+  ["--no-production", "nullable"],
   ["--package", "package"],
-  ["-p", "short-p"], // npx --package and the contract's legacy exec short form
+  ["-p", "short-p"], // npx --package, npm --parseable
   ["--yes", "yes"],
   ["-y", "yes"],
   ["--no-yes", "no-yes"],
@@ -57,15 +64,23 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
   ["--no-install", "no-install"], // npx translates this to --yes=false
 ]);
 
-/** npm subcommands that install packages. */
+/** Install aliases also used as bare target names in the protected workflow corpus. */
 const INSTALL_SUBCOMMANDS = new Set([
   "install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add",
   "ci", "ic", "clean-install", "install-clean", "isntall-clean", "install-test", "installt", "it",
-  "install-ci-test", "cit", "sit", "clean-install-test", "update", "up", "u", "upgrade", "udpate",
+  "install-ci-test", "cit", "sit", "clean-install-test",
 ]);
 
-/** Acquisition by this npm invocation, or the child position for a runner that can be inspected separately. */
-type NpmInvocation = { installs: true } | { installs: false; childIndex?: number };
+/** npm update and its aliases also acquire packages. */
+const UPDATE_SUBCOMMANDS = new Set(["update", "up", "u", "upgrade", "udpate"]);
+
+/** Acquisition by this npm invocation or the positions of its child arguments. */
+type NpmInvocation = { installs: true } | { installs: false; child?: number[] };
+
+/** Normalize npm's camel-case command aliases. */
+function normalizeSubcommand(word: string): string {
+  return word.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
+}
 
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
 function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
@@ -73,8 +88,9 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   let subcommand = isNpx ? "exec" : undefined;
   let optionsEnded = false;
   let explicitPackage = false;
-  let allowImplicit = true;
+  let allowImplicit: boolean | undefined;
   const words = args.map((value, argumentIndex) => ({ value, argumentIndex }));
+  const child: number[] = [];
   for (let index = 0; index < words.length; index++) {
     const { value: word, argumentIndex } = words[index]!;
     if (!optionsEnded && word === "--") {
@@ -96,15 +112,20 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
         }
       }
       const next = words[index + 1]?.value;
-      const takesPackage = option === "package" || (option === "short-p" && subcommand !== undefined);
+      const takesPackage = option === "package" || (option === "short-p" && isNpx);
       if (takesPackage || option === "value") {
         explicitPackage ||= takesPackage;
         if (inline === undefined && next !== undefined && next !== "--") index++;
       } else if (option !== "fixed") {
-        const takesOptionalValue = next === "true" || next === "false" ||
+        // The npx front end inserts its delimiter before the word following
+        // a known switch. Negated config names can still reach npm's parser
+        // as a pair, except for npx's own no-install rewrite.
+        const npxSwitch = isNpx && option !== "no-yes" &&
+          (!name.startsWith("--no-") || option === "no-install");
+        const takesOptionalValue = !npxSwitch && (next === "true" || next === "false" ||
           (option === "browser" && next !== undefined && next !== "--" && !/^-[^-]/.test(next)) ||
           (option === "color" && next === "always") ||
-          ((option === "nullable" || option === "yes" || option === "no-yes") && next === "null");
+          ((option === "nullable" || option === "yes" || option === "no-yes") && next === "null"));
         const value = inline ?? (takesOptionalValue ? next : undefined);
         if (inline === undefined && takesOptionalValue) index++;
         if (option === "yes") allowImplicit = value !== "false";
@@ -113,19 +134,27 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
       }
       continue;
     }
-    if (subcommand !== undefined) {
-      // npx stops at its first target. The workflow contract also counts
-      // positional npm exec targets after an explicit option delimiter.
-      // The legacy undelimited npm exec/x corpus still allows bare targets.
-      if (explicitPackage || ((isNpx || optionsEnded) && allowImplicit)) return { installs: true };
-      return { installs: false, childIndex: argumentIndex };
+    if (subcommand === undefined) {
+      subcommand = normalizeSubcommand(word);
+      if (subcommand !== "exec" && subcommand !== "x") {
+        return { installs: INSTALL_SUBCOMMANDS.has(subcommand) || UPDATE_SUBCOMMANDS.has(subcommand) };
+      }
+      continue;
     }
-    subcommand = word.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-    if (subcommand !== "exec" && subcommand !== "x") {
-      return INSTALL_SUBCOMMANDS.has(subcommand) ? { installs: true } : { installs: false };
+    child.push(argumentIndex);
+    if (isNpx) {
+      for (let tail = argumentIndex + 1; tail < args.length; tail++) child.push(tail);
+      break;
     }
   }
-  return subcommand !== undefined && explicitPackage ? { installs: true } : { installs: false };
+  if (subcommand === undefined) return { installs: false };
+  const target = child[0] === undefined ? undefined : args[child[0]];
+  // The protected historical corpus accepts a single install-alias target
+  // without a delimiter or opt-in. Explicit requests always override it.
+  const legacyAlias = !isNpx && !optionsEnded && allowImplicit === undefined &&
+    child.length === 1 && target !== undefined && INSTALL_SUBCOMMANDS.has(normalizeSubcommand(target));
+  if (explicitPackage || (target !== undefined && allowImplicit !== false && !legacyAlias)) return { installs: true };
+  return { installs: false, child };
 }
 
 /** Follow shell wrappers and installed runners until an invocation acquires packages. */
@@ -150,8 +179,8 @@ function installingCommand(command: ShellCommand, originalWords: ReadonlyMap<She
     const words = args.map(token => originalWords.get(token) ?? token.value);
     const classification = classifyNpm(program, words);
     if (classification.installs) return [program, ...words];
-    if (classification.childIndex === undefined) return undefined;
-    executing = args.slice(classification.childIndex);
+    if (classification.child === undefined) return undefined;
+    executing = classification.child.map(index => args[index]!);
   }
   return undefined;
 }

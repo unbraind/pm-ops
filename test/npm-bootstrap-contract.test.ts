@@ -71,14 +71,13 @@ test("exec runners without acquisition still detect a child npm install", () => 
   assertNoNpmInstalls("npx --no-install npx --no-install echo npm ci");
 });
 
-test("npm package options end at the delimiter or the exec target", () => {
+test("npm exec parses options through the delimiter while npx stops at its target", () => {
   const allowed = [
     "npm exec -c 'node --package fixture --version' --",
     "npm exec --call 'node --version' --cache --package",
     "npm x --call='node --version' --logs-dir=--package",
     "npm exec --no-yes -- node --package fixture",
     "npm x --yes false node -p fixture",
-    "npm --no-yes exec node --package=fixture",
     "npx --no-install -- node --package fixture",
     "npx --no-install node -p fixture",
     "npx --cache fixture --no-install pm health --strict-exit --json",
@@ -89,6 +88,67 @@ test("npm package options end at the delimiter or the exec target", () => {
     "echo npx --package fixture",
   ];
   assertNoNpmInstalls(allowed.join("\n"));
+  assert.throws(() => assertNoNpmInstalls("npm --no-yes exec node --package=fixture"), /must not install/);
+  assertNoNpmInstalls("npm --no-yes exec -- node --package=fixture");
+  for (const verb of ["exec", "x"]) for (const option of ["--package fixture", "--package=fixture"]) {
+    const tail = `node arg ${option}`;
+    assert.throws(() => assertNoNpmInstalls(`npm --no-yes ${verb} ${tail}`), /must not install/, tail);
+    assertNoNpmInstalls(`npm --no-yes ${verb} -- ${tail}`);
+    assertNoNpmInstalls(`npx --no-install ${tail}`);
+  }
+  assert.deepEqual(npmInstalls("npm exec --no-yes npm --cache fixture ci -- --ignore-scripts"), [["npm", "ci", "--ignore-scripts"]]);
+});
+
+test("positional package acquisition does not require the exec delimiter", () => {
+  for (const runner of ["npm exec", "npm x", "npm -C fixture exec", "npx"]) {
+    for (const target of ["semver", "semver@7.8.6", "@example/fixture", "./fixture.tgz", "update"]) {
+      for (const options of ["", "--yes ", "--cache fixture "]) {
+        const script = `${runner} ${options}${target}`;
+        assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+      }
+      assertNoNpmInstalls(`${runner} ${runner === "npx" ? "--no-install" : "--no-yes"} ${target}`);
+    }
+  }
+  for (const verb of ["exec", "x"]) {
+    assertNoNpmInstalls(`npm ${verb} ci`);
+    for (const args of ["--yes ci", "ci --yes", "ci@latest", "-- ci", "ci arbitrary"]) {
+      assert.throws(() => assertNoNpmInstalls(`npm ${verb} ${args}`), /must not install/, args);
+    }
+  }
+});
+
+test("npx inserts its child boundary before separate optional values", () => {
+  for (const option of ["--browser", "--color", "--workspaces", "--expect-results", "--optional", "--production", "--ws", "--yes=false"]) {
+    const script = `npx --no-install ${option} npm ci`;
+    assert.deepEqual(npmInstalls(script), [["npm", "ci"]], script);
+  }
+  for (const [option, target] of [
+    ["--browser", "fixture"], ["--color", "always"], ["--workspaces", "null"], ["--expect-results", "null"],
+    ["--optional", "null"], ["--production", "null"], ["--ws", "null"], ["--global", "false"],
+  ]) {
+    // The following npm argv belongs to the first child, so it only appears
+    // to be an install if the classifier mistakenly consumes that target.
+    const script = `npx --no-install ${option} ${target} npm ci`;
+    assert.deepEqual(npmInstalls(script), [], script);
+  }
+  for (const option of ["--no-install", "--no-install=false", "--no-install=true"]) {
+    assertNoNpmInstalls(`npx ${option} fixture`);
+    assert.deepEqual(npmInstalls(`npx ${option} npm ci`), [["npm", "ci"]]);
+  }
+});
+
+test("npm optional negated values match the pinned CLI", () => {
+  for (const [option, operand] of [
+    ["--no-browser", "ci"], ["--no-color", "always"], ["--no-workspaces", "null"],
+    ["--no-expect-results", "null"], ["--no-optional", "null"], ["--no-production", "null"],
+  ]) {
+    assertNoNpmInstalls(`npm ${option} ${operand} view fixture`);
+    assert.equal(npmInstalls(`npm ${option} ${operand} ci`).length, 1, option);
+    assert.equal(npmInstalls(`npm ${option}=${operand} ci`).length, 1, option);
+    assert.equal(npmInstalls(`npm ${option} -- ci`).length, 1, option);
+  }
+  assertNoNpmInstalls("npm --no-browser ci");
+  assertNoNpmInstalls("npx --no-install --no-browser npm ci");
 });
 
 test("the release and CI setup steps still allow exactly the pinned npm bootstrap", () => {
