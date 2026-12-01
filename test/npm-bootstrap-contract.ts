@@ -1,9 +1,10 @@
 /** Inspect every command in bootstrap steps rather than exempting the whole script. */
 import assert from "node:assert/strict";
-import { commandArguments, commandName, tokenizeCommands } from "../shell-scan.ts";
+import { commandArguments, commandName, tokenizeCommands, type ShellCommand, type ShellToken } from "../shell-scan.ts";
 
 /** How an npm option consumes argv, including options that affect exec acquisition. */
-type NpmOption = "value" | "flag" | "fixed" | "package" | "short-p" | "yes" | "no-yes" | "no-install";
+type NpmOption = "value" | "flag" | "fixed" | "browser" | "color" | "nullable" | "package" | "short-p" |
+  "yes" | "no-yes" | "no-install";
 
 /** npm 11 configuration names and shorthand expansions, grouped by operand behavior. */
 const NPM_OPTIONS = new Map<string, NpmOption>([
@@ -29,7 +30,7 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
   ...[
     "--all", "--audit", "--dry-run", "--engine-strict", "--force", "--fund", "--global", "--ignore-scripts",
     "--json", "--legacy-peer-deps", "--offline", "--package-lock", "--parseable", "--silent", "--strict-peer-deps",
-    "--usage", "--version", "--workspaces",
+    "--usage", "--version",
     "-?", "-B", "-D", "-E", "-H", "-O", "-P", "-S", "-a", "-f", "-g", "-h", "-l", "-v",
     "-desc", "--desc", "-help", "--help", "-iwr", "--iwr", "-porcelain", "--porcelain",
     "-readonly", "--readonly", "-ws", "--ws",
@@ -38,6 +39,13 @@ const NPM_OPTIONS = new Map<string, NpmOption>([
     "-d", "-dd", "-ddd", "-q", "-s", "-quiet", "--quiet", "-silent", "--silent", "-verbose", "--verbose",
     "-local", "--local",
   ].map((name): [string, NpmOption] => [name, "fixed"]),
+  ["--browser", "browser"],
+  ["--no-browser", "browser"],
+  ["--color", "color"],
+  ["--no-color", "color"],
+  ["--workspaces", "nullable"],
+  ["--no-workspaces", "nullable"],
+  ["--expect-results", "nullable"],
   ["--package", "package"],
   ["-p", "short-p"], // npx --package and the contract's legacy exec short form
   ["--yes", "yes"],
@@ -56,16 +64,19 @@ const INSTALL_SUBCOMMANDS = new Set([
   "install-ci-test", "cit", "sit", "clean-install-test", "update", "up", "u", "upgrade", "udpate",
 ]);
 
+/** Acquisition by this npm invocation, or the child position for a runner that can be inspected separately. */
+type NpmInvocation = { installs: true } | { installs: false; childIndex?: number };
+
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
-function acquiresPackages(program: string, args: string[]): boolean {
+function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   const isNpx = program === "npx";
   let subcommand = isNpx ? "exec" : undefined;
   let optionsEnded = false;
   let explicitPackage = false;
   let allowImplicit = true;
-  const words = [...args];
+  const words = args.map((value, argumentIndex) => ({ value, argumentIndex }));
   for (let index = 0; index < words.length; index++) {
-    const word = words[index]!;
+    const { value: word, argumentIndex } = words[index]!;
     if (!optionsEnded && word === "--") {
       optionsEnded = true;
       continue;
@@ -79,20 +90,26 @@ function acquiresPackages(program: string, args: string[]): boolean {
         const group = Array.from(name.slice(1), letter => "-" + letter);
         if (group.every(short => NPM_OPTIONS.has(short))) {
           if (inline !== undefined) group[group.length - 1] += "=" + inline;
-          words.splice(index, 1, ...group);
+          words.splice(index, 1, ...group.map(value => ({ value, argumentIndex })));
           index--;
           continue;
         }
       }
+      const next = words[index + 1]?.value;
       const takesPackage = option === "package" || (option === "short-p" && subcommand !== undefined);
       if (takesPackage || option === "value") {
         explicitPackage ||= takesPackage;
-        if (inline === undefined && words[index + 1] !== undefined && words[index + 1] !== "--") index++;
+        if (inline === undefined && next !== undefined && next !== "--") index++;
       } else if (option !== "fixed") {
-        const next = words[index + 1];
-        const value = inline ?? (next === "true" || next === "false" ? words[++index] : undefined);
+        const takesOptionalValue = next === "true" || next === "false" ||
+          (option === "browser" && next !== undefined && next !== "--" && !/^-[^-]/.test(next)) ||
+          (option === "color" && next === "always") ||
+          ((option === "nullable" || option === "yes" || option === "no-yes") && next === "null");
+        const value = inline ?? (takesOptionalValue ? next : undefined);
+        if (inline === undefined && takesOptionalValue) index++;
         if (option === "yes") allowImplicit = value !== "false";
-        if (option === "no-yes" || (option === "no-install" && isNpx)) allowImplicit = false;
+        if (option === "no-yes") allowImplicit = value === "false";
+        if (option === "no-install" && isNpx) allowImplicit = false;
       }
       continue;
     }
@@ -100,13 +117,43 @@ function acquiresPackages(program: string, args: string[]): boolean {
       // npx stops at its first target. The workflow contract also counts
       // positional npm exec targets after an explicit option delimiter.
       // The legacy undelimited npm exec/x corpus still allows bare targets.
-      return explicitPackage || ((isNpx || optionsEnded) && allowImplicit) ||
-        (isNpx && /(?:^|[\\/])npm(?:\.cmd)?$/.test(word) && acquiresPackages("npm", words.slice(index + 1)));
+      if (explicitPackage || ((isNpx || optionsEnded) && allowImplicit)) return { installs: true };
+      return { installs: false, childIndex: argumentIndex };
     }
     subcommand = word.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-    if (subcommand !== "exec" && subcommand !== "x") return INSTALL_SUBCOMMANDS.has(subcommand);
+    if (subcommand !== "exec" && subcommand !== "x") {
+      return INSTALL_SUBCOMMANDS.has(subcommand) ? { installs: true } : { installs: false };
+    }
   }
-  return subcommand !== undefined && explicitPackage;
+  return subcommand !== undefined && explicitPackage ? { installs: true } : { installs: false };
+}
+
+/** Follow shell wrappers and installed runners until an invocation acquires packages. */
+function installingCommand(command: ShellCommand, originalWords: ReadonlyMap<ShellToken, string>): string[] | undefined {
+  let executing = command;
+  while (executing.length > 0) {
+    const name = commandName(executing);
+    const args = commandArguments(executing);
+    if (name === "npm-check-timeout") {
+      // timeout has one duration operand after its options.
+      let index = 0;
+      while (args[index]?.value.startsWith("-")) {
+        const flag = args[index++].value;
+        if (flag === "--") break;
+        if (["-s", "--signal", "-k", "--kill-after"].includes(flag)) index++;
+      }
+      executing = args.slice(index + 1);
+      continue;
+    }
+    if (name !== "npm-check-npm" && name !== "npm-check-npx") return undefined;
+    const program = name === "npm-check-npm" ? "npm" : "npx";
+    const words = args.map(token => originalWords.get(token) ?? token.value);
+    const classification = classifyNpm(program, words);
+    if (classification.installs) return [program, ...words];
+    if (classification.childIndex === undefined) return undefined;
+    executing = args.slice(classification.childIndex);
+  }
+  return undefined;
 }
 
 /** Enumerate npm installation commands across shell separators and install aliases. */
@@ -115,7 +162,7 @@ export function npmInstalls(script: string): string[][] {
   for (const command of tokenizeCommands(script)) {
     // Keep npm and npx in command position instead of letting the shared
     // shell scanner consume their runner prefixes. Printed arguments stay inert.
-    const originalWords = new Map<object, string>();
+    const originalWords = new Map<ShellToken, string>();
     const protectedCommand = command.map(token => {
       const program = /(?:^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/.exec(token.value)?.[1];
       const value = program === undefined ? token.value : `npm-check-${program}`;
@@ -123,24 +170,8 @@ export function npmInstalls(script: string): string[][] {
       originalWords.set(protectedToken, token.value);
       return protectedToken;
     });
-    let executing = protectedCommand;
-    // timeout has one duration operand after its options; consume it before
-    // asking the shared prefix walker about the program it actually launches.
-    while (commandName(executing) === "npm-check-timeout") {
-      const args = commandArguments(executing);
-      let index = 0;
-      while (args[index]?.value.startsWith("-")) {
-        const flag = args[index++].value;
-        if (flag === "--") break;
-        if (["-s", "--signal", "-k", "--kill-after"].includes(flag)) index++;
-      }
-      executing = args.slice(index + 1);
-    }
-    const name = commandName(executing);
-    if (name !== "npm-check-npm" && name !== "npm-check-npx") continue;
-    const program = name.slice("npm-check-".length);
-    const args = commandArguments(executing).map(token => originalWords.get(token) ?? token.value);
-    if (acquiresPackages(program, args)) installs.push([program, ...args]);
+    const install = installingCommand(protectedCommand, originalWords);
+    if (install !== undefined) installs.push(install);
   }
   return installs;
 }

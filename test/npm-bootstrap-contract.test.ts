@@ -26,6 +26,16 @@ test("npm update and its aliases count as installation commands", () => {
   }
 });
 
+test("npm config options with optional values keep their command boundary", () => {
+  for (const flag of [
+    "--browser fixture", "--browser=fixture", "--browser --offline", "--color always", "--color",
+    "--workspaces null", "--expect-results null",
+  ]) {
+    assert.equal(npmInstalls(`npm ${flag} install pkg`).length, 1, flag);
+  }
+  assertNoNpmInstalls("npm --browser install view pkg");
+});
+
 test("npm exec, npm x and npx can acquire explicit packages and delimited targets", () => {
   for (const runner of ["npm exec", "npm x", "npm --cache=fixture exec", "env FIXTURE=1 npm.cmd x", "npx", "command npx.cmd"]) {
     for (const args of [
@@ -45,8 +55,20 @@ test("npm exec, npm x and npx can acquire explicit packages and delimited target
     assert.equal(npmInstalls(`npx ${args}`).length, 1, args);
   }
   assert.equal(npmInstalls("npm --package fixture exec").length, 1);
-  assert.equal(npmInstalls("npx --no-install npm ci").length, 1);
   assert.equal(npmInstalls("npm exec -- fixture --no-yes").length, 1);
+});
+
+test("exec runners without acquisition still detect a child npm install", () => {
+  for (const script of [
+    "npx --no-install npm ci",
+    "npx --no-install npx --no-install npm ci",
+    "npx --no-install env CI=1 npm ci",
+    "npx --no-install timeout 30 npm ci",
+    "npm exec --no-yes -- npx --no-install npm ci",
+  ]) {
+    assert.deepEqual(npmInstalls(script), [["npm", "ci"]], script);
+  }
+  assertNoNpmInstalls("npx --no-install npx --no-install echo npm ci");
 });
 
 test("npm package options end at the delimiter or the exec target", () => {
@@ -73,6 +95,7 @@ test("the release and CI setup steps still allow exactly the pinned npm bootstra
   for (const [file, name] of [
     ["daily-release.yml", "Use an npm that supports trusted publishing"],
     ["ci.yml", "Install npm 11.21.0"],
+    ["ci-deep.yml", "Install npm 11.21.0"],
   ]) {
     const source = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
     const workflow: { jobs: Record<string, { steps?: Array<{ name?: string; run?: string }> }> } = parse(source);

@@ -14,7 +14,7 @@ test("the Node on PATH reports a different executable from the caller", () => {
     restore = interceptRuntimeNpm(root, "");
     const name = process.platform === "win32" ? "node.exe" : "node";
     const pathNode = join(root, "bin with space", name);
-    const reported = execFileSync(pathNode, ["-p", "process.execPath"], { encoding: "utf8" }).trim();
+    const reported = execFileSync(name, ["-p", "process.execPath"], { encoding: "utf8" }).trim();
     assert.notEqual(reported, caller);
     assert.equal(reported, realpathSync(pathNode));
   } finally {

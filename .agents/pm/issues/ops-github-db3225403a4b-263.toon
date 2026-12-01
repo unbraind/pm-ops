@@ -6,12 +6,14 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#263","github_author:unbraind"
 created_at: "2026-11-09T09:02:17Z"
-updated_at: "2026-12-01T06:30:10.329Z"
+updated_at: "2026-12-01T06:42:27.341Z"
 author: pm-github
-comments[3]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-01T06:20:52.044Z",codex-agent,"Baseline reproduced with static synthetic commands. --logs-dir and -C hide ci/install, update and positional exec/x/npx are missed, and a --package argument after the child boundary is counted. On POSIX the fixture Node on PATH reports the caller Node path. The historical positional exec/x allow corpus conflicts with the requested classification. The workflow test file also contains a Daily Release assertion changed by PR #342, so permission to update only the argv assertions is pending. The table, focused corpora and independent fixture work can proceed."
   "2026-12-01T06:27:50.250Z",codex-agent,"Disposable behavioral reverts, leaving the new tests in place: the original bootstrap classifier fails all 5 argv tests, and the original POSIX symlink fixture fails the new executable-identity test. Independently launch the generated npm CLI probe or locked ci using the PATH Node and the existing bootstrap matrix fails its caller-Node assertion in each case. The publish-attestation runner and global npm guard have separate confirmed argv defects tracked in #353 and ops-github-db3225403a4b-353. The protected workflow assertions conflict only with undelimited npm exec/x acquisition. The compatible implementation still detects explicitly delimited npm exec/x targets and implicit npx targets."
   "2026-12-01T06:30:04.750Z",codex-agent,"Local gates passed: typecheck, test compilation, lint, and the linked six-file suite (163 passed, zero failed or skipped). The focused corpus passes 6/6 on the fixed sources in a disposable non-git copy. All protected Daily Release paths and assertions are preserved. The PR references #263 because bare npm exec/x acquisition stays open. Coverage and full release gates are reserved for exact-head CI."
+  "2026-12-01T06:40:35.091Z",codex-agent,"First pushed head d61ea71141b3e87a4de6b2b4fd31a8b2a2129b03 passed 2047 tests with two skips and met 100% in all four coverage dimensions across 50 sources. Quick npm release stopped at audit:release-tools on the unchanged private lock, already tracked in #350. Both Windows jobs, both lock compatibility jobs, Node 22 and CodeQL passed. CI: https://github.com/unbraind/pm-ops/actions/runs/46591184810. Reproduced the optional browser operand and installed nested-runner gaps from exact-head review. The new tests failed on the first implementation. The fixture identity check now launches through PATH and the pinned setup corpus includes CI Deep."
+  "2026-12-01T06:42:20.742Z",codex-agent,"Revision gates: the pinned PM runner passed all 165 tests in the same six files with zero failures or skips. Typecheck, test compilation and lint passed. The baseline classifier and fixture reverts fail all 8 new assertions. Reverting just the classifier revision to the first implementation fails both added cases (optional operands and nested runners). Appending a second install only to the disposable CI Deep setup fails the pinned bootstrap assertion. Fixed sources pass all 8 tests after restoring the fixtures. Bare undelimited npm exec/x acquisition remains open under #263 because the protected compatibility corpus expects acceptance."
 files[4]{path,scope}:
   test/npm-bootstrap-contract.test.ts,project
   test/npm-bootstrap-contract.ts,project
@@ -19,7 +21,8 @@ files[4]{path,scope}:
   test/runtime-npm-fixture.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/npm-bootstrap-contract.test.ts test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-workflow.test.ts test/runtime-npm-fixture.test.ts test/release-runtime.test.ts,project,codex-agent,"2026-12-01T06:27:48.692Z",local_mutation,refactor/npm-argv-option-table
-docs[1]{path,scope,note}:
+docs[2]{path,scope,note}:
+  docs/ci-tiers.md,project,PR and deep CI responsibilities
   docs/reusable-release.md,project,Pinned npm runtime and current release install inventory
 github_close_reason: ""
 github_closed_at: ""
