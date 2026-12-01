@@ -228,7 +228,13 @@ function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
   // without a delimiter or opt-in. Explicit requests always override it.
   const legacyAlias = !isNpx && !optionsEnded && allowImplicit === undefined &&
     child.length === 1 && target !== undefined && INSTALL_SUBCOMMANDS.has(normalizeSubcommand(target));
-  if (explicitPackage || (target !== undefined && !legacyAlias && (allowImplicit !== false || isDirectorySpec(target)))) {
+  // npm's exec prompt gate refuses to install every missing spec, explicitly
+  // requested or positional, once prompts are disabled, so an explicit
+  // request follows the same allowImplicit rule as a target. Only a directory
+  // target stays acquired because the exec cache links local directories
+  // into a run command even with prompts disabled.
+  if (explicitPackage ? allowImplicit !== false
+    : target !== undefined && !legacyAlias && (allowImplicit !== false || isDirectorySpec(target))) {
     return { installs: true };
   }
   return { installs: false, child, call };

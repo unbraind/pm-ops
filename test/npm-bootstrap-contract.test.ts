@@ -41,7 +41,6 @@ test("npm exec, npm x and npx can acquire explicit packages and delimited target
     for (const args of [
       "-- fixture", "-- fixture@1.2.3", "-- @example/fixture", "--cache cache -- fixture", "--logs-dir logs -- fixture",
       "--package fixture", "--package=fixture -- node", "--package fixture -c 'node --version'",
-      "--package fixture --no-yes -- node",
     ]) {
       const script = `${runner} ${args}`;
       assert.equal(npmInstalls(script).length, 1, script);
@@ -88,11 +87,16 @@ test("npm exec parses options through the delimiter while npx stops at its targe
     "echo npx --package fixture",
   ];
   assertNoNpmInstalls(allowed.join("\n"));
-  assert.throws(() => assertNoNpmInstalls("npm --no-yes exec node --package=fixture"), /must not install/);
+  // npm exec and npm x still read npm-owned options after the target, so a
+  // post-target --package requests the package, while the disabled prompt
+  // gate refuses that request exactly like a positional target.
+  assert.throws(() => assertNoNpmInstalls("npm exec node --package=fixture"), /must not install/);
+  assertNoNpmInstalls("npm --no-yes exec node --package=fixture");
   assertNoNpmInstalls("npm --no-yes exec -- node --package=fixture");
   for (const verb of ["exec", "x"]) for (const option of ["--package fixture", "--package=fixture"]) {
     const tail = `node arg ${option}`;
-    assert.throws(() => assertNoNpmInstalls(`npm --no-yes ${verb} ${tail}`), /must not install/, tail);
+    assert.throws(() => assertNoNpmInstalls(`npm ${verb} ${tail}`), /must not install/, tail);
+    assertNoNpmInstalls(`npm --no-yes ${verb} ${tail}`);
     assertNoNpmInstalls(`npm --no-yes ${verb} -- ${tail}`);
     assertNoNpmInstalls(`npx --no-install ${tail}`);
   }
@@ -224,7 +228,31 @@ test("negated switches preserve attached operands outside their boolean type", (
   }
   assertNoNpmInstalls("npm --unknown=ci");
   assert.throws(() => assertNoNpmInstalls("npm exec --no-package=semver"), /must not install/);
-  assert.throws(() => assertNoNpmInstalls("npm exec --no-package semver --no-yes"), /must not install/);
+  // A negated String option still consumes its operand, but the consumed
+  // request is a package like any other: prompts disabled means no install.
+  assertNoNpmInstalls("npm exec --no-package semver --no-yes");
+  assertNoNpmInstalls("npm exec --no-package=semver --no-yes");
+});
+
+test("explicit package requests respect the disabled prompt gate", () => {
+  // npm's exec gate refuses every missing spec, explicitly requested or
+  // positional, once prompts are disabled; only directory targets stay
+  // acquired because the exec cache links local directories unconditionally.
+  for (const runner of ["npm exec", "npm x", "npm --cache=fixture exec"]) {
+    for (const option of ["--package fixture", "--package=fixture"]) {
+      assertNoNpmInstalls(`${runner} ${option} --no-yes -- node --version`);
+      assertNoNpmInstalls(`${runner} ${option} --yes=false -- node --version`);
+      assert.equal(npmInstalls(`${runner} ${option} -- node --version`).length, 1, `${runner} ${option}`);
+    }
+  }
+  for (const option of ["--package fixture", "--package=fixture", "-p fixture", "-p=fixture"]) {
+    assertNoNpmInstalls(`npx --no-install ${option} node --version`);
+    assertNoNpmInstalls(`npx --no-install ${option}`);
+  }
+  // The gate refuses the request without ever running the child, so an
+  // explicit request wrapping a real install still fails the child scan.
+  assert.deepEqual(npmInstalls("npm exec --package fixture --no-yes -- npm ci"), [["npm", "ci"]]);
+  assertNoNpmInstalls("npm exec --package fixture --no-yes -- node --package fixture");
 });
 
 test("disabling prompts still permits acquisition of npm directory specs", () => {
