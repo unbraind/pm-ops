@@ -1,0 +1,34 @@
+id: ops-github-db3225403a4b-263
+title: Classify npm argv in the bootstrap contract with one option table instead of piecemeal token checks
+description: "GH issue #263: https://github.com/unbraind/pm-ops/issues/263 · author @unbraind · created 2026-11-09T09:02:17Z · updated 2026-11-09T11:25:12Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#263","github_author:unbraind"
+created_at: "2026-11-09T09:02:17Z"
+updated_at: "2026-12-01T06:30:10.329Z"
+author: pm-github
+comments[3]{created_at,author,text}:
+  "2026-12-01T06:20:52.044Z",codex-agent,"Baseline reproduced with static synthetic commands. --logs-dir and -C hide ci/install, update and positional exec/x/npx are missed, and a --package argument after the child boundary is counted. On POSIX the fixture Node on PATH reports the caller Node path. The historical positional exec/x allow corpus conflicts with the requested classification. The workflow test file also contains a Daily Release assertion changed by PR #342, so permission to update only the argv assertions is pending. The table, focused corpora and independent fixture work can proceed."
+  "2026-12-01T06:27:50.250Z",codex-agent,"Disposable behavioral reverts, leaving the new tests in place: the original bootstrap classifier fails all 5 argv tests, and the original POSIX symlink fixture fails the new executable-identity test. Independently launch the generated npm CLI probe or locked ci using the PATH Node and the existing bootstrap matrix fails its caller-Node assertion in each case. The publish-attestation runner and global npm guard have separate confirmed argv defects tracked in #353 and ops-github-db3225403a4b-353. The protected workflow assertions conflict only with undelimited npm exec/x acquisition. The compatible implementation still detects explicitly delimited npm exec/x targets and implicit npx targets."
+  "2026-12-01T06:30:04.750Z",codex-agent,"Local gates passed: typecheck, test compilation, lint, and the linked six-file suite (163 passed, zero failed or skipped). The focused corpus passes 6/6 on the fixed sources in a disposable non-git copy. All protected Daily Release paths and assertions are preserved. The PR references #263 because bare npm exec/x acquisition stays open. Coverage and full release gates are reserved for exact-head CI."
+files[4]{path,scope}:
+  test/npm-bootstrap-contract.test.ts,project
+  test/npm-bootstrap-contract.ts,project
+  test/runtime-npm-fixture.test.ts,project
+  test/runtime-npm-fixture.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/npm-bootstrap-contract.test.ts test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-workflow.test.ts test/runtime-npm-fixture.test.ts test/release-runtime.test.ts,project,codex-agent,"2026-12-01T06:27:48.692Z",local_mutation,refactor/npm-argv-option-table
+docs[1]{path,scope,note}:
+  docs/reusable-release.md,project,Pinned npm runtime and current release install inventory
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-09T09:02:17Z"
+github_link_only: false
+github_number: 263
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-09T11:25:12Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/263"
+body: "## Why\n\nThe npm-runtime release PR (pull request 260: install Dependabot lockfiles with a pinned npm) went through seven review rounds. Its later findings in `test/npm-bootstrap-contract.ts` all come from one class: the contract classifies npm argv with hand-rolled token checks, and each round finds another npm option form it misreads.\n\n## Open findings to close as one change\n\n1. Separate-value npm options (`--prefix <dir>`, `--cache <dir>`, `-C <dir>`, and so on) are not recognized, so their value is read as a positional argument or command.\n2. `npm exec` (and `npm x` / `npx`) can acquire a package implicitly even without `--package`, and the contract does not detect that.\n3. Arguments meant for the child command after `--` (or after the exec target) are scanned as npm package options.\n\n## Proposed fix\n\nClassify argv with one table of npm's options: flag or value-taking, and the aliases for each. Stop at `--` and at the exec target. Back the table with must-refuse and must-allow corpora covering separate-value, `=value` and short forms, implicit acquisition, and child arguments, plus a revert proof.\n\n## Acceptance\n\n- The three findings are covered by the corpora.\n- Every command the release and CI workflows currently run still passes the contract.\n- Reverting the table fails the corpus test."
