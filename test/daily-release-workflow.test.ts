@@ -184,6 +184,7 @@ test("request and refresh recovery execute the same guarded bot thread cleanup b
     writeFileSync(join(root, "gh"), `#!/bin/sh
 if [ "$2" != graphql ]; then cat "$REVIEW_FIXTURE/pull.json"; exit; fi
 if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
+  [ "$4" = 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' ] || exit 8
   printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/resolved"
   exit
 fi
@@ -218,15 +219,29 @@ exit 9
         const observedHead = eligible ? head : "c".repeat(40);
         writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
         writeFileSync(join(root, "resolved"), "");
-        const result = runBashFixture(jobSteps[cleanup].run!, {
-          encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
-            GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head },
-        });
+        const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
+          GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } };
+        const script: string = jobSteps[cleanup].run!;
+        const result = runBashFixture(script, options);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
+        if (eligible) {
+          for (const broken of [script.replace("resolveReviewThread", "unresolveReviewThread"), script.replace("threadId:$t", 'threadId:"other"')]) {
+            assert.notEqual(broken, script);
+            writeFileSync(join(root, "resolved"), "");
+            assert.equal(runBashFixture(broken, options).status, 0);
+            assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
+          }
+        }
       }
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the in-scope release guide includes authenticated comments in active-intent inventory", () => {
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /active-intent inventory[\s\S]*workflow-authored comments[\s\S]*description-only count is a lower bound/);
+  assert.match(docs, /exact-head\s+terminal proof[\s\S]*incomplete pages block the inventory/);
 });
 
 test("the refresh request binds the successful prepare attempt across a failed-job rerun", () => {

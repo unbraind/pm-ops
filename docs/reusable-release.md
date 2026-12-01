@@ -335,6 +335,19 @@ maintainer notes. Journaled publication and retirement append their final status
 to the same PR conversation. Rerunning only the request uses the attempt from the
 successful preparation outputs.
 
+For an active-intent inventory, include workflow-authored comments alongside
+legacy receipts in PR descriptions. A description-only count is a lower bound.
+Check the recorded repository, PR, branch, candidate head and exact merge when
+classifying each receipt. Exclude an archived candidate only with exact-head
+terminal proof. For large histories, the workflow batches archived PRs and their
+comment pages. It re-reads each live candidate before acting. Unreadable or incomplete pages block the inventory.
+A terminal receipt stays terminal after a caller workflow rename. Active candidates
+still require the current caller identity.
+
+A journaled supersession can retry an interrupted close for the same successor
+and candidate head. If a staged push finishes during closure, retry explicit
+retirement to verify and record the actual closed head.
+
 ### Operator retirement
 
 Run the release caller with `reconcile-only: true` and `retire-unpublished: true`
