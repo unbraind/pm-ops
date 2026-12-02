@@ -12,7 +12,7 @@ import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { CAPTURE_LIMIT, CaptureRefusal, spawnSync } from "../subprocess.ts";
 import { runCmd } from "./command-test-helpers.ts";
-import { withCallerInput } from "./fixture-contracts.ts";
+import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 
 const { releasedSha, canonical, caller, api } = releaseCallerFixture();
 
@@ -351,22 +351,28 @@ test("offline CLI rejects missing checks-read while preserving valid deferral an
 });
 
 test("tag continuation callers preserve repository and approval gates and accept the automated dispatch", () => {
-  const opted = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8")
-    .replace("0".repeat(40), releasedSha);
+  const opted = caller;
   for (const file of ["../templates/release-caller.yml", "../.github/workflows/release.yml"]) {
     assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /publication-commit:[\s\S]*?type: string\s+required: false/);
   }
   const enabled = "${{ github.repository == 'example/package' && vars.PM_RELEASE_APPROVED == 'true' }}";
   assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled), canonical), []);
-  for (const source of [opted.replace("type: string", "type: boolean"), opted.replace("required: false", "required: true"),
-    opted.replace("required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}")]) {
+  for (const source of [replaceFixtureOnce(opted, "type: string", "type: boolean"), replaceFixtureOnce(opted, "required: false", "required: true"),
+    replaceFixtureOnce(opted, "required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}")]) {
     assert.equal(inspectReleaseCaller(source, () => canonical).status, "refused");
   }
-  for (const optional of ["", "        default: ''"]) assert.deepEqual(checkReleaseCaller(opted.replace("        required: false", optional), canonical), []);
+  for (const optional of ["", "        default: ''"]) assert.deepEqual(checkReleaseCaller(replaceFixtureOnce(opted, "        required: false", optional), canonical), []);
   const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
   assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled.replace(" }}", " && " + tagGate + " }}")), canonical), []);
-  const githubOnly = withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}").replace("    with:\n", "    with:\n      npm-publish: false\n");
+  const mainOnly = withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
+  const githubOnly = withCallerInput(mainOnly, "npm-publish", false);
   assert.deepEqual(checkReleaseCaller(githubOnly, canonical), []);
-  const legacy = opted.replace(/      publication-commit:[\s\S]*?required: false\n/, "");
+  const legacy = replaceFixtureOnce(opted, [
+    "      publication-commit:",
+    "        description: Protected merge SHA supplied by automated tag continuation",
+    "        type: string",
+    "        required: false",
+    "",
+  ].join("\n"), "");
   assert.deepEqual(checkReleaseCaller(withCallerInput(legacy, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"), canonical), []);
 });
