@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicationYaml, resumeMergedRelease } from "../scripts/resume-merged-release.ts";
+import { inspectReleaseCaller } from "../release-caller.ts";
+import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 import type { ReleaseApi } from "../scripts/release-continuation.ts";
 
@@ -13,7 +15,7 @@ const repo = "unbraind/pm-ops", workflow = ".github/workflows/release.yml", comm
 const tag = "v2026.11.06";
 const annotation = "3".repeat(40), nestedAnnotation = "4".repeat(40);
 const reference = { ref: "refs/tags/" + tag, object: { type: "commit", sha: commit } };
-const callerSource = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8");
+const { caller: callerSource, canonical } = releaseCallerFixture();
 const run = { status: "completed", conclusion: "failure", head_sha: commit, head_branch: tag };
 
 /** Return independent REST evidence while recording each dispatch. */
@@ -163,23 +165,92 @@ test("an incompatible caller leaves the merged receipt untagged and eligible for
   assert.match(await f.resume(), /Requested/);
 });
 
-test("main-only ref property gates are rejected before creating a release tag", async () => {
-  for (const enabled of [
-    "${{ github.ref_name == 'main' }}",
-    "${{ github['ref'] == 'refs/heads/main' }}",
-    "${{ GitHub [ 'REF_NAME' ] == 'main' }}",
-    "${{ github.repository == 'unbraind/pm-ops' && github.ref_type == 'branch' }}",
-  ]) {
+const repositoryGate = "github.repository == 'unbraind/pm-ops'";
+const approvalGate = "vars.PM_RELEASE_APPROVED == 'true'";
+const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
+
+for (const [name, operand] of [
+  ["ref", "github.ref == 'refs/heads/main'"],
+  ["ref_name", "github.ref_name == 'main'"],
+  ["bracket ref", "github['ref'] == 'refs/heads/main'"],
+  ["mixed-case bracket ref", "GitHub [ 'REF_NAME' ] == 'main'"],
+  ["ref_type", "github.ref_type == 'branch'"],
+  ["event_name", "github.event_name == 'schedule'"],
+  ["event", "github.event.schedule == '41 * * * *'"],
+  ["head_ref", "github.head_ref == ''"],
+  ["inputs", "inputs.retire-unpublished == false"],
+  ["env", "env.PUBLISH == 'true'"],
+  ["other vars", "vars.PUBLISH == 'true'"],
+  ["function calls", "contains(github.repository, 'pm-ops')"],
+  ["top-level OR", approvalGate + " || true"],
+  ["an unparenthesized tag guard", tagGate.slice(1, -1)],
+  ["an unsupported approval comparison", "vars.PM_RELEASE_APPROVED != 'false'"],
+  ["duplicate repository checks", repositoryGate],
+  ["duplicate approval checks", approvalGate + " && " + approvalGate],
+  ["duplicate tag guards", tagGate + " && " + tagGate],
+  ["an empty operand", ""],
+]) {
+  const enabled = "${{ " + repositoryGate + " && " + operand + " }}";
+  const source = withCallerInput(callerSource, "release-enabled", enabled);
+  const diagnostic = "release-enabled rejects operand " + JSON.stringify(operand.split(" && ").at(-1)) + ". Accepted grammar:";
+
+  test(`tag continuation grammar refuses ${name} in caller policy`, () => {
+    const result = inspectReleaseCaller(source, () => canonical);
+    assert.equal(result.status, "refused");
+    assert.ok(result.errors.some(error => error.includes(diagnostic)), result.errors.join("\n"));
+  });
+
+  test(`tag continuation grammar refuses ${name} before any ref write`, async () => {
     const f = fixture();
     f.state.ref = null;
-    f.state.contents = {
-      encoding: "base64",
-      content: Buffer.from(withCallerInput(callerSource, "release-enabled", enabled)).toString("base64"),
-    };
-    await assert.rejects(f.resume(), /Retire untouched intent.*admit the documented release tag guard/, enabled);
+    f.state.contents = { encoding: "base64", content: Buffer.from(source).toString("base64") };
+    await assert.rejects(f.resume(), (error: unknown) =>
+      error instanceof Error && error.message.includes("Retire untouched intent") && error.message.includes(diagnostic));
     assert.equal(f.state.ref, null);
     assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
-  }
+  });
+}
+
+for (const [name, enabled] of [
+  ["the shipped template default", undefined],
+  ["literal true", true],
+  ["repository alone", "${{ " + repositoryGate + " }}"],
+  ["approval alone", "${{ " + approvalGate + " }}"],
+  ["tag guard alone", "${{ " + tagGate + " }}"],
+  ["repository and approval", "${{ " + repositoryGate + " && " + approvalGate + " }}"],
+  ["all three checks", "${{ " + repositoryGate + " && " + approvalGate + " && " + tagGate + " }}"],
+  ["reordered checks and whitespace", "${{ ( github.ref=='refs/heads/main' ||\n startsWith( github.ref,'refs/tags/v' ) ) && " + approvalGate + " && " + repositoryGate + " }}"],
+] as const) {
+  test(`tag continuation grammar accepts ${name}`, async () => {
+    const source = enabled === undefined ? callerSource : withCallerInput(callerSource, "release-enabled", enabled);
+    assert.deepEqual(inspectReleaseCaller(source, () => canonical), { status: "verified", errors: [] });
+    const f = fixture();
+    f.state.ref = null;
+    f.state.contents = { encoding: "base64", content: Buffer.from(source).toString("base64") };
+    assert.match(await f.resume(), /Requested exact-commit publication/);
+    assert.deepEqual(f.state.ref, reference);
+    assert.ok(f.calls.some(path => path.endsWith("/dispatches")));
+  });
+}
+
+for (const [name, enabled, operand] of [
+  ["literal false", false, "false"],
+  ["a bare expression", approvalGate, approvalGate],
+  ["a mapping", { toString: false }, "<non-scalar value>"],
+] as const) {
+  test(`tag continuation grammar refuses ${name}`, () => {
+    const source = withCallerInput(callerSource, "release-enabled", enabled);
+    const result = inspectReleaseCaller(source, () => canonical);
+    assert.equal(result.status, "refused");
+    assert.ok(result.errors.some(error => error.includes("release-enabled rejects operand " + JSON.stringify(operand) + ". Accepted grammar:")), result.errors.join("\n"));
+  });
+}
+
+test("tag continuation grammar accepts the self-pilot", async () => {
+  const source = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const f = fixture();
+  f.state.contents = { encoding: "base64", content: Buffer.from(source).toString("base64") };
+  assert.match(await f.resume(), /Requested exact-commit publication/);
 });
 
 test("cold publication caller parsing uses the trusted private runtime", () => {

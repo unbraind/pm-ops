@@ -79,18 +79,42 @@ export function decideUnpublishedRetirement(c, e) {
     }
     return "retire";
 }
-/** Validate the tag-dispatch input and ref gate identically in policy and at handoff. */
+const publicationGateForms = [
+    /^github\.repository\s*==\s*'[\w.-]+\/[\w.-]+'$/,
+    /^vars\.PM_RELEASE_APPROVED\s*==\s*'true'$/,
+    /^\(\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(\s*github\.ref\s*,\s*'refs\/tags\/v'\s*\)\s*\)$/,
+];
+const publicationGateGrammar = "omit release-enabled, set it to true, or use ${{ ... }} with any of "
+    + "github.repository == 'OWNER/REPO', vars.PM_RELEASE_APPROVED == 'true', and "
+    + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once";
+/** Return the first value outside the caller's tag-safe approval grammar. */
+function invalidPublicationGateOperand(enabled) {
+    if (enabled === undefined || enabled === true)
+        return undefined;
+    const source = typeof enabled === "object" ? "<non-scalar value>" : String(enabled);
+    const expression = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(source);
+    if (!expression)
+        return source;
+    const seen = new Set();
+    // The documented operands are complete matches and none contains &&.
+    for (const part of expression[1].split("&&")) {
+        const operand = part.trim();
+        const form = publicationGateForms.find(pattern => pattern.test(operand));
+        if (!form || seen.has(form))
+            return operand;
+        seen.add(form);
+    }
+    return undefined;
+}
+/** Validate the tag-dispatch input and approval gate identically in policy and at handoff. */
 export function publicationDispatchErrors(commit, enabled) {
     const errors = [];
     if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
         || (commit.default !== undefined && commit.default !== ""))
         errors.push("publication-commit must be an optional string without a default value");
-    const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
-    // Recognize direct ref properties in both dot and bracket notation.
-    const refDependent = /\bgithub\s*(?:\.\s*(?:ref(?:_name|_type|_protected)?|head_ref|base_ref)\b|\[\s*(['"])(?:ref(?:_name|_type|_protected)?|head_ref|base_ref)\1\s*\])/i;
-    if (refDependent.test(String(enabled).replace(/\s+/g, " ").replace(tagGate, ""))) {
-        errors.push("Keep repository and approval checks in release-enabled and admit the documented release tag guard");
-    }
+    const invalid = invalidPublicationGateOperand(enabled);
+    if (invalid !== undefined)
+        errors.push(`release-enabled rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}`);
     return errors;
 }
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */

@@ -216,7 +216,17 @@ First merge the automated Dependabot upgrade of the package's pm-ops dependency 
 
 The wave script must resolve the first approved release tag containing this workflow, substitute that peeled SHA and exact canonical tag comment, including its `v` prefix, zero padding and any `-N` suffix, and verify that the workflow exists at that commit. Enable Dependabot's `github-actions` ecosystem for the repository. For `npm-publish: true`, configure npm trusted publishing for the caller repository and its actual workflow filename (`release.yml` in these examples), with the npm publish action enabled; [npm documents that reusable workflow validation uses the caller workflow identity](https://github.com/npm/documentation/blob/main/content/packages-and-modules/securing-your-code/trusted-publishers.mdx); the live OIDC preflight must still pass before enabling an npm-publishing pilot. GitHub-only callers need no npm trusted publisher and skip that preflight. No NPM_TOKEN is passed. Test the resulting caller with the check before committing it.
 
-Add the optional string `publication-commit` to the caller's dispatch inputs. The parent supplies the verified SHA. Keep repository identity and approval-variable comparisons in `release-enabled`. The reusable workflow admits main and bot release-tag dispatches. Remove the caller's main-only comparison, or replace it with `(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))` inside the existing approval expression. The handoff rejects other direct comparisons on ref properties such as `github.ref_name`, `github.ref_type`, and bracket access such as `github['ref']` before creating the release tag. Keep job-level secrets absent. The handoff checks the caller YAML at the merge before creating the tag. A missing input or a main-only ref guard leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
+Add the optional string `publication-commit` to the caller's dispatch inputs. The parent supplies the verified SHA. The reusable workflow admits main and bot release-tag dispatches. Keep job-level secrets absent.
+
+#### `release-enabled` grammar for npm tag dispatch
+
+The shipped caller and self-pilot omit `release-enabled`, which uses the reusable workflow's default of `true`. Explicit YAML `true` is also accepted. To preserve caller approval checks, put one or more of these operands inside `${{ ... }}` and join them with `&&`. Each operand can appear at most once, in any order.
+
+- `github.repository == 'OWNER/REPO'`, with the literal caller repository.
+- `vars.PM_RELEASE_APPROVED == 'true'`, with the string value `'true'`.
+- `(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))`, including the parentheses. This is the only supported ref check and the only place to use `||`.
+
+The caller validator and the handoff use the same grammar. They report the first unsupported operand, including event-dependent gates such as `github.event_name == 'schedule'`. The handoff checks the caller YAML at the merge before creating the tag. An unsupported gate or missing dispatch input leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
 
 Exact pm-csv caller after those two mechanical pin substitutions:
 

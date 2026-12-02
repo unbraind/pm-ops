@@ -97,7 +97,7 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
 export declare const publicationSettleMs: number;
 /** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
 export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): "retire";
-/** Validate the tag-dispatch input and ref gate identically in policy and at handoff. */
+/** Validate the tag-dispatch input and approval gate identically in policy and at handoff. */
 export declare function publicationDispatchErrors(commit: Record<string, unknown>, enabled: unknown): string[];
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
