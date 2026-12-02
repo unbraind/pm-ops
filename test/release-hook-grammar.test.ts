@@ -2670,6 +2670,30 @@ test("a final AND-list status check keeps the terminal notes renderer", () => {
   ]) assert.throws(() => includeEmptyCustomHook(hook, new Map()), /single script entry point/);
 });
 
+test("a separate trailing status list keeps the selected notes renderer", t => {
+  const setup = "node setup.mjs; ";
+  const generator = setup + "pm-changelog " + standing + " --stdout --include-empty";
+  const custom = setup + "node notes.mjs";
+  for (const tail of ["; true", "\ntrue", "; test -s notes.txt && true", "; false || true"]) {
+    assert.equal(includeEmptyCustomHook(generator + tail, new Map(), true), generator + tail);
+    assert.equal(includeEmptyCustomHook(custom + tail, new Map()), custom + " --include-empty" + tail);
+    const scripts = new Map([["render", generator + tail]]);
+    assert.equal(includeEmptyCustomHook("npm run render", scripts, true), "npm run render");
+  }
+  const conditional = "node primary.mjs && test -f use-secondary && node secondary.mjs";
+  assert.throws(() => includeEmptyCustomHook(conditional + "; false || true", new Map()), /alternative renderers/);
+
+  const root = mkdtempSync(join(tmpdir(), "release-trailing-status-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const hook = "release:notes";
+  const manifest = join(root, "package.json");
+  const source = JSON.stringify({ name: "fixture", version: "2026.11.17", scripts: { [hook]: generator + "; true" } });
+  writeFileSync(manifest, source);
+  const env = { ...isolatedNpmConfig(root), CHANGELOG_SCRIPT: hook, CHANGELOG_CHECK_SCRIPT: hook, NOTES_SCRIPT: hook, RELEASE_HEADING_DATE: "" };
+  execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], { cwd: root, env });
+  assert.equal(readFileSync(manifest, "utf8"), source);
+});
+
 test("preparation rejects npm configuration that selects workspace hooks", t => {
   const root = mkdtempSync(join(tmpdir(), "release-root-workspace-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

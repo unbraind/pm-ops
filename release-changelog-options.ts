@@ -1478,6 +1478,7 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
   let skippedInPreviousList: ShellCommand[] = [];
   let afterOr = false;
   let afterAnd = false;
+  let statusOnlyList = true;
   let terminated: ShellTerminator;
   for (const words of commands) {
     let completedBranch = false;
@@ -1546,25 +1547,27 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
     if (afterOr && (redirectOnly || (isStatus && (status !== "false" || producer !== words)))) {
       last = [...new Set([...last, ...skipped])];
     }
-    // Keep the selected renderers when a trailing status would make
-    // the fallback search reconsider setup already superseded after a loop.
-    const statusAfterSetupLoop = isStatus && !terminator && !afterOr && !afterAnd
-      && loopEntries.length === 0 && alternatives.length === 0 && skippedByLoopControl.size > 0 && last.length > 0;
-    if (statusAfterSetupLoop) last = [...new Set([...last, ...skippedInPreviousList])];
+    // A separate status-only list preserves the renderers already selected.
+    // It may still make a skipped renderer observable by masking a prior failure.
+    const preservesEarlierRenderers = isStatus && !terminator && statusOnlyList
+      && loopEntries.length === 0 && alternatives.length === 0 && last.length > 0;
+    if (preservesEarlierRenderers) last = [...new Set([...last, ...skippedInPreviousList])];
     if ((!words[0].releaseKeyword || words.length > 1)
       && terminator !== "exit"
       && !redirectOnly
-      && !statusAfterSetupLoop && !masksPreviousFailure
+      && !preservesEarlierRenderers && !masksPreviousFailure
       && !((alternatives.length > 0 || loopEntries.length > 0 || isReleaseLoopCondition(words)
         || afterOr || (afterAnd && following !== undefined)) && isStatus)) {
       const prior = afterOr ? last.filter(command => !rendererStatusCommand(releaseOutputProducer(command))) : [];
       if (afterAnd) skipped.push(...last.filter(command => !rendererStatusCommand(releaseOutputProducer(command))));
       if (afterOr) skipped = [];
       last = [...prior, words];
+      statusOnlyList &&= isStatus;
     }
     if (following === undefined) {
       if (!completedBranch) skippedInPreviousList = skipped;
       skipped = [];
+      statusOnlyList = true;
     }
     afterOr = following === "or";
     afterAnd = following === "and";
