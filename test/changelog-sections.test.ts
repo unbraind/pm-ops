@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { appendReleaseReceipts, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
 import { createChangelog, resolveReleaseTagWindows, type PmItem } from "pm-changelog";
 import { execFileSync, spawnSync } from "../subprocess.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 import { committedReleaseNotes } from "../release-repair.ts";
 import { describeEmptyReleases, runChangelog } from "../scripts/pm-changelog.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
@@ -37,7 +38,7 @@ function versions(markdown: string): string[] {
 function tracker(prefix = "changelog-sections-"): { root: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(temporaryRoot, prefix));
   const env = {
-    ...process.env,
+    ...gitFixtureEnv(),
     PM_PATH: join(root, ".agents/pm"),
     PM_AUTHOR: "fixture-agent",
     PM_TELEMETRY_DISABLED: "1",
@@ -156,7 +157,7 @@ function releaseCommands(generator = resolve("scripts/pm-changelog.ts"), node = 
 
 /** Release-step environment over one fixture tracker, with the resumed heading date when given. */
 function releaseStepEnv(root: string, env: NodeJS.ProcessEnv, headingDate = ""): NodeJS.ProcessEnv {
-  const clean = Object.fromEntries(Object.entries(env).filter(([key]) => !/^npm_config_script[-_]shell$/i.test(key)));
+  const clean = Object.fromEntries(Object.entries(gitFixtureEnv(env)).filter(([key]) => !/^npm_config_script[-_]shell$/i.test(key)));
   return { ...clean, IS_RUST: "false", GITHUB_OUTPUT: join(root, "step-outputs"), CONTINUATION_SCRIPT: resolve("scripts/release-continuation.ts"), CHANGELOG_SCRIPT: "changelog:full", CHANGELOG_CHECK_SCRIPT: "changelog:check", NOTES_SCRIPT: "release:notes", RELEASE_HEADING_DATE: headingDate, RUNNER_TEMP: root, GITHUB_STEP_SUMMARY: join(root, "summary.md"), NPM_CONFIG_USERCONFIG: devNull, npm_config_script_shell: fixtureScriptShell() };
 }
 
@@ -170,7 +171,7 @@ function isolatedNpmReleaseEnv(root: string, env: NodeJS.ProcessEnv, headingDate
 /** Use the same POSIX script shell for workflow steps and direct npm calls. */
 function fixtureScriptShell(): string {
   return process.platform === "win32"
-    ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+    ? resolve(execFileSync("git", ["--exec-path"], { env: gitFixtureEnv(), encoding: "utf8" }).trim(), "../../../bin/bash.exe")
     : "/bin/sh";
 }
 
@@ -727,7 +728,7 @@ test("preparation keeps a status-only changelog check and routes the flag to a r
   const status = "git diff --check -- CHANGELOG.md";
   const generator = "node pm-changelog.ts --release-version-from-package --date-from-version";
   const manifest = join(root, "package.json");
-  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["init", "-q"], { cwd: root, env });
   for (const file of ["pm-changelog.ts", "check.cjs"]) {
     writeFileSync(join(root, file), 'if (!process.argv.includes("--include-empty")) process.exitCode = 1;');
   }
@@ -1011,8 +1012,8 @@ test("preparation refuses a stale all-tags cutoff without writing any hooks", ()
     for (const name of ["pre-push", "pre-receive"]) {
       writeFileSync(join(hooksPath, name), "#!/bin/sh\necho unexpected fixture hook >&2\nexit 79\n", { mode: 0o755 });
     }
-    execFileSync("git", ["config", "--file", config, "core.hooksPath", hooksPath]);
-    execFileSync("git", ["config", "--file", config, "core.autocrlf", "true"]);
+    execFileSync("git", ["config", "--file", config, "core.hooksPath", hooksPath], { cwd: root, env: trackerEnv });
+    execFileSync("git", ["config", "--file", config, "core.autocrlf", "true"], { cwd: root, env: trackerEnv });
     const env = { ...trackerEnv, GIT_CONFIG_GLOBAL: config };
     releaseTags(root, env);
     const day = "2026-11-17";

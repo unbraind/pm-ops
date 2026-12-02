@@ -10,6 +10,7 @@ import { projectNpmLifecyclePolicy } from "../scripts/project-npm-lifecycle.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
 import { execFileSync } from "../subprocess.ts";
 import { runBashFixture } from "./bash-fixture.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 import {
   assertReleaseHeadingDate, assertReleaseHookHeadingDate, includeEmptyCustomHook, includeEmptyReleaseSections, npmLifecycle, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
@@ -2482,10 +2483,21 @@ test("an OR list preserves alternative custom notes renderers, including through
 test("continuation independently reloads the npm fallback with only a recorded active setting", t => {
   const root = mkdtempSync(join(tmpdir(), "continued-npm-fallback-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sentinel = join(root, "sentinel");
+  mkdirSync(sentinel);
+  const sentinelOptions = { cwd: sentinel, env: gitFixtureEnv(), encoding: "utf8" as const };
+  execFileSync("git", ["init", "-q"], sentinelOptions);
+  const sentinelDate = "2026-11-16T12:00:00Z";
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Sentinel"], {
+    ...sentinelOptions, env: { ...sentinelOptions.env, GIT_AUTHOR_DATE: sentinelDate, GIT_COMMITTER_DATE: sentinelDate },
+  });
+  const sentinelHead = execFileSync("git", ["rev-parse", "HEAD"], sentinelOptions);
+  const inherited = { ...sentinelOptions.env, GIT_DIR: join(sentinel, ".git"), GIT_WORK_TREE: sentinel };
+
   const bin = join(root, "bin");
   mkdirSync(bin);
   if (process.platform !== "win32") symlinkSync(npmCli(), join(bin, "npm"));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_config_/i.test(name)));
+  const env = gitFixtureEnv(Object.fromEntries(Object.entries(inherited).filter(([name]) => !/^npm_config_/i.test(name))));
   prependFixturePath(env, bin);
   Object.assign(env, {
     NPM_CONFIG_USERCONFIG: join(root, "user.npmrc"), NPM_CONFIG_GLOBALCONFIG: join(root, "global.npmrc"),
@@ -2504,10 +2516,14 @@ test("continuation independently reloads the npm fallback with only a recorded a
   };
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "2026.11.17", scripts }));
   const verify = () => execFileSync(process.execPath, [resolve("scripts/release-continuation.ts"), "heading-date"], options);
-  writeFileSync(join(root, ".npmrc"), "ignore-scripts=true\n");
-  assert.doesNotThrow(verify);
-  writeFileSync(join(root, ".npmrc"), "ignore-scripts=false\n");
-  assert.throws(verify, /differs from verified merge commit day/);
+  try {
+    writeFileSync(join(root, ".npmrc"), "ignore-scripts=true\n");
+    assert.doesNotThrow(verify);
+    writeFileSync(join(root, ".npmrc"), "ignore-scripts=false\n");
+    assert.throws(verify, /differs from verified merge commit day/);
+  } finally {
+    assert.equal(execFileSync("git", ["rev-parse", "HEAD"], sentinelOptions), sentinelHead, "fixture moved the sentinel HEAD");
+  }
 });
 
 test("environment-file writes reflect redirect quoting and the producer's success condition", t => {

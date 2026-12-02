@@ -2,6 +2,7 @@
 import { copyFileSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execFileSync } from "../subprocess.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 
 /** A tracked path is also absent when a regular file replaces an ancestor. */
 function snapshotEntry(path: string) {
@@ -14,7 +15,8 @@ function snapshotEntry(path: string) {
 }
 
 /** Remove obsolete clone files before copying the source's existing tracked files. */
-export function mirrorTrackedSnapshot(source: string, candidate: string, env: NodeJS.ProcessEnv): void {
+export function mirrorTrackedSnapshot(source: string, candidate: string, inherited: NodeJS.ProcessEnv): void {
+  const env = gitFixtureEnv(inherited);
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const tracked = (cwd: string, ...flags: string[]) =>
     decoder.decode(execFileSync("git", ["ls-files", "-z", ...flags], { cwd, env })).split("\0").filter(Boolean);

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync } from "../subprocess.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 import { mirrorTrackedSnapshot } from "./release-heading-snapshot-fixture.ts";
 
 /** Seed independent source and candidate checkouts with the same committed files. */
@@ -14,7 +15,7 @@ function snapshotFixture(t: TestContext, files: string[]) {
   const source = join(root, "source"), candidate = join(root, "candidate");
   const globalConfig = join(root, "host-gitconfig");
   writeFileSync(globalConfig, "[core]\nautocrlf = true\n");
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_AUTHOR_DATE: "2026-11-06T12:00:00Z", GIT_COMMITTER_DATE: "2026-11-06T12:00:00Z" };
+  const env = { ...gitFixtureEnv(), GIT_CONFIG_GLOBAL: globalConfig, GIT_AUTHOR_DATE: "2026-11-06T12:00:00Z", GIT_COMMITTER_DATE: "2026-11-06T12:00:00Z" };
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env });
   mkdirSync(source);
   git(source, "init", "--quiet");

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "../subprocess.ts";
+import { isolateFixtureGitEnv } from "./git-fixture.ts";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -1593,6 +1594,7 @@ test("heading-date continuation mirrors the generator at the committer offset de
   delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
   for (const [key] of lifecycle) delete process.env[key];
   Object.assign(process.env, env);
+  const restoreGitEnv = isolateFixtureGitEnv();
   try {
     execFileSync("git", ["init", "--quiet"], { cwd: root });
     execFileSync("git", ["config", "--local", "tag.gpgSign", "false"], { cwd: root });
@@ -1673,6 +1675,7 @@ test("heading-date continuation mirrors the generator at the committer offset de
     write(undefined);
     await assert.rejects(runReleaseContinuation("heading-date"), /Missing changelog hook: generate/);
   } finally {
+    restoreGitEnv();
     if (savedPolicy === undefined) delete process.env.PREPARED_NPM_LIFECYCLE;
     else process.env.PREPARED_NPM_LIFECYCLE = savedPolicy;
     if (savedConfigured === undefined) delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;

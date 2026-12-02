@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "../subprocess.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 
 /** Preserve real Bash execution and bounded capture without a command-string argument. */
 export function runBashFixture(script: string, options: SpawnSyncOptionsWithStringEncoding, flags: readonly string[] = []): SpawnSyncReturns<string> {
@@ -11,7 +12,7 @@ export function runBashFixture(script: string, options: SpawnSyncOptionsWithStri
   try {
     const path = join(root, "fixture.sh");
     writeFileSync(path, script, { mode: 0o600, flag: "wx" });
-    return spawnSync("bash", ["--noprofile", "--norc", ...flags, path], options);
+    return spawnSync("bash", ["--noprofile", "--norc", ...flags, path], { ...options, env: gitFixtureEnv(options.env) });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 

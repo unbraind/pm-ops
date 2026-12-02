@@ -18,7 +18,7 @@ const env: NodeJS.ProcessEnv = {
   GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1",
   PM_TEST_DEPTH: process.env.PM_TEST_DEPTH,
   PM_TEST_TIME_SCALE: process.env.PM_TEST_TIME_SCALE,
-  PM_TELEMETRY_DISABLED: "1", NPM_CONFIG_USERCONFIG: devNull,
+  PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1", NPM_CONFIG_USERCONFIG: devNull,
 };
 const cancellation = new AbortController();
 const interrupt = () => cancellation.abort(130);

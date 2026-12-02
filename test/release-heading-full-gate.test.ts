@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { spawnSync } from "../subprocess.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 
 /** Isolate each acceptance invocation and its executable fixtures. */
 function gateFixture(t: TestContext) {
@@ -86,7 +87,7 @@ test("Round HA the Windows acceptance runner starts npm.cmd", t => {
     ].join("\n"));
     args.push("--import", bootstrap);
   }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^path$/i.test(key)));
+  const env = Object.fromEntries(Object.entries(gitFixtureEnv()).filter(([key]) => !/^path$/i.test(key)));
   const result = spawnSync(process.execPath, [...args, resolve("test/release-heading-full-gate.acceptance.ts")], {
     env: { ...env, PATH: [bin, process.env.PATH].join(delimiter), TEMP: scratch, TMP: scratch, TMPDIR: scratch },
     encoding: "utf8", timeout: 60_000,

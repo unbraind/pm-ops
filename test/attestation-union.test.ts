@@ -10,9 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { syncBuiltinESMExports } from "node:module";
-import test from "node:test";
+import test, { after } from "node:test";
 import fs, { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "../subprocess.ts";
+import { isolateFixtureGitEnv } from "./git-fixture.ts";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -33,6 +34,9 @@ import {
 } from "../scripts/verify-release-publish-attestation.ts";
 import { commandArguments, commandCandidates, commandName, expandScalars, heredocBodyLines, shellScalars, tokenizeCommands, unsetNames } from "../scripts/shell-command-scan.ts";
 import { assertCleanReport, assertFailingReport } from "./command-test-helpers.ts";
+
+// The attestation verifier also calls Git in this test process.
+after(isolateFixtureGitEnv());
 
 /** Tokenises one command and returns it, asserting the text held exactly one. */
 function onlyCommand(text: string): ReturnType<typeof tokenizeCommands>[number] {

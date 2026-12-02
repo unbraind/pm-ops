@@ -1,5 +1,6 @@
 /** Parse the executable workflow and assert its privilege and publication wiring. */
 import { runBashFixture } from "./bash-fixture.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
@@ -196,7 +197,7 @@ test("prepare rejects obsolete tracked tools and leaves the candidate checkout a
   }));
   writeFileSync(join(trusted, "build.cjs"), 'const fs = require("node:fs"); fs.mkdirSync("dist", { recursive: true }); fs.writeFileSync("dist/tool.js", "current");');
   writeFileSync(join(trusted, "dist/tool.js"), "current");
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: trusted });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: trusted, env: gitFixtureEnv() });
   git("init", "-q");
   const excludes = join(candidate, "global-excludes");
   writeFileSync(excludes, "dist/\n");
@@ -494,10 +495,10 @@ test("release staging commits first-time outputs, declared release files and del
       writeFileSync(join(project, "package.json"), '{"name":"example","version":"1.0.0"}\n');
       writeFileSync(join(project, "src/old.ts"), "export const old = true;\n");
       writeFileSync(join(root, ".gitignore"), "cache/\n");
-      execFileSync("git", ["init", "-q"], { cwd: root });
-      execFileSync("git", ["add", "--", "."], { cwd: root });
-      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root });
-      const initial = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+      execFileSync("git", ["init", "-q"], { cwd: root, env: gitFixtureEnv() });
+      execFileSync("git", ["add", "--", "."], { cwd: root, env: gitFixtureEnv() });
+      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root, env: gitFixtureEnv() });
+      const initial = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
       writeFileSync(join(project, "CHANGELOG.md"), "First changelog\n");
       writeFileSync(join(project, "src/generated output.ts"), "export const generated = true;\n");
       rmSync(join(project, "src/old.ts"));
@@ -511,14 +512,14 @@ test("release staging commits first-time outputs, declared release files and del
       const result = runBashFixture(transaction, { cwd: root, encoding: "utf8", env: stageEnv });
       assert.equal(result.status, 0, result.stdout + result.stderr);
       const prefix = directory === "." ? "" : directory + "/";
-      const changed = execFileSync("git", ["diff", "--name-only", "-z", initial, "HEAD"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean).sort();
+      const changed = execFileSync("git", ["diff", "--name-only", "-z", initial, "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).split("\0").filter(Boolean).sort();
       assert.deepEqual(changed, [".github/pm-release-candidate.json", prefix + "CHANGELOG.md", prefix + "src/generated output.ts", prefix + "src/old.ts", "release-manifest.json"].sort());
-      assert.equal(execFileSync("git", ["show", `HEAD:${prefix}CHANGELOG.md`], { cwd: root, encoding: "utf8" }), "First changelog\n");
-      assert.equal(execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, encoding: "utf8" }), "");
-      const previous = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+      assert.equal(execFileSync("git", ["show", `HEAD:${prefix}CHANGELOG.md`], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }), "First changelog\n");
+      assert.equal(execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }), "");
+      const previous = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
       const resumed = runBashFixture(transaction, { cwd: root, encoding: "utf8", env: { ...stageEnv, GITHUB_RUN_ID: "2", RELEASE_BASE_SHA: previous } });
       assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
-      assert.equal(execFileSync("git", ["diff", "--name-only", previous, "HEAD"], { cwd: root, encoding: "utf8" }).trim(), ".github/pm-release-candidate.json");
+      assert.equal(execFileSync("git", ["diff", "--name-only", previous, "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim(), ".github/pm-release-candidate.json");
 
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
@@ -527,10 +528,10 @@ test("release staging commits first-time outputs, declared release files and del
 test("pack guard refuses leftover untracked outputs anywhere in the package before creating a tarball", () => {
   const root = mkdtempSync(join(tmpdir(), "release-pack-guard-"));
   try {
-    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["init", "-q"], { cwd: root, env: gitFixtureEnv() });
     writeFileSync(join(root, "package.json"), '{"name":"example"}\n');
-    execFileSync("git", ["add", "package.json"], { cwd: root });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root });
+    execFileSync("git", ["add", "package.json"], { cwd: root, env: gitFixtureEnv() });
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root, env: gitFixtureEnv() });
     const guard = step("Pack verified release").run.split('handoff=')[0];
     /** Run exactly the workflow pre-pack guards without any pack/publication effects. */
     const check = () => runBashFixture(guard, { cwd: root, encoding: "utf8", env: { ...process.env, NPM_PROJECT_PATH: root } });
@@ -579,9 +580,9 @@ test("pack validates CLI pins only when npm publication and Bun verification are
         writeFileSync(join(tools, "node_modules/pm-ops/package.json"), JSON.stringify({ devDependencies: { "@unbrained/pm-cli": fixture.fallback } }));
       }
       writeFileSync(join(runner, "RELEASE_NOTES.md"), "Synthetic release notes\n");
-      execFileSync("git", ["init", "-q"], { cwd: repo });
-      execFileSync("git", ["add", join(directory, "package.json")], { cwd: repo });
-      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: repo });
+      execFileSync("git", ["init", "-q"], { cwd: repo, env: gitFixtureEnv() });
+      execFileSync("git", ["add", join(directory, "package.json")], { cwd: repo, env: gitFixtureEnv() });
+      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: repo, env: gitFixtureEnv() });
       const output = join(root, "output");
       writeFileSync(output, "");
       const result = runBashFixture(step("Pack verified release").run, {
@@ -613,10 +614,10 @@ test("recovery queries the exact npm coordinate while preserving the original Gi
     const bin = join(root, "bin");
     mkdirSync(bin);
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "recovery-fixture", version: "2026.10.18-1" }));
-    execFileSync("git", ["init", "-q"], { cwd: root });
-    execFileSync("git", ["add", "package.json"], { cwd: root });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root });
-    const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    execFileSync("git", ["init", "-q"], { cwd: root, env: gitFixtureEnv() });
+    execFileSync("git", ["add", "package.json"], { cwd: root, env: gitFixtureEnv() });
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root, env: gitFixtureEnv() });
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
     const statement = { subject: [{ digest: { sha512: "abcd" } }], predicate: { buildDefinition: { resolvedDependencies: [{ digest: { gitCommit: commit } }] } } };
     writeProvenance(root, "attestation.json", statement);
     writeFileSync(join(root, "provenance-boundary.ts"), "if(process.env.PROVENANCE_RECOVERY!=='true')process.exitCode=1;process.stdin.resume();\n");
@@ -1038,12 +1039,12 @@ test("continuation enforces the merge day before publish and still tags after mi
     try {
       const remote = join(root, "origin.git"), project = join(root, "project");
       mkdirSync(project);
-      execFileSync("git", ["init", "--quiet", "--bare", remote]);
-      execFileSync("git", ["init", "--quiet", project]);
+      execFileSync("git", ["init", "--quiet", "--bare", remote], { cwd: root, env: gitFixtureEnv() });
+      execFileSync("git", ["init", "--quiet", project], { cwd: root, env: gitFixtureEnv() });
       const globalConfig = join(root, "host-gitconfig");
       writeFileSync(globalConfig, "[push]\ngpgSign = true\n[tag]\ngpgSign = true\n");
       const env = {
-        ...process.env, GIT_CONFIG_GLOBAL: globalConfig, IS_RUST: "false", RELEASE_TAG: "v2026.10.23-2",
+        ...gitFixtureEnv(), GIT_CONFIG_GLOBAL: globalConfig, IS_RUST: "false", RELEASE_TAG: "v2026.10.23-2",
         CONTINUATION_SCRIPT: fileURLToPath(new URL("../scripts/release-continuation.ts", import.meta.url)), NPM_PROJECT_PATH: project,
         CHANGELOG_SCRIPT: "changelog", CHANGELOG_CHECK_SCRIPT: "changelog", NOTES_SCRIPT: "changelog", RELEASE_TIMEZONE: "Europe/Vienna",
         GIT_AUTHOR_DATE: "2026-10-22T12:00:00Z", GIT_COMMITTER_DATE: `${mergeDay}T00:30:00+02:00`,
