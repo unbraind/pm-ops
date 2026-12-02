@@ -227,6 +227,22 @@ test("bot receipt discovery narrows history, exhausts pages and hydrates only ca
   assert.equal(f.calls.filter(call => call.path.includes("/pulls/")).length, 1);
 });
 
+test("active discovery skips a manually closed candidate below the archive batch threshold", async () => {
+  const f = remoteFixture();
+  const closed = { ...f.pr, number: 41, merged: false, merged_at: null };
+  const reopened = { ...f.pr, number: 43, state: "open", merged: false, merged_at: null };
+  const candidates = [closed, f.pr, reopened];
+  const api: ReleaseApi = async path => {
+    if (path.includes("/issues?")) {
+      return candidates.map(pr => ({ ...pr, state: "closed", pull_request: { merged_at: f.pr.merged_at } }));
+    }
+    assert.match(path, /\/pulls\/4[1-3]$/);
+    return candidates.find(pr => path.endsWith("/" + pr.number));
+  };
+  assert.deepEqual(await discoverCandidatePrs(f.c.repository, "main", api, "active", f.c.workflow), [f.pr, reopened]);
+  assert.deepEqual(await discoverCandidatePrs(f.c.repository, "main", api, "operator", f.c.workflow), candidates);
+});
+
 test("the adapter fixture clears an inherited NPM_PROJECT_PATH and restores it afterwards", async () => {
   // Daily release jobs export NPM_PROJECT_PATH through GITHUB_ENV before release:check runs these tests.
   const previous = process.env.NPM_PROJECT_PATH; process.env.NPM_PROJECT_PATH = "/inherited/release-job/project";
@@ -691,8 +707,10 @@ test("pilot schedules the shared workflow hourly and daily; empty reconciliation
   assert.ok(shared.jobs.prepare.if.includes("!inputs.reconcile-only"));
   assert.ok(shared.jobs.audit.if.includes("!inputs.reconcile-only"));
   const reconcile = shared.jobs.reconcile.steps;
-  for (const current of [...reconcile, ...shared.jobs.request.steps]) assertNoNpmInstalls(current.run ?? "");
-  assert.doesNotMatch(JSON.stringify(shared.jobs.request.steps), /sleep |1800|did not merge within 30 minutes|awaiting_approval/);
+  const request = shared.jobs.request.steps;
+  for (const current of [...reconcile, ...request]) assertNoNpmInstalls(current.run ?? "");
+  assert.doesNotMatch(JSON.stringify(request), /1800|did not merge within 30 minutes|awaiting_approval/);
+  assert.doesNotMatch(JSON.stringify(request.filter(current => current.name !== "Resolve eligible bot review threads")), /sleep /);
   const adapter = readFileSync(new URL("../scripts/release-continuation.ts", import.meta.url), "utf8");
   const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded, supersededHeads);');
   assert.ok(durable >= 0 && durable < adapter.indexOf('"--auto", "--squash"'));
@@ -783,8 +801,9 @@ test("an interrupted refresh before push preserves a legacy or verified body and
       assert.equal(await probeOutput(f), "pending=false\n");
       assert.equal(f.pr.body, previousBody);
     } else {
-      assert.match(await probeOutput(f), /action=retire/);
-      assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), parseCandidateReceipt(previousBody));
+      await assert.rejects(runReleaseContinuation("probe"), /staged refresh can still move it/);
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.state.comments.length, 1);
       assert.equal(f.pr.body, previousBody);
     }
   });
@@ -1407,11 +1426,16 @@ test("squash rechecks all journal pages together with the live base and PR", asy
     // Keep an authentic journal on page two and enough other comments to make page boundaries observable.
     f.state.comments.push(...Array.from({ length: 50 }, (_, index) => ({ user: { login: "maintainer" }, body: "note " + index })));
     const transport = globalThis.fetch;
-    let confirmed = false;
+    const pageReads: (string | null)[][] = [];
     globalThis.fetch = async (input, init) => {
-      // before0 is used by cursor discovery. before1 is present only in the joint authorizing read.
-      if (String(input).endsWith("/graphql") && JSON.parse(String(init?.body)).variables.before1 !== undefined) {
-        confirmed = true;
+      if (String(input).endsWith("/graphql")) {
+        const { before0, before1 } = JSON.parse(String(init?.body)).variables;
+        // Discover the older cursor on pr0, then fault the joint read of both pages.
+        if (before1 === undefined) {
+          pageReads.push([before0]);
+          return transport(input, init);
+        }
+        pageReads.push([before0, before1]);
         if (change === "base") Object.assign(f.state, { main: "7".repeat(40) });
         if (change === "journal") f.state.comments[0].body = "Unjournaled";
         if (change === "different-journal") {
@@ -1432,7 +1456,7 @@ test("squash rechecks all journal pages together with the live base and PR", asy
       await assert.rejects(runReleaseContinuation("resume-refresh"), /base advanced|persistence was not confirmed|journal (pages )?changed|auto-merge method changed|receipt changed|Unconfirmed|Unreadable release archive/i);
       assert.equal(existsSync(join(f.root, "merges")), false);
     }
-    assert.equal(confirmed, true, change);
+    assert.deepEqual(pageReads, [[null], ["1"], [null, "1"]], change);
   });
 });
 
@@ -1683,11 +1707,12 @@ test("refresh recovers either verified push from the same authoritative old head
 });
 
 test("refresh journal terminal records preserve description and remain terminal across retries", async () => {
-  for (const disposition of ["merged", "unpushed", "complete", "retry", "lost"]) await withAdapter(async f => {
+  for (const disposition of ["merged", "closed-unpushed", "complete", "retry", "lost"]) await withAdapter(async f => {
     const old = previousRefreshHead(f);
     const description = f.pr.body;
     await runReleaseContinuation("stage-refresh");
-    if (disposition !== "unpushed") f.pr.head.sha = f.c.headSha;
+    if (disposition === "closed-unpushed") Object.assign(f.pr, { state: "closed" });
+    else f.pr.head.sha = f.c.headSha;
     if (disposition === "merged" || disposition === "complete") {
       setMergeState(f, true);
       f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
@@ -1716,7 +1741,7 @@ test("refresh journal terminal records preserve description and remain terminal 
       }
       assert.match(await probeOutput(f), /action=retire/);
       const retired = parseCandidateReceipt(f.state.comments.at(-1)!.body, true)!;
-      assert.equal(retired.candidate.headSha, disposition === "unpushed" ? old : f.c.headSha);
+      assert.equal(retired.candidate.headSha, disposition === "closed-unpushed" ? old : f.c.headSha);
       assert.equal(f.state.comments.length, 2, "one preparation and one retirement");
       if (disposition === "retry") {
         process.env.REMOTE_BRANCH_SHA = f.c.headSha;
@@ -1782,12 +1807,16 @@ test("legacy journal recovery requires a complete comment and an exact old recei
     const journal = f.state.comments[0];
     const previous = parseCandidateReceipt(f.pr.body ?? "");
     process.env.RETIRE_UNPUBLISHED = "true";
-    if (defect === "none" || defect === "closed") {
-      if (defect === "closed") Object.assign(f.pr, { state: "closed", merged: false, merged_at: null });
+    if (defect === "closed") {
+      Object.assign(f.pr, { state: "closed", merged: false, merged_at: null });
       assert.match(await probeOutput(f), /action=retire/);
       assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), previous);
-      assert.equal(f.calls.filter(call => call.method === "PATCH").length, defect === "closed" ? 0 : 1);
-      if (defect === "closed") assert.equal(await probeOutput(f), "pending=false\n");
+      assert.ok(!f.calls.some(call => call.method === "PATCH"));
+      assert.equal(await probeOutput(f), "pending=false\n");
+    } else if (defect === "none") {
+      await assert.rejects(runReleaseContinuation("probe"), /staged refresh can still move it/);
+      assert.deepEqual(parseCandidateReceipt(f.pr.body ?? ""), previous);
+      assert.equal(f.control.writes, 1, "verified old receipt survives a pending lease");
     } else if (defect === "legacy") {
       assert.equal(await probeOutput(f), "pending=false\n");
     } else {
@@ -1904,13 +1933,41 @@ test("supersession rechecks the successor independently for every predecessor", 
   }
 });
 
+test("supersession verifies the successor at the close boundary and after the write", async () => {
+  for (const loss of ["before", "after"]) {
+    const f = remoteFixture(), target = supersededPr(f.pr);
+    setMergeState(f, false);
+    const loseSuccessor = () => { f.pr.state = "closed"; };
+    let retiredReads = 0, closeWrites = 0;
+    const api: ReleaseApi = async (path, method, body) => {
+      if (path.endsWith("/pulls/42")) return structuredClone(f.pr);
+      if (method === "PATCH") {
+        const patch = body as { state?: string; body?: string };
+        Object.assign(target, patch);
+        if (patch.state === "closed") {
+          closeWrites++;
+          if (loss === "after") loseSuccessor();
+        }
+      } else if (path.endsWith("/pulls/41") && parseCandidateReceipt(target.body ?? "", true)) {
+        if (++retiredReads === 2 && loss === "before") loseSuccessor();
+      }
+      return structuredClone(target);
+    };
+    await assert.rejects(closeSuperseded([41], 42, f.c.repository, api),
+      (error: unknown) => error instanceof Error && error.cause instanceof Error && /Untrusted successor PR/.test(error.cause.message));
+    assert.equal(closeWrites, loss === "after" ? 1 : 0);
+    assert.equal(target.state, loss === "after" ? "closed" : "open");
+  }
+});
+
 test("a supersession retry closes only the exact retirement it recorded", async () => {
   await withAdapter(async f => {
     await promoteRefreshFixture(f);
     const description = f.pr.body;
+    const successor = { ...structuredClone(f.pr), body: candidateBody(f.receipt) };
     let closeAttempts = 0;
     const api: ReleaseApi = async (path, method, body) => {
-      if (/\/pulls\/4[34]$/.test(path)) return { ...f.pr, number: Number(path.slice(-2)), body: candidateBody(f.receipt) };
+      if (/\/pulls\/4[34]$/.test(path)) return { ...successor, number: Number(path.slice(-2)) };
       if (/\/issues\/4[34]\/comments\?/.test(path)) return [];
       if (method === "PATCH" && (body as { state?: string }).state === "closed" && ++closeAttempts === 1) throw new Error("synthetic close failure");
       const response = await globalThis.fetch("https://api.github.com/" + path, { method: method ?? "GET", body: body === undefined ? undefined : JSON.stringify(body) });
@@ -2071,7 +2128,16 @@ test("retirement closure and branch reuse prefer the exact journal over an older
   });
 });
 
-test("operator retry reconciles a leased push that lands during retirement closure", async () => {
+test("retirement can close an initial journaled candidate without a staged move", async () => {
+  await withAdapter(async f => {
+    await prepareSquashFixture(f, "request");
+    await runReleaseContinuation("request");
+    process.env.TRIGGER_SHA = f.state.main;
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("retirement leaves the PR open while an outstanding leased push could land at closure", async () => {
   await withAdapter(async f => {
     const prior = previousRefreshHead(f);
     await runReleaseContinuation("stage-refresh");
@@ -2081,37 +2147,97 @@ test("operator retry reconciles a leased push that lands during retirement closu
       if (init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") f.pr.head.sha = f.c.headSha;
       return transport(input, init);
     };
-    await assert.rejects(runReleaseContinuation("probe"), /retirement closure was not confirmed/);
-    assert.equal(f.pr.state, "closed");
-    assert.equal(parseCandidateReceipt(f.state.comments.at(-1)!.body, true)?.candidate.headSha, prior);
-    assert.match(await probeOutput(f), /action=retire/);
-    assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+    await assert.rejects(runReleaseContinuation("probe"), /staged refresh can still move it/);
+    assert.equal(f.pr.state, "open");
+    assert.equal(f.pr.head.sha, prior);
+    assert.equal(f.state.comments.length, 1);
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    f.pr.head.sha = f.c.headSha;
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("retirement rechecks the head and journal after persistence and before closing", async () => {
+  for (const change of ["head", "journal", "staged-push"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    let recorded = false, changed = false;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (init?.method === "POST") recorded = true;
+      if (recorded && !changed && String(input).endsWith("/pulls/42")) {
+        if (change === "head") f.pr.head.sha = "7".repeat(40);
+        else if (change === "journal") f.state.comments.pop();
+        else {
+          const [prefix, json] = f.state.comments[0].body.split("\n");
+          const intent = { ...JSON.parse(json), oldHead: f.c.headSha, previous: f.receipt, previousDigest: releaseDigest(JSON.stringify(f.receipt)),
+            next: { ...f.receipt, candidate: { ...f.c, headSha: "8".repeat(40) } } };
+          f.state.comments.push({ user: { login: "github-actions[bot]" }, body: prefix + "\n" + JSON.stringify(intent) + "\n-->" });
+        }
+        changed = true;
+      }
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /head changed before retirement closure|retirement was not confirmed before closure|staged refresh can still move it/);
+    assert.equal(changed, true);
+    assert.equal(f.pr.state, "open");
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    if (change === "staged-push") f.state.comments.pop();
+    f.pr.head.sha = f.c.headSha;
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("an open retirement cannot hide an exact merge that lands after its journal write", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (init?.method === "POST" && String(input).endsWith("/comments")) setMergeState(f, true);
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /persistence was not confirmed/);
+    const interrupted = f.state.comments.at(-1)!.body;
+    assert.deepEqual(parseCandidateReceipt(interrupted, true), f.receipt);
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    process.env.RETIRE_UNPUBLISHED = "false";
+    assert.match(await probeOutput(f), /action=publish/);
     process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    await assert.rejects(runReleaseContinuation("retired-branch"), /Unverified retired release branch/);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    assert.match(await probeOutput(f), /action=retire/);
+    assert.notEqual(f.state.comments.at(-1)!.body, interrupted);
     await assertRetiredBranchReusable(f);
   });
 });
 
-test("retirement rechecks the head after journal persistence and before closing", async () => {
+test("a merged retirement requires the same exact merge before and after the journal write", async () => {
   await withAdapter(async f => {
-    previousRefreshHead(f);
-    await runReleaseContinuation("stage-refresh");
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
     process.env.RETIRE_UNPUBLISHED = "true";
-    const transport = globalThis.fetch;
-    let recorded = false, moved = false;
+    f.pr.merge_commit_sha = null;
+    const invalid = retiredCandidateBody(f.receipt, "Incomplete retirement") + "\n<!-- pm-ops-retired-merge-v1\nnull\n-->";
+    f.state.comments.push({ user: { login: "github-actions[bot]" }, body: invalid });
+    await assert.rejects(runReleaseContinuation("probe"), /without its exact merge SHA/);
+    assert.equal(f.state.comments.length, 2);
+    f.pr.merge_commit_sha = f.e.pr.mergedSha;
+    const transport = globalThis.fetch, changed = "7".repeat(40);
     globalThis.fetch = async (input, init) => {
       const response = await transport(input, init);
-      if (init?.method === "POST") recorded = true;
-      if (recorded && !moved && String(input).endsWith("/pulls/42")) {
-        Object.assign(f.pr.head, { sha: f.c.headSha });
-        moved = true;
-      }
+      if (init?.method === "POST" && String(input).endsWith("/comments")) f.pr.merge_commit_sha = changed;
       return response;
     };
-    await assert.rejects(runReleaseContinuation("probe"), /head changed before retirement closure/);
-    assert.equal(f.pr.state, "open");
-    assert.equal(f.calls.some(call => call.method === "PATCH"), false);
-    assert.match(await probeOutput(f), /action=retire/);
-    assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+    await assert.rejects(runReleaseContinuation("probe"), /persistence was not confirmed/);
+    Object.assign(f.state, { main: changed });
+    process.env.TRIGGER_SHA = changed;
+    process.env.RETIRE_UNPUBLISHED = "false";
+    assert.match(await probeOutput(f), /action=publish/);
   });
 });
 

@@ -17,7 +17,6 @@ export interface CandidateReceipt { candidate: ReleaseCandidate; artifactId: num
 /** REST PR fields used to obtain authoritative ownership before every write. */
 interface RestPr {
   number: number; body: string | null; state: string; merged: boolean; merge_commit_sha: string | null;
-  merged_at?: string | null;
   auto_merge?: { merge_method?: string } | null;
   user: { login: string }; head: { ref: string; sha: string; repo: { full_name: string } | null };
   base: { ref: string; repo: { full_name: string } };
@@ -29,6 +28,7 @@ export type ReleaseApi = (path: string, method?: string, body?: unknown) => Prom
 const marker = "<!-- pm-ops-candidate-v1\n";
 const refreshMarker = "<!-- pm-ops-refresh-v1\n";
 const retiredMarker = "<!-- pm-ops-retired-candidate-v1\n";
+const retiredMergeMarker = "\n<!-- pm-ops-retired-merge-v1\n";
 const attemptMarker = "<!-- pm-ops-publication-v1\n";
 const postHookMarker = "<!-- pm-ops-post-hook-v1\n";
 
@@ -187,6 +187,7 @@ export async function discoverCandidatePrs(repository: string, base: string, api
         !ownsContinuationPr(identity(snapshot.pr), repository, base) ||
         !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments, scope === "operator").receipt)) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
+    if (scope === "active" && pr.state === "closed" && !pr.merged) continue;
     if (ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
   }
   return result;
@@ -282,12 +283,21 @@ interface CandidateSelection {
 
 const noCandidate: CandidateSelection = { receipt: null, journal: null, intent: null, pushed: false };
 
+/** An unscoped retirement can close an unmerged PR. A merged PR requires its exact merge SHA. */
+function retirementMatchesState(body: string, pr: RestPr): boolean {
+  const parts = body.split(retiredMergeMarker);
+  return pr.merged
+    ? parts.length === 2 && pr.merge_commit_sha !== null && parts[1] === pr.merge_commit_sha + "\n-->"
+    : parts.length === 1;
+}
+
 /** A recorded retirement holds the candidate until an explicit retry can check and close it. */
 function journalSelection(pr: RestPr, comments: string[], selected: CandidateSelection, finishRetirement: boolean | string): CandidateSelection {
   const { receipt } = selected;
   if (!receipt) return selected;
   const retired = comments.filter(comment => comment.includes(retiredMarker)
-    && JSON.stringify(parseCandidateReceipt(comment, true)) === JSON.stringify(receipt));
+    && JSON.stringify(parseCandidateReceipt(comment, true)) === JSON.stringify(receipt)
+    && retirementMatchesState(comment, pr));
   if (retired.length) {
     if (pr.state !== "open") return noCandidate;
     const supersession = typeof finishRetirement === "string" && retired.every(comment => comment === retiredCandidateBody(receipt, finishRetirement));
@@ -368,7 +378,8 @@ async function selectCandidate(pr: RestPr, repository: string, workflow: string,
 /** Compare fresh ownership, state and machine markers with the observed PR. */
 function assertCandidateState(pr: RestPr, live: RestPr, repository: string, disabled: boolean): void {
   if (!ownsContinuationPr(identity(live), repository, "main") || live.head.ref !== pr.head.ref || live.head.sha !== pr.head.sha
-    || live.state !== pr.state || live.merged !== pr.merged || (disabled && live.auto_merge !== null)
+    || live.state !== pr.state || live.merged !== pr.merged || (pr.merged && live.merge_commit_sha !== pr.merge_commit_sha)
+    || (disabled && live.auto_merge !== null)
     || JSON.stringify(descriptionEvidence(live.body ?? "")) !== JSON.stringify(descriptionEvidence(pr.body ?? ""))
     || terminalCandidateBody(live.body ?? "") !== terminalCandidateBody(pr.body ?? "")) {
     throw new Error("Candidate PR head, ownership or receipt changed. Candidate persistence was not confirmed.");
@@ -405,10 +416,23 @@ function completedCandidateBody(receipt: CandidateReceipt, pr: RestPr): string {
   return `Daily release ${receipt.candidate.tag} published and reconciled at ${pr.merge_commit_sha}.`;
 }
 
+/** An interrupted writer may still consume its staged git lease after the workflow stops. */
+function assertNoStagedPush(pr: RestPr, repository: string, comments: string[]): void {
+  for (const comment of comments) {
+    if (!comment.startsWith(refreshMarker)) continue;
+    const intent = decodeRefresh(comment, pr, repository);
+    if (intent.oldHead === pr.head.sha && intent.next.candidate.headSha !== pr.head.sha) {
+      throw new Error("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
+    }
+  }
+}
+
 /** Append a terminal record and confirm it before reporting completion or closing an open PR. */
 async function recordTerminalJournal(pr: RestPr, repository: string, body: string, api: ReleaseApi): Promise<void> {
   const endpoint = `repos/${repository}/issues/${pr.number}/comments`;
-  if (!(await workflowComments(pr, repository, api)).includes(body)) {
+  const comments = await workflowComments(pr, repository, api);
+  if (pr.state === "open") assertNoStagedPush(pr, repository, comments);
+  if (!comments.includes(body)) {
     await checkCandidateState(pr, repository, api);
     await api(endpoint, "POST", { body });
   }
@@ -429,7 +453,9 @@ async function retireReceipt(pr: RestPr, repository: string, reason: string, api
     throw new Error("Release receipt does not match the retirement head");
   }
   if (selected && journal) {
-    const body = retiredCandidateBody(selected, reason);
+    const merge = pr.merge_commit_sha;
+    if (pr.merged && !/^[a-f0-9]{40}$/.test(merge ?? "")) throw new Error("Cannot retire a merged release without its exact merge SHA");
+    const body = retiredCandidateBody(selected, reason) + (pr.merged ? retiredMergeMarker + merge + "\n-->" : "");
     await recordTerminalJournal(pr, repository, body, api);
     return body;
   }
@@ -460,24 +486,32 @@ async function retiredBranchBody(pr: RestPr, repository: string, api: ReleaseApi
     const receipt = parseCandidateReceipt(body, true);
     return receipt?.candidate.headSha === pr.head.sha && receipt.candidate.repository === repository;
   };
-  const comment = (await workflowComments(pr, repository, api)).reverse().find(matches);
+  const comment = (await workflowComments(pr, repository, api)).reverse().find(body => matches(body) && retirementMatchesState(body, pr));
   if (comment) return comment;
   if (pr.body && matches(pr.body)) return pr.body;
 }
 
 /** Re-read the retired head before closing and verify the outcome before admitting new work. */
-async function closeRetiredCandidate(pr: RestPr, repository: string, retirement: string, api: ReleaseApi, journal: string | null | undefined): Promise<void> {
+async function closeRetiredCandidate(pr: RestPr, repository: string, retirement: string, api: ReleaseApi, journal: string | null | undefined,
+  assertSuccessor?: () => Promise<void>): Promise<void> {
   const path = `repos/${repository}/pulls/${pr.number}`;
   const sameHead = (live: RestPr) => ownsContinuationPr(identity(live), repository, "main")
     && live.head.ref === pr.head.ref && live.head.sha === pr.head.sha && !live.merged;
+  if (journal) {
+    const comments = await workflowComments(pr, repository, api);
+    assertNoStagedPush(pr, repository, comments);
+    if (!comments.includes(retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
+  }
   const live = await api(path) as RestPr;
   if (!sameHead(live) || live.state !== "open") throw new Error("Release head changed before retirement closure");
+  if (assertSuccessor) await assertSuccessor();
   await api(path, "PATCH", { state: "closed" });
   const closed = await api(path) as RestPr;
   if (!sameHead(closed) || closed.state !== "closed"
     || (journal ? await retiredBranchBody(closed, repository, api) : closed.body) !== retirement) {
     throw new Error("Operator retirement closure was not confirmed. Retry retire-unpublished if the staged head changed.");
   }
+  if (assertSuccessor) await assertSuccessor();
 }
 
 /** Convert authoritative REST fields to the shared ownership and identity contract. */
@@ -829,8 +863,7 @@ export async function closeSuperseded(numbers: number[], successor: number, repo
       const selected = workflow ? await selectCandidate(pr, repository, workflow, api, reason) : undefined;
       await assertCurrentSuccessor();
       const retirement = await retireReceipt(pr, repository, reason, api, selected?.receipt ?? undefined, selected?.journal);
-      await assertCurrentSuccessor();
-      await closeRetiredCandidate(pr, repository, retirement, api, selected?.journal);
+      await closeRetiredCandidate(pr, repository, retirement, api, selected?.journal, assertCurrentSuccessor);
     } catch (error) { throw new Error(`Could not retire or close superseded release PR #${number}`, { cause: error }); }
   }
 }
@@ -1008,7 +1041,6 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
     const candidates: { number: number; head: string; receipt: CandidateReceipt; supersededHeads?: Record<string, string> }[] = [];
     for (const pr of prs) {
-      if (!(options.retireUnpublished || pr.state === "open" || typeof pr.merged_at === "string")) continue;
       if (pr.state === "open") open.add(pr.number);
       const selected = await selectCandidate(pr, repository, workflow, githubApi, true);
       if (selected.journal) await checkCandidateState(pr, repository, githubApi);

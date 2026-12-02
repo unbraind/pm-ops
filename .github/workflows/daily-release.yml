@@ -1084,14 +1084,24 @@ jobs:
             echo "::error::Could not read all review-thread pages for release PR #$pr_number"
             exit 1
           fi
-            if [[ -n "$unresolved" ]]; then
-              while IFS= read -r thread_id; do
-                [[ -z "$thread_id" ]] && continue
-                gh api graphql \
+          while IFS= read -r thread_id; do
+            [[ -z "$thread_id" ]] && continue
+            resolved=false
+            for attempt in 1 2 3; do
+              if gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
-                  -F t="$thread_id" >/dev/null 2>&1 || true
-              done <<< "$unresolved"
+                  -F t="$thread_id" |
+                  jq -e '.data.resolveReviewThread.thread.isResolved == true' >/dev/null; then
+                resolved=true
+                break
+              fi
+              if [[ "$attempt" -lt 3 ]]; then sleep "$attempt"; fi
+            done
+            if [[ "$resolved" != true ]]; then
+              echo "::error::Could not confirm resolution of bot review thread $thread_id for release PR #$pr_number" >&2
+              exit 1
             fi
+          done <<< "$unresolved"
       - name: Request protected squash for verified candidate
         shell: bash
         env:
@@ -1184,14 +1194,24 @@ jobs:
             echo "::error::Could not read all review-thread pages for release PR #$pr_number"
             exit 1
           fi
-            if [[ -n "$unresolved" ]]; then
-              while IFS= read -r thread_id; do
-                [[ -z "$thread_id" ]] && continue
-                gh api graphql \
+          while IFS= read -r thread_id; do
+            [[ -z "$thread_id" ]] && continue
+            resolved=false
+            for attempt in 1 2 3; do
+              if gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
-                  -F t="$thread_id" >/dev/null 2>&1 || true
-              done <<< "$unresolved"
+                  -F t="$thread_id" |
+                  jq -e '.data.resolveReviewThread.thread.isResolved == true' >/dev/null; then
+                resolved=true
+                break
+              fi
+              if [[ "$attempt" -lt 3 ]]; then sleep "$attempt"; fi
+            done
+            if [[ "$resolved" != true ]]; then
+              echo "::error::Could not confirm resolution of bot review thread $thread_id for release PR #$pr_number" >&2
+              exit 1
             fi
+          done <<< "$unresolved"
       - name: Resume protected merge for the verified refresh
         env:
           GH_TOKEN: ${{ github.token }}

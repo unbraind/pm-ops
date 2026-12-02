@@ -330,14 +330,18 @@ prepared base. They read live main, the PR and all journal pages together
 before requesting exact-head squash. They verify the downloaded
 manifest, release notes and packed package against the selected receipt. Both
 paths require a complete review-thread read before resolving eligible bot-only
-threads and proceeding to squash. Scheduled recovery repeats the request if squash
-auto-merge is still disabled. The journal stays available through merge.
+threads. Both jobs retry each resolution up to three times and require GitHub
+to confirm it before proceeding to squash. Scheduled recovery repeats the request
+if squash auto-merge is still disabled. The journal stays available through merge.
 Reconciliation and operator retirement use the authenticated receipt for the
 merged head even when the description names the previous candidate. Staging,
 receipt selection and squash confirmation leave the description available for
 maintainer notes. Journaled publication and retirement append their final status
-to the same PR conversation. Rerunning only the request uses the attempt from the
-successful preparation outputs.
+to the same PR conversation. A retirement recorded while a PR is open applies
+when the PR closes unmerged.
+If the PR merges first, reconciliation checks the merge for publication. An
+explicit retirement of a verified unpublished merge records its exact merge SHA.
+Rerunning only the request uses the attempt from the successful preparation outputs.
 
 For an active-intent inventory, include workflow-authored comments alongside
 legacy receipts in PR descriptions. A description-only count is a lower bound.
@@ -351,10 +355,15 @@ still require the current caller identity.
 After the replacement head has confirmed squash auto-merge or has merged,
 scheduled recovery can replay its recorded supersession plan. Only targets
 still at their prepared heads qualify, including on an interrupted close retry.
-Each retirement and close also rechecks the successor.
-Older number-only plans remain readable but cannot authorize a close. If a staged push
-finishes during closure, retry explicit retirement to verify and record the
-actual closed head.
+Each retirement and close rechecks the successor, including immediately before
+and after closing the predecessor. Older number-only plans remain readable but
+cannot authorize a close.
+
+The workflow serializes release runs in each repository. An interrupted Git
+push can still land after its runner stops. If an authenticated refresh still
+leases an open PR's current head, retirement leaves the PR open until the
+refresh lands or a subsequent preparation advances the branch. Explicit
+retirement can still record the exact head of a manually closed PR.
 
 ### Operator retirement
 

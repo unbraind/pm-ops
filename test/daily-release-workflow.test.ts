@@ -155,6 +155,8 @@ test("the reusable request journals before pushing and resumes the same preparat
   const push = request.indexOf("--force-with-lease=");
   const finish = request.indexOf("transition=finish-refresh");
   assert.ok(0 < disable && disable < stage && stage < push && push < finish);
+  assert.equal(workflow.jobs.prepare.needs, "reconcile");
+  assert.equal(workflow.jobs.request.needs, "prepare");
   assert.match(request.slice(finish), /transition=%s/);
   const submit = step("Request protected squash for verified candidate");
   assert.equal(submit.env?.RELEASE_TRANSITION, "${{ steps.release_pr.outputs.transition }}");
@@ -185,7 +187,14 @@ test("request and refresh recovery execute the same guarded bot thread cleanup b
 if [ "$2" != graphql ]; then cat "$REVIEW_FIXTURE/pull.json"; exit; fi
 if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
   [ "$4" = 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' ] || exit 8
+  printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/attempted"
+  case "$REVIEW_MUTATION" in
+    fail) exit 7 ;;
+    retry) if [ "$(wc -l < "$REVIEW_FIXTURE/attempted")" -eq 1 ]; then exit 7; fi ;;
+    unconfirmed) printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":false}}}}'; exit ;;
+  esac
   printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/resolved"
+  printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}'
   exit
 fi
 selector='.[0]'
@@ -210,11 +219,14 @@ while [ "$#" -gt 1 ]; do
 done
 exit 9
 `, { mode: 0o755 });
+    writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$REVIEW_FIXTURE/sleeps"\n', { mode: 0o755 });
     const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
     const earlier = { id: "eligible", isResolved: false, comments: { totalCount: 1, nodes: [bot] } };
     const excluded = [
       { ...earlier, id: "human-reply", comments: { totalCount: 2, nodes: [bot, { author: { login: "maintainer", __typename: "User" } }] } },
       { ...earlier, id: "incomplete", comments: { totalCount: 2, nodes: [bot] } },
+      { ...earlier, id: "unknown-author", comments: { totalCount: 1, nodes: [{ author: null }] } },
+      { ...earlier, id: "other-bot", comments: { totalCount: 1, nodes: [{ author: { login: "other", __typename: "Bot" } }] } },
     ];
     const page = (nodes: typeof excluded, hasNextPage: boolean) => ({
       data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor: "first-page" } } } } },
@@ -234,30 +246,39 @@ exit 9
       assert.equal(jobSteps[cleanup].env?.RELEASE_PR_NUMBER, number);
       assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
+      const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "" } };
+      const script = jobSteps[cleanup].run!;
       writeFileSync(join(root, "threads.json"), JSON.stringify([first, second]));
       for (const eligible of [true, false]) {
         const observedHead = eligible ? head : "c".repeat(40);
         writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
         writeFileSync(join(root, "resolved"), "");
-        const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
-          GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } };
-        const script: string = jobSteps[cleanup].run!;
+        writeFileSync(join(root, "attempted"), "");
         const result = runBashFixture(script, options);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
-        if (eligible) {
-          for (const broken of [script.replace("resolveReviewThread", "unresolveReviewThread"), script.replace("threadId:$t", 'threadId:"other"')]) {
-            assert.notEqual(broken, script);
-            writeFileSync(join(root, "resolved"), "");
-            assert.equal(runBashFixture(broken, options).status, 0);
-            assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
-          }
-        }
       }
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
+      for (const [mode, count, status] of [["retry", 2, 0], ["fail", 3, 1], ["unconfirmed", 3, 1]] as const) {
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        writeFileSync(join(root, "sleeps"), "");
+        const mutation = runBashFixture(script, { ...options, env: { ...options.env, REVIEW_MUTATION: mode } });
+        assert.equal(mutation.status, status, `${job} ${mode}: ${mutation.stderr}`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(count));
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), count === 2 ? "1\n" : "1\n2\n");
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), status === 0 ? "t=eligible\n" : "");
+        if (status !== 0) assert.match(mutation.stderr, /Could not confirm resolution of bot review thread eligible for release PR #42/);
+      }
+      for (const broken of [script.replace("resolveReviewThread", "unresolveReviewThread"), script.replace("threadId:$t", 'threadId:"other"')]) {
+        assert.notEqual(broken, script);
+        assert.equal(runBashFixture(broken, options).status, 1);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
+      }
+      writeFileSync(join(root, "resolved"), "");
       writeFileSync(join(root, "threads.json"), JSON.stringify([page([earlier], true)]));
-      const partial = runBashFixture(jobSteps[cleanup].run!, { encoding: "utf8", env: { ...process.env, PATH: root + ":" + process.env.PATH,
-        REVIEW_FIXTURE: root, GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head } });
+      const partial = runBashFixture(script, options);
       assert.equal(partial.status, 1);
       assert.match(partial.stderr, /review pagination was interrupted/);
       assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", "an incomplete walk cannot authorize a resolution");
