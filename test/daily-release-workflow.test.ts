@@ -525,13 +525,19 @@ test("release staging commits first-time outputs, declared release files and del
   }
 });
 
+/** Initialize a disposable repository with its package manifest committed. */
+function initializeWorkflowRepository(cwd: string, manifest: string): void {
+  const options = { cwd, env: gitFixtureEnv() };
+  execFileSync("git", ["init", "-q"], options);
+  execFileSync("git", ["add", manifest], options);
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], options);
+}
+
 test("pack guard refuses leftover untracked outputs anywhere in the package before creating a tarball", () => {
   const root = mkdtempSync(join(tmpdir(), "release-pack-guard-"));
   try {
-    execFileSync("git", ["init", "-q"], { cwd: root, env: gitFixtureEnv() });
     writeFileSync(join(root, "package.json"), '{"name":"example"}\n');
-    execFileSync("git", ["add", "package.json"], { cwd: root, env: gitFixtureEnv() });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root, env: gitFixtureEnv() });
+    initializeWorkflowRepository(root, "package.json");
     const guard = step("Pack verified release").run.split('handoff=')[0];
     /** Run exactly the workflow pre-pack guards without any pack/publication effects. */
     const check = () => runBashFixture(guard, { cwd: root, encoding: "utf8", env: { ...process.env, NPM_PROJECT_PATH: root } });
@@ -580,9 +586,7 @@ test("pack validates CLI pins only when npm publication and Bun verification are
         writeFileSync(join(tools, "node_modules/pm-ops/package.json"), JSON.stringify({ devDependencies: { "@unbrained/pm-cli": fixture.fallback } }));
       }
       writeFileSync(join(runner, "RELEASE_NOTES.md"), "Synthetic release notes\n");
-      execFileSync("git", ["init", "-q"], { cwd: repo, env: gitFixtureEnv() });
-      execFileSync("git", ["add", join(directory, "package.json")], { cwd: repo, env: gitFixtureEnv() });
-      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: repo, env: gitFixtureEnv() });
+      initializeWorkflowRepository(repo, join(directory, "package.json"));
       const output = join(root, "output");
       writeFileSync(output, "");
       const result = runBashFixture(step("Pack verified release").run, {
@@ -614,9 +618,7 @@ test("recovery queries the exact npm coordinate while preserving the original Gi
     const bin = join(root, "bin");
     mkdirSync(bin);
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "recovery-fixture", version: "2026.10.18-1" }));
-    execFileSync("git", ["init", "-q"], { cwd: root, env: gitFixtureEnv() });
-    execFileSync("git", ["add", "package.json"], { cwd: root, env: gitFixtureEnv() });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root, env: gitFixtureEnv() });
+    initializeWorkflowRepository(root, "package.json");
     const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
     const statement = { subject: [{ digest: { sha512: "abcd" } }], predicate: { buildDefinition: { resolvedDependencies: [{ digest: { gitCommit: commit } }] } } };
     writeProvenance(root, "attestation.json", statement);
