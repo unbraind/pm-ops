@@ -153,6 +153,18 @@ export function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEv
   return "retire";
 }
 
+/** Validate the tag-dispatch input and ref gate identically in policy and at handoff. */
+export function publicationDispatchErrors(commit: Record<string, unknown>, enabled: unknown): string[] {
+  const errors: string[] = [];
+  if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
+    || (commit.default !== undefined && commit.default !== "")) errors.push("publication-commit must be an optional string without a default value");
+  const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
+  if (/\bgithub\.ref\b/i.test(String(enabled).replace(/\s+/g, " ").replace(tagGate, ""))) {
+    errors.push("Keep repository and approval checks in release-enabled and admit the documented release tag guard");
+  }
+  return errors;
+}
+
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume" {
   assertContinuationIdentity(c, e);

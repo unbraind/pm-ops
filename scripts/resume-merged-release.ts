@@ -1,4 +1,10 @@
 /** Dispatch the caller at the protected squash so GitHub signs the original source commit. */
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import type * as Yaml from "yaml";
+import { publicationDispatchErrors } from "../release-continuation.ts";
+import { ensureReleaseRuntime, workflowToolsRoot } from "./release-runtime.ts";
 import { publicationTagRef } from "../release-provenance.ts";
 import type { ReleaseApi } from "./release-continuation.ts";
 
@@ -15,6 +21,39 @@ export async function assertPublicationWorkflow(repository: string, workflow: st
   }
 }
 
+/** Load the locked parser only when an actual handoff needs to read a caller. */
+export function publicationYaml(root = workflowToolsRoot, install = ensureReleaseRuntime): Pick<typeof Yaml, "parseDocument"> {
+  const installed = join(root, "node_modules/yaml");
+  const privateParser = join(root, ".github/release-runtime/node_modules/yaml");
+  if (existsSync(installed)) return createRequire(import.meta.url)(installed) as typeof Yaml;
+  install(root);
+  return createRequire(import.meta.url)(privateParser) as typeof Yaml;
+}
+
+/** Require a usable caller at the merge before the release tag can block retirement. */
+async function assertPublicationDispatch(api: ReleaseApi, repo: string, workflow: string, commit: string): Promise<void> {
+  const file = await api(`${repo}/contents/${workflow}?ref=${commit}`) as { content?: string; encoding?: string } | null;
+  const remedy = "Release caller cannot accept tag dispatch. Retire untouched intent on main, adopt the caller template and prepare again.";
+  if (file?.encoding !== "base64" || typeof file.content !== "string") throw new Error(remedy + " Caller YAML is unavailable.");
+  const document = publicationYaml().parseDocument(Buffer.from(file.content, "base64").toString("utf8"), { uniqueKeys: true });
+  if (document.errors.length) throw new Error(remedy + " Caller YAML is invalid.");
+  const caller = document.toJS() as {
+    on?: { workflow_dispatch?: { inputs?: Record<string, Record<string, unknown> | null> } };
+    jobs?: Record<string, { if?: unknown; with?: Record<string, unknown> } | null>;
+  } | null;
+  const inputs = caller?.on?.workflow_dispatch?.inputs ?? {};
+  const jobs = Object.values(caller?.jobs ?? {});
+  const [job] = jobs;
+  if (!inputs["publication-commit"] || jobs.length !== 1 || !job || job.if !== undefined) {
+    throw new Error(remedy + " Expected one reusable job with approval in release-enabled and an explicit publication-commit input.");
+  }
+  if (Object.entries(inputs).some(([name, value]) => name !== "publication-commit" && (!value || (value.required === true && value.default === undefined)))) {
+    throw new Error(remedy + " An additional dispatch input is malformed or required without a default.");
+  }
+  const errors = publicationDispatchErrors(inputs["publication-commit"], job.with?.["release-enabled"]);
+  if (errors.length) throw new Error(remedy + " " + errors.join(". "));
+}
+
 /** Create the lightweight release tag once and read it back before dispatching its exact commit. */
 export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, tag: string, api: ReleaseApi): Promise<string> {
   const fullRef = publicationTagRef(tag);
@@ -22,12 +61,7 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
     || ![trigger, commit].every(sha => /^[a-f0-9]{40}$/.test(sha))) throw new Error("Invalid release continuation dispatch identity");
   const repo = "repos/" + repository;
   await assertPublicationWorkflow(repository, workflow, commit, trigger, api);
-  const refPath = `${repo}/git/ref/tags/${tag}`;
-  if (await api(refPath) === null) await api(repo + "/git/refs", "POST", { ref: fullRef, sha: commit });
-  const ref = await api(refPath) as { ref: string; object: { type: string; sha: string } } | null;
-  if (ref?.ref !== fullRef || ref.object?.type !== "commit" || ref.object.sha !== commit) {
-    throw new Error("Release continuation ref disagrees with the protected merge. Inspect the ref before retrying.");
-  }
+  await assertPublicationDispatch(api, repo, workflow, commit);
   const caller = repo + "/actions/workflows/" + workflow.split("/").at(-1);
   const history = await api(`${caller}/runs?event=workflow_dispatch&actor=github-actions%5Bbot%5D&branch=${encodeURIComponent(tag)}&head_sha=${commit}&per_page=1`) as {
     total_count: number; workflow_runs: { status: string; conclusion: string | null; head_sha: string; head_branch: string }[];
@@ -35,11 +69,23 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
   if (!history || !Number.isSafeInteger(history.total_count) || history.total_count < 0 || !Array.isArray(history.workflow_runs)
     || history.workflow_runs.length !== Math.min(1, history.total_count)) throw new Error("Unreadable release dispatch history. Retry reconciliation on main.");
   const [latest] = history.workflow_runs;
+  const active = latest && ["queued", "in_progress", "waiting", "pending", "requested"].includes(latest.status);
   if (latest) {
     if (latest.head_sha !== commit || latest.head_branch !== tag) throw new Error("Release dispatch history disagrees with the protected merge. Inspect the caller run.");
-    if (["queued", "in_progress", "waiting", "pending", "requested"].includes(latest.status)) return "Exact-commit publication is pending for " + commit;
-    if (latest.status !== "completed" || !["failure", "cancelled", "timed_out"].includes(latest.conclusion ?? "")) throw new Error("Previous dispatch did not complete the active release receipt. Inspect its release job and retry the exact-commit run.");
+    if (!active && (latest.status !== "completed" || !["failure", "cancelled", "timed_out"].includes(latest.conclusion ?? ""))) {
+      throw new Error("Previous dispatch did not complete the active release receipt. Inspect its release job and retry the exact-commit run.");
+    }
   }
+  const refPath = `${repo}/git/ref/tags/${tag}`;
+  if (await api(refPath) === null) {
+    if (active) throw new Error("Release tag disappeared while a dispatch was active. Inspect the caller run before retrying.");
+    await api(repo + "/git/refs", "POST", { ref: fullRef, sha: commit });
+  }
+  const ref = await api(refPath) as { ref: string; object: { type: string; sha: string } } | null;
+  if (ref?.ref !== fullRef || ref.object?.type !== "commit" || ref.object.sha !== commit) {
+    throw new Error("Release continuation ref disagrees with the protected merge. Inspect the ref before retrying.");
+  }
+  if (active) return "Exact-commit publication is pending for " + commit;
   try {
     await api(caller + "/dispatches", "POST", { ref: fullRef, inputs: { "publication-commit": commit } });
   } catch (cause) {

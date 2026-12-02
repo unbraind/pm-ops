@@ -1,22 +1,31 @@
 /** Exercise the exact-ref handoff without remote writes. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resumeMergedRelease } from "../scripts/resume-merged-release.ts";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { publicationYaml, resumeMergedRelease } from "../scripts/resume-merged-release.ts";
+import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 import type { ReleaseApi } from "../scripts/release-continuation.ts";
 
 const repo = "unbraind/pm-ops", workflow = ".github/workflows/release.yml", commit = "1".repeat(40), main = "2".repeat(40);
 const tag = "v2026.11.06";
 const reference = { ref: "refs/tags/" + tag, object: { type: "commit", sha: commit } };
+const callerSource = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8");
 const run = { status: "completed", conclusion: "failure", head_sha: commit, head_branch: tag };
 
 /** Return independent REST evidence while recording each dispatch. */
 function fixture() {
-  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, loseTag: false, failRead: false };
+  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, loseTag: false, failRead: false, contents: { content: Buffer.from(callerSource).toString("base64"), encoding: "base64" } as unknown };
   const calls: string[] = [];
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push(path);
     assert.doesNotMatch(path, /\/rulesets|\/protection$/);
-    if (path.includes("/contents/")) return path.endsWith("?ref=" + main) ? { sha: main } : state.blob;
+    if (path.includes("/contents/")) {
+      if (path.endsWith("?ref=" + main)) return { sha: main };
+      return state.blob === null ? null : { ...(state.blob as object), ...(state.contents as object) };
+    }
     if (path.includes("/git/ref/tags/")) {
       if (state.ref && state.failRead) throw new Error("Tag read unavailable");
       return state.ref;
@@ -40,7 +49,10 @@ test("exact-commit dispatch reuses an active run and retries a failed run with t
     assert.match(await f.resume(), /pending/);
   }
   assert.ok(!f.calls.some(path => path.endsWith("/dispatches")));
-  f.state.history = { total_count: 1, workflow_runs: [run] };
+  f.state.ref = null;
+  await assert.rejects(f.resume(), /tag disappeared.*dispatch was active/);
+  Object.assign(f.state, { ref: reference, history: { total_count: 1, workflow_runs: [run] } });
+  // The failed dispatch is eligible to retry at its original tag.
   assert.match(await f.resume(), /Requested/);
   assert.ok(f.calls.includes("repos/" + repo + "/contents/.github/workflows/daily-release.yml?ref=" + main));
 });
@@ -97,4 +109,58 @@ test("fetch-and-merge cannot substitute a branch for the release tag; retries re
     await assert.rejects(resumeMergedRelease(repo, workflow, commit, main, invalid, f.api), /Invalid publication tag/);
   }
   assert.ok(!f.calls.some(path => path.includes("/git/ref/heads/") || path.endsWith("/protection")));
+});
+
+
+test("an incompatible caller leaves the merged receipt untagged and eligible for retirement", async () => {
+  const cases: unknown[] = [
+    null, { encoding: "base64" },
+    ...["on: ]", "on: {}\non: {}", "on: {}", "null", callerSource.split("\njobs:")[0],
+      callerSource.replace("publication-commit:", "unknown-input:"),
+      callerSource.replace("type: string", "type: boolean"),
+      withCallerInput(callerSource, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"),
+      callerSource + "  extra-job: {}\n",
+      callerSource.replace("  release:", "  release:\n    if: github.ref == 'refs/heads/main'"),
+      callerSource.split("\njobs:")[0] + "\njobs: { release: null }",
+      replaceFixtureOnce(callerSource, "        required: false", "        required: false\n      more-proof: null"),
+      callerSource.replace('        required: false', '        required: false\n      more-proof:\n        type: string\n        required: true'),
+    ].map(content => ({ encoding: "base64", content: Buffer.from(content).toString("base64") })),
+  ];
+  for (const contents of cases) {
+    const f = fixture();
+    f.state.ref = null;
+    f.state.contents = contents;
+    await assert.rejects(f.resume(), /Retire untouched intent on main, adopt the caller template and prepare again/);
+    assert.equal(f.state.ref, null);
+    assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
+  }
+  const f = fixture();
+  f.state.contents = {
+    encoding: "base64",
+    content: Buffer.from(replaceFixtureOnce(callerSource, "        required: false",
+      "        required: false\n      more-proof:\n        type: string\n        required: true\n        default: verified")).toString("base64"),
+  };
+  assert.match(await f.resume(), /Requested/);
+});
+
+test("cold publication caller parsing uses the trusted private runtime", () => {
+  const root = mkdtempSync(join(tmpdir(), "publication-parser-"));
+  const packagePath = fileURLToPath(new URL("../node_modules/yaml", import.meta.url));
+  try {
+    const locked = JSON.parse(readFileSync(new URL("../.github/release-runtime/package-lock.json", import.meta.url), "utf8")) as {
+      packages: Record<string, { version?: string; dependencies?: Record<string, string> }>;
+    };
+    assert.equal(locked.packages[""].dependencies?.yaml, "2.9.1");
+    assert.equal(locked.packages["node_modules/yaml"]?.version, "2.9.1");
+    let calls = 0;
+    const parser = publicationYaml(root, checkout => {
+      assert.equal(checkout, root);
+      calls++;
+      const modules = join(checkout, ".github/release-runtime/node_modules");
+      mkdirSync(modules, { recursive: true });
+      symlinkSync(packagePath, join(modules, "yaml"), "junction");
+    });
+    assert.equal(calls, 1);
+    assert.equal(parser.parseDocument(callerSource).errors.length, 0);
+  } finally { rmSync(root, { force: true, recursive: true }); }
 });

@@ -53,7 +53,8 @@ function remoteFixture() {
     if (path.endsWith("/actions/runs/30/attempts/1")) return publicationRun;
     if (path.includes("/actions/runs/")) return run;
     if (path.includes("/actions/artifacts/")) return artifact;
-    if (path.includes("/contents/.github/workflows/")) return { sha: "d".repeat(40) };
+    if (path.includes("/contents/.github/workflows/")) return { sha: "d".repeat(40), encoding: "base64",
+      content: readFileSync(new URL("../templates/release-caller.yml", import.meta.url)).toString("base64") };
     if (path.includes("/git/ref/heads/")) return { object: { sha: state.main } };
     if (path.includes("/compare/")) return { status: "ahead", merge_base_commit: { sha: pr.merge_commit_sha } };
     if (path.includes("/git/commits/")) return { tree: { sha: state.tree }, parents: state.parents.map(sha => ({ sha })) };

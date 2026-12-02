@@ -1,5 +1,6 @@
 /** Structural and canonical tag provenance checks for shared release workflow callers. */
 import { isScalar, parseDocument } from "yaml";
+import { publicationDispatchErrors } from "./release-continuation.js";
 import { assertContinuationSelection } from "./continuation-runtime.js";
 import { CaptureRefusal, execFileSync } from "./subprocess.js";
 import metadata from "./release-metadata.json" with { type: "json" };
@@ -103,14 +104,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         const inputs = mapping(job.with);
         const dispatchInputs = mapping(mapping(trigger.workflow_dispatch).inputs);
         if ("publication-commit" in dispatchInputs) {
-            const commit = mapping(dispatchInputs["publication-commit"]);
-            if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false) || (commit.default !== undefined && commit.default !== ""))
-                errors.push("publication-commit must be an optional string without a default value");
-            const enabled = String(inputs["release-enabled"]).replace(/\s+/g, " ");
-            const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
-            if (inputs["npm-publish"] !== false && /\bgithub\.ref\b/i.test(enabled.replace(tagGate, ""))) {
-                errors.push("Keep repository and approval checks in release-enabled and admit the documented release tag guard");
-            }
+            errors.push(...publicationDispatchErrors(mapping(dispatchInputs["publication-commit"]), inputs["npm-publish"] === false ? undefined : inputs["release-enabled"]));
         }
         // Audited legacy tools predate native continuation; retain their existing caller contract.
         if (!metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1])) {
