@@ -37,7 +37,7 @@ const workflow = parse(source) as {
   on: { workflow_call: { inputs: Record<string, { type: string; default: unknown }> } };
   permissions: Record<string, string>;
   concurrency: { group: string; "cancel-in-progress": boolean; queue: string };
-  jobs: Record<string, { if: string; needs: string[]; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
+  jobs: Record<string, { if: string; needs: string | string[]; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
 const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
@@ -1112,7 +1112,7 @@ test("both heading checks receive the active and configured lifecycle values rec
   assert.equal(workflow.on.workflow_call.inputs["npm-script-shell"].default, "");
   for (const job of [workflow.jobs.prepare, workflow.jobs.release]) assert.equal(job.env.npm_config_script_shell, shellInput);
   for (const entry of [policy, ...checks]) assert.equal(entry.env?.RELEASE_NPM_SCRIPT_SHELL, shellInput);
-  assert.deepEqual(workflow.jobs.request.needs, ["prepare"]);
+  assert.deepEqual([workflow.jobs.request.needs].flat(), ["prepare"]);
   for (const [name, prepared, candidate] of [
     ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle", "npmLifecycle"],
     ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured", "npmLifecycleConfigured"],
