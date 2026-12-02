@@ -1,0 +1,105 @@
+id: ops-github-db3225403a4b-350
+title: Unblock private release-runtime audit for GHSA-qxr8-q827-836c
+description: "GH issue #350: https://github.com/unbraind/pm-ops/issues/350 · author @unbraind · created 2026-12-01T04:58:00Z · updated 2026-12-01T04:58:00Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#350","github_author:unbraind"
+created_at: "2026-12-01T04:58:00Z"
+updated_at: "2026-12-02T00:11:45.273Z"
+author: pm-github
+comments[9]{created_at,author,text}:
+  "2026-12-01T20:58:47.460Z",codex-agent,"Reproduced on the worktree at origin/main (1f082be): npm run audit:release-tools exits 1 with '3 vulnerabilities (2 moderate, 1 high)'. (1) glob 13.0.5-14.0.5 moderate GHSA-qxr8-q827-836c: the private lock pins glob 14.0.2 (exact override in .github/release-runtime/package.json), reached through cacache 20.0.4 which declares glob ^13.0.0. (2) minimatch 7.4.0-11.0.7 high (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75): the private lock resolves minimatch 11.0.5 under the ^11.0.1 override. npm audit fix --dry-run changes nothing because the glob override is an exact pin, so the manifest must change. Plan: bump the glob override to the advisory-fixed 14.0.6 (glob 14.0.6 engines 18||20||>=22, minimatch dep ^11.0.5), regenerate the private lock with the pinned npm so minimatch re-resolves >=11.0.8, update the private runtime README advisory note, and add a regression test that fails on revert. Both committed lock compatibility checks (CI release-lock job installs root and private locks in fresh dirs, engine-strict at Node 22.18.0) and the audit command stay unchanged; verify the floor locally with Node 22.18.0."
+  "2026-12-01T21:05:30.207Z",codex-agent,"Revert proof: with only the fix reverted (private manifest override back to glob 14.0.2 and the committed lock back to glob 14.0.2/minimatch 11.0.5, test/release-runtime-lock.test.ts kept), node --test test/release-runtime-lock.test.ts fails 1/3 with exit 1 - 'the private release runtime lock resolves above every advisory range the release audit gates on' fails on glob@14.0.2 inside the advisory range, while the engines-floor and audit-threshold guards still pass. The reverted state also reproduces the original audit failure (npm run audit:release-tools exits 1). After restoring the fix: 3/3 pass and npm run audit:release-tools reports 0 vulnerabilities with exit 0."
+  "2026-12-01T21:13:09.927Z",codex-agent,"Fix delivered: the private runtime manifest override bumps glob 14.0.2 -> 14.0.6 (the advisory-fixed release; cacache 20.0.4 declares glob ^13.0.0 whose whole 13.0.5+ line is vulnerable, so the override is the supported lift), and the committed lock regenerated with the pinned npm 11.21.0 re-resolves minimatch 11.0.5 -> 11.0.10 under the unchanged ^11.0.1 override, clearing the high-severity minimatch advisories. npm run audit:release-tools now reports 0 vulnerabilities, exit 0, with the audit command and both CI lock compatibility checks unchanged. Node floor verified manually: fresh-directory npm ci --engine-strict of the private lock under Node 22.18.0 with the pinned npm 11.21.0 passes (the CI release-lock floor step), plus fresh-directory installs of both committed locks under the development Node; test/release-runtime-lock.test.ts also asserts every locked engines range accepts the declared floor. Note: the linked-test runner sandbox seeds an allow-scripts npm policy this host npm refuses for project-scoped npm ci/audit, so the three npm-linked commands unset it the same way the repository audit:prod script does; all 8 linked commands pass (lock floors 3/3, referencing runtime/provenance/workflow tests 51/51, identity and permissions docs 7/7, typecheck, lint, audit, both fresh-directory lock installs)."
+  "2026-12-01T21:14:59.092Z",codex-agent,"Scope boundary recorded: the published package's own development graph still resolves advisory-affected versions (root lock: glob 13.0.7 through test-exclude, nested cacache/glob 14.0.2 forced by the scoped overrides.sigstore.glob pin, minimatch 11.0.4). That graph is deliberately separate from the private runtime and unaudited (audit:prod runs --omit=dev), so it is NOT changed here; follow-up issue https://github.com/unbraind/pm-ops/issues/356 tracks it for the gated issue sync to import."
+  "2026-12-01T21:29:18.195Z",codex-agent,"CI round 1 on the pull request failed only the repository identity gate: both branch commits used the maintainer GitHub noreply address with the extra letter (the mis-spelled variant the task itself warns failed a gate before), which is not in .github/approved-git-identities.txt. Rewrote my own two commits to the approved address (author and committer) and force-pushed the branch. That round's substantive checks already passed on the exact head: Release lock compatibility at Node 22.18.0 and Node 26, windows-consumers at both Node versions, codeql, CodeQL. The release gate and engines floor suite re-run on the rewritten head."
+  "2026-12-01T21:38:15.587Z",codex-agent,"CI receipt on the corrected-identity head (pull request 357, round 2): every check passed - test (22) engines floor suite, test (26) full quick npm release gate (coverage and audit thresholds unchanged), Release lock compatibility at Node 22.18.0 and Node 26, windows-consumers at both Node versions, codeql, CodeQL, Sourcery, Greptile. The private release-runtime audit is unblocked: audit:release-tools reports 0 vulnerabilities at the unchanged threshold, both committed lock compatibility checks stay in place, and the Node 22.18.0 floor gate passes on the exact head. The follow-up push after this comment only records these tracker receipts."
+  "2026-12-01T22:05:51.531Z",codex-agent,"At the 30-minute CI cutoff the release run for the final receipts-only head still queues the hosted test jobs. Pending at cutoff: test (22), test (26) and windows-consumers (22) in the CI run https://github.com/unbraind/pm-ops/actions/runs/46751268510 on the exact head; Release lock compatibility at Node 22.18.0 and Node 26, windows-consumers (26), codeql, CodeQL, Sourcery and Greptile already passed in that run. The identical code (only tracker receipts differ) was fully green on the previous head, including the full quick npm release gate, the engines floor suite and both release lock compatibility checks. The CI pipeline waits for checks before merging."
+  "2026-12-02T00:10:45.812Z",codex-agent,"Review thread PRRT_kwDOTOTl1M6-TGnz (Sourcery, pull request 357, test/release-runtime-lock.test.ts line 37) is a valid finding, verified against the code: the advisory-floor check read only the root node_modules/<name> entries, so a nested vulnerable glob or minimatch resolution would pass unseen. Fix in the test: walk EVERY lock entry ending in node_modules/<name> (root and nested) against the advisory floors and refuse any below-floor resolution, plus a regression fixture whose lock has safe root entries and vulnerable nested copies (glob 14.0.2 under node_modules/cacache/node_modules/glob, minimatch 11.0.5 under a nested path) that the walk must catch. Also confirm the committed private lock has no nested glob or minimatch copy at all. Budget: only the changed test file plus audit:release-tools."
+  "2026-12-02T00:11:42.344Z",codex-agent,"Thread fix table - PRRT_kwDOTOTl1M6-TGnz (Sourcery, pull request 357, test/release-runtime-lock.test.ts:37, unresolved): fixed on this branch. The advisory-floor check now walks EVERY lock entry ending in node_modules/glob or node_modules/minimatch (root and nested node_modules paths) and refuses any resolution below its floor, replacing the root-only read. New regression 'a nested vulnerable resolution is refused even when every root entry clears its floor' uses a fixture lock with safe root entries (glob 14.0.7, minimatch 11.0.10), a decoy node_modules/globber, and vulnerable nested copies (node_modules/cacache/node_modules/glob at 14.0.2, node_modules/sigstore/node_modules/minimatch at 11.0.5) which the walk must name exactly. Revert proof: with only the walk reverted to root-only while keeping the regression, the suite fails 1/4 with exit 1 on the nested-copy case; restored, 4/4 pass. The committed private lock has no nested copy at all - its only guarded resolutions are the root node_modules/glob at 14.0.6 and node_modules/minimatch at 11.0.10, both above their floors. Budget commands green through the pinned CLI: the lock test (4/4) and audit:release-tools (0 vulnerabilities, exit 0); typecheck passes."
+files[3]{path,scope}:
+  .github/release-runtime/package-lock.json,project
+  .github/release-runtime/package.json,project
+  test/release-runtime-lock.test.ts,project
+tests[8]:
+  - command: node --test --test-concurrency=2 test/release-runtime-lock.test.ts
+    scope: project
+    timeout_seconds: 120
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:07:02.193Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+  - command: node --test --test-concurrency=2 test/release-runtime.test.ts test/release-runtime-windows.test.ts test/release-provenance.test.ts test/daily-release-workflow.test.ts
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:07:04.251Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+  - command: node --test test/identity-audit.test.ts test/release-permissions-docs.test.ts
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:07:06.567Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+  - command: npm run typecheck
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:07:09.283Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+  - command: npm run lint
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:07:11.538Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+  - command: "env -u npm_config_allow_scripts NPM_CONFIG_USERCONFIG=/dev/null npm run audit:release-tools"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:12:06.866Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+    note: "credential-free npm config; the runner sandbox seeds an allow-scripts policy npm refuses for project-scoped audits, so unset it like the repository audit:prod script does"
+  - command: scratch=$(mktemp -d); cp .github/release-runtime/package.json .github/release-runtime/package-lock.json $scratch/; (cd $scratch && env -u npm_config_allow_scripts NPM_CONFIG_USERCONFIG=/dev/null npm ci --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund); status=$?; rm -rf $scratch; exit $status
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:12:08.290Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+    note: fresh-directory install of the committed private lock exactly as the CI release-lock job does
+  - command: scratch=$(mktemp -d); cp package.json package-lock.json $scratch/; (cd $scratch && env -u npm_config_allow_scripts NPM_CONFIG_USERCONFIG=/dev/null npm ci --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund); status=$?; rm -rf $scratch; exit $status
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T21:12:09.839Z"
+      source_kind: local_mutation
+      source_ref: fix/release-runtime-glob-upgrade
+    note: fresh-directory install of the committed root lock exactly as the CI release-lock job does
+docs[1]{path,scope}:
+  .github/release-runtime/README.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T04:58:00Z"
+github_link_only: false
+github_number: 350
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T04:58:00Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/350"
+body: "The Node 26 release gate for the exact head `8398c2d1a42e793026a31dbb883cca9f2ce4a016` passes 2,114 tests with two opt-in skips and meets all coverage thresholds. It then exits at `audit:release-tools`. [CI run](https://github.com/unbraind/pm-ops/actions/runs/46578807078)\n\nThe private release-runtime lock pins `glob@14.0.2` through `cacache@20.0.4`. Its manifest and lock match `main` on this PR. GitHub lists `14.0.6` as fixed for `GHSA-qxr8-q827-836c`. [Advisory](https://github.com/advisories/GHSA-qxr8-q827-836c)\n\nUpdate the private runtime dependency graph so its existing audit passes. Keep both committed lock compatibility checks and the audit threshold in place. Verify the supported Node floor and the release gate on the dependency fix's exact head.\n\nDo this independently of the interrupted-refresh changes in #344."
