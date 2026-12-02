@@ -1108,6 +1108,11 @@ test("both heading checks receive the active and configured lifecycle values rec
   assert.doesNotMatch(policy.run, /npm run/);
   const checks = workflow.jobs.release.steps.filter(entry => entry.run?.includes('"$CONTINUATION_SCRIPT" heading-date'));
   assert.equal(checks.length, 2);
+  const shellInput = "${{ inputs.npm-script-shell }}";
+  assert.equal(workflow.on.workflow_call.inputs["npm-script-shell"].default, "");
+  for (const job of [workflow.jobs.prepare, workflow.jobs.release]) assert.equal(job.env.npm_config_script_shell, shellInput);
+  for (const entry of [policy, ...checks]) assert.equal(entry.env?.RELEASE_NPM_SCRIPT_SHELL, shellInput);
+  assert.deepEqual(workflow.jobs.request.needs, ["prepare"]);
   for (const [name, prepared, candidate] of [
     ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle", "npmLifecycle"],
     ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured", "npmLifecycleConfigured"],

@@ -221,6 +221,8 @@ test("schema-one caller digests preserve English receipts and agree across proce
   const inputs = { "npm-publish": true, "node-version": "22", "npm-project-dir": ".", "release-files": "package.json", postgres: false, "post-release-script": "" };
   const legacy = releaseDigest(JSON.stringify(Object.entries(inputs).sort(([a], [b]) => a.localeCompare(b, "en"))));
   assert.equal(releaseConfigDigest(inputs), legacy);
+  assert.equal(releaseConfigDigest({ ...inputs, "npm-script-shell": "" }), legacy);
+  assert.notEqual(releaseConfigDigest({ ...inputs, "npm-script-shell": "/bin/bash" }), legacy);
   for (const locale of ["en_US.UTF-8", "th_TH.UTF-8", "sv_SE.UTF-8"]) {
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", 'import{releaseConfigDigest}from"./release-continuation.ts";process.stdout.write(releaseConfigDigest(JSON.parse(process.argv[1])));', JSON.stringify(inputs)], {
       cwd: new URL("..", import.meta.url), encoding: "utf8", env: { PATH: process.env.PATH, LANG: locale, LC_ALL: locale },

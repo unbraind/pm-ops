@@ -53,13 +53,17 @@ export function projectNpmLifecyclePolicy(cwd: string): { active: NpmLifecycle; 
   return { active: parseNpmLifecycle(active), configured: parseNpmLifecycle(configured) };
 }
 
-/** Resolve npm's string setting or its platform default shell name. */
-export function npmScriptShell(setting: string, platform: NodeJS.Platform, comSpec?: string): string {
-  if (setting !== "null") return setting;
-  return platform === "win32" ? comSpec || "cmd.exe" : "sh";
+/** Read a literal shell from the workflow input or the project's committed npm configuration. */
+function durableNpmScriptShell(cwd: string, cli: string): string | undefined {
+  const input = process.env.RELEASE_NPM_SCRIPT_SHELL;
+  if (input) return input;
+  const committed = spawnSync("git", ["show", "HEAD:./.npmrc"], { cwd, encoding: "utf8", timeout: 5000 });
+  const parseIni: (source: string) => Record<string, unknown> = createRequire(cli)("ini").parse;
+  const setting = parseIni(committed.status === 0 ? committed.stdout : "")["script-shell"];
+  return typeof setting === "string" && !setting.includes("${") ? setting.trim() : undefined;
 }
 
-/** Check the npm-selected script shell only when a reachable hook uses pipefail. */
+/** Prove that a hook requiring pipefail uses a shell available to both release jobs. */
 export function assertProjectNpmScriptShell(cwd: string, hooks: ReadonlyMap<string, string>): void {
   const hook = releaseHookUsingPipefail(hooks);
   if (hook === undefined) return;
@@ -67,9 +71,8 @@ export function assertProjectNpmScriptShell(cwd: string, hooks: ReadonlyMap<stri
   try {
     const { node, cli } = npmLauncherRuntime();
     const config = spawnSync(node, [cli, "config", "get", "script-shell"], { cwd, encoding: "utf8", timeout: 10_000 });
-    const configured = config.stdout?.trim();
-    if (config.status === 0 && configured && !/[\r\n]/.test(configured)) {
-      const shell = npmScriptShell(configured, process.platform, process.env.ComSpec);
+    const shell = config.stdout?.trim();
+    if (config.status === 0 && shell && !/[\r\n]/.test(shell) && shell === durableNpmScriptShell(cwd, cli)) {
       if (/(?:^|[\\/])(?:bash|sh|dash|ash|ksh|mksh|zsh|yash|posh)(?:\.exe)?$/i.test(shell)) {
         // npm resolves the shell using the script PATH, including project bin directories.
         const fromRunScript = createRequire(createRequire(cli).resolve("@npmcli/run-script"));
@@ -82,7 +85,8 @@ export function assertProjectNpmScriptShell(cwd: string, hooks: ReadonlyMap<stri
     // Unknown launchers cannot prove support for a shell option.
   }
   if (unsupportedReleaseConstruct("pipefail", "hook", supported ? "bash" : "sh")) {
-    throw new Error(describeUnsupportedReleaseHook("pipefail in npm's selected script shell", hook));
+    throw new Error(describeUnsupportedReleaseHook("pipefail in npm's selected script shell", hook)
+      + ". Use a pipefail-capable shell via a committed .npmrc script-shell or the npm-script-shell workflow input.");
   }
 }
 

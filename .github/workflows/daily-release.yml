@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: .
+      npm-script-shell:
+        description: Optional npm script shell shared by release jobs
+        type: string
+        required: false
+        default: ""
       node-version:
         description: Node runtime for release tools
         type: string
@@ -239,6 +244,7 @@ jobs:
     env:
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
+      npm_config_script_shell: ${{ inputs.npm-script-shell }}
       PREPARE_SCRIPT: ${{ inputs.prepare-script }}
       BUILD_SCRIPT: ${{ inputs.build-script }}
       VERIFY_SCRIPT: ${{ inputs.verify-script }}
@@ -622,6 +628,7 @@ jobs:
         if: steps.decide.outputs.should_release == 'true' && !inputs.rust
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         env:
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           RELEASE_HEADING_DATE: ${{ steps.decide.outputs.heading_date }}
         shell: bash
         run: |
@@ -1142,6 +1149,7 @@ jobs:
     env:
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
+      npm_config_script_shell: ${{ inputs.npm-script-shell }}
       PREPARE_SCRIPT: ${{ inputs.prepare-script }}
       BUILD_SCRIPT: ${{ inputs.build-script }}
       VERIFY_SCRIPT: ${{ inputs.verify-script }}
@@ -1277,6 +1285,7 @@ jobs:
         if: steps.continue.outputs.action == 'publish' && !inputs.rust
         shell: bash
         env:
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
         run: node "$CONTINUATION_SCRIPT" heading-date
@@ -1519,6 +1528,7 @@ jobs:
         if: steps.continue.outputs.action != 'complete' && steps.extra_publish.outcome == 'success'
         shell: bash
         env:
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
           RELEASE_TAG: ${{ needs.reconcile.outputs.tag }}

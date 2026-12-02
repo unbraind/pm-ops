@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs, { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import path, { delimiter, dirname, join, resolve, sep, win32 } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { syncBuiltinESMExports } from "node:module";
 import { appendReleaseReceipts, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
 import { createChangelog, resolveReleaseTagWindows, type PmItem } from "pm-changelog";
@@ -12,7 +12,6 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 import { committedReleaseNotes } from "../release-repair.ts";
 import { describeEmptyReleases, runChangelog } from "../scripts/pm-changelog.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
-import { npmScriptShell } from "../scripts/project-npm-lifecycle.ts";
 import { verify as verifySections } from "../scripts/verify-release-changelog-sections.ts";
 import { parse } from "yaml";
 import { decideDailyRelease } from "../daily-release.ts";
@@ -1890,33 +1889,95 @@ test("Round HA preparation refuses shell pipefail before editing the manifest", 
   assert.match(prepare("set -o pipefail; ", unavailable, { PATH: [blocked, env.PATH].join(delimiter) }).result.stderr, /unsupported_construct:.*pipefail/);
   assert.equal(prepare("set -- -o pipefail; ").result.status, 0);
   assert.equal(prepare("set -u; ").result.status, 0);
-  assert.equal(npmScriptShell("null", "win32"), "cmd.exe");
-  assert.equal(npmScriptShell("null", "win32", "custom.cmd"), "custom.cmd");
+  const unrecognized = prepare("set -o pipefail; ", "unsupported-shell", { RELEASE_NPM_SCRIPT_SHELL: "unsupported-shell" });
+  assert.match(unrecognized.result.stderr, /unsupported_construct:.*pipefail/);
   const globalConfig = join(root, "global.npmrc");
   writeFileSync(globalConfig, "script-shell=" + (process.platform === "win32" ? fixtureScriptShell().replaceAll("\\", "/") : "/bin/bash") + "\n");
   const configured = { ...env, NPM_CONFIG_GLOBALCONFIG: globalConfig };
   const noOverride = { npm_config_script_shell: undefined };
   const fallback = isolatedNpmReleaseEnv(root, configured);
   delete fallback.npm_config_script_shell;
-  assert.equal(prepare("set -o pipefail; ", unavailable, noOverride, configured).result.status, 0);
-  const shadowBin = join(root, "node_modules", ".bin");
-  mkdirSync(shadowBin, { recursive: true });
-  if (process.platform !== "win32") writeFileSync(join(shadowBin, "sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  writeFileSync(manifest, JSON.stringify({ scripts: { probe: "set -o pipefail" } }));
-  const defaultShell = spawnSync(process.execPath, [npmCli(), "run", "--silent", "probe"], { cwd: root, env: fallback, stdio: "ignore" }).status === 0;
+  assert.match(prepare("set -o pipefail; ", unavailable, noOverride, configured).result.stderr, /committed \.npmrc.*npm-script-shell/);
   const unconfigured = prepare("set -o pipefail; ", unavailable, noOverride, fallback);
-  assert.equal(unconfigured.result.status, defaultShell ? 0 : 1, unconfigured.result.stderr);
+  assert.match(unconfigured.result.stderr, /committed \.npmrc.*npm-script-shell/);
   if (process.platform !== "win32") {
     const bin = join(root, "node_modules", ".bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "bash"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
-    const shadowed = prepare("set -o pipefail; ", "bash");
+    const shadowed = prepare("set -o pipefail; ", "bash", { RELEASE_NPM_SCRIPT_SHELL: "bash" });
     assert.match(shadowed.result.stderr, /unsupported_construct:.*pipefail/);
     assert.equal(readFileSync(manifest, "utf8"), shadowed.source);
   }
-  const bash = prepare("set -o pipefail; ", process.platform === "win32" ? fixtureScriptShell() : "/bin/bash");
+  const shell = process.platform === "win32" ? fixtureScriptShell() : "/bin/bash";
+  const bash = prepare("set -o pipefail; ", shell, { RELEASE_NPM_SCRIPT_SHELL: shell });
   assert.equal(bash.result.status, 0, bash.result.stderr);
   assert.match(readFileSync(manifest, "utf8"), /notes.mjs --include-empty/);
+});
+
+/** Isolate the prepare and release jobs while using real npm and a committed package tree. */
+function pipefailReleaseFixture(t: TestContext) {
+  const root = mkdtempSync(join(temporaryRoot, "release-durable-shell-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const day = "2026-10-24", manifest = join(root, "package.json");
+  const env: NodeJS.ProcessEnv & { GITHUB_ENV: string } = {
+    ...isolatedNpmReleaseEnv(root, process.env, day), NPM_PROJECT_PATH: root,
+    GITHUB_ENV: join(root, "github-env"), RELEASE_NPM_SCRIPT_SHELL: "",
+  };
+  delete env.npm_config_script_shell;
+  const source = JSON.stringify({ name: "fixture", version: "2026.10.23", scripts: {
+    "export-shell": "echo npm_config_script_shell=/bin/bash >> \"$GITHUB_ENV\"",
+    "changelog:full": "pm-changelog --date-from-version",
+    "changelog:check": "pm-changelog --date-from-version --check",
+    "release:notes": "set -o pipefail; pm-changelog --date-from-version --stdout",
+  } });
+  writeFileSync(manifest, source);
+  writeFileSync(join(root, "CHANGELOG.md"), "");
+  execFileSync("git", ["init", "-q"], { cwd: root, env });
+  const commit = () => commitPreparedRelease(root, env, day + "T12:00:00Z");
+  const node = (...argv: string[]) => spawnSync(process.execPath, argv, { cwd: root, env, encoding: "utf8" });
+  const prepare = (overlay: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath,
+    [resolve("scripts/prepare-release-changelog.ts"), env.GITHUB_OUTPUT!],
+    { cwd: root, env: { ...env, ...overlay }, encoding: "utf8" });
+  const verify = () => node(resolve("scripts/release-continuation.ts"), "heading-date");
+  return { root, manifest, source, env, commit, node, prepare, verify };
+}
+
+test("a prepare-only GITHUB_ENV shell is refused before a release can request auto-merge", { skip: process.platform === "win32" }, t => {
+  const f = pipefailReleaseFixture(t);
+  f.commit();
+  const exported = f.node(npmCli(), "run", "--silent", "export-shell");
+  assert.equal(exported.status, 0, exported.stderr);
+  const jobEnv = Object.fromEntries(readFileSync(f.env.GITHUB_ENV, "utf8").trim().split("\n").map(line => line.split("=")));
+  assert.deepEqual(jobEnv, { npm_config_script_shell: "/bin/bash" });
+  const rejected = f.prepare(jobEnv);
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /pipefail.*release:notes.*committed \.npmrc.*npm-script-shell/);
+  assert.equal(readFileSync(f.manifest, "utf8"), f.source);
+  assert.equal(existsSync(f.env.GITHUB_OUTPUT!), false);
+});
+
+test("committed npmrc proves pipefail in both jobs while prepare-only edits are refused", { skip: process.platform === "win32" }, t => {
+  const f = pipefailReleaseFixture(t);
+  const npmrc = join(f.root, ".npmrc");
+  const committed = "script-shell=/bin/bash\n";
+  writeFileSync(npmrc, committed);
+  execFileSync("git", ["add", "--", ".npmrc"], { cwd: f.root, env: f.env });
+  f.commit();
+  const preparation = f.prepare();
+  assert.equal(preparation.status, 0, preparation.stderr);
+  const verification = f.verify();
+  assert.equal(verification.status, 0, verification.stderr);
+  writeFileSync(npmrc, "script-shell=bash\n");
+  for (const result of [f.prepare(), f.verify()]) {
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /pipefail.*committed \.npmrc/);
+  }
+  writeFileSync(npmrc, "script-shell=${FIXTURE_SHELL}\n");
+  execFileSync("git", ["add", "--", ".npmrc"], { cwd: f.root, env: f.env });
+  f.commit();
+  const expanded = f.prepare({ FIXTURE_SHELL: "/bin/bash" });
+  assert.equal(expanded.status, 1, expanded.stderr);
+  assert.match(expanded.stderr, /pipefail.*committed \.npmrc/);
 });
 
 test("Round HC a summary-only stdout write can append without staging access", t => {

@@ -163,6 +163,7 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `reconcile-only` | boolean | `false` | Hourly recovery without admitting a fresh release |
 | `release-enabled` | boolean | `true` | Approval gate; pass the existing repository variable comparison for unapproved packages |
 | `npm-project-dir` | string | `.` | Relative npm project directory; Rust uses the crate root |
+| `npm-script-shell` | string | `(empty)` | Overrides npm's script shell in the prepare and release jobs. Hooks that use `pipefail` must use a supported shell from this input or a literal `script-shell` in the npm project's committed `.npmrc`. |
 | `node-version` | string | `22.18.0` | Node runtime for release tools; npm is pinned separately to 11.21.0; semver selectors must admit a supported stable runtime |
 | `retire-unpublished` | boolean | `false` | Explicit operator cancellation with reconcile-only enabled. Supports owned open, manually closed or merged intent, including failed npm attempts after the visibility window. See [operator retirement](#operator-retirement). |
 | `release-timezone` | string | `Europe/Vienna` | Calendar timezone for the single daily release |
@@ -189,6 +190,8 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 Independent repair of a missing GitHub Release first accepts valid older direct-workflow provenance. For reusable publications it uses the signed statement's invocation only as a lookup hint, then reads the original Actions run with actions-read permission. Repository, main branch, exact published commit, caller workflow and attempt must match before the original canonical reusable signer is selected. The same cryptographic verifier then authenticates the complete bundle and certificate source identity; decoded claims or run metadata alone never authorize repair. Missing or ambiguous original-run evidence is refused. A later caller-pin update does not replace the original signer's identity.
 
 For `release-files`, use exact repository-relative filenames, one per line. Modified tracked metadata, extension sources and committed dist in the selected project are included automatically; additional outputs need explicit paths. Keep generated binary/cache files ignored; a bundle upload hook should produce local artifacts and attach them to the existing GitHub Release, rather than commit them.
+
+Preparation refuses hooks that require `pipefail` when npm selects a shell that differs from the durable release configuration. Values written to `GITHUB_ENV` apply only within their job.
 
 The `prepare-script` hook covers pm-todos' `release:update-version` and other package metadata. `verify-script` retains pm-vcs' existing self-host acceptance; `post-release-script` can build/upload its bundle. pm-ops carries its completeness command through `audit-script`, preserving the existing explicit repair arguments and its unconditional daily schedule. pm-web sets `postgres: true`. A package whose changelog CLI is self-hosted keeps its scripts and uses `changelog-script`, `changelog-check-script`, and `notes-script`. Set `build-script: ''` only for a package without a dist build. Explicit approval-variable expressions must be carried into `release-enabled`; do not replace them with literal true during migration.
 
