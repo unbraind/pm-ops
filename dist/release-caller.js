@@ -103,11 +103,12 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         }
         const inputs = mapping(job.with);
         const dispatchInputs = mapping(mapping(trigger.workflow_dispatch).inputs);
-        if ("publication-commit" in dispatchInputs) {
-            errors.push(...publicationDispatchErrors(mapping(dispatchInputs["publication-commit"]), inputs["npm-publish"] === false ? undefined : inputs["release-enabled"]));
+        const legacy = metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1]);
+        if (!legacy || "publication-commit" in dispatchInputs) {
+            errors.push(...publicationDispatchErrors(mapping(dispatchInputs["publication-commit"]), legacy && inputs["npm-publish"] === false ? { ...inputs, "release-enabled": true } : inputs));
         }
         // Audited legacy tools predate native continuation; retain their existing caller contract.
-        if (!metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1])) {
+        if (!legacy) {
             try {
                 assertContinuationSelection(inputs["node-version"] ?? "22.18.0");
             }

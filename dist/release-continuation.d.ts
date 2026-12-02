@@ -79,7 +79,7 @@ export interface ContinuationEvidence {
 }
 /** Hash exact bytes for the artifact, notes, candidate and caller-configuration bindings. */
 export declare function releaseDigest(value: string | Uint8Array): string;
-/** Bind every caller input except the scheduling-only mode; key order is immaterial. */
+/** Bind the caller configuration without depending on input key order. */
 export declare function releaseConfigDigest(inputs: Record<string, unknown>): string;
 /** Read an explicit Cargo package version without crossing into a dependency or workspace table. */
 export declare function cargoPackageVersion(text: string): string;
@@ -97,8 +97,8 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
 export declare const publicationSettleMs: number;
 /** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
 export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): "retire";
-/** Validate the tag-dispatch input and approval gate identically in policy and at handoff. */
-export declare function publicationDispatchErrors(commit: Record<string, unknown>, enabled: unknown): string[];
+/** Validate the dispatch declaration and the receipt-bound inputs before tag publication. */
+export declare function publicationDispatchErrors(commit: Record<string, unknown>, inputs: Record<string, unknown>): string[];
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
 //# sourceMappingURL=release-continuation.d.ts.map

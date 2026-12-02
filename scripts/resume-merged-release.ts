@@ -50,7 +50,7 @@ async function assertPublicationDispatch(api: ReleaseApi, repo: string, workflow
   if (Object.entries(inputs).some(([name, value]) => name !== "publication-commit" && (!value || (value.required === true && value.default === undefined)))) {
     throw new Error(remedy + " An additional dispatch input is malformed or required without a default.");
   }
-  const errors = publicationDispatchErrors(inputs["publication-commit"], job.with?.["release-enabled"]);
+  const errors = publicationDispatchErrors(inputs["publication-commit"], job.with ?? {});
   if (errors.length) throw new Error(remedy + " " + errors.join(". "));
 }
 

@@ -6,13 +6,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#334","github_author:unbraind"
 created_at: "2026-11-28T00:21:24Z"
-updated_at: "2026-12-02T12:02:29.674Z"
+updated_at: "2026-12-02T15:08:56.021Z"
 author: pm-github
 acceptance_criteria: "A real Git fixture binds the npm bytes, tag and GitHub Release to the protected squash after main advances. A failed dispatch and an interrupted post-npm run can retry. Forced unpublishable evidence fails and existing continuation and recovery cases pass."
 repro_steps: "Merge a protected release candidate, land an unrelated main commit, then probe the receipt from the scheduled main SHA."
 resolution: "Daily Release verifies protected ancestry and resumes publication at the merged commit through its release tag with GITHUB_TOKEN and npm OIDC. Caller approval and annotated tag checks run before dispatch, and unpublishable merged intent reaches the existing failure alert."
 expected_result: Publish the verified package and tag the original merge. Retry reconciles the same receipt. A merged candidate that cannot be published fails visibly with a remedy.
-comments[44]{created_at,author,text}:
+comments[49]{created_at,author,text}:
   "2026-11-30T15:54:51.036Z",codex-agent,"Reproduced at e5c9fd9. An exact protected squash followed by a new main and trigger SHA selects stranded. The adapter fixture retires the active receipt, emits a warning and exits successfully. Historical Daily Release run 46062555689 confirms reconcile succeeded and release and alert were skipped. Publication must retain the exact protected merge, artifact and authenticated source commit on retry."
   "2026-11-30T16:03:28.670Z",codex-agent,"The fixture now builds a real protected-squash history, advances main, retries a failed dispatch, verifies the exact tarball and repairs GitHub tag and Release after registry acceptance. The historical caller and self-pilot workflow must match current policy, and the continuation checks the merge is still on main. Cross-component audit and pinned consumers are tracked separately."
   "2026-11-30T16:05:11.030Z",codex-agent,Follow-up #341 covers downstream adoption by pm-changelog and pm-context and the independent historical release-repair auditor. The shared workflow has no user-facing JSON or TOON command.
@@ -57,30 +57,60 @@ comments[44]{created_at,author,text}:
   "2026-12-02T11:53:55.220Z",codex-agent,"Review thread PRRT_kwDOTOTl1M6-jce2 identifies a gap in the shared caller gate: the old filter accepts github.event_name, although schedule and tag dispatch have different event names. Replacing ref-property detection with an allowlist for the existing repository and approval comparisons, plus the optional documented tag guard. The owner decision to use only GITHUB_TOKEN and OIDC for exact-merge publication remains in force."
   "2026-12-02T11:58:38.800Z",codex-agent,"Revert proof for PRRT_kwDOTOTl1M6-jce2: restored only the old release-continuation.ts in a disposable copy with the new table unchanged. Of 50 named cases, 42 failed and 8 compatibility controls passed. All 19 rejected operands failed independently in both caller policy and ref preflight. The event_name case flipped to verified in policy and reported Missing expected rejection at handoff. The older ref checks failed the new operand-specific grammar diagnostic. The widened whitespace control and three invalid scalar or mapping cases also failed on revert."
   "2026-12-02T12:02:17.393Z",codex-agent,"The 13 named affected test files passed 314/314 with no skips. c8 measured 100% statements, branches, functions and lines for release-continuation.ts. The new linked PM command passed 50/50 in the default schema sandbox. Typecheck, source and test builds, lint, docstrings (388 declarations), duplicate detection (0 clone pairs), publish attestation, lifecycle policy, changelog sections and changelog date passed. The reusable caller guide records the exact grammar. Follow the exact pushed head in https://github.com/unbraind/pm-ops/pull/342/checks."
-files[22]{path,scope}:
-  .github/release-runtime/package-lock.json,project
-  .github/release-runtime/package.json,project
-  .github/workflows/daily-release.yml,project
-  .github/workflows/release.yml,project
-  dist/release-continuation.js,project
-  dist/release-provenance.js,project
-  release-caller.ts,project
-  release-continuation.ts,project
-  release-provenance.ts,project
-  scripts/release-continuation.ts,project
-  scripts/resume-merged-release.ts,project
-  scripts/verify-registry-provenance.ts,project
-  templates/release-caller.yml,project
-  test/continuation-selection.acceptance.ts,project
-  test/daily-release-workflow.test.ts,project
-  test/release-caller.test.ts,project
-  test/release-continuation-adapter.test.ts,project
-  test/release-continuation.test.ts,project
-  test/release-recovery-signer.test.ts,project
-  test/release-runtime.test.ts,project
-  test/release-workflow.test.ts,project
-  test/resume-merged-release.test.ts,project
-tests[16]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "2026-12-02T15:02:04.159Z",codex-agent,"Continuing PR #342 on its existing branch at dfaf77d. Reproducing two open review findings: caller inputs that change the receipt digest on tag dispatch, and a missing publication-commit declaration on a non-legacy workflow pin. The owner decision to use the existing GITHUB_TOKEN and OIDC remains the basis of tag continuation."
+  "2026-12-02T15:06:32.788Z",codex-agent,"Both review findings reproduce on dfaf77d. The receipt digest and both validators now select inputs through releaseConfigEntries, whose two exclusions are reconcile-only and retire-unpublished. The reusable workflow and validation explicitly default omitted release-enabled to true. Other receipt-bound values must be literal even when npm-publish or release-enabled is omitted. New pins require the optional string publication-commit declaration; audited legacy pins keep their exemption. The GITHUB_TOKEN/OIDC design and untouched-receipt recovery remain the basis of the handoff."
+  "2026-12-02T15:08:47.299Z",codex-agent,"PRRT_kwDOTOTl1M6-msS- revert proof: in test/resume-merged-release.test.ts, passing only release-enabled to the policy validator failed all 22 literal-policy rows. Independently passing only release-enabled at runtime failed all 22 preflight rows, including the omitted approval plus dynamic npm-publish reproduction. Each run exited 1. Adding either operating-mode input to the digest independently failed its mode case. Changing the explicit approval default to false failed the omitted approval case. Literal npm-publish: true and the existing event-dependent modes pass, and refusals leave the tag absent."
+  "2026-12-02T15:08:49.659Z",codex-agent,"PRRT_kwDOTOTl1M6-msS8 revert proof: removing the non-legacy condition from the publication-commit declaration check made the missing declaration with a new pin verify incorrectly. The table in test/release-caller.test.ts exited 1 on that row. The audited legacy omission and the explicit new-pin declaration verify on the restored implementation."
+  "2026-12-02T15:08:51.778Z",codex-agent,"Local gates passed: 383 named tests across 14 files, including 4 identity and public-history tests, one targeted pm-linked run, typecheck, source and test builds, lint, 0 duplication, 388 documented declarations across 51 files, publish attestation, and 8 lifecycle policies. Exact-head full CI follows the push and is tracked under PR #342 checks. Fleet pin adoption and independent historical repair remain tracked under #341."
+files[23]:
+  - path: .github/release-runtime/package-lock.json
+    scope: project
+  - path: .github/release-runtime/package.json
+    scope: project
+  - path: .github/workflows/daily-release.yml
+    scope: project
+  - path: .github/workflows/release.yml
+    scope: project
+  - path: dist/release-caller.js
+    scope: project
+    note: Compiled continuation caller validator
+  - path: dist/release-continuation.js
+    scope: project
+  - path: dist/release-provenance.js
+    scope: project
+  - path: release-caller.ts
+    scope: project
+  - path: release-continuation.ts
+    scope: project
+  - path: release-provenance.ts
+    scope: project
+  - path: scripts/release-continuation.ts
+    scope: project
+  - path: scripts/resume-merged-release.ts
+    scope: project
+  - path: scripts/verify-registry-provenance.ts
+    scope: project
+  - path: templates/release-caller.yml
+    scope: project
+  - path: test/continuation-selection.acceptance.ts
+    scope: project
+  - path: test/daily-release-workflow.test.ts
+    scope: project
+  - path: test/release-caller.test.ts
+    scope: project
+  - path: test/release-continuation-adapter.test.ts
+    scope: project
+  - path: test/release-continuation.test.ts
+    scope: project
+  - path: test/release-recovery-signer.test.ts
+    scope: project
+  - path: test/release-runtime.test.ts
+    scope: project
+  - path: test/release-workflow.test.ts
+    scope: project
+  - path: test/resume-merged-release.test.ts
+    scope: project
+tests[17]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=2 --test-name-pattern=\"scheduled reconciliation after an unrelated\" test/release-continuation-adapter.test.ts",project,codex-agent,"2026-11-30T16:04:05.699Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=2 --test-name-pattern=\"moved-main handoff\" test/daily-release-workflow.test.ts",project,codex-agent,"2026-11-30T16:10:20.370Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=1 --test-name-pattern=\"a dispatch cannot race\" test/resume-merged-release.test.ts",project,codex-agent,"2026-11-30T18:03:33.677Z",local_mutation,fix/release-pr-retired-when-main-moves
@@ -97,6 +127,7 @@ tests[16]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=1 --test-name-pattern=\"main-only ref property gates\" test/resume-merged-release.test.ts",project,codex-agent,"2026-12-02T09:43:09.265Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=1 --test-name-pattern=\"an annotated release tag\" test/resume-merged-release.test.ts",project,codex-agent,"2026-12-02T09:43:11.414Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=2 --test-name-pattern=\"tag continuation grammar\" test/resume-merged-release.test.ts",project,codex-agent,"2026-12-02T11:58:51.289Z",local_mutation,fix/release-pr-retired-when-main-moves
+  "node --test --test-concurrency=2 --test-name-pattern=\"tag dispatch digest|publication-commit dispatch declaration\" test/resume-merged-release.test.ts test/release-caller.test.ts",project,codex-agent,"2026-12-02T15:07:12.489Z",local_mutation,fix/release-pr-retired-when-main-moves
 docs[3]:
   - path: .github/release-runtime/README.md
     scope: project
@@ -104,7 +135,7 @@ docs[3]:
     scope: project
   - path: docs/reusable-release.md
     scope: project
-    note: Caller preflight and supported tag dispatch approval guard
+    note: Caller preflight and supported tag dispatch approval guard; Receipt-bound literal inputs and required declaration for continuation pins
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-28T00:21:24Z"

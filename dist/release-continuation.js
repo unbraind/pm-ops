@@ -4,9 +4,13 @@ import { createHash } from "node:crypto";
 export function releaseDigest(value) {
     return createHash("sha256").update(value).digest("hex");
 }
-/** Bind every caller input except the scheduling-only mode; key order is immaterial. */
+/** Select the receipt's caller configuration, excluding event-dependent operating modes. */
+function releaseConfigEntries(inputs) {
+    return Object.entries(inputs).filter(([key]) => key !== "reconcile-only" && key !== "retire-unpublished");
+}
+/** Bind the caller configuration without depending on input key order. */
 export function releaseConfigDigest(inputs) {
-    return releaseDigest(JSON.stringify(Object.entries(inputs).filter(([key]) => !["reconcile-only", "retire-unpublished"].includes(key)).sort(([a], [b]) => a < b ? -1 : 1)));
+    return releaseDigest(JSON.stringify(releaseConfigEntries(inputs).sort(([a], [b]) => a < b ? -1 : 1)));
 }
 /** Read an explicit Cargo package version without crossing into a dependency or workspace table. */
 export function cargoPackageVersion(text) {
@@ -89,7 +93,7 @@ const publicationGateGrammar = "omit release-enabled, set it to true, or use ${{
     + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once";
 /** Return the first value outside the caller's tag-safe approval grammar. */
 function invalidPublicationGateOperand(enabled) {
-    if (enabled === undefined || enabled === true)
+    if (enabled === true)
         return undefined;
     const source = typeof enabled === "object" ? "<non-scalar value>" : String(enabled);
     const expression = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(source);
@@ -106,15 +110,24 @@ function invalidPublicationGateOperand(enabled) {
     }
     return undefined;
 }
-/** Validate the tag-dispatch input and approval gate identically in policy and at handoff. */
-export function publicationDispatchErrors(commit, enabled) {
+/** Validate the dispatch declaration and the receipt-bound inputs before tag publication. */
+export function publicationDispatchErrors(commit, inputs) {
     const errors = [];
     if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
         || (commit.default !== undefined && commit.default !== ""))
         errors.push("publication-commit must be an optional string without a default value");
-    const invalid = invalidPublicationGateOperand(enabled);
-    if (invalid !== undefined)
-        errors.push(`release-enabled rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}`);
+    // Match the reusable workflow's default on both main and the publication tag.
+    for (const [name, value] of releaseConfigEntries({ "release-enabled": true, ...inputs })) {
+        if (name === "release-enabled") {
+            const invalid = invalidPublicationGateOperand(value);
+            if (invalid !== undefined)
+                errors.push(`release-enabled rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}`);
+        }
+        else if (!(typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
+            || (typeof value === "string" && !value.includes("${{")))) {
+            errors.push(`${name} must be a context-free literal for release tag dispatch`);
+        }
+    }
     return errors;
 }
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */

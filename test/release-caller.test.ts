@@ -379,3 +379,18 @@ test("tag continuation callers preserve repository and approval gates and accept
   ].join("\n"), "");
   assert.deepEqual(checkReleaseCaller(withCallerInput(legacy, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"), canonical), []);
 });
+
+test("publication-commit dispatch declaration is required outside audited legacy pins", () => {
+  const sha = "e".repeat(40), tag = "v2099.01.01";
+  const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.19", tag);
+  const resolveTags = () => ({ ...canonical, [tag]: sha });
+  for (const [name, source, expected] of [
+    ["new pin with dispatch input", current, "verified"],
+    ["new pin with missing dispatch input", replaceFixtureOnce(current, "      publication-commit:", "      other-input:"), "refused"],
+    ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified"],
+  ] as const) {
+    const result = inspectReleaseCaller(source, resolveTags);
+    assert.equal(result.status, expected, name);
+    if (expected === "refused") assert.match(result.errors.join("\n"), /publication-commit.*optional string/);
+  }
+});

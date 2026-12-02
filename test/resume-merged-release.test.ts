@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicationYaml, resumeMergedRelease } from "../scripts/resume-merged-release.ts";
 import { inspectReleaseCaller } from "../release-caller.ts";
+import { releaseConfigDigest } from "../release-continuation.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 import type { ReleaseApi } from "../scripts/release-continuation.ts";
@@ -19,8 +20,8 @@ const { caller: callerSource, canonical } = releaseCallerFixture();
 const run = { status: "completed", conclusion: "failure", head_sha: commit, head_branch: tag };
 
 /** Return independent REST evidence while recording each dispatch. */
-function fixture() {
-  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, loseTag: false, failRead: false, contents: { content: Buffer.from(callerSource).toString("base64"), encoding: "base64" } as unknown };
+function fixture(source = callerSource, ref: typeof reference | null = reference) {
+  const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: ref as unknown, blob: { sha: main } as unknown, loseTag: false, failRead: false, contents: { content: Buffer.from(source).toString("base64"), encoding: "base64" } as unknown };
   const calls: string[] = [];
   const tagObjects = new Map<string, unknown>();
   const api: ReleaseApi = async (path, method = "GET", body) => {
@@ -201,9 +202,7 @@ for (const [name, operand] of [
   });
 
   test(`tag continuation grammar refuses ${name} before any ref write`, async () => {
-    const f = fixture();
-    f.state.ref = null;
-    f.state.contents = { encoding: "base64", content: Buffer.from(source).toString("base64") };
+    const f = fixture(source, null);
     await assert.rejects(f.resume(), (error: unknown) =>
       error instanceof Error && error.message.includes("Retire untouched intent") && error.message.includes(diagnostic));
     assert.equal(f.state.ref, null);
@@ -224,9 +223,7 @@ for (const [name, enabled] of [
   test(`tag continuation grammar accepts ${name}`, async () => {
     const source = enabled === undefined ? callerSource : withCallerInput(callerSource, "release-enabled", enabled);
     assert.deepEqual(inspectReleaseCaller(source, () => canonical), { status: "verified", errors: [] });
-    const f = fixture();
-    f.state.ref = null;
-    f.state.contents = { encoding: "base64", content: Buffer.from(source).toString("base64") };
+    const f = fixture(source, null);
     assert.match(await f.resume(), /Requested exact-commit publication/);
     assert.deepEqual(f.state.ref, reference);
     assert.ok(f.calls.some(path => path.endsWith("/dispatches")));
@@ -248,9 +245,75 @@ for (const [name, enabled, operand] of [
 
 test("tag continuation grammar accepts the self-pilot", async () => {
   const source = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  const f = fixture();
-  f.state.contents = { encoding: "base64", content: Buffer.from(source).toString("base64") };
-  assert.match(await f.resume(), /Requested exact-commit publication/);
+  assert.match(await fixture(source).resume(), /Requested exact-commit publication/);
+});
+
+const reusableSource = readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8");
+const reusableInputs = (publicationYaml().parseDocument(reusableSource).toJS() as {
+  on: { workflow_call: { inputs: Record<string, { default: boolean | string }> } };
+}).on.workflow_call.inputs;
+const modeInputs = ["reconcile-only", "retire-unpublished"];
+const digestDefaults = Object.fromEntries(Object.entries(reusableInputs).map(([name, input]) => [name, input.default]));
+
+for (const [name, input] of Object.entries(reusableInputs)) {
+  if (name === "release-enabled" || modeInputs.includes(name)) continue;
+  const expression = "${{ github.ref == 'refs/heads/main' }}";
+
+  test(`tag dispatch digest policy requires a literal ${name}`, () => {
+    const source = withCallerInput(callerSource, name, expression);
+    const result = inspectReleaseCaller(source, () => canonical);
+    assert.equal(result.status, "refused");
+    assert.ok(result.errors.some(error => error.includes(name) && error.includes("context-free literal")), result.errors.join("\n"));
+    assert.equal(inspectReleaseCaller(withCallerInput(callerSource, name, input.default), () => canonical).status, "verified");
+  });
+
+  test(`tag dispatch digest preflight refuses dynamic ${name} before any write`, async () => {
+    const f = fixture(withCallerInput(callerSource, name, expression), null);
+    await assert.rejects(f.resume(), (error: unknown) =>
+      error instanceof Error && error.message.includes("Retire untouched intent") && error.message.includes(name)
+      && error.message.includes("context-free literal"));
+    assert.equal(f.state.ref, null);
+    assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
+    const literal = fixture(withCallerInput(callerSource, name, input.default), null);
+    assert.match(await literal.resume(), /Requested/);
+    assert.deepEqual(literal.state.ref, reference);
+  });
+}
+
+for (const name of modeInputs) {
+  test(`tag dispatch digest excludes the event-dependent ${name} input`, async () => {
+    assert.equal(reusableInputs[name].default, false);
+    assert.equal(releaseConfigDigest({ ...digestDefaults, [name]: true }), releaseConfigDigest({ ...digestDefaults, [name]: false }));
+    const source = callerSource;
+    assert.ok(source.includes(name + ": ${{ "), name);
+    assert.equal(inspectReleaseCaller(source, () => canonical).status, "verified");
+    const f = fixture(source, null);
+    assert.match(await f.resume(), /Requested/);
+    assert.deepEqual(f.state.ref, reference);
+  });
+}
+
+test("tag dispatch digest explicitly defaults omitted release-enabled to the reusable workflow default", async () => {
+  assert.equal(reusableInputs["release-enabled"].default, true);
+  assert.doesNotMatch(callerSource, /^\s+release-enabled:/m);
+  assert.notEqual(releaseConfigDigest(digestDefaults), releaseConfigDigest({ ...digestDefaults, "release-enabled": false }));
+  assert.notEqual(releaseConfigDigest(digestDefaults), releaseConfigDigest({ ...digestDefaults, "npm-publish": false }));
+  const source = callerSource.split("    with:\n")[0];
+  assert.equal(inspectReleaseCaller(source, () => canonical).status, "verified");
+  assert.match(await fixture(source).resume(), /Requested/);
+});
+
+test("tag dispatch digest refuses interpolated strings, non-scalars and non-finite numbers", async () => {
+  for (const value of ['prefix-${{ github.ref_name }}', { script: "literal" }, null, ".inf"]) {
+    let source = withCallerInput(callerSource, "notes-script", value);
+    if (value === ".inf") source = replaceFixtureOnce(source, 'notes-script: ".inf"', "notes-script: .inf");
+    assert.match(inspectReleaseCaller(source, () => canonical).errors.join("\n"), /notes-script must be a context-free literal/);
+    const f = fixture(source, null);
+    await assert.rejects(f.resume(), /notes-script must be a context-free literal/);
+    assert.equal(f.state.ref, null);
+  }
+  const literalNumber = withCallerInput(callerSource, "notes-script", 22);
+  assert.equal(inspectReleaseCaller(literalNumber, () => canonical).status, "verified");
 });
 
 test("cold publication caller parsing uses the trusted private runtime", () => {

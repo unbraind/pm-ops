@@ -216,7 +216,9 @@ First merge the automated Dependabot upgrade of the package's pm-ops dependency 
 
 The wave script must resolve the first approved release tag containing this workflow, substitute that peeled SHA and exact canonical tag comment, including its `v` prefix, zero padding and any `-N` suffix, and verify that the workflow exists at that commit. Enable Dependabot's `github-actions` ecosystem for the repository. For `npm-publish: true`, configure npm trusted publishing for the caller repository and its actual workflow filename (`release.yml` in these examples), with the npm publish action enabled; [npm documents that reusable workflow validation uses the caller workflow identity](https://github.com/npm/documentation/blob/main/content/packages-and-modules/securing-your-code/trusted-publishers.mdx); the live OIDC preflight must still pass before enabling an npm-publishing pilot. GitHub-only callers need no npm trusted publisher and skip that preflight. No NPM_TOKEN is passed. Test the resulting caller with the check before committing it.
 
-Add the optional string `publication-commit` to the caller's dispatch inputs. The parent supplies the verified SHA. The reusable workflow admits main and bot release-tag dispatches. Keep job-level secrets absent.
+For a continuation workflow pin, declare `publication-commit` as an optional string dispatch input. The parent supplies the verified SHA. The reusable workflow admits main and bot release-tag dispatches. Audited legacy pins may omit the declaration. Keep job-level secrets absent.
+
+Use context-free literals for receipt-bound inputs such as `npm-publish: true`, `node-version: "22.18.0"` and script names. The same configuration digest must hold on main and the release tag. The digest excludes `reconcile-only` and `retire-unpublished`, which can still use event expressions. The only approval expressions supported in the digest are those for `release-enabled` below.
 
 #### `release-enabled` grammar for npm tag dispatch
 
@@ -226,7 +228,7 @@ The shipped caller and self-pilot omit `release-enabled`, which uses the reusabl
 - `vars.PM_RELEASE_APPROVED == 'true'`, with the string value `'true'`.
 - `(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))`, including the parentheses. This is the only supported ref check and the only place to use `||`.
 
-The caller validator and the handoff use the same grammar. They report the first unsupported operand, including event-dependent gates such as `github.event_name == 'schedule'`. The handoff checks the caller YAML at the merge before creating the tag. An unsupported gate or missing dispatch input leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
+The caller validator and the handoff use the same approval grammar and digest-input checks. They report the first unsupported approval operand, including event-dependent gates such as `github.event_name == 'schedule'`. The handoff checks the caller YAML at the merge before creating the tag. An unsupported input leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
 
 Exact pm-csv caller after those two mechanical pin substitutions:
 
@@ -284,6 +286,10 @@ on:
     - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
+      publication-commit:
+        description: Protected merge SHA supplied by automated tag continuation
+        type: string
+        required: false
       retire-unpublished:
         description: Retire only owned untouched unpublished intent
         type: boolean
@@ -312,7 +318,7 @@ jobs:
       bun-verify: false
 ```
 
-Rust keeps its justfile recipes and existing approval guard. It publishes a GitHub Release only; no npm package or new crate registry target is invented. The caller permissions are the ceiling for the shared workflow; the GitHub-only path does not perform an npm OIDC exchange. It can publish a verified ancestor directly and keep its existing dispatch inputs and main-ref guard. Because a called workflow can keep or reduce the caller's permissions, the caller template grants `issues: write` up front to meet that ceiling for the nested `alert` job, even for callers whose alert hook stays empty.
+Rust keeps its justfile recipes and repository approval guard. The GitHub-only path publishes a verified ancestor directly. The example declares `publication-commit` to satisfy the continuation caller contract. The caller template grants `issues: write` for the nested `alert` job, including for callers whose alert hook stays empty.
 
 After pm-csv and pm-rust pass their own unchanged gates and a controlled daily-release run, migrate the remaining approved packages in waves. Keep unapproved packages disabled. Verify actual npm/GitHub publication, exact tag/provenance commit, Bun acceptance, alerts and retry behavior separately from local tests. Local gates do not establish live trusted-publisher acceptance.
 
