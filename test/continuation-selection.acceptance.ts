@@ -77,8 +77,8 @@ e.registry = "verified";
 assert.equal(decideReleaseContinuation(candidate, e), "recover");
 e.tagSha = e.releaseSha = e.pr.mergedSha;
 assert.equal(decideReleaseContinuation(candidate, e), "complete");
-const commit = e.pr.mergedSha, ref = "refs/heads/pm-ops-publish/" + commit;
-const source = { repository: candidate.repository, workflow: candidate.workflow, ref, commit, integrity: candidate.packageIntegrity };
+const commit = e.pr.mergedSha, ref = "refs/tags/" + candidate.tag;
+const source = { repository: candidate.repository, workflow: candidate.workflow, tag: candidate.tag, ref, commit, integrity: candidate.packageIntegrity };
 const claim = { subject: [{ digest: { sha512: Buffer.from(source.integrity.slice(7), "base64").toString("hex") } }],
   predicate: { buildDefinition: { externalParameters: { workflow: { repository: "https://github.com/" + source.repository, path: source.workflow, ref } },
     resolvedDependencies: [{ digest: { gitCommit: commit } }] } } };

@@ -2,10 +2,6 @@
 name: Reusable daily release
 on:
   workflow_call:
-    secrets:
-      PM_OPS_PUBLICATION_LOCK_TOKEN:
-        description: Repository-scoped Administration-read credential used for moved-main npm continuation
-        required: false
     inputs:
       release-enabled:
         description: Approval gate; pass the existing repository variable comparison for unapproved packages
@@ -73,7 +69,7 @@ on:
         required: false
         default: release:notes
       publish-script:
-        description: Optional npm hook for extra publish targets, after npm and before tagging
+        description: Optional npm hook for extra publish targets, after npm and before GitHub Release creation
         type: string
         required: false
         default: ""
@@ -139,7 +135,7 @@ concurrency:
   queue: max
 jobs:
   reconcile:
-    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))
+    if: ((inputs.release-enabled && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -150,6 +146,7 @@ jobs:
       issues: read
     env:
       GH_TOKEN: ${{ github.token }}
+      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}
       RELEASE_CONFIG: ${{ toJSON(inputs) }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       TRIGGER_SHA: ${{ github.sha }}
@@ -186,6 +183,11 @@ jobs:
       configDigest: ${{ steps.probe.outputs.configDigest }}
       npmPublish: ${{ steps.probe.outputs.npmPublish }}
     steps:
+      - name: Require caller approval for tag continuation
+        if: ${{ !inputs.release-enabled }}
+        run: |
+          echo "::error::Release tag dispatch was disabled by the caller. Check release-enabled, repository approval and the tag continuation guard, then retry from main."
+          exit 1
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -243,15 +245,13 @@ jobs:
 
   resume_merged:
     needs: reconcile
-    environment:
-      name: pm-ops-publication-policy
-      deployment: false
     if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
       actions: write
+      pull-requests: read
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -266,8 +266,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLICATION_LOCK_TOKEN: ${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}
-          CALLER_PATH: ${{ needs.reconcile.outputs.workflow }}
+          CANDIDATE_RECEIPT: ${{ needs.reconcile.outputs.receipt }}
+          RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
           MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
           TRIGGER_SHA: ${{ github.sha }}
         run: node scripts/release-continuation.ts resume-merged
@@ -918,7 +918,7 @@ jobs:
           fi
           if ! id_token_body="$(curl -sS --max-time 30 -H "Authorization: bearer ${request_token}" \
             "${request_url}&audience=npm:registry.npmjs.org")"; then
-            echo "::error::Could not reach GitHub's OIDC token endpoint. Nothing was bumped, committed or tagged; re-run when it is reachable."
+            echo "::error::Could not reach GitHub's OIDC token endpoint. Retry reconciliation when the endpoint is reachable."
             exit 1
           fi
           id_token="$(printf '%s' "${id_token_body}" | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).value" 2>/dev/null)" || id_token=""
@@ -1000,11 +1000,11 @@ jobs:
             reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
             if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
               echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Retry when the registry is reachable."
               exit 1
             fi
             echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
+            echo "::error::This preflight stopped before npm publication. Check the trusted publisher configuration, then retry."
           fi
           echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
@@ -1142,7 +1142,7 @@ jobs:
         run: node scripts/release-prepare-restart.ts
 
   release:
-    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha))) && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))) && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1170,6 +1170,7 @@ jobs:
       VERSION_POLICY: ${{ inputs.version-policy }}
       PM_OPS_VERSION: ${{ needs.reconcile.outputs.opsVersion }}
       GH_TOKEN: ${{ github.token }}
+      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}
       RELEASE_CONFIG: ${{ toJSON(inputs) }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       TRIGGER_SHA: ${{ github.sha }}
@@ -1309,7 +1310,7 @@ jobs:
           fi
           if ! id_token_body="$(curl -sS --max-time 30 -H "Authorization: bearer ${request_token}" \
             "${request_url}&audience=npm:registry.npmjs.org")"; then
-            echo "::error::Could not reach GitHub's OIDC token endpoint. Nothing was bumped, committed or tagged; re-run when it is reachable."
+            echo "::error::Could not reach GitHub's OIDC token endpoint. Retry reconciliation when the endpoint is reachable."
             exit 1
           fi
           id_token="$(printf '%s' "${id_token_body}" | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).value" 2>/dev/null)" || id_token=""
@@ -1391,11 +1392,11 @@ jobs:
             reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
             if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
               echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Retry when the registry is reachable."
               exit 1
             fi
             echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
+            echo "::error::This preflight stopped before npm publication. Check the trusted publisher configuration, then retry."
           fi
           echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
@@ -1409,6 +1410,7 @@ jobs:
         shell: bash
         env:
           NPM_VERSION: ${{ needs.reconcile.outputs.version }}
+          EXPECTED_TAG: ${{ needs.reconcile.outputs.tag }}
           PROVENANCE_SIGNER_WORKFLOW: ${{ steps.continue.outputs.signer_workflow }}
         run: |
           set -euo pipefail
@@ -1604,7 +1606,7 @@ jobs:
       - verify_bun
       - reconcile
       - request
-    if: "!cancelled() && inputs.audit-script != '' && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"
+    if: "!cancelled() && inputs.audit-script != '' && needs.reconcile.outputs.action != 'resume' && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1666,7 +1668,7 @@ jobs:
       - audit
       - reconcile
       - request
-    if: failure() && inputs.alert-script != '' && inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))
+    if: failure() && inputs.alert-script != '' && ((inputs.release-enabled && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1763,6 +1765,7 @@ jobs:
       JWT_SECRET: ${{ inputs.postgres && 'pm-web-test-jwt-secret-at-least-32-bytes' || '' }}
       VERSION_POLICY: ${{ inputs.version-policy }}
       RECOVERY_TAG: ${{ needs.prepare.outputs.recovery_tag }}
+      EXPECTED_TAG: ${{ needs.prepare.outputs.recovery_tag }}
       EXPECTED_COMMIT: ${{ needs.prepare.outputs.base_sha }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       PM_OPS_VERSION: ${{ needs.prepare.outputs.ops_version }}
@@ -1869,7 +1872,7 @@ jobs:
     needs:
       - reconcile
       - release
-    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha))) && inputs.npm-publish && inputs.bun-verify && needs.release.outputs.published == 'success'
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))) && inputs.npm-publish && inputs.bun-verify && needs.release.outputs.published == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read

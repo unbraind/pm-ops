@@ -1,5 +1,5 @@
 /** Dispatch the caller at the protected squash so GitHub signs the original source commit. */
-import { publicationBranch } from "../release-provenance.ts";
+import { publicationTagRef } from "../release-provenance.ts";
 import type { ReleaseApi } from "./release-continuation.ts";
 
 /** Refuse an historical workflow whose dispatch would execute a different caller or local reusable job. */
@@ -15,44 +15,35 @@ export async function assertPublicationWorkflow(repository: string, workflow: st
   }
 }
 
-/** Require the exact branch to be read-only for everyone, including during dispatch resolution. */
-async function assertPublicationBranchLocked(repo: string, branch: string, readProtection: (path: string) => Promise<unknown>): Promise<void> {
-  const remedy = "Cannot verify the publication branch lock. Configure classic protection with Lock branch and Do not allow bypassing. Disable deletions, force pushes and fork syncing, then retry reconciliation on main.";
-  try {
-    const policy = await readProtection(repo + "/branches/" + encodeURIComponent(branch) + "/protection") as Record<string, { enabled?: boolean }> | null;
-    const required = { lock_branch: true, enforce_admins: true, allow_deletions: false, allow_force_pushes: false, allow_fork_syncing: false };
-    if (!Object.entries(required).every(([key, enabled]) => policy?.[key]?.enabled === enabled)) throw new Error("Missing or permissive branch protection");
-  } catch (cause) {
-    throw new Error(remedy, { cause });
-  }
-}
-
-/** Create a deterministic ref once. A retry can reuse it only at the admitted commit. */
-export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, api: ReleaseApi, readProtection: (path: string) => Promise<unknown>): Promise<string> {
-  const branch = publicationBranch(commit);
+/** Create the lightweight release tag once and read it back before dispatching its exact commit. */
+export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, tag: string, api: ReleaseApi): Promise<string> {
+  const fullRef = publicationTagRef(tag);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(workflow)
-    || !/^[a-f0-9]{40}$/.test(trigger)) throw new Error("Invalid release continuation dispatch identity");
+    || ![trigger, commit].every(sha => /^[a-f0-9]{40}$/.test(sha))) throw new Error("Invalid release continuation dispatch identity");
   const repo = "repos/" + repository;
   await assertPublicationWorkflow(repository, workflow, commit, trigger, api);
-  const refPath = `${repo}/git/ref/heads/${branch}`;
-  if (await api(refPath) === null) await api(repo + "/git/refs", "POST", { ref: "refs/heads/" + branch, sha: commit });
-  await assertPublicationBranchLocked(repo, branch, readProtection);
+  const refPath = `${repo}/git/ref/tags/${tag}`;
+  if (await api(refPath) === null) await api(repo + "/git/refs", "POST", { ref: fullRef, sha: commit });
   const ref = await api(refPath) as { ref: string; object: { type: string; sha: string } } | null;
-  if (ref?.ref !== "refs/heads/" + branch || ref.object?.type !== "commit" || ref.object.sha !== commit) {
+  if (ref?.ref !== fullRef || ref.object?.type !== "commit" || ref.object.sha !== commit) {
     throw new Error("Release continuation ref disagrees with the protected merge. Inspect the ref before retrying.");
   }
   const caller = repo + "/actions/workflows/" + workflow.split("/").at(-1);
-  const history = await api(`${caller}/runs?event=workflow_dispatch&actor=github-actions%5Bbot%5D&branch=${encodeURIComponent(branch)}&head_sha=${commit}&per_page=1`) as {
+  const history = await api(`${caller}/runs?event=workflow_dispatch&actor=github-actions%5Bbot%5D&branch=${encodeURIComponent(tag)}&head_sha=${commit}&per_page=1`) as {
     total_count: number; workflow_runs: { status: string; conclusion: string | null; head_sha: string; head_branch: string }[];
   } | null;
   if (!history || !Number.isSafeInteger(history.total_count) || history.total_count < 0 || !Array.isArray(history.workflow_runs)
     || history.workflow_runs.length !== Math.min(1, history.total_count)) throw new Error("Unreadable release dispatch history. Retry reconciliation on main.");
   const [latest] = history.workflow_runs;
   if (latest) {
-    if (latest.head_sha !== commit || latest.head_branch !== branch) throw new Error("Release dispatch history disagrees with the protected merge. Inspect the caller run.");
+    if (latest.head_sha !== commit || latest.head_branch !== tag) throw new Error("Release dispatch history disagrees with the protected merge. Inspect the caller run.");
     if (["queued", "in_progress", "waiting", "pending", "requested"].includes(latest.status)) return "Exact-commit publication is pending for " + commit;
     if (latest.status !== "completed" || !["failure", "cancelled", "timed_out"].includes(latest.conclusion ?? "")) throw new Error("Previous dispatch did not complete the active release receipt. Inspect its release job and retry the exact-commit run.");
   }
-  await api(caller + "/dispatches", "POST", { ref: "refs/heads/" + branch });
+  try {
+    await api(caller + "/dispatches", "POST", { ref: fullRef, inputs: { "publication-commit": commit } });
+  } catch (cause) {
+    throw new Error("Tag dispatch failed. Check the caller's publication-commit input and actions: write grant, then retry from main. " + String(cause), { cause });
+  }
   return "Requested exact-commit publication for " + commit;
 }

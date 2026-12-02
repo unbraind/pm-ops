@@ -349,3 +349,24 @@ test("offline CLI rejects missing checks-read while preserving valid deferral an
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("tag continuation callers preserve repository and approval gates and accept the automated dispatch", () => {
+  const opted = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8")
+    .replace("0".repeat(40), releasedSha);
+  for (const file of ["../templates/release-caller.yml", "../.github/workflows/release.yml"]) {
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /publication-commit:[\s\S]*?type: string\s+required: false/);
+  }
+  const enabled = "${{ github.repository == 'example/package' && vars.PM_RELEASE_APPROVED == 'true' }}";
+  assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled), canonical), []);
+  for (const source of [opted.replace("type: string", "type: boolean"), opted.replace("required: false", "required: true"),
+    opted.replace("required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}")]) {
+    assert.equal(inspectReleaseCaller(source, () => canonical).status, "refused");
+  }
+  for (const optional of ["", "        default: ''"]) assert.deepEqual(checkReleaseCaller(opted.replace("        required: false", optional), canonical), []);
+  const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
+  assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled.replace(" }}", " && " + tagGate + " }}")), canonical), []);
+  const githubOnly = withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}").replace("    with:\n", "    with:\n      npm-publish: false\n");
+  assert.deepEqual(checkReleaseCaller(githubOnly, canonical), []);
+  const legacy = opted.replace(/      publication-commit:[\s\S]*?required: false\n/, "");
+  assert.deepEqual(checkReleaseCaller(withCallerInput(legacy, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"), canonical), []);
+});

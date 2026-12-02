@@ -196,8 +196,10 @@ test("advanced main admits only the merge trigger for new npm publication and pe
   assert.equal(decideReleaseContinuation({ ...c, npmPublish: false }, e), "publish");
   e.registry = "verified"; assert.equal(decideReleaseContinuation(c, e), "recover");
   e.registry = "absent"; e.tagSha = e.pr.mergedSha;
+  assert.equal(decideReleaseContinuation(c, e), "resume");
+  e.releaseSha = e.tagSha;
   assert.throws(() => decideReleaseContinuation(c, e), /operator reconciliation/);
-  e.tagSha = null; e.attempted = true;
+  e.releaseSha = null; e.tagSha = null; e.attempted = true;
   assert.throws(() => decideReleaseContinuation(c, e), /ambiguous/);
 });
 

@@ -6,13 +6,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#334","github_author:unbraind"
 created_at: "2026-11-28T00:21:24Z"
-updated_at: "2026-11-30T22:55:59.246Z"
+updated_at: "2026-12-02T07:48:48.580Z"
 author: pm-github
 acceptance_criteria: "A real Git fixture binds the npm bytes, tag and GitHub Release to the protected squash after main advances. A failed dispatch and an interrupted post-npm run can retry. Forced unpublishable evidence fails and existing continuation and recovery cases pass."
 repro_steps: "Merge a protected release candidate, land an unrelated main commit, then probe the receipt from the scheduled main SHA."
 resolution: "The reusable workflow verifies protected ancestry, routes new npm publication to a commit-named branch, and checks the signed source ref and original run. Automatic merged retirement records its cause and fails the workflow."
 expected_result: Publish the verified package and tag the original merge. Retry reconciles the same receipt. A merged candidate that cannot be published fails visibly with a remedy.
-comments[29]{created_at,author,text}:
+comments[33]{created_at,author,text}:
   "2026-11-30T15:54:51.036Z",codex-agent,"Reproduced at e5c9fd9. An exact protected squash followed by a new main and trigger SHA selects stranded. The adapter fixture retires the active receipt, emits a warning and exits successfully. Historical Daily Release run 46062555689 confirms reconcile succeeded and release and alert were skipped. Publication must retain the exact protected merge, artifact and authenticated source commit on retry."
   "2026-11-30T16:03:28.670Z",codex-agent,"The fixture now builds a real protected-squash history, advances main, retries a failed dispatch, verifies the exact tarball and repairs GitHub tag and Release after registry acceptance. The historical caller and self-pilot workflow must match current policy, and the continuation checks the merge is still on main. Cross-component audit and pinned consumers are tracked separately."
   "2026-11-30T16:05:11.030Z",codex-agent,Follow-up #341 covers downstream adoption by pm-changelog and pm-context and the independent historical release-repair auditor. The shared workflow has no user-facing JSON or TOON command.
@@ -42,23 +42,31 @@ comments[29]{created_at,author,text}:
   "2026-11-30T21:47:12.311Z",codex-agent,"Round 4 local checks after the clean main merge: 733 tests passed across 16 named files with two existing opt-in skips. All eight linked tests passed and the isolated documentation regression failed on all 18 mutations. Typecheck, source and test builds, lint, docstrings, duplicate detection, publish attestation and isolated strict tracker health passed. The repacked artifact SHA-256 is 5c3f42c507923b87d37ed1d0e7a54ae45ddeef745f65f6028026da232b7ae0be. The package payload difference from the previous head is the README imported from main. The PR remains Refs #334 and #341 covers all three out-of-scope runtime findings."
   "2026-11-30T22:37:26.355Z",codex-agent,"Round 5 rechecked the three already tracked runtime findings after a clean merge of origin/main at 1f082be. Callers must forward the named environment credential. The caller validator must recognize the exact supported mapping at the applicable workflow pin. Historical recovery must authenticate the same exact ref, original dispatch and signer as the producer. The self-pilot, template, validator and historical parser are all still outside the PR diff. #341 already records these failures and the caller-verifier reproduction. No new in-scope regression was identified. Revalidating the main merge because its npm OIDC change touches the shared workflow, guide and tests."
   "2026-11-30T22:55:46.084Z",codex-agent,"Round 5 validation after merging main at 1f082be: 765 tests passed across 15 named workflow and guide references, with two existing opt-in skips. Eight tracker-linked regressions, typecheck, source and test builds, lint, docstrings, duplicate detection, publish attestation and isolated strict tracker health passed. The repacked artifact SHA-256 5c3f42c507923b87d37ed1d0e7a54ae45ddeef745f65f6028026da232b7ae0be matches the preceding head. Prior revert evidence stays applicable. Refs #334 and the existing follow-up #341 cover the remaining scope boundary."
-files[15]{path,scope}:
+  "2026-12-02T07:12:57.734Z",codex-agent,"Owner decision 2026-12-02: remove the publication lock credential and branch. Use the existing Actions token for the verified candidate tag and caller dispatch. Bind the receipt, owned pull, tag, event SHA and signer before publishing. Retain the receipt on a failed handoff and document adoption and pinned recovery."
+  "2026-12-02T07:35:02.445Z",codex-agent,"Read-only reproduction: pm-changelog#387 merged at 7bc54166. Scheduled run 46062555689 at 4fc8b53e succeeded with reconcile alone; release and alert skipped. Two pm-rl schedules at a93d8b0 (46778389438 and 46580499877) show the same job pattern. The pulls API reports the merge of pm-rl#227 at 8f0ef946 and the current PR body records explicit operator retirement."
+  "2026-12-02T07:35:13.387Z",codex-agent,"Fourteen independent behavioral reverts in disposable copies failed their named regression: (1–4) tag main instead of merge, omit tag read-back SHA equality, dispatch main, omit bot ownership at tag creation; (5–8) omit event SHA/merge equality, omit live tag check, refuse retry after tag creation, verify only main provenance; (9–10) restrict alerts to main, turn the merged-retirement failure green; (11–14) accept the main-only caller gate, omit the shipped dispatch input, restore the required workflow secret, claim that explicit retirement publishes the old bytes. The real Git/isolated transport fixture checks one tag creation across a 503 retry, exact npm bytes, the original signer, and matching GitHub Release. All reversions were discarded."
+  "2026-12-02T07:48:45.114Z",codex-agent,"Validation: 870 passing tests and two existing external-repository opt-in skips across 24 named files, including 241/241 in the final affected-file batch. All 11 linked regressions passed with the nonempty-run gate. Repeated all 14 mutations against the final implementation. The same packed tarball (SHA-256 6fd48afeff9cc3e97f033bd90be785852a96b337f6f194c4b1e7e0c76955568b) passed installed npm and native Bun consumers in non-git trackers. Typecheck, source and test builds, lint, docstrings, duplicate detection, lifecycle policies, publish attestation, changelog sections/date and identity/privacy checks passed. Strict isolated tracker health passed with three advisories; ambient pm-github reports global host version skew. Full coverage and release gate belong to exact-head CI. Check the PR checks tab for the final head: https://github.com/unbraind/pm-ops/pull/342/checks."
+files[19]{path,scope}:
   .github/workflows/daily-release.yml,project
+  .github/workflows/release.yml,project
   dist/release-provenance.js,project
+  release-caller.ts,project
   release-continuation.ts,project
   release-provenance.ts,project
   scripts/release-continuation.ts,project
   scripts/resume-merged-release.ts,project
   scripts/verify-registry-provenance.ts,project
+  templates/release-caller.yml,project
   test/continuation-selection.acceptance.ts,project
   test/daily-release-workflow.test.ts,project
+  test/release-caller.test.ts,project
   test/release-continuation-adapter.test.ts,project
   test/release-continuation.test.ts,project
   test/release-recovery-signer.test.ts,project
   test/release-runtime.test.ts,project
   test/release-workflow.test.ts,project
   test/resume-merged-release.test.ts,project
-tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[11]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=2 --test-name-pattern=\"scheduled reconciliation after an unrelated\" test/release-continuation-adapter.test.ts",project,codex-agent,"2026-11-30T16:04:05.699Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=2 --test-name-pattern=\"moved-main handoff\" test/daily-release-workflow.test.ts",project,codex-agent,"2026-11-30T16:10:20.370Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=1 --test-name-pattern=\"a dispatch cannot race\" test/resume-merged-release.test.ts",project,codex-agent,"2026-11-30T18:03:33.677Z",local_mutation,fix/release-pr-retired-when-main-moves
@@ -67,6 +75,9 @@ tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=1 --test-name-pattern=\"fetch-and-merge cannot\" test/resume-merged-release.test.ts",project,codex-agent,"2026-11-30T18:11:56.157Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=1 --test-name-pattern=\"documented npm callers forward\" test/daily-release-workflow.test.ts",project,codex-agent,"2026-11-30T20:45:51.532Z",local_mutation,fix/release-pr-retired-when-main-moves
   "node --test --test-concurrency=1 --test-name-pattern=\"release guides describe\" test/daily-release-workflow.test.ts",project,codex-agent,"2026-11-30T21:40:21.255Z",local_mutation,fix/release-pr-retired-when-main-moves
+  "node --test --test-concurrency=1 --test-name-pattern=\"tag continuation callers\" test/release-caller.test.ts",project,codex-agent,"2026-12-02T07:32:42.629Z",local_mutation,fix/release-pr-retired-when-main-moves
+  "node --test --test-concurrency=1 --test-name-pattern=\"pinned recovery documents\" test/daily-release-workflow.test.ts",project,codex-agent,"2026-12-02T07:32:48.373Z",local_mutation,fix/release-pr-retired-when-main-moves
+  "node --test --test-concurrency=1 --test-name-pattern=\"divergent or unreadable\" test/release-continuation-adapter.test.ts",project,codex-agent,"2026-12-02T07:32:53.811Z",local_mutation,fix/release-pr-retired-when-main-moves
 docs[2]{path,scope}:
   docs/release-migration.md,project
   docs/reusable-release.md,project

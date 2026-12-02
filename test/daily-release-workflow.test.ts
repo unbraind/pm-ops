@@ -180,9 +180,8 @@ test("caller template and migration examples cover the union of every nested job
   }
 });
 
-test("documented npm callers forward only the declared branch lock secret", () => {
-  const name = "PM_OPS_PUBLICATION_LOCK_TOKEN";
-  assert.equal(workflow.on.workflow_call.secrets?.[name]?.required, false);
+test("documented npm callers forward the tag handoff without credentials", () => {
+  assert.equal(workflow.on.workflow_call.secrets, undefined);
   let npmCallers = 0, githubOnlyCallers = 0;
   for (const file of ["reusable-release.md", "release-migration.md"]) {
     const docs = readFileSync(new URL("../docs/" + file, import.meta.url), "utf8");
@@ -195,7 +194,8 @@ test("documented npm callers forward only the declared branch lock secret", () =
           assert.equal(config.secrets, undefined, file + " GitHub-only job " + job);
         } else {
           npmCallers++;
-          assert.deepEqual(config.secrets, { [name]: "${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}" }, file + " npm job " + job);
+          assert.equal(config.secrets, undefined, file + " npm job " + job);
+          assert.equal(parse(example).on.workflow_dispatch.inputs["publication-commit"].type, "string");
         }
       }
     }
@@ -213,7 +213,7 @@ test("release guides describe the executable caller refs and scoped credential",
   for (const [id, job] of Object.entries(workflow.jobs)) {
     assert.match(job.if, /inputs\.release-enabled/);
     assert.ok(job.if.includes("github.ref == 'refs/heads/main'"));
-    if (job.if.includes("refs/heads/pm-ops-publish/")) expected["Main or exact bot dispatch"].push(id);
+    if (job.if.includes("refs/tags/v")) expected["Main or exact bot dispatch"].push(id);
     else if (job.if.includes("github.ref == 'refs/heads/main' || needs.release.result == 'success'")) expected["Main or successful release"].push(id);
     else expected["Main only"].push(id);
   }
@@ -223,17 +223,11 @@ test("release guides describe the executable caller refs and scoped credential",
     const documented = [...jobs.matchAll(/`([a-z_]+)`/g)].map(([, id]) => id).sort();
     assert.deepEqual(documented, expected[label].sort(), label);
   }
-  for (const term of ["workflow_dispatch", "github-actions[bot]", "refs/heads/pm-ops-publish/<merge-sha>", "github.sha", "retire-unpublished", "GITHUB_TOKEN", "Administration: read"]) {
+  for (const term of ["workflow_dispatch", "github-actions[bot]", "refs/tags/v<version>", "github.sha", "retire-unpublished", "GITHUB_TOKEN", "publication-commit"]) {
     assert.ok(section.includes("`" + term + "`"), "missing documented caller constraint or grant: " + term);
   }
-  const readers = Object.entries(workflow.jobs).flatMap(([id, job]) => job.steps.flatMap(step => {
-    const reference = step.env?.PUBLICATION_LOCK_TOKEN?.match(/^\$\{\{ secrets\.(\w+) \}\}$/);
-    return reference ? [[id, reference[1], job.environment?.name]] : [];
-  }));
-  assert.equal(readers.length, 1, "lock credential must have exactly one reader");
-  const [, ...documented] = section.match(/The `([^`]+)` job reads `([^`]+)` from `([^`]+)`/) ?? [];
-  assert.deepEqual(documented, readers[0]);
-  assert.deepEqual(Object.keys(workflow.on.workflow_call.secrets ?? {}), [documented[1]]);
+  assert.equal(workflow.on.workflow_call.secrets, undefined);
+  assert.doesNotMatch(source, /secrets\.|pm-ops-publication-policy/);
   const npmGateJobs = Object.entries(workflow.jobs).filter(([, job]) => job.steps.some(step => step.run?.includes('npm run "$VERIFY_SCRIPT"')));
   assert.deepEqual(npmGateJobs.map(([id]) => id), ["prepare"]);
   assert.match(guide, /`verify-script`[^\n]*Required npm gate for release preparation/);
@@ -995,22 +989,34 @@ test("publication provenance expectation comes from the executing job independen
 test("moved-main handoff runs only for an admitted merge and automatic merged retirement fails the run with a remedy", () => {
   const dispatch = workflow.jobs.resume_merged;
   assert.equal(dispatch.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'");
-  assert.deepEqual(dispatch.permissions, { contents: "write", actions: "write" });
-  assert.deepEqual(dispatch.environment, { name: "pm-ops-publication-policy", deployment: false });
+  assert.deepEqual(dispatch.permissions, { contents: "write", actions: "write", "pull-requests": "read" });
+  assert.equal(dispatch.environment, undefined);
   const handoff = step("Dispatch publication at the protected merge");
-  assert.equal(handoff.env?.PUBLICATION_LOCK_TOKEN, "${{ secrets.PM_OPS_PUBLICATION_LOCK_TOKEN }}");
+  assert.equal(handoff.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
+  assert.equal(handoff.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
   assert.equal(handoff.env?.GH_TOKEN, "${{ github.token }}");
-  const proofCredentialUses = source.match(/secrets\.PM_OPS_PUBLICATION_LOCK_TOKEN/g);
-  assert.equal(proofCredentialUses?.length, 1);
+  assert.doesNotMatch(source, /secrets\.PM_OPS_PUBLICATION_LOCK_TOKEN/);
   assert.equal(handoff.run, "node scripts/release-continuation.ts resume-merged");
   assert.equal(handoff.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
-  const exact = "(github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && github.ref == format('refs/heads/pm-ops-publish/{0}', github.sha)))";
-  for (const job of ["reconcile", "release", "verify_bun", "alert"]) assert.ok(workflow.jobs[job].if.includes(exact), job);
-  assert.equal(workflow.jobs.alert.if, "failure() && inputs.alert-script != '' && inputs.release-enabled && " + exact);
-  for (const job of ["prepare", "request", "restart_prepare", "recover"]) assert.ok(!workflow.jobs[job].if.includes("pm-ops-publish"), job);
+  const child = "(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))";
+  const publishGate = "inputs.release-enabled && (github.ref == 'refs/heads/main' || " + child + ")";
+  const reportGate = "((inputs.release-enabled && github.ref == 'refs/heads/main') || " + child + ")";
+  for (const job of ["release", "verify_bun"]) assert.ok(workflow.jobs[job].if.includes(publishGate), job);
+  assert.equal(workflow.jobs.reconcile.if, reportGate);
+  assert.equal(workflow.jobs.alert.if, "failure() && inputs.alert-script != '' && " + reportGate);
+  assert.ok(workflow.jobs.alert.needs.includes("resume_merged"));
+  assert.match(workflow.jobs.audit.if, /needs.reconcile.outputs.action != 'resume'/);
+  const approval = step("Require caller approval for tag continuation");
+  assert.equal(approval.if, "${{ !inputs.release-enabled }}");
+  assert.equal(spawnSync("bash", ["-c", approval.run]).status, 1);
+  for (const job of ["prepare", "request", "restart_prepare", "recover"]) assert.ok(!workflow.jobs[job].if.includes("refs/tags/"), job);
+  for (const job of ["release", "reconcile"]) assert.equal(workflow.jobs[job].env.PUBLICATION_COMMIT, "${{ github.event.inputs.publication-commit }}");
+  assert.equal(step("Publish npm package").env?.EXPECTED_TAG, "${{ needs.reconcile.outputs.tag }}");
+  assert.equal(workflow.jobs.recover.env.EXPECTED_TAG, "${{ needs.prepare.outputs.recovery_tag }}");
   const rejected = spawnSync("bash", ["-c", step("Reconcile durable release intent").run], { encoding: "utf8",
     env: { PATH: process.env.PATH, CONTINUATION_SCRIPT: "missing-continuation-fixture.ts" } });
   assert.equal(rejected.status, 1); assert.match(rejected.stdout, /receipt, preparation artifact.*retry reconciliation on main/);
+  assert.doesNotMatch(source, /Nothing (?:has been|was) bumped, committed or tagged/i);
   const failure = step("Report unpublished merged retirement");
   assert.equal(failure.if, `steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)`);
   assert.equal(failure.env?.RECEIPT_RETIRED, "${{ steps.probe.outputs.retired }}");
@@ -1023,4 +1029,12 @@ test("moved-main handoff runs only for an admitted merge and automatic merged re
       assert.doesNotMatch(result.stdout, /retirement reason|daily preparation/);
     }
   }
+});
+
+test("pinned recovery documents retirement, full preparation and publication from the replacement merge", () => {
+  const section = readFileSync(new URL("../docs/release-migration.md", import.meta.url), "utf8")
+    .split("## Recover an already stranded release on v2026.11.14")[1]?.split("\n## ")[0];
+  assert.ok(section);
+  for (const term of ["retire-unpublished: true", "any ambiguous attempt", "archives the receipt", "does not publish the retired artifact",
+    "retire-unpublished: false", "last release tag", "full daily preparation", "still the tip of main", "provenance for the new merge"]) assert.ok(section.includes(term), term);
 });

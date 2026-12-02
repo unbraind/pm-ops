@@ -128,11 +128,10 @@ export function decideReleaseContinuation(c, e) {
     if (e.mainSha !== e.pr.mergedSha && e.mergeIsAncestorOfMain !== true) {
         throw new Error("Cannot prove the protected release merge is on current main. Restore its ancestry or explicitly retire the unpublished receipt.");
     }
-    if (e.triggerSha !== e.pr.mergedSha && c.npmPublish) {
-        if (e.tagSha !== null)
-            throw new Error("Stranded publication has a tag; operator reconciliation is required");
+    if (c.npmPublish && e.releaseSha !== null)
+        throw new Error("GitHub Release exists without matching npm publication; operator reconciliation is required");
+    if (e.triggerSha !== e.pr.mergedSha && c.npmPublish)
         return "resume";
-    }
     return "publish";
 }
 //# sourceMappingURL=release-continuation.js.map

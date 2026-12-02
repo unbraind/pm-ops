@@ -71,7 +71,7 @@ function remoteFixture() {
     if (path === c.packageName) return { time: { "2026.11.5": state.npmPublishedAt, ...(state.occupied ? { [c.version]: state.coordinatePublishedAt } : {}) } };
     if (path === `${c.packageName}/${c.version}` && state.occupied) return { dist: { integrity: "sha512-other" } };
     if (path === `${c.packageName}/${c.version}`) return state.registry ? { dist: { integrity: c.packageIntegrity, attestations: { url: "https://registry.npmjs.org/-/fixture-proof" } } } : null;
-    const payload = Buffer.from(JSON.stringify({ subject: [{ digest: { sha512: Buffer.from(c.packageIntegrity.slice(7), "base64").toString("hex") } }], predicate: { buildDefinition: { externalParameters: { workflow: { repository: "https://github.com/" + c.repository, path: c.workflow, ref: "refs/heads/" + publicationRun.head_branch } }, resolvedDependencies: [{ digest: { gitCommit: e.pr.mergedSha } }] }, runDetails: { metadata: { invocationId: `https://github.com/${c.repository}/actions/runs/30/attempts/1` } } } })).toString("base64");
+    const payload = Buffer.from(JSON.stringify({ subject: [{ digest: { sha512: Buffer.from(c.packageIntegrity.slice(7), "base64").toString("hex") } }], predicate: { buildDefinition: { externalParameters: { workflow: { repository: "https://github.com/" + c.repository, path: c.workflow, ref: (publicationRun.head_branch === c.tag ? "refs/tags/" : "refs/heads/") + publicationRun.head_branch } }, resolvedDependencies: [{ digest: { gitCommit: e.pr.mergedSha } }] }, runDetails: { metadata: { invocationId: `https://github.com/${c.repository}/actions/runs/30/attempts/1` } } } })).toString("base64");
     return { attestations: [{ predicateType: "https://slsa.dev/provenance/v1", bundle: { dsseEnvelope: { payload } } }] };
   };
   const options = { publishingWorkflowRef: "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main", repository: c.repository, triggerSha: e.triggerSha, workflow: c.workflow, configDigest: c.configDigest, timezone: "Europe/Vienna", now: "2026-11-06T05:00:00Z" };
@@ -93,7 +93,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
     PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
-  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_LOCK_TOKEN"].map(key => [key, process.env[key]]));
+  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
   Object.assign(process.env, values);
   process.env.GITHUB_REF = "refs/heads/main";
   const refresh = () => {
@@ -1346,9 +1346,9 @@ test("publishing signer uses the job ref while resumed preparation retains its i
   assert.notEqual(result.signerWorkflow.split("@")[1], result.toolsSha);
   f.options.publishingWorkflowRef = "unbraind/pm-ops/.github/workflows/daily-release.yml@" + "9".repeat(40);
   assert.equal((await f.inspect()).signerWorkflow, f.options.publishingWorkflowRef);
-  const merged = "6".repeat(40), local = "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/pm-ops-publish/" + merged;
-  assert.equal(publishingSignerWorkflow(local, merged), local);
-  assert.throws(() => publishingSignerWorkflow(local, "7".repeat(40)), /Untrusted/);
+  const tag = f.c.tag, local = "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/tags/" + tag;
+  assert.equal(publishingSignerWorkflow(local, tag), local);
+  assert.throws(() => publishingSignerWorkflow(local, "v2026.11.07"), /Untrusted/);
   assert.equal(publishingSignerWorkflow("unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main"), "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main");
 });
 
@@ -1606,59 +1606,55 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     f.state.main = process.env.TRIGGER_SHA = advanced; f.refresh();
     assert.match(await probeOutput(f), /pending=true\naction=resume/);
     assertIntentRetained(f);
-    const ref = "refs/heads/pm-ops-publish/" + merged;
+    const ref = "refs/tags/" + f.c.tag;
     const transport = globalThis.fetch;
-    let anchored = false, dispatches = 0, lockReads = 0, lockStatus = 200;
+    let creations = 0, dispatches = 0;
     globalThis.fetch = async (input, init) => {
       const url = String(input), authorization = new Headers(init?.headers).get("Authorization");
-      if (url.endsWith("/branches/" + encodeURIComponent(ref.slice(11)) + "/protection")) {
-        assert.ok(anchored);
-        assert.equal(init?.method, "GET"); assert.equal(authorization, "Bearer synthetic-lock-reader"); assert.equal(init?.redirect, "error");
-        if (lockStatus !== 200) return new Response("{}", { status: lockStatus });
-        lockReads++;
-        return Response.json({ lock_branch: { enabled: true }, enforce_admins: { enabled: true }, allow_deletions: { enabled: false },
-          allow_force_pushes: { enabled: false }, allow_fork_syncing: { enabled: false } });
-      }
       assert.equal(authorization, url.startsWith("https://api.github.com/") ? "Bearer synthetic-token" : null);
-      assert.doesNotMatch(url, /\/rulesets\/|\/rules\/branches\/pm-ops-publish/);
-      if (url.endsWith("/git/ref/" + ref.slice(5))) return anchored
-        ? Response.json({ ref, object: { type: "commit", sha: merged } }) : new Response("{}", { status: 404 });
+      assert.doesNotMatch(url, /\/rulesets\/|\/protection$/);
+      if (url.endsWith("/git/ref/" + ref.slice(5))) return f.state.tag
+        ? Response.json({ ref, object: { type: "commit", sha: f.state.tag } }) : new Response("{}", { status: 404 });
       if (url.endsWith("/git/refs")) {
-        assert.deepEqual(JSON.parse(String(init?.body)), { ref, sha: merged }); anchored = true; return Response.json({});
+        assert.deepEqual(JSON.parse(String(init?.body)), { ref, sha: merged });
+        git("--git-dir", remote, "update-ref", ref, merged, "0".repeat(40));
+        f.state.tag = git("--git-dir", remote, "rev-parse", ref); creations++;
+        return Response.json({});
       }
       if (url.includes("/workflows/release.yml/runs?")) return Response.json({ total_count: 0, workflow_runs: [] });
       if (url.endsWith("/workflows/release.yml/dispatches")) {
-        assert.ok(anchored); assert.deepEqual(JSON.parse(String(init?.body)), { ref });
+        assert.equal(f.state.tag, merged); assert.deepEqual(JSON.parse(String(init?.body)), { ref, inputs: { "publication-commit": merged } });
         dispatches++;
-        assert.equal(lockReads, dispatches);
         return dispatches === 1 ? new Response("{}", { status: 503 }) : Response.json({});
       }
       return transport(input, init);
     };
-    Object.assign(process.env, { CALLER_PATH: f.c.workflow, MERGED_SHA: merged });
-    const refusedCredentials = [
-      ["", /Forward PM_OPS_PUBLICATION_LOCK_TOKEN by name.*pm-ops-publication-policy/],
-      ["synthetic-token", /separate Administration-read/],
-    ] as const;
-    for (const [token, remedy] of refusedCredentials) {
-      process.env.PUBLICATION_LOCK_TOKEN = token;
-      await assert.rejects(runReleaseContinuation("resume-merged"), remedy);
-      assert.equal(anchored, false);
+    process.env.MERGED_SHA = merged;
+    for (const [object, field, wrong] of [
+      [f.pr.user, "login", "someone"], [f.pr.head, "sha", advanced], [f.pr, "merge_commit_sha", advanced],
+      [f.pr, "state", "open"], [f.pr, "merged", false], [f.pr, "body", "No active receipt"], [f.pr, "body", null],
+    ] as const) {
+      const previous = Reflect.get(object, field);
+      Reflect.set(object, field, wrong);
+      await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*Owned merged PR/);
+      Reflect.set(object, field, previous);
     }
-    process.env.PUBLICATION_LOCK_TOKEN = "synthetic-lock-reader";
-    for (lockStatus of [403, 404]) {
-      await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*publication branch lock/);
-      assert.equal(dispatches, 0);
-      assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
-    }
-    lockStatus = 200;
-    await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*Retry.*503/);
+    process.env.RELEASE_PR_NUMBER = "0";
+    await assert.rejects(runReleaseContinuation("resume-merged"), /Invalid candidate PR number/);
+    process.env.RELEASE_PR_NUMBER = "42";
+    assert.equal(creations, 0);
+    await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*publication-commit input.*actions: write.*503/);
+    assert.match(await probeOutput(f), /action=resume/);
     await runReleaseContinuation("resume-merged");
-    assert.equal(dispatches, 2); assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+    assert.equal(creations, 1); assert.equal(dispatches, 2); assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
     f.options.publishingWorkflowRef = "unbraind/pm-ops/.github/workflows/daily-release.yml@" + f.c.toolsSha;
-    Object.assign(process.env, { TRIGGER_SHA: merged, GITHUB_REF: ref, PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef });
+    Object.assign(process.env, { TRIGGER_SHA: merged, PUBLICATION_COMMIT: merged, GITHUB_REF: ref, PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef });
     assert.match(await probeOutput(f), /action=publish/);
     await runReleaseContinuation("verify");
+    Object.assign(f.state, { tag: advanced });
+    await assert.rejects(runReleaseContinuation("attempt"), /tag moved or disappeared/);
+    assert.ok(!f.state.comments.length);
+    Object.assign(f.state, { tag: merged });
     const workflow = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8"));
     const step = (name: string): string => workflow.jobs.release.steps.find((entry: { name: string }) => entry.name === name).run;
     const execute = (command: string) => execFileSync("bash", ["-eu", "-o", "pipefail", "-c", command], {
@@ -1671,9 +1667,9 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     execute(publish + "\npublish_with_provenance");
     assert.equal(releaseDigest(readFileSync(join(f.root, "registry.tgz"))), f.c.packageSha256);
     f.state.registry = true;
-    Object.assign(f.publicationRun, { head_branch: ref.slice(11), event: "workflow_dispatch", path: f.c.workflow + "@" + ref, actor: { login: "github-actions[bot]" },
+    Object.assign(f.publicationRun, { head_branch: f.c.tag, event: "workflow_dispatch", path: f.c.workflow + "@" + ref, actor: { login: "github-actions[bot]" },
       referenced_workflows: [{ path: f.options.publishingWorkflowRef, sha: f.options.publishingWorkflowRef.split("@")[1] }] });
-    // Retry on main after npm accepted the package but before either GitHub effect.
+    // Retry on main after npm accepted the package but before GitHub Release creation.
     Object.assign(process.env, { TRIGGER_SHA: advanced, GITHUB_REF: "refs/heads/main" });
     assert.match(await probeOutput(f), /action=recover/);
     await assert.rejects(runReleaseContinuation("attempt"), /not admitted/);
@@ -1705,18 +1701,36 @@ test("divergent or unreadable ancestry and mismatched publication dispatches ret
     await assert.rejects(runReleaseContinuation("attempt"), /workflow changed.*reconcile the retained receipt/);
     process.env.TRIGGER_SHA = f.state.main;
     Object.assign(globalThis, { fetch: transport });
-    process.env.GITHUB_REF = "refs/heads/pm-ops-publish/" + process.env.TRIGGER_SHA;
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = process.env.TRIGGER_SHA;
     await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
     process.env.TRIGGER_SHA = f.e.pr.mergedSha!;
-    process.env.GITHUB_REF = "refs/heads/pm-ops-publish/" + process.env.TRIGGER_SHA;
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = process.env.TRIGGER_SHA;
     f.pr.merged = false; f.pr.state = "open";
     await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
     Object.assign(f.pr, { merged: true, state: "closed" });
     process.env.RELEASE_CONFIG = '{"node-version":"26"}';
     await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
     process.env.RELEASE_CONFIG = "{}";
+    for (const tag of [null, "8".repeat(40)]) {
+      f.state.tag = tag;
+      await assert.rejects(runReleaseContinuation("probe"), /tag moved or disappeared/);
+    }
+    f.state.tag = f.e.pr.mergedSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    await assert.rejects(runReleaseContinuation("probe"), /Tag dispatch cannot retire/);
+    delete process.env.RETIRE_UNPUBLISHED;
+    process.env.GITHUB_REF = "refs/tags/v2099.12.31";
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = f.state.main;
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    process.env.PUBLICATION_COMMIT = process.env.TRIGGER_SHA;
     Object.assign(f.state, { tree: "9".repeat(40) });
-    await assert.rejects(runReleaseContinuation("probe"), /cannot change release intent/);
+    await assert.rejects(runReleaseContinuation("probe"), /source changed/);
+    Object.assign(f.pr.user, { login: "foreign" });
+    await assert.rejects(runReleaseContinuation("probe"), /no owned active receipt/);
     assertIntentRetained(f);
   });
 });
@@ -1725,7 +1739,8 @@ test("self-pilot dispatch authenticates the local reusable job at the protected 
   await withAdapter(async f => {
     const repository = "unbraind/pm-ops", merged = f.e.pr.mergedSha!;
     f.c.repository = f.options.repository = f.run.repository.full_name = f.pr.head.repo.full_name = f.pr.base.repo.full_name = repository;
-    process.env.GITHUB_REF = "refs/heads/pm-ops-publish/" + merged;
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = f.state.tag = merged;
     f.options.publishingWorkflowRef = repository + "/.github/workflows/daily-release.yml@" + process.env.GITHUB_REF;
     f.refresh();
     f.options.configDigest = f.c.configDigest;

@@ -13,6 +13,8 @@ export interface ProvenanceIdentity {
   ref: string;
   commit: string;
   integrity: string;
+  /** Independently verified release coordinate for a tag dispatch. */
+  tag?: string;
   /** Authenticated executing reusable workflow; omitted for a legacy direct caller. */
   signerWorkflow?: string;
 }
@@ -109,15 +111,16 @@ function matchingProvenance(bundle: unknown, identity: ProvenanceIdentity): unkn
   });
 }
 
-/** Exact dispatch branch for signing the protected merge after the default branch advances. */
-export function publicationBranch(commit: string): string {
-  if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("Invalid merged publication commit");
-  return "pm-ops-publish/" + commit;
+/** Resolve only the candidate's canonical release tag to a dispatch ref. */
+export function publicationTagRef(tag: string): string {
+  if (!/^v\d{4}\.\d{2}\.\d{2}(?:-\d+)?$/.test(tag)) throw new Error("Invalid publication tag");
+  return "refs/tags/" + tag;
 }
 
-/** Select the signed source ref only from the two legal identities for this exact commit. */
-export function publicationIdentity(bundle: unknown, identity: ProvenanceIdentity): ProvenanceIdentity {
-  const resumed = { ...identity, ref: "refs/heads/" + publicationBranch(identity.commit) };
+/** Select the signed source ref from main and the independently supplied candidate tag. */
+export function publicationIdentity(bundle: unknown, identity: ProvenanceIdentity, tag?: string): ProvenanceIdentity {
+  if (!tag) return identity;
+  const resumed = { ...identity, tag, ref: publicationTagRef(tag) };
   if (!matchingProvenance(bundle, resumed).length) return identity;
   if (matchingProvenance(bundle, identity).length) throw new Error("Ambiguous publication source ref");
   return resumed;
@@ -125,8 +128,8 @@ export function publicationIdentity(bundle: unknown, identity: ProvenanceIdentit
 
 /** Require the executing reusable workflow for every exact-commit publication. */
 function assertResumedSigner(identity: ProvenanceIdentity): void {
-  if (!identity.ref.startsWith("refs/heads/pm-ops-publish/")) return;
-  if (identity.ref !== "refs/heads/" + publicationBranch(identity.commit)) throw new Error("Exact-commit publication ref disagrees with its source commit");
+  if (!identity.ref.startsWith("refs/tags/")) return;
+  if (!identity.tag || identity.ref !== publicationTagRef(identity.tag)) throw new Error("Exact-commit publication ref disagrees with its candidate tag");
   const signer = identity.signerWorkflow;
   const canonical = signer?.startsWith(canonicalSigner) ? signer.slice(canonicalSigner.length) : "";
   const valid = identity.repository === "unbraind/pm-ops"
@@ -144,8 +147,8 @@ export async function originalPublicationSigner(bundle: unknown, identity: Prove
   const match = invocation.startsWith(prefix) ? /^([1-9]\d*)(?:\/attempts\/([1-9]\d*))?$/.exec(invocation.slice(prefix.length)) : null;
   if (!match || !Number.isSafeInteger(Number(match[1])) || (match[2] !== undefined && !Number.isSafeInteger(Number(match[2])))) throw new Error("Untrusted publication invocation");
   const run = record(await readRun(`repos/${identity.repository}/actions/runs/${match[1]}${match[2] === undefined ? "" : "/attempts/" + match[2]}`));
-  const branch = identity.ref.replace(/^refs\/heads\//, "");
-  const resumed = identity.ref === "refs/heads/" + publicationBranch(identity.commit);
+  const resumed = identity.tag !== undefined && identity.ref === publicationTagRef(identity.tag);
+  const branch = resumed ? identity.tag : "main";
   const paths = [identity.workflow, ...[branch, identity.ref, identity.commit].map(ref => identity.workflow + "@" + ref)];
   if (record(run.repository).full_name !== identity.repository || (!resumed && identity.ref !== "refs/heads/main") || run.head_branch !== branch || run.head_sha !== identity.commit
     || (resumed && record(run.actor).login !== "github-actions[bot]")
@@ -159,8 +162,8 @@ export async function originalPublicationSigner(bundle: unknown, identity: Prove
   const reference = references[0], pathRef = normalizeRef(String(reference.path).slice(canonicalSigner.length));
   // Local reusable calls can record path@implementation-SHA plus a distinct OIDC ref.
   const ref = reference.ref === undefined ? pathRef : typeof reference.ref === "string" ? normalizeRef(reference.ref) : "";
-  if (!/^[a-f0-9]{40}$/.test(String(reference.sha)) || (!/^(?:refs\/heads\/main|refs\/tags\/v\d{4}\.\d+\.\d+(?:-\d+)?|[a-f0-9]{40})$/.test(ref)
-      && !(resumed && identity.repository === "unbraind/pm-ops" && ref === identity.ref && reference.sha === identity.commit))
+  if ((resumed && identity.repository === "unbraind/pm-ops" && reference.sha !== identity.commit)
+    || !/^[a-f0-9]{40}$/.test(String(reference.sha)) || !/^(?:refs\/heads\/main|refs\/tags\/v\d{4}\.\d+\.\d+(?:-\d+)?|[a-f0-9]{40})$/.test(ref)
     || (/^[a-f0-9]{40}$/.test(ref) && ref !== reference.sha)
     || (reference.ref !== undefined && pathRef !== reference.sha && pathRef !== ref)) throw new Error("Untrusted original reusable signer");
   const signerWorkflow = canonicalSigner + ref;
