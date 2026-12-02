@@ -30,14 +30,26 @@ function readRuntimeContract(): { manifest: RuntimeManifest; lock: RuntimeLock }
   };
 }
 
+/** Advisory floors for the private release runtime: every resolution of these packages, root or nested, must stay above them. */
+const ADVISORY_FLOORS = { glob: "14.0.6", minimatch: "11.0.8" } as const;
+
+/** Report every glob or minimatch resolution in the lock that stays inside its advisory range, walking every entry so a nested vulnerable copy cannot pass behind a safe root entry. */
+function resolutionsBelowFloors(lock: RuntimeLock): string[] {
+  const offenders: string[] = [];
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    for (const [name, floor] of Object.entries(ADVISORY_FLOORS)) {
+      if (path !== `node_modules/${name}` && !path.endsWith(`/node_modules/${name}`)) continue;
+      const version = entry.version ?? "";
+      if (valid(version) === null) offenders.push(`${path} resolves ${version || "no version"}, not an exact version`);
+      else if (!satisfies(version, `>=${floor}`)) offenders.push(`${path}@${version} stays inside the advisory range at or below ${floor}`);
+    }
+  }
+  return offenders;
+}
+
 test("the private release runtime lock resolves above every advisory range the release audit gates on", () => {
   const { manifest, lock } = readRuntimeContract();
-  const floors = { glob: "14.0.6", minimatch: "11.0.8" } as const;
-  for (const [name, floor] of Object.entries(floors)) {
-    const locked = lock.packages[`node_modules/${name}`]?.version ?? "";
-    assert.ok(valid(locked) !== null, `${name} must resolve to an exact version in the committed lock`);
-    assert.ok(satisfies(locked, `>=${floor}`), `${name}@${locked} stays inside the advisory range at or below ${floor}`);
-  }
+  assert.deepEqual(resolutionsBelowFloors(lock), [], "every glob and minimatch resolution, root or nested, must clear its advisory floor");
   // cacache declares glob ^13.0.0, whose whole 13.0.5+ line is vulnerable; the exact
   // override is the mechanism that lifts the private graph onto the fixed 14.x line.
   assert.ok(valid(manifest.overrides.glob ?? "") !== null, "the glob override must stay an exact pinned version");
@@ -46,6 +58,22 @@ test("the private release runtime lock resolves above every advisory range the r
     satisfies(lock.packages["node_modules/minimatch"]?.version ?? "", manifest.overrides.minimatch ?? ""),
     "the locked minimatch must satisfy the manifest override range",
   );
+});
+
+test("a nested vulnerable resolution is refused even when every root entry clears its floor", () => {
+  const lock = {
+    packages: {
+      "node_modules/glob": { version: "14.0.7" },
+      "node_modules/minimatch": { version: "11.0.10" },
+      "node_modules/globber": { version: "0.0.1" },
+      "node_modules/cacache/node_modules/glob": { version: "14.0.2" },
+      "node_modules/sigstore/node_modules/minimatch": { version: "11.0.5" },
+    },
+  } as const satisfies RuntimeLock;
+  assert.deepEqual(resolutionsBelowFloors(lock), [
+    "node_modules/cacache/node_modules/glob@14.0.2 stays inside the advisory range at or below 14.0.6",
+    "node_modules/sigstore/node_modules/minimatch@11.0.5 stays inside the advisory range at or below 11.0.8",
+  ], "the walk must name the nested copies while the safe root entries and the differently-named package stay unflagged");
 });
 
 test("every private runtime dependency still accepts the supported Node floor", () => {
