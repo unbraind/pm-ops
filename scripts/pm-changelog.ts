@@ -9,9 +9,10 @@ import { execFileSync, spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 import { appendReleaseReceipts, assertDistinctReleaseReceipt, plainReleasePath, writeFileWithReceipts } from "./release-file-receipts.ts";
 
-/** Retain empty releases without adding an empty Unreleased window after tagging. */
+/** Normalize rendered line endings and retain empty dated releases. */
 export function describeEmptyReleases(markdown: string): string {
   return markdown
+    .replaceAll("\r\n", "\n")
     .replace(/^## Unreleased\n\nNo changes\.\n\n(?=## \d)/m, "")
     .replace(/(^## [^\n]+\n\n)No changes\.\n(?=\n## |$)/gm, "$1No tracked changes.\n");
 }
@@ -103,14 +104,15 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   const generation = fileReport ? JSON.parse(rendered) as {
     markdown: string; itemCount: number; excluded_non_change_count: number;
   } : undefined;
-  const existing = !report && existsSync(destination) ? readFileSync(destination, "utf8") : "";
+  const original = !report && existsSync(destination) ? readFileSync(destination, "utf8") : "";
+  const existing = original.replaceAll("\r\n", "\n");
   const markdown = report ? rendered : describeEmptyReleases(generation?.markdown ?? rendered);
   const merged = !report && mode === "prepend" ? mergeChangelog(existing, markdown, { title }) : undefined;
   const result = merged?.markdown ?? markdown;
   if (checkMerged) {
     checkMergedLinks(result, args, positions, cwd, env);
   }
-  const changed = existing !== result;
+  const changed = (check ? existing : original) !== result;
   const mergeAction = merged?.action;
   const action = !changed ? "unchanged"
     : mergeAction === "unchanged" ? "replaced"

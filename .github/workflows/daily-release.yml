@@ -890,6 +890,13 @@ jobs:
         run: |
           set -euo pipefail
           pkg_name="$(node -p "require('./package.json').name")"
+          # A scoped npm name has only one separator.
+          case "${pkg_name}" in
+            */*/*)
+              echo "::error::The npm package name contains more than one slash. Check package.json."
+              exit 1
+              ;;
+          esac
           pkg_path="$(PKG="${pkg_name}" node -p "process.env.PKG.replace('/', '%2f')")"
           request_url="${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
           request_token="${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
@@ -921,15 +928,73 @@ jobs:
             echo "Note: this verifies identity, not the allowed action. The trusted publisher must have 'npm publish' selected."
             exit 0
           fi
-          reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
-          if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
-            echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
-            exit 1
+          if [ "${status}" = "404" ]; then
+            echo "::error::npm OIDC token exchange refused this workflow's identity for ${pkg_name} (HTTP 404). The exchange must succeed before publication can proceed."
+            # Disable curl config and keep the public response in the temporary file.
+            if ! public_status="$(curl -q -sS --max-time 30 --globoff -o "${response}" -w '%{http_code}' \
+              -- "https://registry.npmjs.org/${pkg_path}")" || [ -z "${public_status}" ]; then
+              public_status="000"
+            fi
+            case "${public_status}" in
+              200)
+                public_result="$(PKG="${pkg_name}" node - "${response}" 2>/dev/null <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const metadata = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          /** Distinguish JSON objects from arrays and other values. */
+          const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+          if (!isRecord(metadata) || metadata.name !== process.env.PKG) process.exit(1);
+          const versions = isRecord(metadata.versions) ? Object.entries(metadata.versions) : null;
+          const unpublished = metadata.time?.unpublished;
+          if (unpublished !== undefined) {
+            if (typeof unpublished?.time !== 'string' || !Number.isFinite(Date.parse(unpublished.time)) ||
+                (metadata.versions !== undefined && versions?.length !== 0)) process.exit(1);
+            console.log('unpublished');
+          } else if (versions?.some(([version, manifest]) =>
+            version && manifest?.name === metadata.name && manifest.version === version &&
+            typeof manifest.dist?.tarball === 'string' && URL.canParse(manifest.dist.tarball) &&
+            ['http:', 'https:'].includes(new URL(manifest.dist.tarball).protocol))) {
+            console.log('public');
+          } else {
+            process.exit(1);
+          }
+          NODE
+                )" || public_result="inconclusive"
+                case "${public_result}" in
+                  public)
+                    echo "::error::Public npm metadata lookup returned HTTP 200 for ${pkg_name}. The package is public."
+                    ;;
+                  unpublished)
+                    echo "::error::Public npm metadata lookup returned HTTP 200 for ${pkg_name}. The package was unpublished. Check npm's unpublish policy before selecting a package name or version."
+                    exit 1
+                    ;;
+                  *)
+                    echo "::error::Public npm metadata lookup was inconclusive (HTTP 200 without matching publish evidence) for ${pkg_name}. Retry the public lookup."
+                    exit 1
+                    ;;
+                esac
+                ;;
+              404)
+                echo "::error::Public npm metadata lookup returned HTTP 404 for ${pkg_name}. Confirm the package name and visibility. For a new package, arrange its first public publish before configuring trusted publishing."
+                exit 1
+                ;;
+              *)
+                lookup_result="HTTP ${public_status}"
+                [ "${public_status}" != "000" ] || lookup_result="no HTTP result"
+                echo "::error::Public npm metadata lookup was inconclusive (${lookup_result}) for ${pkg_name}. Retry the public lookup when the registry is reachable."
+                exit 1
+                ;;
+            esac
+          else
+            reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
+            if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
+              echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              exit 1
+            fi
+            echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
           fi
-          echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-          echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
-          echo "::error::Configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
+          echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
           caller_workflow="${caller_workflow%@*}"
           echo "::error::organization '${GITHUB_REPOSITORY%/*}', repository '${GITHUB_REPOSITORY#*/}', workflow '${caller_workflow}', no environment."
@@ -1223,6 +1288,13 @@ jobs:
         run: |
           set -euo pipefail
           pkg_name="$(node -p "require('./package.json').name")"
+          # A scoped npm name has only one separator.
+          case "${pkg_name}" in
+            */*/*)
+              echo "::error::The npm package name contains more than one slash. Check package.json."
+              exit 1
+              ;;
+          esac
           pkg_path="$(PKG="${pkg_name}" node -p "process.env.PKG.replace('/', '%2f')")"
           request_url="${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
           request_token="${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
@@ -1254,15 +1326,73 @@ jobs:
             echo "Note: this verifies identity, not the allowed action. The trusted publisher must have 'npm publish' selected."
             exit 0
           fi
-          reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
-          if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
-            echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
-            exit 1
+          if [ "${status}" = "404" ]; then
+            echo "::error::npm OIDC token exchange refused this workflow's identity for ${pkg_name} (HTTP 404). The exchange must succeed before publication can proceed."
+            # Disable curl config and keep the public response in the temporary file.
+            if ! public_status="$(curl -q -sS --max-time 30 --globoff -o "${response}" -w '%{http_code}' \
+              -- "https://registry.npmjs.org/${pkg_path}")" || [ -z "${public_status}" ]; then
+              public_status="000"
+            fi
+            case "${public_status}" in
+              200)
+                public_result="$(PKG="${pkg_name}" node - "${response}" 2>/dev/null <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const metadata = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          /** Distinguish JSON objects from arrays and other values. */
+          const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+          if (!isRecord(metadata) || metadata.name !== process.env.PKG) process.exit(1);
+          const versions = isRecord(metadata.versions) ? Object.entries(metadata.versions) : null;
+          const unpublished = metadata.time?.unpublished;
+          if (unpublished !== undefined) {
+            if (typeof unpublished?.time !== 'string' || !Number.isFinite(Date.parse(unpublished.time)) ||
+                (metadata.versions !== undefined && versions?.length !== 0)) process.exit(1);
+            console.log('unpublished');
+          } else if (versions?.some(([version, manifest]) =>
+            version && manifest?.name === metadata.name && manifest.version === version &&
+            typeof manifest.dist?.tarball === 'string' && URL.canParse(manifest.dist.tarball) &&
+            ['http:', 'https:'].includes(new URL(manifest.dist.tarball).protocol))) {
+            console.log('public');
+          } else {
+            process.exit(1);
+          }
+          NODE
+                )" || public_result="inconclusive"
+                case "${public_result}" in
+                  public)
+                    echo "::error::Public npm metadata lookup returned HTTP 200 for ${pkg_name}. The package is public."
+                    ;;
+                  unpublished)
+                    echo "::error::Public npm metadata lookup returned HTTP 200 for ${pkg_name}. The package was unpublished. Check npm's unpublish policy before selecting a package name or version."
+                    exit 1
+                    ;;
+                  *)
+                    echo "::error::Public npm metadata lookup was inconclusive (HTTP 200 without matching publish evidence) for ${pkg_name}. Retry the public lookup."
+                    exit 1
+                    ;;
+                esac
+                ;;
+              404)
+                echo "::error::Public npm metadata lookup returned HTTP 404 for ${pkg_name}. Confirm the package name and visibility. For a new package, arrange its first public publish before configuring trusted publishing."
+                exit 1
+                ;;
+              *)
+                lookup_result="HTTP ${public_status}"
+                [ "${public_status}" != "000" ] || lookup_result="no HTTP result"
+                echo "::error::Public npm metadata lookup was inconclusive (${lookup_result}) for ${pkg_name}. Retry the public lookup when the registry is reachable."
+                exit 1
+                ;;
+            esac
+          else
+            reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
+            if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
+              echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              exit 1
+            fi
+            echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
+            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
           fi
-          echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-          echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
-          echo "::error::Configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
+          echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
           caller_workflow="${caller_workflow%@*}"
           echo "::error::organization '${GITHUB_REPOSITORY%/*}', repository '${GITHUB_REPOSITORY#*/}', workflow '${caller_workflow}', no environment."

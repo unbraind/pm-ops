@@ -1,6 +1,6 @@
 /** Release-window cardinality properties and real CLI policy integration. */
 import assert from "node:assert/strict";
-import fs, { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import path, { delimiter, dirname, join, resolve, sep, win32 } from "node:path";
 import test from "node:test";
@@ -36,7 +36,14 @@ function versions(markdown: string): string[] {
 /** Initialize a real tracker outside Git, with explicit isolated CLI settings. */
 function tracker(prefix = "changelog-sections-"): { root: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(temporaryRoot, prefix));
-  const env = { ...process.env, PM_PATH: join(root, ".agents/pm"), PM_AUTHOR: "fixture-agent", GIT_CEILING_DIRECTORIES: dirname(root) };
+  const env = {
+    ...process.env,
+    PM_PATH: join(root, ".agents/pm"),
+    PM_AUTHOR: "fixture-agent",
+    PM_TELEMETRY_DISABLED: "1",
+    PM_SENTRY_DISABLED: "1",
+    GIT_CEILING_DIRECTORIES: dirname(root),
+  };
   execFileSync(process.execPath, [pm, "init", "--defaults", "--agent-guidance", "skip", "--prefix", "sample"], { cwd: root, env });
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "sample-changelog", version: "2026.10.22" }));
   return { root, env };
@@ -421,6 +428,57 @@ test("each explicit adapter mode must be valid before the last valid mode wins",
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+for (const [mode, command] of [["replace", "changelog:check"], ["prepend", "changelog"]] as const) {
+  test(`${mode} check accepts a CRLF-only checkout and rejects a release edit without writing`, () => {
+    const { root, env } = tracker();
+    try {
+      releaseTags(root, env);
+      const title = "Synthetic shipped feature";
+      execFileSync(process.execPath, [pm, "create", "feature", title, "--status", "closed", "--close-reason", "Fixture complete", "--release", tags.at(-1)!], { cwd: root, env });
+      assert.equal(runChangelog(args("changelog:full"), root, env), 0);
+      const output = join(root, "CHANGELOG.md");
+      const rendered = readFileSync(output, "utf8");
+      assert.match(committedReleaseNotes(rendered, "2026.10.22"), /Synthetic shipped feature/);
+      assert.equal(committedReleaseNotes(rendered, "2026.10.21"), "No tracked changes.\n");
+
+      const git = ["-c", "core.autocrlf=true", "-c", "core.safecrlf=false"];
+      execFileSync("git", [...git, "add", "--", "CHANGELOG.md"], { cwd: root, env });
+      rmSync(output);
+      execFileSync("git", [...git, "checkout-index", "--", "CHANGELOG.md"], { cwd: root, env });
+      const checkedOut = readFileSync(output);
+      assert.notEqual(checkedOut.toString(), rendered);
+      assert.deepEqual(checkedOut, Buffer.from(rendered.replaceAll("\n", "\r\n")));
+      utimesSync(output, 0, 0);
+      const checkoutMtime = statSync(output).mtimeMs;
+
+      const checkArgs = args(command);
+      if (mode === "prepend") checkArgs.push("--check");
+      assert.equal(runChangelog(checkArgs, root, env), 0);
+      assert.deepEqual(readFileSync(output), checkedOut);
+      assert.equal(statSync(output).mtimeMs, checkoutMtime);
+
+      const edited = Buffer.from(checkedOut.toString().replace(title, "Manually edited release"));
+      writeFileSync(output, edited);
+      utimesSync(output, 0, 0);
+      const editedMtime = statSync(output).mtimeMs;
+      assert.equal(runChangelog(checkArgs, root, env), 1);
+      assert.deepEqual(readFileSync(output), edited);
+      assert.equal(statSync(output).mtimeMs, editedMtime);
+
+      if (mode === "prepend") {
+        assert.equal(runChangelog(args(command), root, env), 0);
+        assert.equal(readFileSync(output, "utf8"), rendered, "prepend generation must use consistent line endings");
+      }
+      writeFileSync(output, checkedOut);
+      const stepOutput = join(root, "step-output");
+      const generateArgs = args(mode === "prepend" ? command : "changelog:full");
+      assert.equal(runChangelog([...generateArgs, "--github-output"], root, { ...env, GITHUB_OUTPUT: stepOutput }), 0);
+      assert.equal(readFileSync(output, "utf8"), rendered, "generation must use consistent line endings");
+      assert.match(readFileSync(stepOutput, "utf8"), /^action=replaced\nchanged=true$/m);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
 test("tag generation refuses a plain tracker clearly while item generation works with no Git on PATH", () => {
   const { root, env } = tracker();
   try {
@@ -430,8 +488,17 @@ test("tag generation refuses a plain tracker clearly while item generation works
     symlinkSync(process.execPath, join(bin, "node"));
     const noGit = { ...env, PATH: bin };
     assert.throws(() => runChangelog(args("changelog:full"), root, noGit), /need a git repository/);
-    assert.equal(runChangelog(["--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22"], root, noGit), 0);
-    assert.equal(committedReleaseNotes(readFileSync(join(root, "CHANGELOG.md"), "utf8"), "2026.10.22"), "No tracked changes.\n");
+    const itemArgs = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22",
+      "--title", "Changelog\r\n\r\nRelease history"];
+    assert.equal(runChangelog(itemArgs, root, noGit), 0);
+    const output = join(root, "CHANGELOG.md");
+    const rendered = readFileSync(output, "utf8");
+    assert.match(rendered, /^# Changelog\n\nRelease history\n\n/);
+    assert.equal(committedReleaseNotes(rendered, "2026.10.22"), "No tracked changes.\n");
+    const crlf = rendered.replaceAll("\n", "\r\n");
+    writeFileSync(output, crlf);
+    assert.equal(runChangelog([...itemArgs, "--check"], root, noGit), 0);
+    assert.equal(readFileSync(output, "utf8"), crlf);
     assert.deepEqual(verifySections(root, []).failures, [], "an explicit empty historical inventory still checks the pending version without Git");
     assert.match(verifySections(root).failures[0]!, /git repository/);
   } finally { rmSync(root, { recursive: true, force: true }); }

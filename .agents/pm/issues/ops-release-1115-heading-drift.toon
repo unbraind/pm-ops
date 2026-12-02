@@ -3,14 +3,14 @@ title: Release 2026.11.15 changelog heading drifts after rollover publication
 description: "Baseline origin/main fails npm run changelog:check. CHANGELOG.md says 2026.11.15 - 2026-11-15, while tag v2026.11.15 points at the November 16 release commit. The pinned generator derives the tagged heading from commit time, regenerating 2026-11-16. Confirmed on unchanged origin/main while fixing #290."
 type: Issue
 pm_format_version: 2
-status: in_progress
+status: open
 priority: 2
 tags[3]: "area:release","gh:unbraind/pm-ops#292","gh:unbraind/pm-ops#295"
 created_at: "2026-11-16T19:17:51.165Z"
-updated_at: "2026-11-25T00:08:40.986Z"
+updated_at: "2026-12-02T12:14:44.819Z"
 author: codex-sol
 acceptance_criteria: "Resolve the existing tagged release-heading date policy mismatch; npm run changelog:check and release date checks agree before and after rollover without changing historical tags."
-comments[344]{created_at,author,text}:
+comments[349]{created_at,author,text}:
   "2026-11-16T19:18:50.836Z",codex-sol,"Verified npm run changelog:check fails on untouched origin/main c29fe88 as well as the fix branch. Tag v2026.11.15 targets c29fe88 with commit time 2026-11-16T17:43:01Z. Regeneration changes only the first heading date from 2026-11-15 to 2026-11-16. No historical tags or changelog content were changed for #290."
   "2026-11-16T19:24:41.440Z","harness:claude-code","2026-11-16 20:0xZ (orchestrator): root cause filed as unbraind/pm-ops#292. v2026.11.15 was prepared and tagged on 11-16, prepare rendered the heading from the version (2026-11-15), and after tagging pm-changelog uses the real tag date (2026-11-16, by design per pm-changelog#120). Regenerated CHANGELOG.md in PR #291 so 'npm run changelog:check' passes on this branch (exit 0); main stays red until #291 or another regeneration merges."
   "2026-11-16T22:58:09.756Z",pi-ops-292,"Root cause (issue #292): prepare renders the pending version's heading with --date-from-version, so a resumed candidate (version day before today) is stamped with its version day. The release step then tags it today; pm-changelog by design derives a tagged window's heading from the tag commit date (pm-changelog#120), so post-tag regeneration on unchanged main renders a different day and changelog:check is red on main. The release PR's own CI passes (candidate still untagged), so the failure only appears after the merge.\n\nDesign: use the generator's existing --date-fallback flag (applies only while no release tag exists; ignored once the tag exists, so it matches post-tag invocations byte-for-byte). decideDailyRelease now outputs heading_date: today in RELEASE_TIMEZONE, padded ISO, when the version's calendar day is before today; empty for a same-day release, which is therefore unchanged. The 'Generate changelog and release notes' step, in the same in-place package.json policy rewrite that already appends --include-empty, swaps --date-from-version for --date-fallback <heading_date> in the three changelog scripts when resumed, refreshes a stale pin when a candidate is re-prepared on a later day, and restores --date-from-version when the pending version is current again. The release commit carries the pinned spelling, so the release PR's CI (untagged candidate), prepare's nested release:check and post-tag checks on main all regenerate the same bytes with no follow-up regeneration. The date verifier accepts a pinned --date-fallback day (explicit ISO day only) as an equally clock-free alternative to --date-from-version. Rust/justfile releases (CHANGELOG_DATE derived from the tag name) keep their own spelling and are not touched."
@@ -355,7 +355,14 @@ comments[344]{created_at,author,text}:
   "2026-11-24T23:21:54.237Z",codex-agent,The first rewritten release acceptance ran all 2399 tests with zero failures and two opt-in skips. The 100 percent branch gate exposed one existing alternate renderer branch that the new lexical redirect refusal now reaches earlier. A paired fixture now distinguishes a valid shell assignment with no renderer from two already prepared renderers. The first acceptance removed its scratch checkout.
   "2026-11-25T00:08:39.185Z",codex-agent,"Round HG final local evidence with Node 26.13.0 and npm 11.21.0. The rewritten release-heading acceptance, npm run release:check, and bun run release:check each passed 2397 of 2399 tests with two opt-in real-data skips, zero failures and 100 percent statements, branches, functions and lines across 56 sources. The rewritten candidate verified release 2026.12.31 with the 2026-11-17 heading and removed its scratch checkout. All dependency audits reported zero vulnerabilities. npm run accept:packed passed with real npm and Bun consumers, pinned SDK activation, and strict merge-driver health. The final linked test ran 18 tests with zero failures or skips. Typecheck, test build, lint, docstrings, zero duplication, changelog and all release verifiers passed. Fleet scan accepted 142 hooks and 144 bodies over 39 manifests. Date and publish diagnostics were unchanged across 265 pinned workflows. Coverage thresholds are unchanged."
   "2026-11-25T00:08:40.143Z",codex-agent,"Round HG scope evidence: the actual filesystem writes for changelog, manifest and runner receipts in the two adapters now share the checked writer. Net authored production lines are release-changelog-options.ts +3, scripts/pm-changelog.ts +2, scripts/prepare-release-changelog.ts 0, scripts/release-file-receipts.ts +8, and shell-scan.ts +23. Dist was regenerated. The round appends to the starting item history, with no new history divergence. The inherited origin/main prefix mismatch for ops-input-startup-timeout is already tracked by ops-startup-history-prefix. Strict tracker health passed with existing advisories. Tracker validation still reports the 12 grandfathered closed items. Exact-head hosted status is visible at https://github.com/unbraind/pm-ops/pull/295/checks."
-files[48]:
+  "2026-12-02T11:54:37.028Z",codex-agent,"Started integrating current main into the published heading-date branch. Preserve the CRLF checkout fix, OIDC diagnosis, release hook safeguards, and main's append-only tracker history. The earlier ops-b2bs policy refusal remains in the first-parent audit history. All 437 review threads were enumerated. The eight unresolved findings are Minor and will be tracked together."
+  "2026-12-02T11:56:05.369Z",codex-agent,"Deferred all eight Minor threads to gh:unbraind/pm-ops#359 and tracker item ops-release-hook-minor-followup. Findings: logical GITHUB_ENV continuation, custom renderer relays, a bare do loop boundary, brace-expanded option names and title operands, assignment-only redirects, the POSIX npm shell oracle, and the fixture locale. The GitHub follow-up links each original thread."
+  "2026-12-02T12:03:40.251Z",codex-agent,"Resolved the workspace history with main's original bytes. For ops-input-startup-timeout, kept main's item and history, then re-recorded nine earlier branch comments and the focused test through pinned pm. The prior reconciled receipt attests the previous item snapshot and is preserved in the first parent. Pinned pm merge reconcile refused to apply that receipt to the replacement snapshot, so the merge drops the stale receipt from the current tree."
+  "2026-12-02T12:14:39.591Z",codex-agent,"Merged a690d2e into the published heading-date branch. Kept the OIDC exchange guidance and both release jobs, the release-heading prepare binding, and the guarded changelog receipt handling. The changelog merge normalizes CRLF for comparison and prepend history while reporting actual bytes changed on generation. Both package tracker histories preserve main's byte-identical prefixes. Revert proofs in a disposable snapshot: omitting CRLF normalization failed three assertions (replace, prepend, and no-Git title). Removing the prepare step's heading-date binding failed the same-day and resumed release integration test. Restoring those changes passed all four. Comparing normalized content when writing incorrectly reported changed=false in both CRLF receipt tests. Restoring the raw-byte comparison passed both."
+  "2026-12-02T12:14:41.526Z",codex-agent,"Local typecheck, lint, build and test typecheck passed. Across seven named test files, the linked snapshot passed 447 of 450. Its three source-tracker cases could not run successfully with the repository tracker omitted. Direct execution of both affected files passed all 104 tests, including those three. The isolated linked release-permissions docs test passed separately. Tracker health passed with CI-style identity and an isolated home. Exact-head CI is tracked on the pull request checks page at https://github.com/unbraind/pm-ops/pull/295/checks."
+files[50]:
+  - path: .agents/pm/history/_workspace.jsonl
+    scope: project
   - path: .coderabbit.yaml
     scope: project
     note: Round GU pinned release-hook grammar and unsupported-construct diagnostic
@@ -392,6 +399,8 @@ files[48]:
   - path: dist/release-continuation.js.map
     scope: project
   - path: dist/shell-scan.js
+    scope: project
+  - path: docs/reusable-release.md
     scope: project
   - path: release-changelog-options.ts
     scope: project
@@ -458,7 +467,7 @@ files[48]:
   - path: test/verify-release-changelog-date.test.ts
     scope: project
     note: Round GU root hook selector controls
-tests[100]:
+tests[102]:
   - command: npm run typecheck
     scope: project
     provenance:
@@ -1173,6 +1182,20 @@ tests[100]:
       created_at: "2026-11-24T22:57:04.836Z"
       source_kind: local_mutation
       source_ref: fix/release-hook-wrapper-options-bm
+  - command: node --test --test-concurrency=2 test/changelog-sections.test.ts test/daily-release-workflow.test.ts test/release-permissions-docs.test.ts test/release-hook-grammar.test.ts test/release-runtime.test.ts test/verify-release-changelog-date.test.ts test/verify-release-changelog-sections.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-02T11:56:43.327Z"
+      source_kind: local_mutation
+      source_ref: fix/resumed-release-heading-date
+  - command: node --test --test-concurrency=2 test/release-permissions-docs.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-02T12:13:52.906Z"
+      source_kind: local_mutation
+      source_ref: fix/resumed-release-heading-date
 docs[5]:
   - path: .coderabbit.yaml
     scope: project

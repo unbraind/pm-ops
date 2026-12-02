@@ -53,6 +53,26 @@ The pinned fleet contains 142 release hooks and 144 reachable script bodies acro
 | A PATH-selected Node wrapper with behavior that depends on its symlink invocation path | The lifecycle probe reports `unknown` if the wrapper cannot run through its real path | Use the Node installation selected by the reusable workflow. |
 | Changelog, manifest, or receipt destination with a symlink component, multiple hard links, a non-file target, or colliding receipt names | The error names the path and reason | Choose distinct filenames below existing real directories. An absent file or regular file with one link is supported. |
 
+## Diagnose an npm OIDC exchange 404
+
+The `request` and `release` jobs fail when the authenticated npm OIDC token exchange returns HTTP 404. Each checks public package metadata separately with an unauthenticated GET. HTTP 200 confirms the registry returned a document. The document must identify the requested package and show a currently published version before the jobs advise checking trusted publishing.
+
+| Public metadata result | What to check |
+| --- | --- |
+| HTTP 200 with a matching package and a published version entry | Verify or configure the npm trusted publisher for the caller's organization, repository, workflow filename and environment. Verify that it allows the `npm publish` action. |
+| HTTP 200 with a matching package's unpublish record and no versions | Check npm's unpublish policy before selecting a package name or version. |
+| HTTP 404 | The package is not visible publicly. Confirm the exact package name and intended visibility. For a new public package, arrange its first public publish before configuring trusted publishing. |
+| HTTP 200 with incomplete, invalid, or conflicting metadata, any other status, or a transport error | The public lookup is inconclusive. Retry it when the registry is reachable. |
+
+To inspect the registry's version and unpublish records locally, replace the example name with the package name. For scoped packages, keep the leading `@` and encode the single slash as `%2f`.
+
+```sh
+curl -q -fsS --max-time 30 --globoff -- 'https://registry.npmjs.org/@scope%2fpackage' |
+  jq '{name, unpublished: .time.unpublished, versions: (.versions // {} | keys)}'
+```
+
+See the [npm unpublish policy](https://docs.npmjs.com/policies/unpublish/) for rules on reusing an unpublished package name or version.
+
 ## Inventory
 
 Snapshot: 2026-10-19, freshly fetched `origin/main`. Each readable workflow was read with `git show origin/main:.github/workflows/release.yml` and hashed as raw bytes with MD5. The expected 29 large copies are not the current eligible corpus: **28** package workflows are readable, `pm-observer` has no workflow, and `pm-memory` has no fetchable origin. The core pm-cli repository is outside the authorized scope. No consumer checkout was edited. Several workflows have 134–626 lines, rather than 850–1,050.
