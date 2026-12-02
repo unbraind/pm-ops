@@ -330,10 +330,11 @@ test("no registry credential is configured, under any name or mechanism", () => 
   }
 
 
-  // The same credentials can arrive as environment overrides rather than as
-  // .npmrc lines. NPM_CONFIG_USERCONFIG is the one legitimate member of that
-  // family here - it is how the publish step finds the file it strips.
-  for (const [, name] of source.matchAll(/\b(npm_config_[a-z0-9_]+|NPM_CONFIG_[A-Z0-9_]+)\b/gi)) {
+  // npm config environment overrides can also carry credentials. The publish
+  // step uses NPM_CONFIG_USERCONFIG to locate the file it scrubs. The exact
+  // workflow input binding only selects the shell used to run package scripts.
+  const npmEnvironment = source.replace(/^ {6}npm_config_script_shell: \$\{\{ inputs\.npm-script-shell \}\}$/gm, "");
+  for (const [, name] of npmEnvironment.matchAll(/\b(npm_config_[a-z0-9_]+|NPM_CONFIG_[A-Z0-9_]+)\b/gi)) {
     assert.equal(
       name.toUpperCase(),
       "NPM_CONFIG_USERCONFIG",
