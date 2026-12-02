@@ -384,9 +384,13 @@ test("publication-commit dispatch declaration is required outside audited legacy
   const sha = "e".repeat(40), tag = "v2099.01.01";
   const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.19", tag);
   const resolveTags = () => ({ ...canonical, [tag]: sha });
+  const githubOnly = withCallerInput(withCallerInput(current, "npm-publish", false),
+    "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
   for (const [name, source, expected] of [
     ["new pin with dispatch input", current, "verified"],
     ["new pin with missing dispatch input", replaceFixtureOnce(current, "      publication-commit:", "      other-input:"), "refused"],
+    ["GitHub-only caller with main-only approval", githubOnly, "verified"],
+    ["GitHub-only caller still needs the dispatch declaration", replaceFixtureOnce(githubOnly, "      publication-commit:", "      other-input:"), "refused"],
     ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified"],
   ] as const) {
     const result = inspectReleaseCaller(source, resolveTags);

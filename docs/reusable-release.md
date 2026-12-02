@@ -218,7 +218,11 @@ The wave script must resolve the first approved release tag containing this work
 
 For a continuation workflow pin, declare `publication-commit` as an optional string dispatch input. The parent supplies the verified SHA. The reusable workflow admits main and bot release-tag dispatches. Audited legacy pins may omit the declaration. Keep job-level secrets absent.
 
-Use context-free literals for receipt-bound inputs such as `npm-publish: true`, `node-version: "22.18.0"` and script names. The same configuration digest must hold on main and the release tag. The digest excludes `reconcile-only` and `retire-unpublished`, which can still use event expressions. The only approval expressions supported in the digest are those for `release-enabled` below.
+Automated tag dispatch supplies only `publication-commit`. Other dispatch inputs must be optional or have a default. For npm callers, use context-free literals for receipt-bound inputs such as `npm-publish: true`, `node-version: "22.18.0"` and script names. The same configuration digest must hold on main and the release tag. The approval expressions below also preserve that digest.
+
+`reconcile-only` and `retire-unpublished` stay outside the digest and must evaluate to `false` on automated tag dispatch. Omit them, set them to YAML `false`, or use the shipped caller expressions below. Those expressions require the boolean dispatch input `retire-unpublished` with `default: false`. Use the caller's hourly cron in the `github.event.schedule` comparison.
+
+GitHub-only callers with literal `npm-publish: false` can retain a main-only approval gate. Non-legacy pins still declare `publication-commit`.
 
 #### `release-enabled` grammar for npm tag dispatch
 
@@ -228,7 +232,7 @@ The shipped caller and self-pilot omit `release-enabled`, which uses the reusabl
 - `vars.PM_RELEASE_APPROVED == 'true'`, with the string value `'true'`.
 - `(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))`, including the parentheses. This is the only supported ref check and the only place to use `||`.
 
-The caller validator and the handoff use the same approval grammar and digest-input checks. They report the first unsupported approval operand, including event-dependent gates such as `github.event_name == 'schedule'`. The handoff checks the caller YAML at the merge before creating the tag. An unsupported input leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
+The caller validator and the handoff check the same input forms and dispatch declarations. Their diagnostics identify the unsupported value and the accepted forms. The handoff checks the caller YAML at the merge before creating the tag. An unsupported input leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
 
 Exact pm-csv caller after those two mechanical pin substitutions:
 

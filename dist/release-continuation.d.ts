@@ -97,8 +97,12 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
 export declare const publicationSettleMs: number;
 /** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
 export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): "retire";
-/** Validate the dispatch declaration and the receipt-bound inputs before tag publication. */
-export declare function publicationDispatchErrors(commit: Record<string, unknown>, inputs: Record<string, unknown>): string[];
+/**
+ * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
+ * The approval operands have the same meaning on main and the release tag. The mode forms
+ * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
+ */
+export declare function publicationDispatchErrors(dispatchInputs: unknown, withBlock: unknown): string[];
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
 //# sourceMappingURL=release-continuation.d.ts.map

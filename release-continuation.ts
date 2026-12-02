@@ -185,19 +185,65 @@ function invalidPublicationGateOperand(enabled: unknown): string | undefined {
   return undefined;
 }
 
-/** Validate the dispatch declaration and the receipt-bound inputs before tag publication. */
-export function publicationDispatchErrors(commit: Record<string, unknown>, inputs: Record<string, unknown>): string[] {
+const publicationModeForms = new Map([
+  ["reconcile-only", {
+    pattern: /^\s*\$\{\{\s*\(\s*github\.event_name\s*==\s*'schedule'\s*&&\s*github\.event\.schedule\s*==\s*'[\w*/, \t-]+'\s*\)\s*\|\|\s*inputs\.retire-unpublished\s*==\s*true\s*\}\}\s*$/,
+    expression: "${{ (github.event_name == 'schedule' && github.event.schedule == 'CRON') || inputs.retire-unpublished == true }}",
+  }],
+  ["retire-unpublished", {
+    pattern: /^\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*inputs\.retire-unpublished\s*==\s*true\s*\}\}\s*$/,
+    expression: "${{ github.event_name == 'workflow_dispatch' && inputs.retire-unpublished == true }}",
+  }],
+]);
+
+/** Narrow parsed YAML without treating a scalar or sequence as a block of inputs. */
+function inputMapping(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/**
+ * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
+ * The approval operands have the same meaning on main and the release tag. The mode forms
+ * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
+ */
+export function publicationDispatchErrors(dispatchInputs: unknown, withBlock: unknown): string[] {
   const errors: string[] = [];
+  const declarations = inputMapping(dispatchInputs) ?? {};
+  const commit = inputMapping(declarations["publication-commit"]) ?? {};
   if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
     || (commit.default !== undefined && commit.default !== "")) errors.push("publication-commit must be an optional string without a default value");
-  // Match the reusable workflow's default on both main and the publication tag.
-  for (const [name, value] of releaseConfigEntries({ "release-enabled": true, ...inputs })) {
-    if (name === "release-enabled") {
+  const inputs = inputMapping(withBlock === undefined ? {} : withBlock);
+  if (!inputs) return [...errors, "with must be a mapping of reusable workflow inputs"];
+  for (const [label, entries] of [["workflow_dispatch inputs", declarations], ["with", inputs]] as const) {
+    const keys = Object.keys(entries);
+    if (new Set(keys.map(key => key.toLowerCase())).size !== keys.length) errors.push(`${label} contains ambiguous input names that differ only by case`);
+  }
+  if (inputs["npm-publish"] === false) return errors;
+  for (const [name, declaration] of Object.entries(declarations)) {
+    if (name === "publication-commit") continue;
+    const input = inputMapping(declaration);
+    if (!input || (input.required === true && (input.default === undefined || input.default === null))) {
+      errors.push(`workflow_dispatch input ${name} must be optional or have a default value`);
+    }
+  }
+  const retirement = inputMapping(declarations["retire-unpublished"]);
+  for (const [name, value] of Object.entries(inputs)) {
+    const key = name.toLowerCase();
+    const mode = publicationModeForms.get(key);
+    if (mode) {
+      if (value !== false && !(typeof value === "string" && mode.pattern.test(value)
+        && retirement?.type === "boolean" && retirement.default === false)) {
+        const received = typeof value === "object" ? "<non-scalar value>" : JSON.stringify(value);
+        errors.push(`${name} rejects ${received}. Accepted forms: omit the input, set it to false, or use ${mode.expression} with the boolean workflow_dispatch input retire-unpublished set to default: false`);
+      }
+    } else if (key === "release-enabled") {
       const invalid = invalidPublicationGateOperand(value);
-      if (invalid !== undefined) errors.push(`release-enabled rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}`);
+      if (invalid !== undefined) errors.push(`${name} rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}. Received: ${JSON.stringify(typeof value === "string" ? value : invalid)}`);
     } else if (!(typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
       || (typeof value === "string" && !value.includes("${{")))) {
-      errors.push(`${name} must be a context-free literal for release tag dispatch`);
+      const received = typeof value === "object" ? "<non-scalar value>" : String(value);
+      errors.push(`${name} must be a context-free literal for release tag dispatch (a string, boolean or finite number). Received: ${received}`);
     }
   }
   return errors;

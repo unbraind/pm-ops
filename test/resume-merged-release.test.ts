@@ -48,6 +48,15 @@ function fixture(source = callerSource, ref: typeof reference | null = reference
   return { state, calls, api, tagObjects, resume: () => resumeMergedRelease(repo, workflow, commit, main, tag, api) };
 }
 
+/** Require the handoff's diagnostic before any ref creation or dispatch. */
+async function assertDispatchRefused(source: string, diagnostic: string): Promise<void> {
+  const f = fixture(source, null);
+  await assert.rejects(f.resume(), (error: unknown) =>
+    error instanceof Error && error.message.includes("Retire untouched intent") && error.message.includes(diagnostic));
+  assert.equal(f.state.ref, null);
+  assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
+}
+
 test("exact-commit dispatch reuses an active run and retries a failed run with the same ref", async () => {
   const f = fixture();
   for (const status of ["queued", "in_progress", "waiting", "pending", "requested"]) {
@@ -136,11 +145,14 @@ test("fetch-and-merge cannot substitute a branch for the release tag; retries re
 
 
 test("an incompatible caller leaves the merged receipt untagged and eligible for retirement", async () => {
+  const missingInputs = publicationYaml().parseDocument(callerSource);
+  assert.ok(missingInputs.deleteIn(["on", "workflow_dispatch", "inputs"]));
   const cases: unknown[] = [
     null, { encoding: "base64" },
     ...["on: ]", "on: {}\non: {}", "on: {}", "null", callerSource.split("\njobs:")[0],
       callerSource.replace("publication-commit:", "unknown-input:"),
       callerSource.replace("type: string", "type: boolean"),
+      missingInputs.toString(),
       withCallerInput(callerSource, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"),
       callerSource + "  extra-job: {}\n",
       callerSource.replace("  release:", "  release:\n    if: github.ref == 'refs/heads/main'"),
@@ -202,11 +214,7 @@ for (const [name, operand] of [
   });
 
   test(`tag continuation grammar refuses ${name} before any ref write`, async () => {
-    const f = fixture(source, null);
-    await assert.rejects(f.resume(), (error: unknown) =>
-      error instanceof Error && error.message.includes("Retire untouched intent") && error.message.includes(diagnostic));
-    assert.equal(f.state.ref, null);
-    assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
+    await assertDispatchRefused(source, diagnostic);
   });
 }
 
@@ -254,6 +262,135 @@ const reusableInputs = (publicationYaml().parseDocument(reusableSource).toJS() a
 }).on.workflow_call.inputs;
 const modeInputs = ["reconcile-only", "retire-unpublished"];
 const digestDefaults = Object.fromEntries(Object.entries(reusableInputs).map(([name, input]) => [name, input.default]));
+
+const contextExpressions = {
+  ref: "github.ref == 'refs/heads/main'",
+  ref_name: "github.ref_name == 'main'",
+  bracketRef: "GitHub [ 'REF_NAME' ] == 'main'",
+  ref_type: "github.ref_type == 'branch'",
+  event_name: "github.event_name == 'schedule'",
+  event: "github.event.schedule == '41 * * * *'",
+  head_ref: "github.head_ref == ''",
+  inputs: "inputs.publication-commit != ''",
+  env: "env.PUBLISH == 'true'",
+  vars: "vars.PUBLISH == 'true'",
+  functions: "startsWith(github.ref, 'refs/tags/')",
+  or: "false || true",
+};
+
+test("every reusable release input has an explicit tag-dispatch rule", () => {
+  const literals = [
+    "npm-project-dir", "node-version", "release-timezone", "rust", "rust-toolchain", "rust-nightly",
+    "prepare-script", "build-script", "verify-script", "changelog-script", "changelog-check-script",
+    "notes-script", "publish-script", "post-release-script", "audit-script", "release-files",
+    "npm-publish", "bun-verify", "bunx-script", "postgres", "alert-script", "version-policy",
+  ];
+  assert.deepEqual(Object.keys(reusableInputs).sort(), [...literals, ...modeInputs, "release-enabled"].sort());
+});
+
+for (const name of Object.keys(reusableInputs)) {
+  for (const [family, operand] of Object.entries(contextExpressions)) {
+    test(`tag dispatch rejects unsupported ${family} in ${name} in policy and before tag creation`, async () => {
+      const expression = "${{ " + operand + " }}";
+      const document = publicationYaml().parseDocument(callerSource);
+      document.setIn(["jobs", "release", "with", name], expression);
+      const source = document.toString();
+      const result = inspectReleaseCaller(source, () => canonical);
+      assert.equal(result.status, "refused");
+      const diagnostic = result.errors.find(error => error.includes(name) && error.includes(operand));
+      assert.ok(diagnostic, result.errors.join("\n"));
+      await assertDispatchRefused(source, diagnostic);
+    });
+  }
+}
+
+for (const name of modeInputs) {
+  test(`automated tag dispatch requires ${name} to remain false`, async () => {
+    for (const [value, expected] of [[false, "verified"], [true, "refused"], ["false", "refused"], [null, "refused"]] as const) {
+      const document = publicationYaml().parseDocument(callerSource);
+      document.setIn(["jobs", "release", "with", name], value);
+      const source = document.toString();
+      assert.equal(inspectReleaseCaller(source, () => canonical).status, expected);
+      const f = fixture(source, null);
+      if (expected === "verified") {
+        assert.match(await f.resume(), /Requested/);
+      } else {
+        await assert.rejects(f.resume(), new RegExp(name + ".*false"));
+        assert.equal(f.state.ref, null);
+      }
+    }
+  });
+}
+
+test("template modes need a retirement input that defaults to false", async () => {
+  const anchor = "        type: boolean\n        default: false";
+  const missingRetirement = publicationYaml().parseDocument(callerSource);
+  assert.ok(missingRetirement.deleteIn(["on", "workflow_dispatch", "inputs", "retire-unpublished"]));
+  const sources = ["        type: boolean\n        default: true", "        type: string\n        default: '1'", "        type: boolean"]
+    .map(declaration => replaceFixtureOnce(callerSource, anchor, declaration));
+  for (const source of [...sources, missingRetirement.toString()]) {
+    const result = inspectReleaseCaller(source, () => canonical);
+    assert.equal(result.status, "refused");
+    for (const name of modeInputs) assert.ok(result.errors.some(error => error.startsWith(name + " ")), name);
+    const f = fixture(source, null);
+    await assert.rejects(f.resume(), /retire-unpublished.*default: false/);
+    assert.equal(f.state.ref, null);
+  }
+});
+
+test("policy and handoff agree on additional required, optional and defaulted dispatch inputs", async () => {
+  for (const [declaration, expected] of [
+    [{ type: "string", required: true }, "refused"],
+    [{ type: "string" }, "verified"],
+    [{ type: "boolean", required: false }, "verified"],
+    [{ type: "boolean", required: true, default: false }, "verified"],
+    [{ type: "string", required: true, default: "" }, "verified"],
+    [{ type: "string", required: true, default: null }, "refused"],
+    [null, "refused"],
+    ["string", "refused"],
+    [[], "refused"],
+  ] as const) {
+    const document = publicationYaml().parseDocument(callerSource);
+    document.setIn(["on", "workflow_dispatch", "inputs", "more-proof"], declaration);
+    const source = document.toString();
+    const result = inspectReleaseCaller(source, () => canonical);
+    assert.equal(result.status, expected);
+    const f = fixture(source, null);
+    if (expected === "verified") {
+      assert.match(await f.resume(), /Requested/);
+    } else {
+      const diagnostic = result.errors.find(error => error.includes("more-proof"));
+      assert.ok(diagnostic);
+      await assert.rejects(f.resume(), (error: unknown) => error instanceof Error && error.message.includes(diagnostic));
+      assert.equal(f.state.ref, null);
+    }
+  }
+});
+
+test("case-colliding input names cannot change the approved tag dispatch", async () => {
+  const document = publicationYaml().parseDocument(callerSource);
+  document.setIn(["on", "workflow_dispatch", "inputs", "Retire-Unpublished"], { type: "boolean", default: true });
+  document.setIn(["jobs", "release", "with", "npm-publish"], false);
+  document.setIn(["jobs", "release", "with", "NPM-PUBLISH"], true);
+  const source = document.toString();
+  const result = inspectReleaseCaller(source, () => canonical);
+  assert.equal(result.status, "refused");
+  assert.match(result.errors.join("\n"), /workflow_dispatch inputs contains ambiguous input names/);
+  assert.match(result.errors.join("\n"), /with contains ambiguous input names/);
+  const f = fixture(source, null);
+  await assert.rejects(f.resume(), /ambiguous input names/);
+  assert.equal(f.state.ref, null);
+});
+
+test("a caller with a non-mapping with block is refused before tag creation", async () => {
+  const document = publicationYaml().parseDocument(callerSource);
+  document.setIn(["jobs", "release", "with"], "${{ inputs }}");
+  const source = document.toString();
+  assert.match(inspectReleaseCaller(source, () => canonical).errors.join("\n"), /with must be a mapping/);
+  const f = fixture(source, null);
+  await assert.rejects(f.resume(), /with must be a mapping/);
+  assert.equal(f.state.ref, null);
+});
 
 for (const [name, input] of Object.entries(reusableInputs)) {
   if (name === "release-enabled" || modeInputs.includes(name)) continue;

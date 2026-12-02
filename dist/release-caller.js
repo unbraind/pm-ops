@@ -105,7 +105,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         const dispatchInputs = mapping(mapping(trigger.workflow_dispatch).inputs);
         const legacy = metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1]);
         if (!legacy || "publication-commit" in dispatchInputs) {
-            errors.push(...publicationDispatchErrors(mapping(dispatchInputs["publication-commit"]), legacy && inputs["npm-publish"] === false ? { ...inputs, "release-enabled": true } : inputs));
+            errors.push(...publicationDispatchErrors(dispatchInputs, job.with));
         }
         // Audited legacy tools predate native continuation; retain their existing caller contract.
         if (!legacy) {
