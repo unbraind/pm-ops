@@ -11,6 +11,7 @@ import type { ReleaseApi } from "../scripts/release-continuation.ts";
 
 const repo = "unbraind/pm-ops", workflow = ".github/workflows/release.yml", commit = "1".repeat(40), main = "2".repeat(40);
 const tag = "v2026.11.06";
+const annotation = "3".repeat(40), nestedAnnotation = "4".repeat(40);
 const reference = { ref: "refs/tags/" + tag, object: { type: "commit", sha: commit } };
 const callerSource = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8");
 const run = { status: "completed", conclusion: "failure", head_sha: commit, head_branch: tag };
@@ -19,6 +20,7 @@ const run = { status: "completed", conclusion: "failure", head_sha: commit, head
 function fixture() {
   const state = { history: { total_count: 0, workflow_runs: [] } as unknown, ref: reference as unknown, blob: { sha: main } as unknown, loseTag: false, failRead: false, contents: { content: Buffer.from(callerSource).toString("base64"), encoding: "base64" } as unknown };
   const calls: string[] = [];
+  const tagObjects = new Map<string, unknown>();
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push(path);
     assert.doesNotMatch(path, /\/rulesets|\/protection$/);
@@ -30,6 +32,7 @@ function fixture() {
       if (state.ref && state.failRead) throw new Error("Tag read unavailable");
       return state.ref;
     }
+    if (path.includes("/git/tags/")) return tagObjects.get(path.split("/").at(-1) ?? "") ?? null;
     if (path.endsWith("/git/refs") && method === "POST") {
       assert.deepEqual(body, { ref: reference.ref, sha: commit });
       if (!state.loseTag) state.ref = reference;
@@ -39,7 +42,7 @@ function fixture() {
     assert.equal(method, "POST"); assert.ok(path.endsWith("/actions/workflows/release.yml/dispatches"));
     assert.deepEqual(body, { ref: reference.ref, inputs: { "publication-commit": commit } }); return {};
   };
-  return { state, calls, api, resume: () => resumeMergedRelease(repo, workflow, commit, main, tag, api) };
+  return { state, calls, api, tagObjects, resume: () => resumeMergedRelease(repo, workflow, commit, main, tag, api) };
 }
 
 test("exact-commit dispatch reuses an active run and retries a failed run with the same ref", async () => {
@@ -67,9 +70,16 @@ test("unpublishable dispatch fails with a remedy and preserves the original ref"
   }
   f.state.blob = { sha: main };
   f.state.loseTag = true;
-  for (const ref of [null, {}, { ...reference, object: null }, { ...reference, object: { type: "tag", sha: commit } }, { ...reference, object: { type: "commit", sha: main } }]) {
+  for (const ref of [null, {}, { ...reference, object: null }, { ...reference, object: { type: "commit", sha: main } }]) {
     f.state.ref = ref; await assert.rejects(f.resume(), /ref disagrees.*Inspect/);
   }
+  f.state.ref = { ...reference, object: { type: "tag", sha: annotation } };
+  for (const tagObject of [null, {}, { object: { type: "tag", sha: annotation } }, { object: { type: "tree", sha: commit } }]) {
+    f.tagObjects.set(annotation, tagObject);
+    await assert.rejects(f.resume(), /Unreadable release tag target/);
+  }
+  f.tagObjects.set(annotation, { object: { type: "commit", sha: main } });
+  await assert.rejects(f.resume(), /ref disagrees.*Inspect/);
   f.state.ref = reference;
   for (const history of [null, {}, { total_count: -1 }, { total_count: 0, workflow_runs: null }, { total_count: 1, workflow_runs: [] }]) {
     f.state.history = history; await assert.rejects(f.resume(), /Unreadable.*Retry/);
@@ -79,6 +89,16 @@ test("unpublishable dispatch fails with a remedy and preserves the original ref"
     await assert.rejects(f.resume(), /Inspect/);
   }
   assert.ok(!f.calls.some(path => path.endsWith("/dispatches")));
+});
+
+test("an annotated release tag that resolves to the protected merge dispatches like a lightweight tag", async () => {
+  const f = fixture();
+  f.state.ref = { ...reference, object: { type: "tag", sha: annotation } };
+  f.tagObjects.set(annotation, { object: { type: "tag", sha: nestedAnnotation } });
+  f.tagObjects.set(nestedAnnotation, { object: { type: "commit", sha: commit } });
+  assert.match(await f.resume(), /Requested/);
+  assert.ok(f.calls.some(path => path.endsWith("/dispatches")));
+  assert.ok(!f.calls.some(path => path.endsWith("/git/refs")));
 });
 
 test("a dispatch cannot race a tag move or deletion before read-back", async () => {
@@ -141,6 +161,25 @@ test("an incompatible caller leaves the merged receipt untagged and eligible for
       "        required: false\n      more-proof:\n        type: string\n        required: true\n        default: verified")).toString("base64"),
   };
   assert.match(await f.resume(), /Requested/);
+});
+
+test("main-only ref property gates are rejected before creating a release tag", async () => {
+  for (const enabled of [
+    "${{ github.ref_name == 'main' }}",
+    "${{ github['ref'] == 'refs/heads/main' }}",
+    "${{ GitHub [ 'REF_NAME' ] == 'main' }}",
+    "${{ github.repository == 'unbraind/pm-ops' && github.ref_type == 'branch' }}",
+  ]) {
+    const f = fixture();
+    f.state.ref = null;
+    f.state.contents = {
+      encoding: "base64",
+      content: Buffer.from(withCallerInput(callerSource, "release-enabled", enabled)).toString("base64"),
+    };
+    await assert.rejects(f.resume(), /Retire untouched intent.*admit the documented release tag guard/, enabled);
+    assert.equal(f.state.ref, null);
+    assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
+  }
 });
 
 test("cold publication caller parsing uses the trusted private runtime", () => {

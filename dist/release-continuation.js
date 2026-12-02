@@ -86,7 +86,9 @@ export function publicationDispatchErrors(commit, enabled) {
         || (commit.default !== undefined && commit.default !== ""))
         errors.push("publication-commit must be an optional string without a default value");
     const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
-    if (/\bgithub\.ref\b/i.test(String(enabled).replace(/\s+/g, " ").replace(tagGate, ""))) {
+    // Recognize direct ref properties in both dot and bracket notation.
+    const refDependent = /\bgithub\s*(?:\.\s*(?:ref(?:_name|_type|_protected)?|head_ref|base_ref)\b|\[\s*(['"])(?:ref(?:_name|_type|_protected)?|head_ref|base_ref)\1\s*\])/i;
+    if (refDependent.test(String(enabled).replace(/\s+/g, " ").replace(tagGate, ""))) {
         errors.push("Keep repository and approval checks in release-enabled and admit the documented release tag guard");
     }
     return errors;

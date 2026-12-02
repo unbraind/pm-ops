@@ -123,17 +123,22 @@ function identity(pr: RestPr): ContinuationPr {
     state: pr.state, merged: pr.merged, mergedSha: pr.merge_commit_sha };
 }
 
+/** Follow a tag ref to its commit, with a bound on annotated tag indirection. */
+export async function tagObjectCommit(api: ReleaseApi, repository: string, ref: { object: { type: string; sha: string } | null }): Promise<string> {
+  let target = ref.object;
+  for (let depth = 0; depth < 10 && target; depth++) {
+    if (target.type === "commit") return target.sha;
+    if (target.type !== "tag") break;
+    const annotated = await api(`repos/${repository}/git/tags/${target.sha}`) as typeof ref | null;
+    target = annotated?.object ?? null;
+  }
+  throw new Error("Unreadable release tag target. Inspect the ref before retrying.");
+}
+
 /** Resolve annotated tags to a commit and reject missing, cyclic or excessive indirection. */
 async function tagCommit(api: ReleaseApi, repository: string, tag: string): Promise<string | null> {
-  let ref = await api(`repos/${repository}/git/ref/tags/${tag}`) as { object: { type: string; sha: string } } | null;
-  if (!ref) return null;
-  for (let depth = 0; depth < 10; depth++) {
-    if (ref.object.type === "commit") return ref.object.sha;
-    if (ref.object.type !== "tag") break;
-    ref = await api(`repos/${repository}/git/tags/${ref.object.sha}`) as typeof ref;
-    if (!ref) break;
-  }
-  throw new Error("Unreadable release tag target");
+  const ref = await api(`repos/${repository}/git/ref/tags/${tag}`) as { object: { type: string; sha: string } } | null;
+  return ref ? tagObjectCommit(api, repository, ref) : null;
 }
 
 /** Calendar day used identically for npm times, GitHub publication dates and the daily cap. */

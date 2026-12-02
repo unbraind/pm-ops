@@ -358,7 +358,10 @@ test("tag continuation callers preserve repository and approval gates and accept
   const enabled = "${{ github.repository == 'example/package' && vars.PM_RELEASE_APPROVED == 'true' }}";
   assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled), canonical), []);
   for (const source of [replaceFixtureOnce(opted, "type: string", "type: boolean"), replaceFixtureOnce(opted, "required: false", "required: true"),
-    replaceFixtureOnce(opted, "required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}")]) {
+    replaceFixtureOnce(opted, "required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"),
+    withCallerInput(opted, "release-enabled", "${{ github.ref_name == 'main' }}"),
+    withCallerInput(opted, "release-enabled", "${{ github['ref'] == 'refs/heads/main' }}"),
+    withCallerInput(opted, "release-enabled", "${{ github.repository == 'example/package' && github.ref_name == 'main' }}")]) {
     assert.equal(inspectReleaseCaller(source, () => canonical).status, "refused");
   }
   for (const optional of ["", "        default: ''"]) assert.deepEqual(checkReleaseCaller(replaceFixtureOnce(opted, "        required: false", optional), canonical), []);

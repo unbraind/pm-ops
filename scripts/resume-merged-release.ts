@@ -6,7 +6,7 @@ import type * as Yaml from "yaml";
 import { publicationDispatchErrors } from "../release-continuation.ts";
 import { ensureReleaseRuntime, workflowToolsRoot } from "./release-runtime.ts";
 import { publicationTagRef } from "../release-provenance.ts";
-import type { ReleaseApi } from "./release-continuation.ts";
+import { tagObjectCommit, type ReleaseApi } from "./release-continuation.ts";
 
 /** Refuse an historical workflow whose dispatch would execute a different caller or local reusable job. */
 export async function assertPublicationWorkflow(repository: string, workflow: string, commit: string, main: string, api: ReleaseApi): Promise<void> {
@@ -81,8 +81,9 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
     if (active) throw new Error("Release tag disappeared while a dispatch was active. Inspect the caller run before retrying.");
     await api(repo + "/git/refs", "POST", { ref: fullRef, sha: commit });
   }
-  const ref = await api(refPath) as { ref: string; object: { type: string; sha: string } } | null;
-  if (ref?.ref !== fullRef || ref.object?.type !== "commit" || ref.object.sha !== commit) {
+  const ref = await api(refPath) as { ref?: string; object?: { type: string; sha: string } } | null;
+  const resolved = ref?.ref === fullRef && ref.object ? await tagObjectCommit(api, repository, { object: ref.object }) : null;
+  if (resolved !== commit) {
     throw new Error("Release continuation ref disagrees with the protected merge. Inspect the ref before retrying.");
   }
   if (active) return "Exact-commit publication is pending for " + commit;
