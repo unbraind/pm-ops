@@ -2,8 +2,8 @@
 import "./provenance-trust-fixture.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "../subprocess.ts";
+import { copyFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "../subprocess.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -53,9 +53,12 @@ function remoteFixture() {
     if (path.endsWith("/actions/runs/30/attempts/1")) return publicationRun;
     if (path.includes("/actions/runs/")) return run;
     if (path.includes("/actions/artifacts/")) return artifact;
+    if (path.includes("/contents/.github/workflows/")) return { sha: "d".repeat(40), encoding: "base64",
+      content: readFileSync(new URL("../templates/release-caller.yml", import.meta.url)).toString("base64") };
     if (path.includes("/git/ref/heads/")) return { object: { sha: state.main } };
+    if (path.includes("/compare/")) return { status: "ahead", merge_base_commit: { sha: pr.merge_commit_sha } };
     if (path.includes("/git/commits/")) return { tree: { sha: state.tree }, parents: state.parents.map(sha => ({ sha })) };
-    if (path.startsWith("repos/unbraind/pm-ops/contents/package.json?")) return { content: Buffer.from(JSON.stringify({ name: "pm-ops", version: c.opsVersion })).toString("base64") };
+    if (path.startsWith("repos/unbraind/pm-ops/contents/package.json?") && path !== `repos/${c.repository}/contents/package.json?ref=${pr.merge_commit_sha}`) return { content: Buffer.from(JSON.stringify({ name: "pm-ops", version: c.opsVersion })).toString("base64") };
     if (path.includes("/contents/package.json?")) return { content: Buffer.from(JSON.stringify({ name: state.pkgName, version: state.pkgVersion })).toString("base64") };
     if (path.includes("/contents/Cargo.toml?")) return { content: Buffer.from('[package]\nversion = "' + state.pkgVersion + '"\n').toString("base64") };
     if (path.includes("/git/ref/tags/")) return state.tag ? { object: { type: "commit", sha: state.tag } } : null;
@@ -69,7 +72,7 @@ function remoteFixture() {
     if (path === c.packageName) return { time: { "2026.11.5": state.npmPublishedAt, ...(state.occupied ? { [c.version]: state.coordinatePublishedAt } : {}) } };
     if (path === `${c.packageName}/${c.version}` && state.occupied) return { dist: { integrity: "sha512-other" } };
     if (path === `${c.packageName}/${c.version}`) return state.registry ? { dist: { integrity: c.packageIntegrity, attestations: { url: "https://registry.npmjs.org/-/fixture-proof" } } } : null;
-    const payload = Buffer.from(JSON.stringify({ subject: [{ digest: { sha512: Buffer.from(c.packageIntegrity.slice(7), "base64").toString("hex") } }], predicate: { buildDefinition: { externalParameters: { workflow: { repository: "https://github.com/" + c.repository, path: c.workflow, ref: "refs/heads/main" } }, resolvedDependencies: [{ digest: { gitCommit: e.pr.mergedSha } }] }, runDetails: { metadata: { invocationId: `https://github.com/${c.repository}/actions/runs/30/attempts/1` } } } })).toString("base64");
+    const payload = Buffer.from(JSON.stringify({ subject: [{ digest: { sha512: Buffer.from(c.packageIntegrity.slice(7), "base64").toString("hex") } }], predicate: { buildDefinition: { externalParameters: { workflow: { repository: "https://github.com/" + c.repository, path: c.workflow, ref: (publicationRun.head_branch === c.tag ? "refs/tags/" : "refs/heads/") + publicationRun.head_branch } }, resolvedDependencies: [{ digest: { gitCommit: e.pr.mergedSha } }] }, runDetails: { metadata: { invocationId: `https://github.com/${c.repository}/actions/runs/30/attempts/1` } } } })).toString("base64");
     return { attestations: [{ predicateType: "https://slsa.dev/provenance/v1", bundle: { dsseEnvelope: { payload } } }] };
   };
   const options = { publishingWorkflowRef: "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main", repository: c.repository, triggerSha: e.triggerSha, workflow: c.workflow, configDigest: c.configDigest, timezone: "Europe/Vienna", now: "2026-11-06T05:00:00Z" };
@@ -91,8 +94,9 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
     PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
-  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT"].map(key => [key, process.env[key]]));
+  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
   Object.assign(process.env, values);
+  process.env.GITHUB_REF = "refs/heads/main";
   const refresh = () => {
     f.c.configDigest = releaseConfigDigest({}); f.c.packageSha256 = releaseDigest("verified bytes"); f.c.notesSha256 = releaseDigest("verified notes");
     f.c.packageIntegrity = `sha512-${createHash("sha512").update("verified bytes").digest("base64")}`;
@@ -931,14 +935,19 @@ test("crash after hook success but before completion journal refuses automatic r
 });
 
 
-test("fresh daily probe retires stranded unpublished intent and admits later preparation with leased branch reuse", async () => {
+/** Keep a real retirement cause independent of the later, unrelated main commit. */
+function advanceWithChangedSquash(f: ReturnType<typeof remoteFixture>): void {
+  f.state.tree = "8".repeat(40);
+  f.state.main = process.env.TRIGGER_SHA = "9".repeat(40);
+}
+
+test("fresh daily probe retires a changed squash tree with unpublished intent and admits later preparation with leased branch reuse", async () => {
   await withAdapter(async f => {
-    f.state.main = "9".repeat(40); process.env.TRIGGER_SHA = f.state.main;
+    advanceWithChangedSquash(f);
     await assert.rejects(runReleaseContinuation("verify"), /current-source identity/);
     await assert.rejects(runReleaseContinuation("attempt"), /not admitted/);
-    await runReleaseContinuation("probe");
-    assert.match(readFileSync(join(f.root, "output"), "utf8"), /action=stranded/);
-    assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=false/);
+    const output = await probeOutput(f);
+    assert.match(output, /pending=false\naction=stranded\nretired=true\n/);
     assert.equal(parseCandidateReceipt(f.pr.body), null);
     assert.deepEqual(parseCandidateReceipt(f.pr.body, true), f.receipt);
     assert.ok(f.state.comments.some(comment => comment.body.includes("Retired unpublished release")));
@@ -952,6 +961,7 @@ test("old delivery cannot retire a stranded receipt and attested repair survives
     f.state.main = "9".repeat(40);
     await runReleaseContinuation("probe");
     assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=true/);
+    assert.match(readFileSync(join(f.root, "output"), "utf8"), /retired=false/);
     assert.equal(f.calls.filter(call => call.method !== "GET").length, 0);
     assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
     Object.assign(f.state, { registry: true });
@@ -964,7 +974,7 @@ test("old delivery cannot retire a stranded receipt and attested repair survives
 
 test("stranded retirement refuses failed or unconfirmed writes and retains exact intent", async () => {
   await withAdapter(async f => {
-    f.state.main = "9".repeat(40); process.env.TRIGGER_SHA = f.state.main;
+    advanceWithChangedSquash(f);
     f.control.write404 = true;
     await assert.rejects(runReleaseContinuation("probe"), /GitHub API refused POST/);
     Object.assign(f.control, { write404: false, ignorePersistence: true });
@@ -1036,7 +1046,7 @@ test("preparation stamp binds a fresh run even when version metadata is already 
 
 test("fresh retirement and retired-branch reuse refuse an intent changed after discovery", async () => {
   for (const transition of ["probe", "retired-branch"]) await withAdapter(async f => {
-    f.state.main = "9".repeat(40); process.env.TRIGGER_SHA = f.state.main;
+    advanceWithChangedSquash(f);
     if (transition === "retired-branch") f.pr.body = retiredCandidateBody(f.receipt, "Retired");
     const transport = globalThis.fetch; let reads = 0;
     globalThis.fetch = async (input, init) => {
@@ -1087,9 +1097,11 @@ test("a changed squash parent or tree retires on current main, allowing the next
     assert.equal(f.state.main, f.e.pr.mergedSha);
     await assert.rejects(runReleaseContinuation("verify"), /current-source identity/);
     await runReleaseContinuation("probe");
-    assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=false/);
+    const output = readFileSync(join(f.root, "output"), "utf8");
+    assert.match(output, /pending=false\naction=stranded/);
+    assert.match(output, /^merged=true$/m);
     assert.equal(parseCandidateReceipt(f.pr.body), null);
-    assert.ok(f.state.comments.some(comment => comment.body.includes("Fresh preparation is required")));
+    assert.ok(f.state.comments.some(comment => comment.body.includes("squash parent, tree or package version") && comment.body.includes("previous published tag")));
     assert.equal(f.calls.some(call => call.method !== "GET" && /releases|git\/refs/.test(call.path)), false);
     assert.equal((await freshPreparation(f)).version, f.c.version);
   });
@@ -1165,6 +1177,7 @@ test("changed caller config retires open or merged unpublished intent even when 
     process.env.NPM_PROJECT_DIR = "new-project";
     await runReleaseContinuation("probe");
     assert.match(readFileSync(join(f.root, "output"), "utf8"), /pending=false/);
+    assert.match(readFileSync(join(f.root, "output"), "utf8"), /retired=true/);
     assert.equal(parseCandidateReceipt(f.pr.body), null);
     assert.ok(!f.calls.some(call => call.path.includes("contents/new-project")));
     if (!merged) {
@@ -1334,6 +1347,9 @@ test("publishing signer uses the job ref while resumed preparation retains its i
   assert.notEqual(result.signerWorkflow.split("@")[1], result.toolsSha);
   f.options.publishingWorkflowRef = "unbraind/pm-ops/.github/workflows/daily-release.yml@" + "9".repeat(40);
   assert.equal((await f.inspect()).signerWorkflow, f.options.publishingWorkflowRef);
+  const tag = f.c.tag, local = "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/tags/" + tag;
+  assert.equal(publishingSignerWorkflow(local, tag), local);
+  assert.throws(() => publishingSignerWorkflow(local, "v2026.11.07"), /Untrusted/);
   assert.equal(publishingSignerWorkflow("unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main"), "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main");
 });
 
@@ -1563,5 +1579,173 @@ test("occupied-coordinate retirement refuses ambiguous history, registry errors 
     f.state.registryUnavailable = false; process.env.TRIGGER_SHA = "9".repeat(40);
     assert.match(await probeOutput(f), /pending=true/);
     assertIntentRetained(f);
+  });
+});
+
+test("scheduled reconciliation after an unrelated commit dispatches the merge, publishes its bytes and retries tag and Release repair", async () => {
+  await withAdapter(async f => {
+    const repo = join(f.root, "git"), remote = join(f.root, "origin.git");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "--bare", remote); git("init", "-b", "main");
+    git("config", "user.name", "Release Test"); git("config", "user.email", "release@example.org");
+    git("commit", "--allow-empty", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    git("switch", "-c", f.pr.head.ref);
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ name: f.c.packageName, version: f.c.version }));
+    git("add", "package.json"); git("commit", "-m", "verified metadata");
+    f.c.headSha = f.pr.head.sha = git("rev-parse", "HEAD");
+    f.artifact.name = "verified-daily-release-" + f.c.headSha;
+    git("switch", "main"); git("merge", "--squash", f.pr.head.ref); git("commit", "-m", "protected release merge");
+    const merged = git("rev-parse", "HEAD");
+    f.c.tree = f.state.tree = git("rev-parse", "HEAD^{tree}");
+    git("commit", "--allow-empty", "-m", "unrelated sync");
+    const advanced = git("rev-parse", "HEAD");
+    git("remote", "add", "origin", remote); git("push", "origin", "main");
+    f.c.baseSha = f.run.head_sha = base; f.state.parents = [base];
+    f.pr.merge_commit_sha = f.e.pr.mergedSha = f.publicationRun.head_sha = merged;
+    f.state.main = process.env.TRIGGER_SHA = advanced; f.refresh();
+    assert.match(await probeOutput(f), /pending=true\naction=resume/);
+    assertIntentRetained(f);
+    const ref = "refs/tags/" + f.c.tag;
+    const transport = globalThis.fetch;
+    let creations = 0, dispatches = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input), authorization = new Headers(init?.headers).get("Authorization");
+      assert.equal(authorization, url.startsWith("https://api.github.com/") ? "Bearer synthetic-token" : null);
+      assert.doesNotMatch(url, /\/rulesets\/|\/protection$/);
+      if (url.endsWith("/git/ref/" + ref.slice(5))) return f.state.tag
+        ? Response.json({ ref, object: { type: "commit", sha: f.state.tag } }) : new Response("{}", { status: 404 });
+      if (url.endsWith("/git/refs")) {
+        assert.deepEqual(JSON.parse(String(init?.body)), { ref, sha: merged });
+        git("--git-dir", remote, "update-ref", ref, merged, "0".repeat(40));
+        f.state.tag = git("--git-dir", remote, "rev-parse", ref); creations++;
+        return Response.json({});
+      }
+      if (url.includes("/workflows/release.yml/runs?")) return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.endsWith("/workflows/release.yml/dispatches")) {
+        assert.equal(f.state.tag, merged); assert.deepEqual(JSON.parse(String(init?.body)), { ref, inputs: { "publication-commit": merged } });
+        dispatches++;
+        return dispatches === 1 ? new Response("{}", { status: 503 }) : Response.json({});
+      }
+      return transport(input, init);
+    };
+    process.env.MERGED_SHA = merged;
+    for (const [object, field, wrong] of [
+      [f.pr.user, "login", "someone"], [f.pr.head, "sha", advanced], [f.pr, "merge_commit_sha", advanced],
+      [f.pr, "state", "open"], [f.pr, "merged", false], [f.pr, "body", "No active receipt"], [f.pr, "body", null],
+    ] as const) {
+      const previous = Reflect.get(object, field);
+      Reflect.set(object, field, wrong);
+      await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*Owned merged PR/);
+      Reflect.set(object, field, previous);
+    }
+    process.env.RELEASE_PR_NUMBER = "0";
+    await assert.rejects(runReleaseContinuation("resume-merged"), /Invalid candidate PR number/);
+    process.env.RELEASE_PR_NUMBER = "42";
+    assert.equal(creations, 0);
+    await assert.rejects(runReleaseContinuation("resume-merged"), /receipt retained.*publication-commit input.*actions: write.*503/);
+    assert.match(await probeOutput(f), /action=resume/);
+    await runReleaseContinuation("resume-merged");
+    assert.equal(creations, 1); assert.equal(dispatches, 2); assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+    f.options.publishingWorkflowRef = "unbraind/pm-ops/.github/workflows/daily-release.yml@" + f.c.toolsSha;
+    Object.assign(process.env, { TRIGGER_SHA: merged, PUBLICATION_COMMIT: merged, GITHUB_REF: ref, PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef });
+    assert.match(await probeOutput(f), /action=publish/);
+    await runReleaseContinuation("verify");
+    Object.assign(f.state, { tag: advanced });
+    await assert.rejects(runReleaseContinuation("attempt"), /tag moved or disappeared/);
+    assert.ok(!f.state.comments.length);
+    Object.assign(f.state, { tag: merged });
+    const workflow = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8"));
+    const step = (name: string): string => workflow.jobs.release.steps.find((entry: { name: string }) => entry.name === name).run;
+    const execute = (command: string) => execFileSync("bash", ["-eu", "-o", "pipefail", "-c", command], {
+      cwd: repo, env: { ...process.env, REPO_NAME: "package", MERGED_SHA: merged, VERIFIED_TREE: f.c.tree, RELEASE_TAG: f.c.tag },
+    });
+    execute(step("Verify merged release")); assert.equal(git("rev-parse", "HEAD"), merged);
+    await runReleaseContinuation("attempt");
+    const publish = step("Publish npm package").match(/publish_with_provenance\(\) \{[\s\S]*?\n\}/)![0];
+    writeFileSync(join(f.root, "npm"), '#!/bin/sh\nset -eu\n[ "$*" = "publish ./release-artifact/package.tgz --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org" ]\ncp "$2" "$RUNNER_TEMP/registry.tgz"\n');
+    execute(publish + "\npublish_with_provenance");
+    assert.equal(releaseDigest(readFileSync(join(f.root, "registry.tgz"))), f.c.packageSha256);
+    f.state.registry = true;
+    Object.assign(f.publicationRun, { head_branch: f.c.tag, event: "workflow_dispatch", path: f.c.workflow + "@" + ref, actor: { login: "github-actions[bot]" },
+      referenced_workflows: [{ path: f.options.publishingWorkflowRef, sha: f.options.publishingWorkflowRef.split("@")[1] }] });
+    // Retry on main after npm accepted the package but before GitHub Release creation.
+    Object.assign(process.env, { TRIGGER_SHA: advanced, GITHUB_REF: "refs/heads/main" });
+    assert.match(await probeOutput(f), /action=recover/);
+    await assert.rejects(runReleaseContinuation("attempt"), /not admitted/);
+    execute(step("Push release tag"));
+    f.state.tag = git("--git-dir", remote, "rev-parse", f.c.tag);
+    assert.equal(f.state.tag, merged); assert.notEqual(f.state.tag, advanced);
+    copyFileSync(join(f.root, "gh"), join(f.root, "gh-checks"));
+    writeFileSync(join(f.root, "gh"), '#!/bin/sh\nset -eu\nif [ "$1" = release ]; then\n  [ "$2" = create ] || exit 1\n  [ "$3" = "$RELEASE_TAG" ] && [ "$(git rev-parse "$3")" = "$MERGED_SHA" ] && [ "${10}" = --verify-tag ] || exit 2\n  git rev-parse "$3" > "$RUNNER_TEMP/release-sha"\nelse exec "$RELEASE_FIXTURE/gh-checks" "$@"\nfi\n');
+    execute(step("Create GitHub release"));
+    assert.equal(readFileSync(join(f.root, "release-sha"), "utf8").trim(), merged);
+    f.state.release = true;
+    assert.match(await probeOutput(f), /action=complete/);
+    await runReleaseContinuation("complete");
+    assert.match(f.pr.body, new RegExp("published and reconciled at " + merged));
+  });
+});
+
+test("divergent or unreadable ancestry and mismatched publication dispatches retain merged intent", async () => {
+  await withAdapter(async f => {
+    const transport = globalThis.fetch;
+    f.state.main = process.env.TRIGGER_SHA = "9".repeat(40);
+    for (const comparison of [null, { status: "diverged" }, { status: "ahead" }, { status: "ahead", merge_base_commit: {} }]) {
+      globalThis.fetch = (input, init) => String(input).includes("/compare/") ? Promise.resolve(Response.json(comparison)) : transport(input, init);
+      await assert.rejects(runReleaseContinuation("probe"), /Cannot prove.*Restore its ancestry/);
+    }
+    globalThis.fetch = (input, init) => String(input).includes("/contents/.github/workflows/") && String(input).endsWith(f.state.main)
+      ? Promise.resolve(Response.json({ sha: "5".repeat(40) })) : transport(input, init);
+    process.env.TRIGGER_SHA = f.e.pr.mergedSha!;
+    await assert.rejects(runReleaseContinuation("attempt"), /workflow changed.*reconcile the retained receipt/);
+    process.env.TRIGGER_SHA = f.state.main;
+    Object.assign(globalThis, { fetch: transport });
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = process.env.TRIGGER_SHA;
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    process.env.TRIGGER_SHA = f.e.pr.mergedSha!;
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = process.env.TRIGGER_SHA;
+    f.pr.merged = false; f.pr.state = "open";
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    Object.assign(f.pr, { merged: true, state: "closed" });
+    process.env.RELEASE_CONFIG = '{"node-version":"26"}';
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    process.env.RELEASE_CONFIG = "{}";
+    for (const tag of [null, "8".repeat(40)]) {
+      f.state.tag = tag;
+      await assert.rejects(runReleaseContinuation("probe"), /tag moved or disappeared/);
+    }
+    f.state.tag = f.e.pr.mergedSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    await assert.rejects(runReleaseContinuation("probe"), /Tag dispatch cannot retire/);
+    delete process.env.RETIRE_UNPUBLISHED;
+    process.env.GITHUB_REF = "refs/tags/v2099.12.31";
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = f.state.main;
+    await assert.rejects(runReleaseContinuation("probe"), /no longer matches/);
+    process.env.PUBLICATION_COMMIT = process.env.TRIGGER_SHA;
+    Object.assign(f.state, { tree: "9".repeat(40) });
+    await assert.rejects(runReleaseContinuation("probe"), /source changed/);
+    Object.assign(f.pr.user, { login: "foreign" });
+    await assert.rejects(runReleaseContinuation("probe"), /no owned active receipt/);
+    assertIntentRetained(f);
+  });
+});
+
+test("self-pilot dispatch authenticates the local reusable job at the protected merge", async () => {
+  await withAdapter(async f => {
+    const repository = "unbraind/pm-ops", merged = f.e.pr.mergedSha!;
+    f.c.repository = f.options.repository = f.run.repository.full_name = f.pr.head.repo.full_name = f.pr.base.repo.full_name = repository;
+    process.env.GITHUB_REF = "refs/tags/" + f.c.tag;
+    process.env.PUBLICATION_COMMIT = f.state.tag = merged;
+    f.options.publishingWorkflowRef = repository + "/.github/workflows/daily-release.yml@" + process.env.GITHUB_REF;
+    f.refresh();
+    f.options.configDigest = f.c.configDigest;
+    const result = await f.inspect();
+    assert.equal(result.action, "publish"); assert.equal(result.signerWorkflow, f.options.publishingWorkflowRef);
   });
 });

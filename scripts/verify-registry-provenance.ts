@@ -1,6 +1,6 @@
 /** Authenticate a registry envelope before publication repair or receipt completion. */
 import { readFileSync } from "node:fs";
-import { originalPublicationSigner, verifyRegistryProvenance, type verifySigstoreBundle } from "../release-provenance.ts";
+import { originalPublicationSigner, publicationIdentity, verifyRegistryProvenance, type verifySigstoreBundle } from "../release-provenance.ts";
 import { ensureReleaseRuntime } from "./release-runtime.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 
@@ -22,11 +22,17 @@ export async function runVerifyRegistryProvenance(envelope: unknown, readRun = r
   const signerWorkflow = process.env.PROVENANCE_SIGNER_WORKFLOW;
   if (signerWorkflow !== undefined && !/^[\w.-]+\/[\w.-]+\/\.github\/workflows\/[\w.-]+\.ya?ml@(?:refs\/heads\/[\w./-]+|refs\/tags\/[\w.-]+|[a-f0-9]{40})$/.test(signerWorkflow)) throw new Error("Missing provenance signer identity");
   ensureReleaseRuntime();
-  const identity = { repository, workflow, ref: "refs/heads/main", commit, integrity, signerWorkflow };
-  if (process.env.PROVENANCE_RECOVERY === "true" && signerWorkflow === undefined) {
-    try { if (await verifyRegistryProvenance(envelope, identity, verify)) return true; }
-    catch { /* A reusable certificate must be checked against the original trusted run, never decoded claims alone. */ }
-    return verifyRegistryProvenance(envelope, { ...identity, signerWorkflow: await originalPublicationSigner(envelope, identity, readRun) }, verify);
+  const identity = publicationIdentity(envelope, { repository, workflow, ref: "refs/heads/main", commit, integrity, signerWorkflow }, process.env.EXPECTED_TAG);
+  if (process.env.PROVENANCE_RECOVERY === "true") {
+    const legacySource = identity.ref === "refs/heads/main";
+    if (legacySource && signerWorkflow !== undefined) return verifyRegistryProvenance(envelope, identity, verify);
+    if (legacySource) {
+      try { if (await verifyRegistryProvenance(envelope, identity, verify)) return true; }
+      catch { /* Resolve the reusable signer from the original trusted run. */ }
+    }
+    const original = await originalPublicationSigner(envelope, identity, readRun);
+    if (signerWorkflow !== undefined && signerWorkflow !== original) throw new Error("Configured signer disagrees with the original publication run");
+    return verifyRegistryProvenance(envelope, { ...identity, signerWorkflow: original }, verify);
   }
   return verifyRegistryProvenance(envelope, identity, verify);
 }

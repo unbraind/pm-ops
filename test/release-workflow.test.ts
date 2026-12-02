@@ -430,7 +430,7 @@ test("publication is proven possible before anything is mutated", () => {
   // this job's `id-token: write` held. A workflow_dispatch from a feature ref
   // would execute repository-controlled code with release privileges. The job
   // itself has to be gated.
-  assert.match(releaseJobSource(), /if: inputs.release-enabled && github.ref == 'refs\/heads\/main'/);
+  assert.match(releaseJobSource(), /if: inputs.release-enabled && \(github.ref == 'refs\/heads\/main' \|\| \(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions\[bot\]'/);
   assert.match(executable(stepSource("Check release ref")), /refs\/heads\/main/);
   const publishing = releaseJobSource();
   const releasePreflight = publishing.indexOf("- name: Verify npm will accept this workflow's OIDC identity");

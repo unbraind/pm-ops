@@ -185,15 +185,21 @@ test("candidate validation refuses malformed persisted intent before effects and
 });
 
 
-test("advanced main strands unpublished bytes but permits already-attested repair without republishing", () => {
+test("advanced main admits only the merge trigger for new npm publication and permits attested repair", () => {
   const c = candidateFixture(), e = evidenceFixture();
-  for (const change of [(e: ContinuationEvidence) => { e.mainSha = "9".repeat(40); }, (e: ContinuationEvidence) => { e.triggerSha = "9".repeat(40); }]) {
-    change(e); assert.equal(decideReleaseContinuation(c, e), "stranded");
-  }
+  e.mainSha = "9".repeat(40);
+  assert.throws(() => decideReleaseContinuation(c, e), /Cannot prove.*ancestry/);
+  e.mergeIsAncestorOfMain = true;
+  assert.equal(decideReleaseContinuation(c, e), "publish");
+  e.triggerSha = e.mainSha;
+  assert.equal(decideReleaseContinuation(c, e), "resume");
+  assert.equal(decideReleaseContinuation({ ...c, npmPublish: false }, e), "publish");
   e.registry = "verified"; assert.equal(decideReleaseContinuation(c, e), "recover");
   e.registry = "absent"; e.tagSha = e.pr.mergedSha;
+  assert.equal(decideReleaseContinuation(c, e), "resume");
+  e.releaseSha = e.tagSha;
   assert.throws(() => decideReleaseContinuation(c, e), /operator reconciliation/);
-  e.tagSha = null; e.attempted = true;
+  e.releaseSha = null; e.tagSha = null; e.attempted = true;
   assert.throws(() => decideReleaseContinuation(c, e), /ambiguous/);
 });
 
