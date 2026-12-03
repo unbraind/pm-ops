@@ -1,6 +1,6 @@
 # Private release verification runtime
 
-The trusted workflow checkout installs this locked, script-disabled runtime only when registry provenance needs verification. Normal pm-ops package consumers do not install it. An empty reconciliation does not install anything.
+The trusted workflow checkout installs this locked, script-disabled runtime when registry provenance needs verification or a pending tag handoff needs to parse the matched caller YAML. Normal pm-ops package consumers do not install it. An empty reconciliation does not install anything.
 
 CI first runs both release gates against the root installation, then installs this private lockfile with strict engine checks and repeats the real provenance tests against it. Independently updated private dependencies therefore receive execution coverage before auto-merge.
 

@@ -12,7 +12,7 @@ import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { CAPTURE_LIMIT, CaptureRefusal, spawnSync } from "../subprocess.ts";
 import { runCmd } from "./command-test-helpers.ts";
-import { withCallerInput } from "./fixture-contracts.ts";
+import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 
 const { releasedSha, canonical, caller, api } = releaseCallerFixture();
 
@@ -348,4 +348,53 @@ test("offline CLI rejects missing checks-read while preserving valid deferral an
       assert.match(result.stderr, fixture.diagnostic);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("tag continuation callers preserve repository and approval gates and accept the automated dispatch", () => {
+  const opted = caller;
+  for (const file of ["../templates/release-caller.yml", "../.github/workflows/release.yml"]) {
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /publication-commit:[\s\S]*?type: string\s+required: false/);
+  }
+  const enabled = "${{ github.repository == 'example/package' && vars.PM_RELEASE_APPROVED == 'true' }}";
+  assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled), canonical), []);
+  for (const source of [replaceFixtureOnce(opted, "type: string", "type: boolean"), replaceFixtureOnce(opted, "required: false", "required: true"),
+    replaceFixtureOnce(opted, "required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"),
+    withCallerInput(opted, "release-enabled", "${{ github.ref_name == 'main' }}"),
+    withCallerInput(opted, "release-enabled", "${{ github['ref'] == 'refs/heads/main' }}"),
+    withCallerInput(opted, "release-enabled", "${{ github.repository == 'example/package' && github.ref_name == 'main' }}")]) {
+    assert.equal(inspectReleaseCaller(source, () => canonical).status, "refused");
+  }
+  for (const optional of ["", "        default: ''"]) assert.deepEqual(checkReleaseCaller(replaceFixtureOnce(opted, "        required: false", optional), canonical), []);
+  const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
+  assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled.replace(" }}", " && " + tagGate + " }}")), canonical), []);
+  const mainOnly = withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
+  const githubOnly = withCallerInput(mainOnly, "npm-publish", false);
+  assert.deepEqual(checkReleaseCaller(githubOnly, canonical), []);
+  const legacy = replaceFixtureOnce(opted, [
+    "      publication-commit:",
+    "        description: Protected merge SHA supplied by automated tag continuation",
+    "        type: string",
+    "        required: false",
+    "",
+  ].join("\n"), "");
+  assert.deepEqual(checkReleaseCaller(withCallerInput(legacy, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"), canonical), []);
+});
+
+test("publication-commit dispatch declaration is required outside audited legacy pins", () => {
+  const sha = "e".repeat(40), tag = "v2099.01.01";
+  const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.19", tag);
+  const resolveTags = () => ({ ...canonical, [tag]: sha });
+  const githubOnly = withCallerInput(withCallerInput(current, "npm-publish", false),
+    "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
+  for (const [name, source, expected] of [
+    ["new pin with dispatch input", current, "verified"],
+    ["new pin with missing dispatch input", replaceFixtureOnce(current, "      publication-commit:", "      other-input:"), "refused"],
+    ["GitHub-only caller with main-only approval", githubOnly, "verified"],
+    ["GitHub-only caller still needs the dispatch declaration", replaceFixtureOnce(githubOnly, "      publication-commit:", "      other-input:"), "refused"],
+    ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified"],
+  ] as const) {
+    const result = inspectReleaseCaller(source, resolveTags);
+    assert.equal(result.status, expected, name);
+    if (expected === "refused") assert.match(result.errors.join("\n"), /publication-commit.*optional string/);
+  }
 });

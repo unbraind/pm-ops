@@ -1,10 +1,13 @@
 /** Trusted workflow adapter. An empty probe uses only Node built-ins and performs no installation. */
 import { execFileSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { assertReleaseHookHeadingDate, releaseCommitDay, resolveChangelogHooks } from "../release-changelog-options.ts";
+import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
+import { assertPublicationWorkflow, resumeMergedRelease } from "./resume-merged-release.ts";
 import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./release-runtime.ts";
-import { originalPublicationSigner, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
+import { originalPublicationSigner, publicationTagRef, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
 import { pathToFileURL } from "node:url";
 import {
   cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, releaseConfigDigest, releaseDigest, validateReleaseCandidate, verifyReleaseHandoff,
@@ -521,17 +524,22 @@ function identity(pr: RestPr): ContinuationPr {
     state: pr.state, merged: pr.merged, mergedSha: pr.merge_commit_sha };
 }
 
+/** Follow a tag ref to its commit, with a bound on annotated tag indirection. */
+export async function tagObjectCommit(api: ReleaseApi, repository: string, ref: { object: { type: string; sha: string } | null }): Promise<string> {
+  let target = ref.object;
+  for (let depth = 0; depth < 10 && target; depth++) {
+    if (target.type === "commit") return target.sha;
+    if (target.type !== "tag") break;
+    const annotated = await api(`repos/${repository}/git/tags/${target.sha}`) as typeof ref | null;
+    target = annotated?.object ?? null;
+  }
+  throw new Error("Unreadable release tag target. Inspect the ref before retrying.");
+}
+
 /** Resolve annotated tags to a commit and reject missing, cyclic or excessive indirection. */
 async function tagCommit(api: ReleaseApi, repository: string, tag: string): Promise<string | null> {
-  let ref = await api(`repos/${repository}/git/ref/tags/${tag}`) as { object: { type: string; sha: string } } | null;
-  if (!ref) return null;
-  for (let depth = 0; depth < 10; depth++) {
-    if (ref.object.type === "commit") return ref.object.sha;
-    if (ref.object.type !== "tag") break;
-    ref = await api(`repos/${repository}/git/tags/${ref.object.sha}`) as typeof ref;
-    if (!ref) break;
-  }
-  throw new Error("Unreadable release tag target");
+  const ref = await api(`repos/${repository}/git/ref/tags/${tag}`) as { object: { type: string; sha: string } } | null;
+  return ref ? tagObjectCommit(api, repository, ref) : null;
 }
 
 /** Calendar day used identically for npm times, GitHub publication dates and the daily cap. */
@@ -557,7 +565,7 @@ async function registryProof(c: ReleaseCandidate, merged: string, readRegistry: 
   if (metadata.dist.integrity !== c.packageIntegrity || !url?.startsWith("https://registry.npmjs.org/")) return { state: "unverified" };
   const envelope = await readRegistry(url.slice("https://registry.npmjs.org/".length));
   if (!verify) ensureReleaseRuntime();
-  const identity: ProvenanceIdentity = { repository: c.repository, workflow: c.workflow, ref: "refs/heads/" + c.defaultBranch, commit: merged, integrity: c.packageIntegrity, signerWorkflow };
+  const identity: ProvenanceIdentity = publicationIdentity(envelope, { repository: c.repository, workflow: c.workflow, ref: "refs/heads/" + c.defaultBranch, commit: merged, integrity: c.packageIntegrity, signerWorkflow }, c.tag);
   identity.signerWorkflow = await originalPublicationSigner(envelope, identity, api);
   return { state: await verifyRegistryProvenance(envelope, identity, verify) ? "verified" : "unverified", signerWorkflow: identity.signerWorkflow };
 }
@@ -587,7 +595,8 @@ async function preparationConclusion(api: ReleaseApi, repository: string, c: Rel
 }
 
 /** Bind the signer to GitHub's executing reusable job ref, independently of preparation tools. */
-export function publishingSignerWorkflow(workflowRef: string): string {
+export function publishingSignerWorkflow(workflowRef: string, selfPublicationTag?: string): string {
+  if (selfPublicationTag && workflowRef === "unbraind/pm-ops/.github/workflows/daily-release.yml@" + publicationTagRef(selfPublicationTag)) return workflowRef;
   if (!/^unbraind\/pm-ops\/\.github\/workflows\/daily-release\.yml@(refs\/heads\/main|[a-f0-9]{40})$/.test(workflowRef)) {
     throw new Error("Untrusted publishing job workflow ref");
   }
@@ -661,7 +670,9 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   if (JSON.stringify(selected.receipt) !== JSON.stringify(receipt)) throw new Error("Candidate receipt changed during reconciliation");
   const pr = selected.journal ? await checkCandidateState(latest, options.repository, api) : latest;
   const main = await api(`${repo}/git/ref/heads/${metadata.default_branch}`) as { object: { sha: string } };
+  const isResumeRun = process.env.GITHUB_REF?.startsWith("refs/tags/");
   if (options.retireUnpublished === true) {
+    if (isResumeRun) throw new Error("Tag dispatch cannot retire intent. Retry reconciliation on main.");
     const tagSha = await tagCommit(api, options.repository, c.tag);
     const release = await api(`${repo}/releases/tags/${c.tag}`);
     const comments = (await pages<{ user: { login: string }; body: string; created_at: string }>(api, `${repo}/issues/${pr.number}/comments`))
@@ -693,7 +704,10 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   const referenced = run.referenced_workflows?.filter(item => item.path.startsWith("unbraind/pm-ops/.github/workflows/daily-release.yml@")) ?? [];
   const toolsSha = referenced.length === 1 ? referenced[0].sha : referenced.length === 0 && options.repository === "unbraind/pm-ops" ? c.baseSha : "";
   if (!/^[a-f0-9]{40}$/.test(toolsSha) || (c.toolsSha !== undefined && c.toolsSha !== toolsSha)) throw new Error("Trusted release tools commit is missing or changed");
-  let signerWorkflow = publishingSignerWorkflow(options.publishingWorkflowRef);
+  if (isResumeRun && (process.env.GITHUB_REF !== publicationTagRef(c.tag) || process.env.PUBLICATION_COMMIT !== options.triggerSha || !pr.merged || pr.merge_commit_sha !== options.triggerSha || configChanged)) {
+    throw new Error("Exact-commit dispatch no longer matches the active release. Retry reconciliation on main.");
+  }
+  let signerWorkflow = publishingSignerWorkflow(options.publishingWorkflowRef, isResumeRun && options.repository === "unbraind/pm-ops" ? c.tag : undefined);
   const tools = await api("repos/unbraind/pm-ops/contents/package.json?ref=" + toolsSha) as { content: string } | null;
   if (!tools) throw new Error("Trusted release tools package is unavailable");
   const toolsPackage = JSON.parse(Buffer.from(tools.content, "base64").toString("utf8")) as { name: string; version: string };
@@ -711,6 +725,7 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   const version = source ? rust ? cargoPackageVersion(text) : pkg!.version : c.version;
   const protection = pr.merged && !configChanged ? checks(pr.number, c.headSha) : { states: [], review: "" };
   const tagSha = pr.merged || configChanged ? await tagCommit(api, options.repository, c.tag) : null;
+  if (isResumeRun && tagSha !== options.triggerSha) throw new Error("Publication tag moved or disappeared. Inspect the tag and retry reconciliation on main.");
   const release = pr.merged || configChanged ? await api(`${repo}/releases/tags/${c.tag}`) as { tag_name: string; draft: boolean } | null : null;
   if (release && (release.tag_name !== c.tag || release.draft || !tagSha)) throw new Error("GitHub Release identity disagrees");
   let registry: ContinuationEvidence["registry"];
@@ -744,12 +759,21 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
       publishedToday ||= Object.entries(pkg?.time ?? {}).some(([key, value]) => !["created", "modified", c.version].includes(key) && day(value, options.timezone) === today);
     }
   }
-  const action = decideReleaseContinuation(c, { ...options, defaultBranch: metadata.default_branch, mainSha: main.object.sha, pr: identity(pr),
+  const advanced = pr.merged && main.object.sha !== pr.merge_commit_sha;
+  let mergeIsAncestorOfMain = false;
+  if (advanced && !configChanged && registry === "absent") {
+    const comparison = await api(`${repo}/compare/${pr.merge_commit_sha}...${main.object.sha}?per_page=1`) as { status: string; merge_base_commit?: { sha: string } } | null;
+    mergeIsAncestorOfMain = comparison?.status === "ahead" && comparison.merge_base_commit?.sha === pr.merge_commit_sha;
+  }
+  const action = decideReleaseContinuation(c, { ...options, mergeIsAncestorOfMain, defaultBranch: metadata.default_branch, mainSha: main.object.sha, pr: identity(pr),
     run: { repository: run.repository.full_name, branch: run.head_branch, sha: run.head_sha, workflow: normalizeWorkflowPath(run.path, options.repository, metadata.default_branch, c.baseSha), event: run.event, conclusion: prepared, attempt: run.run_attempt },
     artifactAvailable: artifact?.expired === false && artifact.workflow_run?.id === c.runId && artifact.name === `verified-daily-release-${c.headSha}`,
     mergedTree: merged?.tree.sha ?? "", mergedParents: merged?.parents.map(parent => parent.sha) ?? [], requiredChecks: protection.states, reviewDecision: protection.review,
     version, tagSha, releaseSha: release ? tagSha : null, registry, registryPredatesPreparation, attempted, publishedToday,
   });
+  if (isResumeRun || (advanced && (action === "publish" || action === "resume"))) {
+    await assertPublicationWorkflow(options.repository, c.workflow, pr.merge_commit_sha!, main.object.sha, api);
+  }
   return { action, pr, mainSha: main.object.sha, toolsSha, signerWorkflow, journal: selected.journal };
 }
 
@@ -908,6 +932,27 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     }
     return;
   }
+  if (mode === "heading-date") {
+    const project = required("NPM_PROJECT_PATH");
+    const { PREPARED_NPM_LIFECYCLE: active, PREPARED_NPM_LIFECYCLE_CONFIGURED: configured } = process.env;
+    // An older candidate can lack either field. Preserve its existing probe behavior.
+    const lifecycle = active ? {
+      active: parseNpmLifecycle(active),
+      configured: configured ? parseNpmLifecycle(configured) : projectNpmLifecyclePolicy(project).configured,
+    } : projectNpmLifecyclePolicy(project);
+    const pkg = JSON.parse(readFileSync(join(project, "package.json"), "utf8")) as { version?: string; scripts: Record<string, string> };
+    const hooks = ["CHANGELOG_SCRIPT", "CHANGELOG_CHECK_SCRIPT", "NOTES_SCRIPT"].map(required);
+    const scripts = resolveChangelogHooks(pkg.scripts, hooks, lifecycle);
+    assertProjectNpmScriptShell(project, scripts);
+    // The workflow has detached HEAD at the tree-verified merge commit. The
+    // generator dates tags by that commit's committer timestamp (%cI), never
+    // by publication time or the time the tag ref is written.
+    const commitTimestamp = execFileSync("git", ["log", "-1", "--format=%cI", "HEAD"], { cwd: project, encoding: "utf8" }).trim();
+    // pm-changelog 2026.11.6: dist/release-context.js:496,554-558.
+    // Preserve the committer offset by taking the literal date prefix.
+    assertReleaseHookHeadingDate(scripts, hooks, releaseCommitDay(commitTimestamp), pkg.version, lifecycle);
+    return;
+  }
   if (mode === "tools") {
     const prefix = mkdtempSync(join(required("RUNNER_TEMP"), "pm-ops-tools-"));
     const module = installReleaseTools(process.env.RELEASE_TOOLS_ROOT || workflowToolsRoot, prefix, required("PM_OPS_VERSION"));
@@ -915,6 +960,26 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     return;
   }
   const repository = required("GITHUB_REPOSITORY");
+  if (mode === "resume-merged") {
+    try {
+      const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
+      const number = Number(required("RELEASE_PR_NUMBER")), commit = required("MERGED_SHA");
+      if (!Number.isSafeInteger(number) || number < 1) throw new Error("Invalid candidate PR number");
+      const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
+      const candidate = receipt.candidate;
+      if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || !pr.merged || pr.merge_commit_sha !== commit
+        || pr.head.sha !== candidate.headSha || candidate.repository !== repository) {
+        throw new Error("Owned merged PR or release receipt changed before tag creation");
+      }
+      const selected = await selectCandidate(pr, repository, candidate.workflow, githubApi);
+      if (JSON.stringify(selected.receipt) !== JSON.stringify(receipt)) throw new Error("Owned merged PR or release receipt changed before tag creation");
+      if (selected.journal) await confirmSelectedCandidate(pr, receipt, selected.journal, false);
+      console.log(await resumeMergedRelease(repository, candidate.workflow, commit, required("TRIGGER_SHA"), candidate.tag, githubApi));
+    } catch (cause) {
+      throw new Error("Release receipt retained. Retry reconciliation on main after resolving the error: " + String(cause), { cause });
+    }
+    return;
+  }
   const output = (key: string, value: string | number) => appendFileSync(required("GITHUB_OUTPUT"), `${key}=${value}\n`);
   const configDigest = releaseConfigDigest(JSON.parse(required("RELEASE_CONFIG")) as Record<string, unknown>);
   const workflow = required("CALLER_WORKFLOW").split(`${repository}/`)[1]?.split("@")[0];
@@ -933,13 +998,16 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   }
   if (mode === "manifest") {
     const packageBytes = process.env.IS_RUST === "true" ? Buffer.alloc(0) : readFileSync(join(handoff, "package.tgz"));
+    const configured = process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
     const c: ReleaseCandidate = {
+      npmLifecycle: parseNpmLifecycle(process.env.PREPARED_NPM_LIFECYCLE),
       schema: 1, repository, defaultBranch: "main", baseSha: required("RELEASE_BASE_SHA"), headSha: required("VERIFIED_COMMIT"), tree: required("VERIFIED_TREE"),
       version: required("NPM_VERSION"), tag: required("RELEASE_TAG"), packageName: process.env.PACKAGE_NAME || "github-only",
       packageSha256: releaseDigest(packageBytes), packageIntegrity: `sha512-${createHash("sha512").update(packageBytes).digest("base64")}`,
       notesSha256: releaseDigest(readFileSync(join(handoff, "RELEASE_NOTES.md"))), cliVersion: process.env.CLI_VERSION ?? "", opsVersion: required("PM_OPS_VERSION"), toolsSha: required("WORKFLOW_TOOLS_SHA"),
       runId: Number(required("GITHUB_RUN_ID")), runAttempt: Number(required("GITHUB_RUN_ATTEMPT")), workflow, configDigest, npmPublish: required("NPM_PUBLISH") === "true",
     };
+    if (configured) c.npmLifecycleConfigured = parseNpmLifecycle(configured);
     validateReleaseCandidate(c);
     writeFileSync(join(handoff, "candidate.json"), JSON.stringify(c));
     return;
@@ -1047,7 +1115,10 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       if (selected.receipt) candidates.push({ number: pr.number, head: pr.head.sha, receipt: selected.receipt,
         supersededHeads: selected.pushed ? selected.intent?.supersededHeads : undefined });
     }
-    if (!candidates.length) { output("pending", "false"); return; }
+    if (!candidates.length) {
+      if (process.env.GITHUB_REF?.startsWith("refs/tags/")) throw new Error("Tag dispatch has no owned active receipt. Inspect the release PR on main.");
+      output("pending", "false"); return;
+    }
     const leaders = candidates.filter(candidate => candidates.every(other => other === candidate
       || (!options.retireUnpublished && open.has(other.number) && candidate.supersededHeads?.[other.number] === other.head)));
     if (leaders.length !== 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
@@ -1062,7 +1133,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if (result.action === "pending" || result.action === "refresh") process.stdout.write(`Release PR #${result.pr.number}: ${await releaseWaitReason(result.pr.number, receipt.candidate.headSha, repository)}\n`);
   const live = result.journal ? await confirmSelectedCandidate(result.pr, receipt, result.journal, options.retireUnpublished) : result.pr;
   if (mode === "probe" && result.journal && !options.retireUnpublished
-    && ((result.action === "pending" && live.auto_merge?.merge_method === "squash") || ["publish", "recover", "complete"].includes(result.action))) {
+    && ((result.action === "pending" && live.auto_merge?.merge_method === "squash") || ["publish", "resume", "recover", "complete"].includes(result.action))) {
     const intent = decodeRefresh(result.journal, live, repository);
     const targets = intent.superseded?.filter(number => open.has(number));
     if (intent.next.candidate.headSha === live.head.sha && targets?.length) {
@@ -1075,7 +1146,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       if (result.pr.state === "open" && !result.pr.merged) execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
       const reason = result.action === "occupied"
         ? `Retired release ${receipt.candidate.tag}: npm already held ${receipt.candidate.packageName}@${receipt.candidate.version} before this candidate was prepared, without matching provenance. Fresh daily preparation is required; npm and tags were left untouched.`
-        : unpublishedRetirementReason(receipt.candidate, result.action === "retire");
+        : result.action === "stranded" && result.pr.merged
+          ? `Retired unpublished release ${receipt.candidate.tag}: ${receipt.candidate.configDigest !== options.configDigest ? "caller configuration changed" : "the squash parent, tree or package version differs from preparation"}. Fresh preparation is required and uses the previous published tag.`
+          : unpublishedRetirementReason(receipt.candidate, result.action === "retire");
       const retirement = await retireReceipt(live, repository, reason, githubApi, receipt, result.journal);
       if (result.pr.state === "open") await closeRetiredCandidate(live, repository, retirement, githubApi, result.journal);
       retired = true;
@@ -1087,7 +1160,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if (mode === "probe" && result.action === "pending" && result.journal && live.auto_merge?.merge_method !== "squash") output("resume_refresh", "true");
   output("pending", result.action === "refresh" || retired ? "false" : "true");
   output("action", result.action);
+  output("retired", retired ? "true" : "false");
   output("receipt", JSON.stringify(receipt));
+  output("merged", String(result.pr.merged));
   output("pr_number", result.pr.number);
   output("merged_sha", result.pr.merge_commit_sha ?? "");
   for (const [key, value] of Object.entries(receipt.candidate)) output(key, String(value));

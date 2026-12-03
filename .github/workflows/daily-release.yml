@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: .
+      npm-script-shell:
+        description: Optional npm script shell shared by release jobs
+        type: string
+        required: false
+        default: ""
       node-version:
         description: Node runtime for release tools
         type: string
@@ -49,7 +54,7 @@ on:
         required: false
         default: build
       verify-script:
-        description: Required npm gate, run before commit and at merged main
+        description: Required npm gate for release preparation
         type: string
         required: false
         default: release:check
@@ -69,7 +74,7 @@ on:
         required: false
         default: release:notes
       publish-script:
-        description: Optional npm hook for extra publish targets, after npm and before tagging
+        description: Optional npm hook for extra publish targets, after npm and before GitHub Release creation
         type: string
         required: false
         default: ""
@@ -135,7 +140,7 @@ concurrency:
   queue: max
 jobs:
   reconcile:
-    if: inputs.release-enabled && github.ref == 'refs/heads/main'
+    if: ((inputs.release-enabled && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -146,6 +151,7 @@ jobs:
       issues: read
     env:
       GH_TOKEN: ${{ github.token }}
+      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}
       RELEASE_CONFIG: ${{ toJSON(inputs) }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       TRIGGER_SHA: ${{ github.sha }}
@@ -183,6 +189,11 @@ jobs:
       configDigest: ${{ steps.probe.outputs.configDigest }}
       npmPublish: ${{ steps.probe.outputs.npmPublish }}
     steps:
+      - name: Require caller approval for tag continuation
+        if: ${{ !inputs.release-enabled }}
+        run: |
+          echo "::error::Release tag dispatch was disabled by the caller. Check release-enabled, repository approval and the tag continuation guard, then retry from main."
+          exit 1
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -211,7 +222,23 @@ jobs:
       - name: Reconcile durable release intent
         id: probe
         shell: bash
-        run: node "$CONTINUATION_SCRIPT" probe
+        run: |
+          node "$CONTINUATION_SCRIPT" probe || {
+            echo "::error::Inspect the release PR receipt, preparation artifact and publication evidence. Correct the reported failure and retry reconciliation on main."
+            exit 1
+          }
+      - name: Report unpublished merged retirement
+        if: steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)
+        shell: bash
+        env:
+          RECEIPT_RETIRED: ${{ steps.probe.outputs.retired }}
+        run: |
+          if [[ "$RECEIPT_RETIRED" == true ]]; then
+            echo "::error::Merged release could not be published. Inspect the PR receipt and its retirement reason, then run daily preparation on main to include the unpublished changes."
+          else
+            echo "::error::Merged release could not be published. The active receipt was retained. Inspect the reconciliation diagnostic and retry from current main."
+          fi
+          exit 1
       - name: Approve currently waiting release CI once
         if: steps.probe.outputs.action == 'pending'
         shell: bash
@@ -221,6 +248,108 @@ jobs:
         run: |
           set -euo pipefail
           node "$CONTINUATION_SCRIPT" approve
+
+  check_resume_heading:
+    needs: reconcile
+    if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      npm_config_script_shell: ${{ inputs.npm-script-shell }}
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Use an npm that supports trusted publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Job-local prefix install: parallel jobs on one runner host share the
+          # Node installation in the toolcache, and a global install replaces
+          # the shared npm under a sibling job's feet mid-install.
+          npm install --prefix "$RUNNER_TEMP/npm-11.21.0" npm@11.21.0 --ignore-scripts --no-audit --no-fund
+          echo "$RUNNER_TEMP/npm-11.21.0/node_modules/.bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/npm-11.21.0/node_modules/.bin:$PATH"
+          active="$(npm --version)"
+          [[ "$active" == "11.21.0" ]] || { echo "::error::Expected npm 11.21.0, got $active"; exit 1; }
+          required="11.5.1"
+          if [ "$(printf '%s\n%s\n' "$active" "$required" | sort -V | head -n 1)" != "$required" ]; then
+            echo "::error::npm $active cannot exchange an OIDC token; $required or newer is required."
+            exit 1
+          fi
+          echo "npm $active can exchange an OIDC token for a registry credential."
+      - name: Verify job-local npm version
+        shell: bash
+        run: test "$(npm --version)" = "11.21.0"
+      - name: Checkout protected release merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.reconcile.outputs.merged_sha }}
+          path: resume-project
+          persist-credentials: false
+      - name: Checkout trusted heading check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: unbraind/pm-ops
+          ref: ${{ job.workflow_sha }}
+          path: resume-tools
+          persist-credentials: false
+      - name: Check prepared heading day before dispatch
+        if: ${{ !inputs.rust }}
+        shell: bash
+        env:
+          MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
+          VERIFIED_TREE: ${{ needs.reconcile.outputs.tree }}
+          NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
+          CHANGELOG_SCRIPT: ${{ inputs.changelog-script }}
+          CHANGELOG_CHECK_SCRIPT: ${{ inputs.changelog-check-script }}
+          NOTES_SCRIPT: ${{ inputs.notes-script }}
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
+          PREPARED_NPM_LIFECYCLE: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycle) }}
+          PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleConfigured) }}
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE/resume-project"
+          tools="$GITHUB_WORKSPACE/resume-tools"
+          [[ "$(git -C "$root" rev-parse HEAD)" == "$MERGED_SHA" ]]
+          [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == "$VERIFIED_TREE" ]]
+          [[ -n "$NPM_PROJECT_DIR" && "$NPM_PROJECT_DIR" != /* && "$NPM_PROJECT_DIR" != *[$'\r\n:']* ]]
+          case "/$NPM_PROJECT_DIR/" in */../*) exit 1 ;; esac
+          project="$(realpath -e -- "$root/$NPM_PROJECT_DIR")"
+          [[ "$project" == "$root" || "$project" == "$root/"* ]]
+          NPM_PROJECT_PATH="$project" node "$tools/scripts/release-continuation.ts" heading-date
+
+  resume_merged:
+    needs: [reconcile, check_resume_heading]
+    if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: unbraind/pm-ops
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Dispatch publication at the protected merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RECEIPT: ${{ needs.reconcile.outputs.receipt }}
+          RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
+          MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
+          TRIGGER_SHA: ${{ github.sha }}
+        run: node scripts/release-continuation.ts resume-merged
 
   prepare:
     if: inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && needs.reconcile.outputs.pending == 'false'
@@ -240,6 +369,7 @@ jobs:
     env:
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
+      npm_config_script_shell: ${{ inputs.npm-script-shell }}
       PREPARE_SCRIPT: ${{ inputs.prepare-script }}
       BUILD_SCRIPT: ${{ inputs.build-script }}
       VERIFY_SCRIPT: ${{ inputs.verify-script }}
@@ -373,6 +503,17 @@ jobs:
       - name: Enforce continuation runtime floor
         shell: bash
         run: node "${CONTINUATION_SCRIPT%/scripts/*}/dist/continuation-runtime.js"
+      - name: Verify trusted release tool build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${CONTINUATION_SCRIPT%/scripts/*}"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
+          rm -rf -- dist/
+          npm run build
+          git diff --exit-code -- dist/
+          dist_status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching -- dist/)"
+          [[ -z "$dist_status" ]] || { printf '::error::Unexpected release tool dist paths:\n%s\n' "$dist_status"; exit 1; }
       - name: Install pinned release tools
         shell: bash
         run: node "$CONTINUATION_SCRIPT" tools
@@ -454,8 +595,11 @@ jobs:
             const {latestReleaseTag}=createRequire(import.meta.url)(process.env.PM_OPS_MODULE);
             process.stdout.write(latestReleaseTag(readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean)));
           ' "$tags_file")"
-          RELEASE_TODAY="$(TZ="$RELEASE_TIMEZONE" date +%Y.%m.%d)"
-          export RELEASE_TODAY
+          # GitHub creates squash commits with UTC committer timestamps. Sample
+          # once so the scheduling day and expected commit day use one instant.
+          RELEASE_COMMIT_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          RELEASE_TODAY="$(TZ="$RELEASE_TIMEZONE" date -d "$RELEASE_COMMIT_TIMESTAMP" +%Y.%m.%d)"
+          export RELEASE_TODAY RELEASE_COMMIT_TIMESTAMP
           RELEASE_MAIN_SHA="$(git rev-parse HEAD)"
           export RELEASE_MAIN_SHA
           export RELEASE_LAST_TAG="$latest_tag"
@@ -519,6 +663,7 @@ jobs:
           if (prs.length >= 1000) throw new Error('PR candidate read may be truncated; refusing release');
           const plan = decideDailyRelease({
             existingPrs: prs, mainSha: e.RELEASE_MAIN_SHA, today: e.RELEASE_TODAY,
+            expectedCommitTimestamp: e.RELEASE_COMMIT_TIMESTAMP,
             packageVersion: e.RELEASE_PACKAGE_VERSION || undefined, publishedToday: e.RELEASE_PUBLISHED_TODAY === 'true',
             currentPackageVersion: e.RELEASE_CURRENT_PACKAGE_VERSION || undefined,
             registryHasCurrentVersion: e.RELEASE_REGISTRY_HAS_CURRENT_VERSION === 'true',
@@ -534,6 +679,13 @@ jobs:
             return [number, head];
           }));
           console.log('superseded_pr_heads=' + JSON.stringify(supersededHeads));
+          // Refuse an installed planner that still pins the scheduling day.
+          const versionDay = plan.npm_version.replace(/^v/, '').split('-')[0].split('.').map(part => part.padStart(2, '0')).join('-');
+          const commitDay = e.RELEASE_COMMIT_TIMESTAMP.slice(0, 10);
+          const expectedPin = versionDay === commitDay ? '' : commitDay;
+          if (plan.should_release && (plan.heading_date ?? '') !== expectedPin) {
+            throw new Error('Release decision returned an incorrect heading_date; rebuild or upgrade the release tools before preparing.');
+          }
           for (const [key, value] of Object.entries(plan)) console.log(key + '=' + value);
           NODE
       - name: Generate recovery notes
@@ -606,11 +758,29 @@ jobs:
               npm run "$BUILD_SCRIPT"
             fi
           fi
+      - name: Prepare npm changelog hooks
+        id: changelog
+        if: steps.decide.outputs.should_release == 'true' && !inputs.rust
+        working-directory: ${{ env.NPM_PROJECT_PATH }}
+        env:
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
+          RELEASE_HEADING_DATE: ${{ steps.decide.outputs.heading_date }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The tree-change decision already admitted this release. Dependency
+          # and workflow changes still need notes without a closed tracker item.
+          # Persist the same policy for nested release:check and post-tag checks.
+          RELEASE_TOOLS="${CONTINUATION_SCRIPT%/scripts/*}"
+          node "$RELEASE_TOOLS/scripts/prepare-release-changelog.ts" "${GITHUB_OUTPUT:-}"
       - name: Generate changelog and release notes
         if: steps.decide.outputs.should_release == 'true'
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         env:
+          PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
+          PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
+          RELEASE_HEADING_DATE: ${{ steps.decide.outputs.heading_date }}
         shell: bash
         run: |
           set -euo pipefail
@@ -619,28 +789,26 @@ jobs:
             just changelog-check
             just release-notes > "$RUNNER_TEMP/RELEASE_NOTES.md"
           else
-            # The tree-change decision already admitted this release. Dependency
-            # and workflow changes still need notes without a closed tracker item.
-            # Persist the same policy for nested release:check and post-tag checks.
-            node --input-type=module <<'NODE'
-          import {readFileSync, writeFileSync} from 'node:fs';
-          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-          let changed = false;
-          for (const name of new Set([process.env.CHANGELOG_SCRIPT, process.env.CHANGELOG_CHECK_SCRIPT, process.env.NOTES_SCRIPT])) {
-            const script = pkg.scripts?.[name];
-            if (typeof script !== 'string' || !script.trim()) throw new Error('Missing changelog hook: ' + name);
-            if (!script.split(/\s+/).includes('--include-empty')) {
-              pkg.scripts[name] = script + ' --include-empty';
-              changed = true;
-              // The release commit carries this package.json edit; say so instead of changing consumer config silently.
-              console.log('::notice::Release commit appends --include-empty to package.json script "' + name + '" so later changelog checks agree with this dependency-only release.');
+            prepared_policy="$PREPARED_NPM_LIFECYCLE:$PREPARED_NPM_LIFECYCLE_CONFIGURED"
+            if [[ ! "$prepared_policy" =~ ^(true|false|unknown):(true|false|unknown)$ ]]; then
+              echo "::error::Missing or invalid prepared npm lifecycle policy"
+              exit 1
+            fi
+            verify_lifecycle() {
+              local policy
+              policy=$(node "${CONTINUATION_SCRIPT%/scripts/*}/scripts/project-npm-lifecycle.ts" --policy)
+              if [[ "$policy" != "$prepared_policy" ]]; then
+                echo "::error::The npm lifecycle policy changed after changelog preparation"
+                return 1
+              fi
             }
-          }
-          if (changed) writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          NODE
-            npm run "$CHANGELOG_SCRIPT" -- --include-empty
-            npm run "$CHANGELOG_CHECK_SCRIPT" -- --include-empty
-            npm run --silent "$NOTES_SCRIPT" -- --include-empty > "$RUNNER_TEMP/RELEASE_NOTES.md"
+            verify_lifecycle
+            npm run "$CHANGELOG_SCRIPT"
+            verify_lifecycle
+            npm run "$CHANGELOG_CHECK_SCRIPT"
+            verify_lifecycle
+            npm run --silent "$NOTES_SCRIPT" > "$RUNNER_TEMP/RELEASE_NOTES.md"
+            verify_lifecycle
           fi
           [[ -s "$RUNNER_TEMP/RELEASE_NOTES.md" ]]
       - name: Record preparation stamp
@@ -739,6 +907,8 @@ jobs:
         env:
           RELEASE_BASE_SHA: ${{ steps.decide.outputs.base_sha }}
           WORKFLOW_TOOLS_SHA: ${{ job.workflow_sha }}
+          PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
+          PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
           VERIFIED_COMMIT: ${{ steps.pack.outputs.commit }}
           VERIFIED_TREE: ${{ steps.pack.outputs.tree }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
@@ -882,7 +1052,7 @@ jobs:
           fi
           if ! id_token_body="$(curl -sS --max-time 30 -H "Authorization: bearer ${request_token}" \
             "${request_url}&audience=npm:registry.npmjs.org")"; then
-            echo "::error::Could not reach GitHub's OIDC token endpoint. Nothing was bumped, committed or tagged; re-run when it is reachable."
+            echo "::error::Could not reach GitHub's OIDC token endpoint. Retry reconciliation when the endpoint is reachable."
             exit 1
           fi
           id_token="$(printf '%s' "${id_token_body}" | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).value" 2>/dev/null)" || id_token=""
@@ -964,11 +1134,11 @@ jobs:
             reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
             if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
               echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Retry when the registry is reachable."
               exit 1
             fi
             echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
+            echo "::error::This preflight stopped before npm publication. Check the trusted publisher configuration, then retry."
           fi
           echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
@@ -1254,7 +1424,7 @@ jobs:
         run: node scripts/release-prepare-restart.ts
 
   release:
-    if: inputs.release-enabled && github.ref == 'refs/heads/main' && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))) && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1266,6 +1436,7 @@ jobs:
     env:
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
+      npm_config_script_shell: ${{ inputs.npm-script-shell }}
       PREPARE_SCRIPT: ${{ inputs.prepare-script }}
       BUILD_SCRIPT: ${{ inputs.build-script }}
       VERIFY_SCRIPT: ${{ inputs.verify-script }}
@@ -1282,6 +1453,7 @@ jobs:
       VERSION_POLICY: ${{ inputs.version-policy }}
       PM_OPS_VERSION: ${{ needs.reconcile.outputs.opsVersion }}
       GH_TOKEN: ${{ github.token }}
+      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}
       RELEASE_CONFIG: ${{ toJSON(inputs) }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       TRIGGER_SHA: ${{ github.sha }}
@@ -1398,6 +1570,14 @@ jobs:
             [[ -z "$script" || "$script" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.:-]*$ ]] || { echo '::error::Hooks must be npm script names.'; exit 1; }
           done
           printf 'NPM_PROJECT_PATH=%s\n' "$project" >> "$GITHUB_ENV"
+      - name: Check prepared heading day before publication
+        if: steps.continue.outputs.action == 'publish' && !inputs.rust
+        shell: bash
+        env:
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
+          PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
+          PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
+        run: node "$CONTINUATION_SCRIPT" heading-date
       - name: Verify npm will accept this workflow's OIDC identity
         if: steps.continue.outputs.action == 'publish' && inputs.npm-publish
         shell: bash
@@ -1422,7 +1602,7 @@ jobs:
           fi
           if ! id_token_body="$(curl -sS --max-time 30 -H "Authorization: bearer ${request_token}" \
             "${request_url}&audience=npm:registry.npmjs.org")"; then
-            echo "::error::Could not reach GitHub's OIDC token endpoint. Nothing was bumped, committed or tagged; re-run when it is reachable."
+            echo "::error::Could not reach GitHub's OIDC token endpoint. Retry reconciliation when the endpoint is reachable."
             exit 1
           fi
           id_token="$(printf '%s' "${id_token_body}" | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).value" 2>/dev/null)" || id_token=""
@@ -1504,11 +1684,11 @@ jobs:
             reason="$(RESPONSE_FILE="${response}" node -p "try{JSON.parse(require('node:fs').readFileSync(process.env.RESPONSE_FILE,'utf8')).message||''}catch(e){''}")"
             if [ "${status}" = "000" ] || [ "${status}" = "429" ] || [ "${status}" -ge 500 ]; then
               echo "::error::Could not reach npm to verify this workflow's identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Nothing was bumped, committed or tagged; re-run when the registry is reachable."
+              echo "::error::This is a registry or network failure, NOT a trusted-publisher problem. Retry when the registry is reachable."
               exit 1
             fi
             echo "::error::npm refused this workflow's OIDC identity for ${pkg_name} (HTTP ${status}${reason:+: ${reason}})."
-            echo "::error::Nothing has been bumped, committed or tagged - this run stopped before mutating anything."
+            echo "::error::This preflight stopped before npm publication. Check the trusted publisher configuration, then retry."
           fi
           echo "::error::Verify or configure a trusted publisher on npmjs.com for ${pkg_name}: Settings -> Trusted Publisher -> GitHub Actions,"
           caller_workflow="${CALLER_WORKFLOW#*/.github/workflows/}"
@@ -1522,6 +1702,7 @@ jobs:
         shell: bash
         env:
           NPM_VERSION: ${{ needs.reconcile.outputs.version }}
+          EXPECTED_TAG: ${{ needs.reconcile.outputs.tag }}
           PROVENANCE_SIGNER_WORKFLOW: ${{ steps.continue.outputs.signer_workflow }}
         run: |
           set -euo pipefail
@@ -1637,31 +1818,48 @@ jobs:
         if: steps.continue.outputs.action != 'complete' && steps.extra_publish.outcome == 'success'
         shell: bash
         env:
+          RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
+          PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
+          PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
           RELEASE_TAG: ${{ needs.reconcile.outputs.tag }}
+          MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
         run: |
           set -euo pipefail
           release_tag="$RELEASE_TAG"
           git fetch origin --force --tags
           remote_tag_sha="$(git ls-remote --refs --tags origin "refs/tags/${release_tag}" | awk 'NR == 1 { print $1 }')"
-          current_sha="$(git rev-parse HEAD)"
+          require_verified_head() {
+            local current_sha
+            current_sha="$(git rev-parse HEAD)"
+            if [[ "$current_sha" != "$MERGED_SHA" ]]; then
+              echo "::error::HEAD ${current_sha} differs from verified merge commit ${MERGED_SHA}; refusing to tag."
+              exit 1
+            fi
+          }
+          require_verified_head
           if [[ -n "$remote_tag_sha" ]]; then
             remote_commit="$(git rev-list -n 1 "$remote_tag_sha")"
-            if [[ "$remote_commit" != "$current_sha" ]]; then
-              echo "::error::${release_tag} already exists on origin at ${remote_commit}, not verified main ${current_sha}."
+            if [[ "$remote_commit" != "$MERGED_SHA" ]]; then
+              echo "::error::${release_tag} already exists on origin at ${remote_commit}, not verified main ${MERGED_SHA}."
               exit 1
             fi
             echo "::notice::${release_tag} is already on origin at the verified commit; nothing to push."
             exit 0
           fi
+          # Publication is irreversible. A heading mismatch is advisory here,
+          # including recovery of an already published artifact; always tag it.
+          if [[ "$IS_RUST" != true ]] && ! node "$CONTINUATION_SCRIPT" heading-date; then
+            echo "::warning::Published release heading differs from its verified merge day; continuing to tag the accepted artifact."
+          fi
+          require_verified_head
           if git rev-parse --verify --quiet "refs/tags/${release_tag}" > /dev/null; then
             existing_sha="$(git rev-list -n 1 "$release_tag")"
-            current_sha="$(git rev-parse HEAD)"
-            if [[ "$existing_sha" != "$current_sha" ]]; then
-              echo "::error::${release_tag} already points to ${existing_sha}, not verified main ${current_sha}."
+            if [[ "$existing_sha" != "$MERGED_SHA" ]]; then
+              echo "::error::${release_tag} already points to ${existing_sha}, not verified main ${MERGED_SHA}."
               exit 1
             fi
           else
-            git tag "$release_tag"
+            git tag "$release_tag" "$MERGED_SHA"
           fi
           git push origin "refs/tags/${release_tag}"
       - name: Create GitHub release
@@ -1718,7 +1916,7 @@ jobs:
       - verify_bun
       - reconcile
       - request
-    if: "!cancelled() && inputs.audit-script != '' && inputs.release-enabled && github.ref == 'refs/heads/main' && (!inputs.reconcile-only || needs.release.result == 'success')"
+    if: "!cancelled() && inputs.audit-script != '' && needs.reconcile.outputs.action != 'resume' && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1772,6 +1970,7 @@ jobs:
           npm run "$AUDIT_SCRIPT"
   alert:
     needs:
+      - resume_merged
       - prepare
       - release
       - recover
@@ -1780,7 +1979,7 @@ jobs:
       - audit
       - reconcile
       - request
-    if: failure() && inputs.alert-script != '' && inputs.release-enabled && github.ref == 'refs/heads/main'
+    if: failure() && inputs.alert-script != '' && ((inputs.release-enabled && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1877,6 +2076,7 @@ jobs:
       JWT_SECRET: ${{ inputs.postgres && 'pm-web-test-jwt-secret-at-least-32-bytes' || '' }}
       VERSION_POLICY: ${{ inputs.version-policy }}
       RECOVERY_TAG: ${{ needs.prepare.outputs.recovery_tag }}
+      EXPECTED_TAG: ${{ needs.prepare.outputs.recovery_tag }}
       EXPECTED_COMMIT: ${{ needs.prepare.outputs.base_sha }}
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       PM_OPS_VERSION: ${{ needs.prepare.outputs.ops_version }}
@@ -1983,7 +2183,7 @@ jobs:
     needs:
       - reconcile
       - release
-    if: inputs.release-enabled && github.ref == 'refs/heads/main' && inputs.npm-publish && inputs.bun-verify && needs.release.outputs.published == 'success'
+    if: inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))) && inputs.npm-publish && inputs.bun-verify && needs.release.outputs.published == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
