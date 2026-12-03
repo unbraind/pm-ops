@@ -1310,10 +1310,16 @@ jobs:
               elif [[ "$eligible" != yes ]]; then
                 continue 2
               elif ! eligible="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" |
-                  jq -er --arg head "$RELEASE_COMMIT" '
+                  jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
                     if (.state | type) != "string" or (.merged | type) != "boolean" or (.head.sha | type) != "string"
+                      or (.head.ref | type) != "string" or (.base.ref | type) != "string" or (.base.repo.full_name | type) != "string"
+                      or (has("user") | not) or (.user != null and (.user.login | type) != "string")
+                      or (.head | has("repo") | not) or (.head.repo != null and (.head.repo.full_name | type) != "string")
                       then error("Incomplete release PR")
-                    elif .state == "open" and .merged == false and .head.sha == $head
+                    elif .state == "open" and .merged == false and .user.login == "github-actions[bot]"
+                      and .base.repo.full_name == $repo and .base.ref == "main"
+                      and .head.repo.full_name == $repo and .head.sha == $head
+                      and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
                       then "yes" else "no" end')"; then
                 echo "::warning::Could not recheck release PR #$pr_number before review resolution on attempt $attempt" >&2
               elif [[ "$eligible" != yes ]]; then
@@ -1480,10 +1486,16 @@ jobs:
               elif [[ "$eligible" != yes ]]; then
                 continue 2
               elif ! eligible="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" |
-                  jq -er --arg head "$RELEASE_COMMIT" '
+                  jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
                     if (.state | type) != "string" or (.merged | type) != "boolean" or (.head.sha | type) != "string"
+                      or (.head.ref | type) != "string" or (.base.ref | type) != "string" or (.base.repo.full_name | type) != "string"
+                      or (has("user") | not) or (.user != null and (.user.login | type) != "string")
+                      or (.head | has("repo") | not) or (.head.repo != null and (.head.repo.full_name | type) != "string")
                       then error("Incomplete release PR")
-                    elif .state == "open" and .merged == false and .head.sha == $head
+                    elif .state == "open" and .merged == false and .user.login == "github-actions[bot]"
+                      and .base.repo.full_name == $repo and .base.ref == "main"
+                      and .head.repo.full_name == $repo and .head.sha == $head
+                      and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
                       then "yes" else "no" end')"; then
                 echo "::warning::Could not recheck release PR #$pr_number before review resolution on attempt $attempt" >&2
               elif [[ "$eligible" != yes ]]; then

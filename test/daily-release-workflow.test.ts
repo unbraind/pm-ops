@@ -189,7 +189,7 @@ if [ "$2" != graphql ]; then
   [ "$REVIEW_PREFLIGHT" != fail ] || exit 7
   if [ -s "$REVIEW_FIXTURE/rechecked" ]; then
     case "$REVIEW_LIVE_PR" in
-      moved|closed|merged) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
+      moved|closed|merged|retargeted|foreign-head|deleted-author) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
       unreadable) exit 7 ;;
       incomplete) printf '%s\\n' '{"state":"open"}'; exit ;;
       retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
@@ -267,7 +267,10 @@ exit 9
     const pr = { state: "open", merged: false, user: { login: "github-actions[bot]" }, base: { ref: "main", repo: { full_name: repository } },
       head: { ref: "release/2026.11.06", sha: head, repo: { full_name: repository } } };
     for (const [file, changed] of [["moved", { head: { ...pr.head, sha: "c".repeat(40) } }],
-      ["closed", { state: "closed" }], ["merged", { merged: true }]] as const) {
+      ["closed", { state: "closed" }], ["merged", { merged: true }],
+      ["retargeted", { base: { ...pr.base, ref: "maintenance" } }],
+      ["foreign-head", { head: { ...pr.head, repo: { full_name: "fork/package" } } }],
+      ["deleted-author", { user: null }]] as const) {
       writeFileSync(join(root, file + ".json"), JSON.stringify({ ...pr, ...changed }));
     }
     const jobs = [
@@ -307,6 +310,9 @@ exit 9
         ["REVIEW_LIVE_PR", "moved", 1, 0, false, 0],
         ["REVIEW_LIVE_PR", "closed", 1, 0, false, 0],
         ["REVIEW_LIVE_PR", "merged", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "retargeted", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "foreign-head", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "deleted-author", 1, 0, false, 0],
         ["REVIEW_LIVE_PR", "retry-moved", 2, 1, false, 0],
         ["REVIEW_LIVE_THREAD", "human", 1, 0, false, 0],
         ["REVIEW_LIVE_THREAD", "retry-human", 2, 1, false, 0],
