@@ -1,6 +1,8 @@
 /** Dependency-free decisions for durable release intents and runner-free reconciliation. */
 import { createHash } from "node:crypto";
 
+export { assertReleaseHeadingDate } from "./release-changelog-options.ts";
+
 /** Immutable candidate prepared by a trusted default-branch workflow. */
 export interface ReleaseCandidate {
   schema: 1;
@@ -19,6 +21,10 @@ export interface ReleaseCandidate {
   opsVersion: string;
   /** Exact trusted tool commit; absent only on legacy receipts. */
   toolsSha?: string;
+  /** Effective npm lifecycle execution used to verify the prepared hooks. */
+  npmLifecycle?: boolean | "unknown";
+  /** Fallback lifecycle execution prepared for nested npm calls. */
+  npmLifecycleConfigured?: boolean | "unknown";
   runId: number;
   runAttempt: number;
   workflow: string;
@@ -77,9 +83,10 @@ export function releaseDigest(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/** Select the receipt's caller configuration, excluding event-dependent operating modes. */
+/** Select receipt-bound inputs while preserving receipts predating the optional npm shell. */
 function releaseConfigEntries(inputs: Record<string, unknown>): [string, unknown][] {
-  return Object.entries(inputs).filter(([key]) => key !== "reconcile-only" && key !== "retire-unpublished");
+  return Object.entries(inputs).filter(([key, value]) => key !== "reconcile-only" && key !== "retire-unpublished"
+    && !(key === "npm-script-shell" && value === ""));
 }
 
 /** Bind the caller configuration without depending on input key order. */
@@ -101,7 +108,7 @@ export function ownsContinuationPr(pr: ContinuationPr, repository: string, base:
 /** Refuse malformed durable input before it reaches paths, shell arguments or remote effects. */
 export function validateReleaseCandidate(candidate: ReleaseCandidate): void {
   const c = candidate;
-  const fields = ["schema", "repository", "defaultBranch", "baseSha", "headSha", "tree", "version", "tag", "packageName", "packageSha256", "packageIntegrity", "notesSha256", "cliVersion", "opsVersion", "toolsSha", "runId", "runAttempt", "workflow", "configDigest", "npmPublish"];
+  const fields = ["schema", "repository", "defaultBranch", "baseSha", "headSha", "tree", "version", "tag", "packageName", "packageSha256", "packageIntegrity", "notesSha256", "cliVersion", "opsVersion", "toolsSha", "npmLifecycle", "npmLifecycleConfigured", "runId", "runAttempt", "workflow", "configDigest", "npmPublish"];
   if (c.schema !== 1 || !/^[A-Za-z0-9_][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(c.repository) || c.defaultBranch !== "main"
     || ![c.baseSha, c.headSha, c.tree].every(sha => /^[a-f0-9]{40}$/.test(sha))
     || !/^\d{4}\.\d+\.\d+(-\d+)?$/.test(c.version) || c.tag !== `v${c.version.split("-")[0].split(".").map(part => part.padStart(2, "0")).join(".")}${c.version.includes("-") ? "-" + c.version.split("-")[1] : ""}`
@@ -111,6 +118,9 @@ export function validateReleaseCandidate(candidate: ReleaseCandidate): void {
     || !Number.isSafeInteger(c.runId) || c.runId < 1 || !Number.isSafeInteger(c.runAttempt) || c.runAttempt < 1
     || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(c.workflow)
     || typeof c.npmPublish !== "boolean" || typeof c.cliVersion !== "string" || (c.cliVersion !== "" && !/^\d{4}\.\d+\.\d+(-\d+)?$/.test(c.cliVersion))
+    || (c.npmLifecycle !== undefined && c.npmLifecycle !== "unknown" && typeof c.npmLifecycle !== "boolean")
+    || (c.npmLifecycleConfigured !== undefined && (c.npmLifecycle === undefined
+      || (c.npmLifecycleConfigured !== "unknown" && typeof c.npmLifecycleConfigured !== "boolean")))
     || (c.toolsSha !== undefined && !/^[a-f0-9]{40}$/.test(c.toolsSha))
     || !/^\d{4}\.\d+\.\d+(-\d+)?$/.test(c.opsVersion) || Object.keys(c).some(key => !fields.includes(key))) {
     throw new Error("Malformed release candidate");

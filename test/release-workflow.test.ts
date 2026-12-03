@@ -330,10 +330,11 @@ test("no registry credential is configured, under any name or mechanism", () => 
   }
 
 
-  // The same credentials can arrive as environment overrides rather than as
-  // .npmrc lines. NPM_CONFIG_USERCONFIG is the one legitimate member of that
-  // family here - it is how the publish step finds the file it strips.
-  for (const [, name] of source.matchAll(/\b(npm_config_[a-z0-9_]+|NPM_CONFIG_[A-Z0-9_]+)\b/gi)) {
+  // npm config environment overrides can also carry credentials. The publish
+  // step uses NPM_CONFIG_USERCONFIG to locate the file it scrubs. The exact
+  // workflow input binding only selects the shell used to run package scripts.
+  const npmEnvironment = source.replace(/^ {6}npm_config_script_shell: \$\{\{ inputs\.npm-script-shell \}\}$/gm, "");
+  for (const [, name] of npmEnvironment.matchAll(/\b(npm_config_[a-z0-9_]+|NPM_CONFIG_[A-Z0-9_]+)\b/gi)) {
     assert.equal(
       name.toUpperCase(),
       "NPM_CONFIG_USERCONFIG",
@@ -979,5 +980,22 @@ test("npm guards detect timed installs without treating printed arguments as com
     for (const printed of ["echo npm ci", "echo npm exec --package pkg", "npm run describe -- npm exec --package pkg"]) {
       assert.doesNotThrow(() => assertNoNpmInstalls(`${wrapper} ${printed}`));
     }
+  }
+});
+
+test("npm guards distinguish redirects from executable and printed npm arguments", () => {
+  for (const prefix of ['2> install.log ', 'timeout 60 2> "install log" ', "2>&1 timeout 60 "]) {
+    const install = prefix + "npm ci --ignore-scripts";
+    assert.deepEqual(npmInstalls(install), [["npm", "ci", "--ignore-scripts"]]);
+    assert.throws(() => assertNoNpmInstalls(install), /must not install/);
+    assertNoNpmInstalls(prefix + "echo npm ci --ignore-scripts");
+  }
+});
+
+test("Round HE npm bootstrap detection retains raw assignment spelling", () => {
+  assertNoNpmInstalls('FO"O"=fixture npm ci');
+  assertNoNpmInstalls('F\\OO=fixture npm ci');
+  for (const prefix of ['FOO="fixture"', "env 'FOO=fixture'"]) {
+    assert.deepEqual(npmInstalls(prefix + " npm ci"), [["npm", "ci"]]);
   }
 });

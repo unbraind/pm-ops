@@ -283,7 +283,7 @@ test("every reusable release input has an explicit tag-dispatch rule", () => {
     "npm-project-dir", "node-version", "release-timezone", "rust", "rust-toolchain", "rust-nightly",
     "prepare-script", "build-script", "verify-script", "changelog-script", "changelog-check-script",
     "notes-script", "publish-script", "post-release-script", "audit-script", "release-files",
-    "npm-publish", "bun-verify", "bunx-script", "postgres", "alert-script", "version-policy",
+    "npm-publish", "npm-script-shell", "bun-verify", "bunx-script", "postgres", "alert-script", "version-policy",
   ];
   assert.deepEqual(Object.keys(reusableInputs).sort(), [...literals, ...modeInputs, "release-enabled"].sort());
 });
@@ -395,13 +395,14 @@ test("a caller with a non-mapping with block is refused before tag creation", as
 for (const [name, input] of Object.entries(reusableInputs)) {
   if (name === "release-enabled" || modeInputs.includes(name)) continue;
   const expression = "${{ github.ref == 'refs/heads/main' }}";
+  const literalInput = name === "npm-script-shell" ? "/bin/bash" : input.default;
 
   test(`tag dispatch digest policy requires a literal ${name}`, () => {
     const source = withCallerInput(callerSource, name, expression);
     const result = inspectReleaseCaller(source, () => canonical);
     assert.equal(result.status, "refused");
     assert.ok(result.errors.some(error => error.includes(name) && error.includes("context-free literal")), result.errors.join("\n"));
-    assert.equal(inspectReleaseCaller(withCallerInput(callerSource, name, input.default), () => canonical).status, "verified");
+    assert.equal(inspectReleaseCaller(withCallerInput(callerSource, name, literalInput), () => canonical).status, "verified");
   });
 
   test(`tag dispatch digest preflight refuses dynamic ${name} before any write`, async () => {
@@ -411,7 +412,7 @@ for (const [name, input] of Object.entries(reusableInputs)) {
       && error.message.includes("context-free literal"));
     assert.equal(f.state.ref, null);
     assert.ok(!f.calls.some(path => path.endsWith("/git/refs") || path.endsWith("/dispatches")));
-    const literal = fixture(withCallerInput(callerSource, name, input.default), null);
+    const literal = fixture(withCallerInput(callerSource, name, literalInput), null);
     assert.match(await literal.resume(), /Requested/);
     assert.deepEqual(literal.state.ref, reference);
   });
