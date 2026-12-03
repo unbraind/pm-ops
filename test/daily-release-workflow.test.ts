@@ -40,7 +40,7 @@ const workflow = parse(source) as {
   jobs: Record<string, { if: string; needs: string | string[]; environment?: { name: string; deployment?: boolean }; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
-const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_merged"];
+const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_refresh", "resume_merged"];
 const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
 
 /** Read a required executable step, failing if it was removed or renamed. */
@@ -149,6 +149,258 @@ test("unchanged callers need no restart input and retain retirement defaults", (
   assert.doesNotMatch(docs, /fresh preparation on the next daily run/);
 });
 
+test("the reusable request journals before pushing and resumes the same preparation without caller changes", () => {
+  const request = step("Merge release metadata through protected PR").run;
+  const disable = request.indexOf("--disable-auto");
+  const stage = request.indexOf('VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh');
+  const push = request.indexOf("--force-with-lease=");
+  const finish = request.indexOf("transition=finish-refresh");
+  assert.ok(0 < disable && disable < stage && stage < push && push < finish);
+  assert.equal(workflow.jobs.prepare.needs, "reconcile");
+  assert.equal(workflow.jobs.request.needs, "prepare");
+  assert.match(request.slice(finish), /transition=%s/);
+  const submit = step("Request protected squash for verified candidate");
+  assert.equal(submit.env?.RELEASE_TRANSITION, "${{ steps.release_pr.outputs.transition }}");
+  assert.ok(submit.run.includes('node "$CONTINUATION_SCRIPT" "$RELEASE_TRANSITION"'));
+  assert.doesNotMatch(request.slice(finish), /--body/);
+  const job = workflow.jobs.resume_refresh;
+  assert.equal(job.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.resume_refresh == 'true'");
+  assert.equal(job.needs, "reconcile");
+  assert.ok(workflow.jobs.alert.needs.includes("resume_refresh"));
+  const guard = job.steps.findIndex(s => s.run === "node dist/continuation-runtime.js");
+  assert.ok(guard > 0 && guard < job.steps.findIndex(s => s.run?.endsWith("resume-refresh")));
+  const download = job.steps.find(s => s.uses?.startsWith("actions/download-artifact@")) as Step & { with: Record<string, unknown> };
+  assert.equal(download.with["run-id"], "${{ needs.reconcile.outputs.runId }}");
+  assert.equal(download.with["artifact-ids"], "${{ needs.reconcile.outputs.artifact_id }}");
+  assert.equal(download.with["merge-multiple"], true);
+  const resume = step("Resume protected merge for the verified refresh");
+  assert.equal(resume.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
+  assert.equal(resume.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
+  assert.equal(resume.run, "node scripts/release-continuation.ts resume-refresh");
+  assert.equal(workflow.jobs.release.env.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
+});
+
+test("request and refresh recovery execute the same guarded bot thread cleanup before submitting a merge", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-bot-cleanup-"));
+  const head = "b".repeat(40), repository = "example/package";
+  try {
+    writeFileSync(join(root, "gh"), `#!/bin/sh
+if [ "$2" != graphql ]; then
+  case "$REVIEW_PREFLIGHT" in
+    fail) exit 7 ;;
+    incomplete) jq 'del(.merged)' "$REVIEW_FIXTURE/pull.json"; exit ;;
+  esac
+  if [ -s "$REVIEW_FIXTURE/rechecked" ]; then
+    case "$REVIEW_LIVE_PR" in
+      moved|closed|merged|retargeted|foreign-head|deleted-author) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
+      unreadable) exit 7 ;;
+      incomplete) printf '%s\\n' '{"state":"open"}'; exit ;;
+      retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
+      retry-moved)
+        if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/moved.json"; exit; fi ;;
+    esac
+  fi
+  cat "$REVIEW_FIXTURE/pull.json"
+  exit
+fi
+if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
+  if [ "$4" = 'query=query($t:ID!){node(id:$t){... on PullRequestReviewThread{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}' ]; then
+    [ "$6" = 't=eligible' ] || exit 8
+    printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/rechecked"
+    case "$REVIEW_LIVE_THREAD" in
+      human) cat "$REVIEW_FIXTURE/human-thread.json"; exit ;;
+      retry-human)
+        if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/human-thread.json"; exit; fi ;;
+      incomplete) cat "$REVIEW_FIXTURE/incomplete-thread.json"; exit ;;
+      unreadable) exit 7 ;;
+      retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
+    esac
+    cat "$REVIEW_FIXTURE/live-thread.json"
+    exit
+  fi
+  [ "$4" = 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' ] || exit 8
+  printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/attempted"
+  case "$REVIEW_MUTATION" in
+    fail) exit 7 ;;
+    retry) if [ "$(wc -l < "$REVIEW_FIXTURE/attempted")" -eq 1 ]; then exit 7; fi ;;
+    unconfirmed) printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":false}}}}'; exit ;;
+  esac
+  printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/resolved"
+  printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}'
+  exit
+fi
+[ "$3" = "-f" ] || exit 9
+[ "$5" = "-F" ] && [ "$6" = "o=\${GITHUB_REPOSITORY%/*}" ] &&
+  [ "$7" = "-F" ] && [ "$8" = "r=\${GITHUB_REPOSITORY#*/}" ] &&
+  [ "$9" = "-F" ] && [ "\${10}" = "n=$RELEASE_PR_NUMBER" ] || exit 9
+case "$4" in
+  *'after:$endCursor'*'pageInfo{hasNextPage endCursor}'*) ;;
+  *) exit 9 ;;
+esac
+request=$(wc -l < "$REVIEW_FIXTURE/pages-read")
+if [ "$request" -gt 0 ]; then
+  expected=$(jq -r --argjson previous "$((request - 1))" '.[$previous].data.repository.pullRequest.reviewThreads.pageInfo.endCursor' "$REVIEW_FIXTURE/threads.json")
+  [ "\${12}" = "endCursor=$expected" ] || exit 9
+fi
+printf '%s\\n' "$request" >> "$REVIEW_FIXTURE/pages-read"
+payload=$(jq -ec --argjson request "$request" '.[$request]' "$REVIEW_FIXTURE/threads.json") || exit
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--jq" ]; then
+    printf '%s\\n' "$payload" | jq -r "$2"
+    exit
+  fi
+  shift
+done
+exit 9
+`, { mode: 0o755 });
+    writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$REVIEW_FIXTURE/sleeps"\n', { mode: 0o755 });
+    const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
+    const earlier = { id: "eligible", isResolved: false, comments: { totalCount: 1, nodes: [bot] } };
+    const excluded = [
+      { ...earlier, id: "human-reply", comments: { totalCount: 2, nodes: [bot, { author: { login: "maintainer", __typename: "User" } }] } },
+      { ...earlier, id: "incomplete", comments: { totalCount: 2, nodes: [bot] } },
+      { ...earlier, id: "unknown-author", comments: { totalCount: 1, nodes: [{ author: null }] } },
+      { ...earlier, id: "other-bot", comments: { totalCount: 1, nodes: [{ author: { login: "other", __typename: "Bot" } }] } },
+    ];
+    for (const [file, node] of [["live-thread", earlier], ["human-thread", excluded[0]], ["incomplete-thread", excluded[1]]] as const) {
+      writeFileSync(join(root, file + ".json"), JSON.stringify({ data: { node: { ...node, id: earlier.id } } }));
+    }
+    const page = (nodes: typeof excluded, hasNextPage: boolean, endCursor = "first-page") => ({
+      data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } },
+    });
+    const first = page(Array.from({ length: 100 }, (_, index) => ({ ...excluded[index % excluded.length], id: `excluded-${index}` })), true);
+    const second = page([earlier], false);
+    const pr = { state: "open", merged: false, user: { login: "github-actions[bot]" }, base: { ref: "main", repo: { full_name: repository } },
+      head: { ref: "release/2026.11.06", sha: head, repo: { full_name: repository } } };
+    for (const [file, changed] of [["moved", { head: { ...pr.head, sha: "c".repeat(40) } }],
+      ["closed", { state: "closed" }], ["merged", { merged: true }],
+      ["retargeted", { base: { ...pr.base, ref: "maintenance" } }],
+      ["foreign-head", { head: { ...pr.head, repo: { full_name: "fork/package" } } }],
+      ["deleted-author", { user: null }]] as const) {
+      writeFileSync(join(root, file + ".json"), JSON.stringify({ ...pr, ...changed }));
+    }
+    const jobs = [
+      ["request", "Request protected squash for verified candidate", "${{ steps.release_pr.outputs.pr_number }}", "${{ needs.prepare.outputs.commit }}"],
+      ["resume_refresh", "Resume protected merge for the verified refresh", "${{ needs.reconcile.outputs.pr_number }}", "${{ needs.reconcile.outputs.headSha }}"],
+    ] as const;
+    for (const [job, submit, number, commit] of jobs) {
+      const jobSteps = workflow.jobs[job].steps;
+      const cleanup = jobSteps.findIndex(s => s.name === "Resolve eligible bot review threads");
+      assert.ok(cleanup >= 0 && cleanup < jobSteps.findIndex(s => s.name === submit), job);
+      assert.equal(jobSteps[cleanup].env?.RELEASE_PR_NUMBER, number);
+      assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
+      assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
+      const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
+        CONTINUATION_SCRIPT: fileURLToPath(new URL("../scripts/release-continuation.ts", import.meta.url)),
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "", REVIEW_LIVE_PR: "" } };
+      const script = jobSteps[cleanup].run!;
+      const runCleanup = (command: string, runOptions = options) => {
+        writeFileSync(join(root, "pages-read"), "");
+        writeFileSync(join(root, "rechecked"), "");
+        return runBashFixture(command, runOptions);
+      };
+      writeFileSync(join(root, "threads.json"), JSON.stringify([first, second]));
+      for (const eligible of [true, false]) {
+        const observedHead = eligible ? head : "c".repeat(40);
+        writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        const result = runCleanup(script, options);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
+      }
+      writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
+      for (const [fixture, mode, reads, attempts, resolved, status] of [
+        ["REVIEW_LIVE_PR", "retry-read", 2, 1, true, 0],
+        ["REVIEW_LIVE_PR", "unreadable", 3, 0, false, 1],
+        ["REVIEW_LIVE_PR", "incomplete", 3, 0, false, 1],
+        ["REVIEW_LIVE_PR", "moved", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "closed", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "merged", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "retargeted", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "foreign-head", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "deleted-author", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "retry-moved", 2, 1, false, 0],
+        ["REVIEW_LIVE_THREAD", "human", 1, 0, false, 0],
+        ["REVIEW_LIVE_THREAD", "retry-human", 2, 1, false, 0],
+        ["REVIEW_LIVE_THREAD", "incomplete", 1, 0, false, 0],
+        ["REVIEW_LIVE_THREAD", "retry-read", 2, 1, true, 0],
+        ["REVIEW_LIVE_THREAD", "unreadable", 3, 0, false, 1],
+        ["REVIEW_MUTATION", "retry", 2, 2, true, 0],
+        ["REVIEW_MUTATION", "fail", 3, 3, false, 1],
+        ["REVIEW_MUTATION", "unconfirmed", 3, 3, false, 1],
+      ] as const) {
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        writeFileSync(join(root, "sleeps"), "");
+        const label = `${job} ${fixture} ${mode}`;
+        const retryMutation = mode === "retry-human" || mode === "retry-moved" ? "retry" : "";
+        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_MUTATION: retryMutation, [fixture]: mode } });
+        assert.equal(result.status, status, `${label}: ${result.stderr}`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(attempts), label);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), resolved ? "t=eligible\n" : "", label);
+        assert.equal(readFileSync(join(root, "rechecked"), "utf8"), "t=eligible\n".repeat(reads), label);
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), ["", "1\n", "1\n2\n"][reads - 1], label);
+        if (status !== 0) assert.match(result.stderr, /Could not confirm resolution of bot review thread eligible for release PR #42/);
+      }
+      for (const [original, replacement] of [
+        ["resolveReviewThread", "unresolveReviewThread"], ["threadId:$t", 'threadId:"other"'],
+        ['o="$owner"', "o=foreign"], ['r="$repo"', "r=foreign"], ['n="$pr_number"', "n=43"],
+      ]) {
+        const broken = script.replace(original, replacement);
+        assert.notEqual(broken, script);
+        assert.notEqual(runCleanup(broken, options).status, 0, `${job} must refuse changed GraphQL input ${replacement}`);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
+      }
+      writeFileSync(join(root, "resolved"), "");
+      writeFileSync(join(root, "attempted"), "");
+      for (const [mode, error] of [["fail", /Could not read review cleanup preflight/], ["incomplete", /Incomplete release PR/]] as const) {
+        const preflight = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PREFLIGHT: mode } });
+        assert.equal(preflight.status, 1, `${job} must fail if the PR preflight is ${mode}`);
+        assert.match(preflight.stderr, error);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "");
+      }
+
+      for (const [label, pages, reads] of [
+        ["empty cursor", [page([earlier], true, "")], 1],
+        ["cycling cursor", [page([earlier], true), page([], true, "second-page"), page([], true)], 3],
+        ["invalid page info", [{ data: { repository: { pullRequest: { reviewThreads: { nodes: [earlier] } } } } }], 1],
+        ["missing terminal page", [page([earlier], true)], 2],
+        ["page limit", Array.from({ length: 51 }, (_, index) => page(index === 0 ? [earlier] : [], true, String(index))), 50],
+      ] as const) {
+        writeFileSync(join(root, "threads.json"), JSON.stringify(pages));
+        const incomplete = runCleanup(script);
+        assert.notEqual(incomplete.status, 0, `${job} ${label}: ${incomplete.stderr}`);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8").trim().split("\n").length, reads, label);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "", label);
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the release guide requires a moved base for fresh preparation under an outstanding lease", () => {
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /\| Available artifact, current `main` equals the prepared base \| Pending\. Skip fresh preparation\. Resume squash only after the push lands or its lease expires and the exact ref is verified\. \|/);
+  assert.match(docs, /\| Available artifact, current `main` has advanced \| Fresh preparation can refresh the PR under the exact head lease\. \|/);
+  assert.match(docs, /\| Expired, remote ref missing or different \| Hold retirement \|/);
+});
+
+test("the in-scope release guide includes authenticated comments in active-intent inventory", () => {
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /active-intent inventory[\s\S]*workflow-authored comments[\s\S]*description-only count is a lower bound/);
+  assert.match(docs, /exact-head\s+terminal proof[\s\S]*incomplete pages block the inventory/);
+  assert.match(docs, /check that live main still matches the\s+prepared base/);
+});
+
+test("the refresh request binds the successful prepare attempt across a failed-job rerun", () => {
+  const prepare = workflow.jobs.prepare as typeof workflow.jobs.prepare & { outputs: Record<string, string> };
+  const manifest = step("Record immutable release candidate");
+  assert.equal(prepare.outputs.prepare_attempt, "${{ steps.preparation.outputs.attempt }}");
+  assert.equal(manifest.id, "preparation");
+  assert.match(manifest.run, /node "\$CONTINUATION_SCRIPT" manifest[\s\S]*"\$GITHUB_RUN_ATTEMPT" >> "\$GITHUB_OUTPUT"/);
+  assert.equal(step("Merge release metadata through protected PR").env?.PREPARE_ATTEMPT, "${{ needs.prepare.outputs.prepare_attempt }}");
+});
+
 test("planning calls the measured TypeScript module and keeps PR payloads in files", () => {
   const plan = step("Decide release");
   assert.match(plan.run, /--limit 1000/);
@@ -163,6 +415,39 @@ test("planning calls the measured TypeScript module and keeps PR payloads in fil
   const merge = step("Merge release metadata through protected PR").run;
   assert.match(merge, /--force-with-lease="refs\/heads\/\$\{release_branch\}:\$\{remote_branch_sha\}"/);
   assert.ok(merge.indexOf('release_commit="$(git rev-parse HEAD)"') < merge.indexOf('remote_branch_sha='));
+});
+
+test("the workflow binds superseded targets to the exact planning snapshot", () => {
+  const plan = step("Decide release").run;
+  assert.match(plan, /--json [^\n]*headRefOid/);
+  const program = /<<'NODE'[^\n]*\n([\s\S]*?)\nNODE/.exec(plan)?.[1];
+  assert.ok(program);
+  assert.equal(step("Merge release metadata through protected PR").env?.SUPERSEDED_PR_HEADS, "${{ needs.prepare.outputs.superseded_pr_heads }}");
+  assert.equal(step("Close superseded release PRs").env?.SUPERSEDED_PR_HEADS, "${{ needs.prepare.outputs.superseded_pr_heads }}");
+  assert.equal(step("Close superseded release PRs").env?.RELEASE_COMMIT, "${{ needs.prepare.outputs.commit }}");
+  const root = mkdtempSync(join(tmpdir(), "release-supersession-plan-"));
+  try {
+    const prs = join(root, "prs.json"), tags = join(root, "tags");
+    const older = { number: 41, headRefName: "release/2026.11.02", headRefOid: "a".repeat(40), isCrossRepository: false, author: { login: "app/github-actions" } };
+    const newer = { ...older, number: 42, headRefName: "release/2026.11.03", headRefOid: "b".repeat(40) };
+    writeFileSync(tags, "");
+    for (const head of [older.headRefOid, "missing-head"]) {
+      writeFileSync(prs, JSON.stringify([{ ...older, headRefOid: head }, newer]));
+      const result: { status: number | null; stdout: string; stderr: string } = spawnSync(process.execPath, ["--input-type=module", "-", prs, tags], { input: program, encoding: "utf8", env: { ...process.env,
+        PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)), RELEASE_TODAY: "2026.11.04", RELEASE_COMMIT_TIMESTAMP: "2026-11-04T00:00:00Z", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
+      if (head === older.headRefOid) {
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /^superseded_pr_numbers=41$/m);
+        const expected = "superseded_pr_heads=" + JSON.stringify({ 41: head });
+        const assertExactHeads = (output: string) => assert.deepEqual(output.split("\n").filter(line => line.startsWith("superseded_pr_heads=")), [expected]);
+        assertExactHeads(result.stdout);
+        assert.throws(() => assertExactHeads(result.stdout.replace(expected, expected + "extra")), assert.AssertionError);
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Missing prepared head for superseded release PR #41/);
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("prepare rebuilds and checks the trusted planner before loading it", () => {
@@ -405,7 +690,7 @@ esac
 
 test("completeness audit follows release and recovery even on no-change days and exposes failures to alerting", () => {
   const audit = workflow.jobs.audit;
-  assert.deepEqual(audit.needs, ["prepare", "release", "recover", "verify_bun", "reconcile", "request"]);
+  assert.deepEqual(audit.needs, ["prepare", "release", "recover", "resume_refresh", "verify_bun", "reconcile", "request"]);
   assert.match(audit.if, /^!cancelled\(\)/);
   assert.doesNotMatch(audit.if, /should_release|success\(\)|outcome/);
   assert.ok(workflow.jobs.alert.needs.includes("audit"));
@@ -760,7 +1045,7 @@ test("all tool bootstraps use trusted source, and publication replays the record
   const recorded = workflow.jobs.release.steps.find(s => s.name === "Checkout recorded release tools") as Step & { with: Record<string, string> };
   assert.equal(recorded.with.repository, "unbraind/pm-ops");
   assert.equal(recorded.with.ref, "${{ needs.reconcile.outputs.tools_sha }}");
-  assert.equal(workflow.jobs.prepare.steps.find(s => s.run?.trim() === 'node "$CONTINUATION_SCRIPT" manifest')!.env?.WORKFLOW_TOOLS_SHA, "${{ job.workflow_sha }}");
+  assert.equal(workflow.jobs.prepare.steps.find(s => s.run?.includes('node "$CONTINUATION_SCRIPT" manifest'))!.env?.WORKFLOW_TOOLS_SHA, "${{ job.workflow_sha }}");
   assert.match(step("Publish npm package").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.match(step("Repair missing GitHub Release").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.doesNotMatch(source, /npm install .*pm-ops@/);
@@ -1060,7 +1345,7 @@ test("decision checks the expected commit day even when the configured release c
       ["2026.10.23", undefined, false, true],
     ] as const) {
       writeFileSync(module, "exports.decideDailyRelease = facts => { if (facts.expectedCommitTimestamp !== '2026-10-24T23:30:00Z') throw Error('missing committer timestamp'); return "
-        + JSON.stringify({ npm_version: version, heading_date: heading, should_release: release }) + "; };");
+        + JSON.stringify({ npm_version: version, heading_date: heading, should_release: release, superseded_pr_numbers: "" }) + "; };");
       writeFileSync(output, "");
       const result = runBashFixture('release_prs_file="$PR_FILE"\ntags_file="$TAG_FILE"\n' + decision, { cwd: root, encoding: "utf8", env: {
         ...process.env, PM_OPS_MODULE: module, PR_FILE: join(root, "prs.json"), TAG_FILE: join(root, "tags"), GITHUB_OUTPUT: output,

@@ -1,0 +1,37 @@
+id: ops-github-db3225403a4b-343
+title: "Daily Release: resume initial candidate PR creation after the branch was pushed"
+description: "GH issue #343: https://github.com/unbraind/pm-ops/issues/343 · author @unbraind · created 2026-11-30T17:09:59Z · updated 2026-11-30T17:09:59Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#343","github_author:unbraind"
+created_at: "2026-11-30T17:09:59Z"
+updated_at: "2026-12-03T15:09:58.733Z"
+author: pm-github
+repro_steps: Fail PR creation in the protected-PR request after its first branch push. Retry with the same remote head and no prior PR receipt.
+expected_result: Resume PR creation for the exact owned preparation while refusing a foreign branch.
+actual_result: The retry enters retired-branch and stops before creating a PR.
+comments[4]{created_at,author,text}:
+  "2026-11-30T17:29:08.277Z",codex-agent,Verified in the request shell fixture while working on #320. The first request reached the leased push and failed at PR creation. The retry reached the retired-branch check and stopped before another push. Initial creation needs a durable identity available before the first PR exists.
+  "2026-12-03T14:51:56.226Z",codex-sol,"PR #344: persist the initial authenticated receipt before review cleanup so a failed read leaves a candidate scheduled recovery can resume."
+  "2026-12-03T15:02:24.729Z",codex-sol,"PRRT_kwDOTOTl1M6_LVrp revert proof: restoring the prior workflow exited 1 in its actual request-shell regression because the receipt transition never ran before cleanup. The adapter regression confirms the recorded receipt is discoverable before squash and can be reused without creating a second journal record."
+  "2026-12-03T15:09:50.842Z",codex-sol,"Pinned pm ran the two named request regressions in test/release-continuation-adapter.test.ts and both passed. The request creates and confirms an initial receipt before cleanup, and a distinct protected squash step still requires successful cleanup."
+files[3]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  scripts/release-continuation.ts,project
+  test/release-continuation-adapter.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "node --test --test-concurrency=2 --test-name-pattern=\"actual protected-PR request shell|entry point confirms durable receipt\" test/release-continuation-adapter.test.ts",project,120,codex-sol,"2026-12-03T15:02:22.342Z",local_mutation,fix/candidate-refresh-interrupted-receipt
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-30T17:09:59Z"
+github_link_only: false
+github_number: 343
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-30T17:09:59Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/343"
+body: "The initial protected PR creation in Daily Release can leave an owned release branch without a PR. This is the separate initial-creation case reported in #320. Existing-PR refresh recovery has a PR on which to record the transition. Initial creation has no such record.\n\nIn a synthetic replay of the reusable workflow's protected-PR request step, the leased push succeeded and PR creation returned an error. The next request saw the same remote head, entered the retired-branch guard and stopped before another push or PR creation. The retirement lookup requires a closed PR with a receipt. No live repository was modified by the replay.\n\nAcceptance criteria\n\n- A first run can fail after pushing the initial branch and the next run can complete PR creation for that exact preparation, version, branch and head.\n- An unrelated branch with the same name is still refused.\n- Exercise both outcomes with a stateful interruption and retry through the reusable workflow."

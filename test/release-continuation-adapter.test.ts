@@ -2,7 +2,7 @@
 import "./provenance-trust-fixture.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { gitFixtureEnv, isolateFixtureGitEnv } from "./git-fixture.ts";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { assertNoNpmInstalls } from "./npm-bootstrap-contract.ts";
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
 import { publicationSettleMs, releaseConfigDigest, releaseDigest } from "../release-continuation.ts";
-import { candidateBody, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi } from "../scripts/release-continuation.ts";
+import { candidateBody, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, decideReceiptTransition, type ReceiptTransitionFacts, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi, type CandidateReceipt } from "../scripts/release-continuation.ts";
 
 /** Isolate the cryptographic network boundary in transport fixtures; real signed bundles have separate tests. */
 async function syntheticSignature(): Promise<void> {}
@@ -35,18 +35,23 @@ after(() => { if (previousProject === undefined) delete process.env.NPM_PROJECT_
 /** Stateful remote fixture: no release workflow or registry write escapes this object. */
 function remoteFixture() {
   const c = candidateFixture(), e = evidenceFixture(), receipt = { candidate: c, artifactId: 20 };
-  const pr = { pull_request: {}, number: 42, body: candidateBody(receipt), state: "closed", mergeable_state: "blocked", merged: true, merged_at: "2026-11-06T04:00:00Z" as string | null, merge_commit_sha: e.pr.mergedSha,
+  const pr = { pull_request: {}, auto_merge: null as { merge_method?: string } | null, number: 42, body: candidateBody(receipt), state: "closed", mergeable_state: "blocked", merged: true, merged_at: "2026-11-06T04:00:00Z" as string | null, merge_commit_sha: e.pr.mergedSha,
     user: { login: "github-actions[bot]" }, head: { ref: e.pr.branch, sha: c.headSha, repo: { full_name: c.repository } }, base: { ref: "main", repo: { full_name: c.repository } } };
   const run = { created_at: "2026-11-06T03:00:00Z", repository: { full_name: c.repository }, head_branch: "main", head_sha: c.baseSha, path: c.workflow, event: "schedule", conclusion: "success", run_attempt: 1, referenced_workflows: [{ path: "unbraind/pm-ops/.github/workflows/daily-release.yml@main", sha: c.toolsSha! }] };
   const publicationRun = { ...run, head_sha: e.pr.mergedSha, referenced_workflows: [{ path: "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main", sha: "8".repeat(40) }] };
   const artifact = { expired: false, workflow_run: { id: c.runId }, name: `verified-daily-release-${c.headSha}` };
   const calls: { path: string; method: string; body?: unknown }[] = [];
-  const state = { tag: null as string | null, release: false, registry: false, registryUnavailable: false, occupied: false, coordinatePublishedAt: "2026-10-12T12:00:00Z", checks: ["SUCCESS"], comments: [] as { user: { login: string }; body: string; created_at?: string }[], publishedAt: "", npmPublishedAt: "2026-11-05T12:00:00Z", main: e.mainSha, tree: c.tree, parents: [c.baseSha], pkgVersion: c.version, pkgName: c.packageName };
+  const state = { tag: null as string | null, release: false, registry: false, registryUnavailable: false, occupied: false, coordinatePublishedAt: "2026-10-12T12:00:00Z", checks: ["SUCCESS"], comments: [] as { user: { login: string } | null; body: string; created_at?: string }[], publishedAt: "", npmPublishedAt: "2026-11-05T12:00:00Z", main: e.mainSha, tree: c.tree, parents: [c.baseSha], pkgVersion: c.version, pkgName: c.packageName, branchTarget: undefined as string | undefined };
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push({ path, method, body });
     if (method !== "GET") return {};
     if (path === `repos/${c.repository}`) return { default_branch: "main" };
-    if (path.includes("/issues?") || path.includes("/pulls?")) return [pr];
+    if (path.includes("/issues?")) return [{ ...pr, pull_request: { merged_at: pr.merged_at } }];
+    if (path.includes("/pulls?")) {
+      const summary: Partial<typeof pr> = { ...pr };
+      delete summary.merged;
+      return [summary];
+    }
     if (path.endsWith("/pulls/42")) return pr;
     if (path.endsWith("/pulls/43")) return { ...pr, number: 43 };
     if (path.includes("/jobs?")) return { total_count: 1, jobs: [{ name: "release / prepare", status: "completed", conclusion: "success", run_id: c.runId, head_sha: c.baseSha }] };
@@ -89,15 +94,15 @@ function inspectJobProof(f: ReturnType<typeof remoteFixture>, response: { total_
 }
 
 /** Execute the production entry point with isolated artifacts, native transport fixtures and no real credentials. */
-async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { root: string; handoff: string; refresh: () => void; control: { ignorePersistence: boolean; write404: boolean; writes: number; failWriteAt: number } }) => Promise<void>): Promise<void> {
+async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { root: string; handoff: string; refresh: () => void; control: { ignorePersistence: boolean; ignoreComment: boolean; write404: boolean; writes: number; failWriteAt: number; ignoreMerge: boolean; ignoreDisable: boolean } }) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "release-adapter-")), handoff = join(root, "release-artifact"); mkdirSync(handoff);
   const f = remoteFixture(), originalFetch = globalThis.fetch;
   const values: Record<string, string> = { GITHUB_REPOSITORY: f.c.repository, GH_TOKEN: "synthetic-token", RELEASE_CONFIG: "{}", CALLER_WORKFLOW: `${f.c.repository}/${f.c.workflow}@refs/heads/main`,
-    RUNNER_TEMP: root, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, "output"), NPM_PROJECT_DIR: ".", TRIGGER_SHA: f.e.triggerSha, RELEASE_TIMEZONE: "Europe/Vienna", RELEASE_PR_NUMBER: "42", RELEASE_BRANCH: f.pr.head.ref,
-    REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
+    RUNNER_TEMP: root, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, "output"), GITHUB_STEP_SUMMARY: join(root, "summary"), NPM_PROJECT_DIR: ".", TRIGGER_SHA: f.e.triggerSha, RELEASE_TIMEZONE: "Europe/Vienna", RELEASE_PR_NUMBER: "42", RELEASE_BRANCH: f.pr.head.ref,
+    REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", PREPARE_ATTEMPT: "1", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
     PREPARED_NPM_LIFECYCLE: "unknown", PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
-  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH",
+  const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "SUPERSEDED_PR_HEADS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH",
     "PREPARED_NPM_LIFECYCLE_CONFIGURED", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
   delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
   Object.assign(process.env, values);
@@ -115,24 +120,40 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     } } } }));
   };
   refresh();
-  const control = { ignorePersistence: false, write404: false, writes: 0, failWriteAt: 0 };
+  const control = { ignorePersistence: false, ignoreComment: false, write404: false, writes: 0, failWriteAt: 0, ignoreMerge: false, ignoreDisable: false };
   // Release jobs export NPM_PROJECT_PATH through GITHUB_ENV; a fixture that inherits it covers different branches
   // there than in PR CI (2026-11-10: the default-cwd branch went uncovered only in the daily release's coverage gate).
   delete process.env.POST_RELEASE_SCRIPT; delete process.env.NPM_PROJECT_PATH;
   writeFileSync(join(root, "npm"), '#!/bin/sh\necho "$*" >> "$RELEASE_FIXTURE/hooks"\n'); chmodSync(join(root, "npm"), 0o755);
-  writeFileSync(join(root, "gh"), '#!/bin/sh\ncase "$1 $2" in\n"api graphql") cat "$RELEASE_FIXTURE/protection.json" ;;\napi\\ repos/*/rules/branches/main) printf "[]" ;;\napi\\ repos/*/branches/main) cat "$RELEASE_FIXTURE/branch-policy.json" ;;\n"pr merge") echo merge >> "$RELEASE_FIXTURE/merges"; echo "$*" >> "$RELEASE_FIXTURE/merge-args" ;;\n*) exit 9 ;;\nesac\n'); chmodSync(join(root, "gh"), 0o755);
+  writeFileSync(join(root, "gh"), '#!/bin/sh\ncase "$1 $2" in\n"api graphql") cat "$RELEASE_FIXTURE/protection.json" ;;\napi\\ repos/*/rules/branches/main) printf "[]" ;;\napi\\ repos/*/branches/main) cat "$RELEASE_FIXTURE/branch-policy.json" ;;\n"pr merge") echo merge >> "$RELEASE_FIXTURE/merges"; echo "$*" >> "$RELEASE_FIXTURE/merge-args"; echo merge >> "$RELEASE_FIXTURE/transitions" ;;\n*) exit 9 ;;\nesac\n'); chmodSync(join(root, "gh"), 0o755);
+  let lastMergeArgs = "";
   globalThis.fetch = async (input, init) => {
+    const mergeArgs = join(root, "merge-args");
+    if (existsSync(mergeArgs)) {
+      const args = readFileSync(mergeArgs, "utf8").trimEnd();
+      if (args !== lastMergeArgs) {
+        lastMergeArgs = args;
+        const last = args.split("\n").at(-1)!.split(" ");
+        if (last[2] === String(f.pr.number)) {
+          if (last.includes("--disable-auto") && !control.ignoreDisable) f.pr.auto_merge = null;
+          const headIndex = last.indexOf("--match-head-commit");
+          if (last.includes("--auto") && last.includes("--squash") && headIndex >= 0
+            && last[headIndex + 1] === f.pr.head.sha && !control.ignoreMerge) f.pr.auto_merge = { merge_method: "squash" };
+        }
+      }
+    }
     const url = String(input);
     let data: unknown;
     if (url.startsWith("https://api.github.com/")) {
       const path = url.slice("https://api.github.com/".length), body = init?.body ? JSON.parse(String(init.body)) as { body?: string; state?: string } : undefined;
+      if (path === "graphql") return liveMergeGraphQL(f, body as unknown as { query: string; variables: Record<string, unknown> });
       if (init?.method !== "GET") {
         control.writes++;
         if (control.write404 || control.writes === control.failWriteAt) return new Response("{}", { status: 404 });
       }
       data = await f.api(path, init?.method, body);
-      if (init?.method === "POST" && path.endsWith("/comments") && body?.body) f.state.comments.push({ user: { login: "github-actions[bot]" }, body: body.body, created_at: new Date().toISOString() });
-      if (init?.method === "PATCH" && body?.body && !control.ignorePersistence) Object.assign(f.pr, { body: body.body });
+      if (init?.method === "POST" && path.endsWith("/comments") && body?.body && !control.ignoreComment) f.state.comments.push({ user: { login: "github-actions[bot]" }, body: body.body, created_at: new Date().toISOString() });
+      if (init?.method === "PATCH" && body?.body !== undefined && !control.ignorePersistence) Object.assign(f.pr, { body: body.body || null });
       if (init?.method === "PATCH" && body?.state && !control.ignorePersistence) Object.assign(f.pr, { state: body.state });
     } else if (url.startsWith("https://registry.npmjs.org/")) data = await f.registry(url.slice("https://registry.npmjs.org/".length));
     else throw new Error("Unexpected fixture host");
@@ -140,6 +161,65 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
   };
   try { await callback({ ...f, root, handoff, refresh, control }); }
   finally { Object.assign(globalThis, { fetch: originalFetch }); for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true, force: true }); }
+}
+
+test("the merge fixture changes only the named PR at the requested squash head", async () => {
+  await withAdapter(async f => {
+    const squash = "--auto --squash --match-head-commit ";
+    const wrongHead = "3".repeat(40);
+    for (const [number, args, expected] of [
+      [43, squash + f.pr.head.sha, null],
+      [42, squash + wrongHead, null],
+      [42, "--auto --squash --match-head-commit", null],
+      [42, squash + f.pr.head.sha, "squash"],
+      [43, "--disable-auto", "squash"],
+      [42, "--disable-auto", null],
+    ] as const) {
+      appendFileSync(join(f.root, "merge-args"), `pr merge ${number} --repo ${f.c.repository} ${args}\n`);
+      await githubApi(`repos/${f.c.repository}/pulls/${f.pr.number}`);
+      assert.equal(f.pr.auto_merge?.merge_method ?? null, expected, `PR ${number} ${args}`);
+    }
+  });
+});
+
+test("release PR command coordinates refuse untrusted non-decimal numbers before invoking gh", async () => {
+  await withAdapter(async f => {
+    for (const raw of ["42e0", 0, "0", "9007199254740993", null, { number: 42 }]) {
+      const run = () => assert.fail("Unvalidated PR coordinate reached the GitHub CLI");
+      assert.throws(() => requiredProtection(raw as number, f.c.headSha, run), /Invalid candidate PR number/);
+    }
+    process.env.RELEASE_PR_NUMBER = "42e0";
+    for (const mode of ["resume-refresh", "request"]) await assert.rejects(runReleaseContinuation(mode), /Invalid candidate PR number/);
+    assert.equal(f.calls.length, 0);
+    assert.equal(existsSync(join(f.root, "merge-args")), false);
+  });
+});
+
+/** Serve the PR, journal page and current base from one fixture response. */
+function liveMergeGraphQL(f: ReturnType<typeof remoteFixture>, { query, variables }: { query: string; variables: Record<string, unknown> }): Response {
+  const { pr, state } = f;
+  assert.match(query, /liveBase:ref\(qualifiedName:\$baseRef\)\{target\{oid\}\}/);
+  assert.match(query, /comments\(last:50,before:\$before0\)/);
+  assert.match(query, /autoMergeRequest\{mergeMethod\}/);
+  assert.equal(variables.baseRef, "refs/heads/main");
+  const pages = Object.fromEntries(Object.keys(variables).filter(key => key.startsWith("number")).map(key => {
+    const index = key.slice(6), before = variables["before" + index];
+    assert.equal(variables[key], pr.number);
+    const end = before === null ? state.comments.length : Number(before);
+    const start = Math.max(end - 50, 0);
+    return ["pr" + index, { number: pr.number, body: pr.body, state: pr.state.toUpperCase(), merged: pr.merged,
+      author: { login: "github-actions", __typename: pr.user.login === "github-actions[bot]" ? "Bot" : "User" },
+      mergeCommit: pr.merged ? { oid: pr.merge_commit_sha } : null,
+      headRefName: pr.head.ref, headRefOid: pr.head.sha, headRepository: { nameWithOwner: pr.head.repo.full_name },
+      headRef: { target: { __typename: "Commit", oid: state.branchTarget ?? pr.head.sha } },
+      baseRefName: pr.base.ref, baseRepository: { nameWithOwner: pr.base.repo.full_name },
+      autoMergeRequest: pr.auto_merge && { mergeMethod: pr.auto_merge.merge_method?.toUpperCase() },
+      comments: { pageInfo: { hasPreviousPage: start > 0, startCursor: String(start) },
+        nodes: state.comments.slice(start, end).map(comment => ({ body: comment.body, createdAt: comment.created_at,
+          author: { login: "github-actions", __typename: comment.user?.login === "github-actions[bot]" ? "Bot" : "User" } })) },
+    }];
+  }));
+  return new Response(JSON.stringify({ data: { repository: { liveBase: { target: { oid: state.main } }, ...pages } } }));
 }
 
 /** Assert that a refusal retained the exact durable receipt without a remote mutation. */
@@ -150,6 +230,7 @@ function assertIntentRetained(f: ReturnType<typeof remoteFixture>): void {
 
 /** Run a probe and read the adapter's workflow output. */
 async function probeOutput(f: { root: string }): Promise<string> {
+  writeFileSync(join(f.root, "output"), "");
   await runReleaseContinuation("probe");
   return readFileSync(join(f.root, "output"), "utf8");
 }
@@ -194,6 +275,22 @@ test("bot receipt discovery narrows history, exhausts pages and hydrates only ca
   assert.deepEqual(await discoverCandidatePrs(f.c.repository, "main", api), [f.pr]);
   assert.equal(f.calls.filter(call => call.path.includes("/issues?")).length, 2);
   assert.equal(f.calls.filter(call => call.path.includes("/pulls/")).length, 1);
+});
+
+test("active discovery skips a manually closed candidate below the archive batch threshold", async () => {
+  const f = remoteFixture();
+  const closed = { ...f.pr, number: 41, merged: false, merged_at: null };
+  const reopened = { ...f.pr, number: 43, state: "open", merged: false, merged_at: null };
+  const candidates = [closed, f.pr, reopened];
+  const api: ReleaseApi = async path => {
+    if (path.includes("/issues?")) {
+      return candidates.map(pr => ({ ...pr, state: "closed", pull_request: { merged_at: f.pr.merged_at } }));
+    }
+    assert.match(path, /\/pulls\/4[1-3]$/);
+    return candidates.find(pr => path.endsWith("/" + pr.number));
+  };
+  assert.deepEqual(await discoverCandidatePrs(f.c.repository, "main", api, "active", f.c.workflow), [f.pr, reopened]);
+  assert.deepEqual(await discoverCandidatePrs(f.c.repository, "main", api, "operator", f.c.workflow), candidates);
 });
 
 test("the adapter fixture clears an inherited NPM_PROJECT_PATH and restores it afterwards", async () => {
@@ -535,7 +632,9 @@ test("actual protected-PR request shell exits while CI is pending and never read
     const shared = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8")) as {
       jobs: { request?: { steps: { name: string; run: string }[] }; release: { steps: { name: string; run: string }[] } };
     };
-    const request = (shared.jobs.request ?? shared.jobs.release).steps.find(step => step.name === "Merge release metadata through protected PR")!.run;
+    const steps = (shared.jobs.request ?? shared.jobs.release).steps;
+    const request = steps.find(step => step.name === "Merge release metadata through protected PR")!.run;
+    const submit = steps.find(step => step.name === "Request protected squash for verified candidate")!.run;
     const requestFile = join(root, "request.sh"); writeFileSync(requestFile, request);
     const requestEnv = {
       PATH: `${root}:/usr/bin:/bin`, REQUEST_FIXTURE: root, RELEASE_BASE_SHA: c.baseSha, RELEASE_BRANCH: "release/2026.11.06", RELEASE_PR_NUMBER: "",
@@ -543,8 +642,13 @@ test("actual protected-PR request shell exits while CI is pending and never read
     };
     const result = spawnSync("bash", ["--noprofile", "--norc", requestFile], { encoding: "utf8", timeout: 2000, env: requestEnv });
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    const output = readFileSync(join(root, "output"), "utf8");
+    assert.match(output, /pr_number=42/);
+    const transition = /^transition=(.+)$/m.exec(output)?.[1];
+    assert.equal(readFileSync(join(root, "transitions"), "utf8"), "continuation.ts record-request\n");
+    const submitted = spawnSync("bash", ["--noprofile", "--norc"], { input: submit, encoding: "utf8", timeout: 2000, env: { ...requestEnv, RELEASE_TRANSITION: transition, RELEASE_PR_NUMBER: "42" } });
+    assert.equal(submitted.status, 0, submitted.stderr);
     assert.match(readFileSync(join(root, "transitions"), "utf8"), /continuation.ts request/);
-    assert.match(readFileSync(join(root, "output"), "utf8"), /pr_number=42/);
     for (const path of ["check-reads", "sleeps"]) assert.equal(existsSync(join(root, path)), false);
     for (const trusted of [true, false]) {
       writeFileSync(join(root, "pushes"), "");
@@ -614,9 +718,15 @@ test("metadata probe plans while only measured handoffs admit execution for npm 
   });
 });
 
+/** An older owned release PR is distinct from its verified successor. */
+function supersededPr(pr: ReturnType<typeof remoteFixture>["pr"]) {
+  const old = structuredClone(pr);
+  return { ...old, number: 41, state: "open", merged: false, head: { ...old.head, ref: "release/2026.11.05" } };
+}
+
 test("superseded closure re-reads both PR identities and names the successor while refusing foreign ownership", async () => {
   const f = remoteFixture(); f.pr.state = "open";
-  const old = structuredClone(f.pr); old.number = 41; old.head.ref = "release/2026.11.05";
+  const old = supersededPr(f.pr);
   const effects: { path: string; method: string; body: unknown }[] = [];
   const api: ReleaseApi = async (path, method = "GET", body) => {
     if (method !== "GET") { effects.push({ path, method, body }); if (method === "PATCH") Object.assign(old, body); return {}; }
@@ -648,11 +758,2128 @@ test("pilot schedules the shared workflow hourly and daily; empty reconciliation
   assert.ok(shared.jobs.prepare.if.includes("!inputs.reconcile-only"));
   assert.ok(shared.jobs.audit.if.includes("!inputs.reconcile-only"));
   const reconcile = shared.jobs.reconcile.steps;
-  for (const current of [...reconcile, ...shared.jobs.request.steps]) assertNoNpmInstalls(current.run ?? "");
-  assert.doesNotMatch(JSON.stringify(shared.jobs.request.steps), /sleep |1800|did not merge within 30 minutes|awaiting_approval/);
+  const request = shared.jobs.request.steps;
+  for (const current of [...reconcile, ...request]) assertNoNpmInstalls(current.run ?? "");
+  assert.doesNotMatch(JSON.stringify(request), /1800|did not merge within 30 minutes|awaiting_approval/);
+  assert.doesNotMatch(JSON.stringify(request.filter(current => current.name !== "Resolve eligible bot review threads")), /sleep /);
   const adapter = readFileSync(new URL("../scripts/release-continuation.ts", import.meta.url), "utf8");
-  assert.ok(adapter.indexOf('"PATCH", { body: candidateBody(receipt) }') < adapter.indexOf('"--auto", "--squash"'));
+  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded, supersededHeads, requestAttempt);');
+  assert.ok(durable >= 0 && durable < adapter.indexOf('"--auto", "--squash"'));
   assert.ok(adapter.includes('"--match-head-commit", candidate.headSha'));
+});
+
+/** Leave the remote at its previously receipted head and the next run's handoff on disk. */
+function previousRefreshHead(f: ReturnType<typeof remoteFixture>): string {
+  setMergeState(f, false);
+  f.state.main = f.c.baseSha;
+  process.env.TRIGGER_SHA = f.state.main;
+  const oldHead = "9".repeat(40);
+  process.env.REMOTE_BRANCH_SHA = f.pr.head.sha = oldHead;
+  f.pr.body = candidateBody({ artifactId: 18, candidate: { ...f.c, headSha: oldHead, runId: 8 } });
+  return oldHead;
+}
+
+/** Read the exact handoff chosen through the workflow outputs. */
+function outputReceipt(output: string): CandidateReceipt {
+  return JSON.parse(output.match(/^receipt=(.*)$/m)![1]);
+}
+
+/** Recreate the prior dual-write format without changing the new journal behavior. */
+function legacyRefreshBody(f: ReturnType<typeof remoteFixture>): string {
+  const comment = f.state.comments.at(-1)!;
+  const header = comment.body.split("\n")[0];
+  const intent = JSON.parse(comment.body.split("\n")[1]);
+  delete intent.previous;
+  comment.body = header + "\n" + JSON.stringify(intent) + "\n-->";
+  return comment.body + "\n" + f.pr.body;
+}
+
+for (const retire of [false, true]) test(`interrupted candidate refresh resumes after a pushed head (retire=${retire})`, async () => {
+  await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    const description = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(parseCandidateReceipt(f.pr.body)?.candidate.headSha, oldHead);
+    const [journal] = f.state.comments;
+    for (const field of [oldHead, f.c.headSha, `"runId":${f.c.runId}`, `"artifactId":${f.receipt.artifactId}`]) assert.ok(journal.body.includes(field));
+    assert.equal(f.pr.body, description);
+    f.pr.head.sha = f.c.headSha; // The leased branch push landed.
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input).includes("/comments?") ? new Response("{}", { status: 503 }) : transport(input, init);
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /GitHub API refused GET.*503/);
+    Object.assign(globalThis, { fetch: transport });
+    assert.equal(parseCandidateReceipt(f.pr.body)?.candidate.headSha, oldHead);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+
+    process.env.GITHUB_RUN_ID = "11";
+    process.env.RETIRE_UNPUBLISHED = String(retire);
+    const output = await probeOutput(f);
+    assert.ok(output.includes(retire ? "action=retire" : "action=pending"));
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    if (retire) {
+      assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+      assert.equal(f.pr.body, description);
+      assert.doesNotMatch(output, /resume_refresh=true/);
+      assert.equal(f.pr.state, "closed");
+      assert.doesNotMatch(readFileSync(join(f.root, "merge-args"), "utf8"), / --auto /);
+    } else {
+      assert.equal(f.pr.body, description);
+      assert.match(output, /resume_refresh=true/);
+      writeFileSync(join(f.root, "output"), "");
+      assert.match(await probeOutput(f), /resume_refresh=true/);
+      process.env.CANDIDATE_RECEIPT = output.split("receipt=")[1].split("\n")[0];
+      await runReleaseContinuation("resume-refresh");
+      assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), new RegExp("--match-head-commit " + f.c.headSha));
+      writeFileSync(join(f.root, "output"), "");
+      assert.doesNotMatch(await probeOutput(f), /resume_refresh/);
+    }
+  });
+});
+
+test("an interrupted refresh before push preserves a legacy or verified body and recognizes a third head", async () => {
+  for (const legacy of [true, false]) await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    if (legacy) f.pr.body = "Earlier bot release with no receipt";
+    const previousBody = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    const stagedBody = f.pr.body;
+    f.pr.head.sha = "3".repeat(40);
+    await assert.rejects(runReleaseContinuation("probe"), /outside the recorded/);
+    assert.equal(f.pr.body, stagedBody);
+    f.pr.head.sha = oldHead;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    if (legacy) {
+      assert.equal(await probeOutput(f), "pending=false\n");
+      assert.equal(f.pr.body, previousBody);
+    } else {
+      assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.state.comments.length, 1);
+      assert.equal(f.pr.body, previousBody);
+    }
+  });
+});
+
+test("refresh requires bot confirmation before a leased push and before accepting its replacement", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    const before = f.pr.body;
+    f.control.ignoreComment = true;
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /Unconfirmed/);
+    assert.equal(f.pr.body, before);
+    f.control.ignoreComment = false;
+    f.state.comments.length = 0;
+    await runReleaseContinuation("stage-refresh");
+    f.pr.body = legacyRefreshBody(f);
+    f.pr.head.sha = f.c.headSha;
+    const staged = f.pr.body;
+    Object.assign(f.state.comments[0], { user: { login: "other" } });
+    await assert.rejects(runReleaseContinuation("probe"), /Unconfirmed/);
+    assert.equal(f.pr.body, staged);
+    f.state.comments.length = 0;
+    f.pr.body = before;
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /Prepared refresh receipt changed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh merge verifies the artifact and re-reads head and receipt before asking for auto-merge", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    await probeOutput(f);
+    const body = f.pr.body;
+    writeFileSync(join(f.handoff, "package.tgz"), "other bytes");
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /package artifact/);
+    writeFileSync(join(f.handoff, "package.tgz"), "verified bytes");
+    f.pr.head.sha = "3".repeat(40);
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /verified head/);
+    f.pr.head.sha = f.c.headSha;
+    f.pr.body = candidateBody(f.receipt);
+    const journal = f.state.comments.pop()!;
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /persistence/);
+    f.state.comments.push(journal);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    f.pr.body = body;
+    Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    assert.equal(f.pr.body, body);
+    writeFileSync(join(f.root, "output"), "");
+    assert.deepEqual(outputReceipt(await probeOutput(f)), f.receipt);
+  });
+});
+
+test("uninterrupted refresh finalizes only its staged handoff when the PR has appended notes", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.body += "\nBot summary";
+    const description = f.pr.body;
+    f.pr.head.sha = f.c.headSha;
+    process.env.ARTIFACT_ID = "21";
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /Prepared refresh receipt changed/);
+    process.env.ARTIFACT_ID = "20";
+    await runReleaseContinuation("finish-refresh");
+    assert.equal(f.pr.body, description);
+    assert.deepEqual(outputReceipt(await probeOutput(f)), f.receipt);
+    assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), / --auto --squash --match-head-commit /);
+  });
+});
+
+test("a second main advance admits another preparation without leaving the former refresh marker", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    const description = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    f.state.main = "7".repeat(40);
+    const output = await probeOutput(f);
+    assert.match(output, /pending=false\naction=refresh/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    assert.equal(f.pr.body, description);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh refuses malformed or mismatched journals before writing the selected receipt", async () => {
+  await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const start = f.pr.body = legacyRefreshBody(f), [journal] = f.state.comments;
+    for (const bad of [start + start, start.slice(0, start.indexOf("\n-->")), start.replace('"number":42', '"number":43'),
+      start.replace('"branch":"release/', '"branch":"other/'), start.replace(oldHead, "invalid"), start.replace('"artifactId":20', '"artifactId":0'),
+      start.replace(f.c.repository, "other/repo"), start.replace(f.c.workflow, ".github/workflows/other.yml"),
+      start.replace('"artifactId":18', '"artifactId":19'),
+      journal.body + "\n" + start.slice(journal.body.length + 1).replace(oldHead, "6".repeat(40))]) {
+      assert.notEqual(bad, start);
+      f.pr.body = bad;
+      await assert.rejects(runReleaseContinuation("probe"));
+      assert.equal(f.pr.body, bad);
+    }
+    f.pr.body = start;
+    journal.body += "edited comment";
+    await assert.rejects(runReleaseContinuation("probe"), /Unconfirmed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh staging validates the old receipt, lease and current preparation before recording intent", async () => {
+  for (const defect of ["head", "prepared-head", "run", "attempt", "auto-merge", "merged", "receipt-head", "receipt-repo", "receipt-workflow"]) await withAdapter(async f => {
+    const head = previousRefreshHead(f);
+    if (defect === "head") process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    if (defect === "prepared-head") process.env.VERIFIED_COMMIT = head;
+    if (defect === "run") process.env.GITHUB_RUN_ID = "99";
+    if (defect === "attempt") process.env.PREPARE_ATTEMPT = "2";
+    if (defect === "auto-merge") Object.assign(f.pr, { auto_merge: {} });
+    if (defect === "merged") f.pr.merged = true;
+    if (defect === "receipt-head") f.pr.body = f.pr.body.replace(head, "7".repeat(40));
+    if (defect === "receipt-repo") f.pr.body = f.pr.body.replace(f.c.repository, "other/repo");
+    if (defect === "receipt-workflow") f.pr.body = f.pr.body.replace(f.c.workflow, ".github/workflows/other.yml");
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /identity changed/);
+    assert.equal(f.control.writes, 0, defect);
+  });
+});
+
+test("refresh tolerates an empty legacy body and refuses to finish if the journal disappeared", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    Object.assign(f.pr, { body: null });
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(await probeOutput(f), "pending=false\n");
+    writeFileSync(join(f.root, "output"), "");
+    assert.equal(await probeOutput(f), "pending=false\n");
+    f.state.comments.splice(0);
+    f.pr.head.sha = f.c.headSha;
+    await assert.rejects(runReleaseContinuation("finish-refresh"), /Prepared refresh receipt changed/);
+  });
+});
+
+test("refresh recovery respects an intervening merge or close and refuses an unconfirmed replacement", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const [journal] = f.state.comments;
+    const active = candidateBody(f.receipt);
+    f.pr.head.sha = f.c.headSha;
+    await probeOutput(f);
+    const promoted = f.pr.body;
+    const other = { number: f.pr.number, branch: f.pr.head.ref, oldHead: f.c.headSha, previousDigest: releaseDigest(JSON.stringify(f.receipt)),
+      next: { candidate: f.c, artifactId: 21 } };
+    const header = journal.body.split("\n")[0];
+    Object.assign(f.pr, { body: header + "\n" + JSON.stringify(other) + "\n-->\n" + active });
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /Unconfirmed/);
+    Object.assign(f.pr, { body: promoted, state: "closed" });
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /closed before auto-merge/);
+    Object.assign(f.pr, { merged: true });
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh staging detects auto-merge returning before the leased push", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith("/comments")) Object.assign(f.pr, { auto_merge: {} });
+      return fetch(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /receipt changed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+/** Stage a new artifact, simulate the leased push and let the scheduled probe promote it. */
+async function promoteRefreshFixture(f: ReturnType<typeof remoteFixture> & { root: string }): Promise<void> {
+  previousRefreshHead(f);
+  await runReleaseContinuation("stage-refresh");
+  Object.assign(f.pr.head, { sha: f.c.headSha });
+  await probeOutput(f);
+}
+
+test("refresh recovers a late push while the probe is reading the still-unpushed journal", async () => {
+  for (const legacy of [false, true, null]) for (const retire of [false, true]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    if (legacy !== false) Object.assign(f.pr, { body: legacy ? "Legacy release PR awaiting preparation" : null });
+    const oldBody = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (String(input).includes("/comments?")) f.pr.head.sha = f.c.headSha;
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /receipt changed/);
+    assert.equal(f.pr.body, oldBody);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    process.env.RETIRE_UNPUBLISHED = String(retire);
+    assert.match(await probeOutput(f), retire ? /action=retire/ : /resume_refresh=true/);
+    if (retire) assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+    assert.equal(f.pr.body, oldBody);
+  });
+});
+
+test("refresh auto-merge refuses a stale or unreadable base at both request entry points", async () => {
+  for (const mode of ["resume-refresh", "finish-refresh"]) for (const absent of [false, true]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (absent && String(input).endsWith("/git/ref/heads/main")) return new Response("null", { status: 404 });
+      return transport(input, init);
+    };
+    Object.assign(f.state, { main: "6".repeat(40) });
+    await assert.rejects(runReleaseContinuation(mode), /Release base advanced before auto-merge/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    assert.deepEqual(JSON.parse(f.state.comments[0].body.split("\n")[1]).next, f.receipt);
+  });
+});
+
+test("refresh keeps retry evidence until protected squash is active and replaces other merge methods", async () => {
+  for (const method of [null, "merge", "rebase", "squash"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.pr, { auto_merge: method && { merge_method: method }, head: { ...f.pr.head, sha: f.c.headSha } });
+    await probeOutput(f);
+    const journaled = f.pr.body;
+    f.control.ignoreMerge = method !== "squash";
+    if (method === "merge" || method === "rebase") {
+      f.control.ignoreDisable = true;
+      await assert.rejects(runReleaseContinuation("resume-refresh"), /was not disabled/);
+      assert.equal(f.pr.body, journaled);
+      const onlyDisable = readFileSync(join(f.root, "merge-args"), "utf8");
+      assert.match(onlyDisable, /--disable-auto/);
+      assert.doesNotMatch(onlyDisable, / --auto /);
+      f.control.ignoreDisable = false;
+    }
+    if (method !== "squash") {
+      await assert.rejects(runReleaseContinuation("resume-refresh"), /squash auto-merge was not confirmed/);
+      assert.equal(f.pr.body, journaled);
+      assert.match(await probeOutput(f), /resume_refresh=true/);
+    }
+    Object.assign(f.control, { ignoreMerge: false });
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
+    assert.equal(f.pr.body, journaled);
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(f.pr.body, journaled);
+  });
+});
+
+test("refresh remains recoverable if squash is disabled immediately after its readback", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const description = f.pr.body;
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (existsSync(join(f.root, "merge-args")) && String(input).endsWith("/pulls/42")) f.pr.auto_merge = null;
+      return response;
+    };
+    await runReleaseContinuation("resume-refresh");
+    assert.equal(f.pr.body, description);
+    assert.equal(f.pr.auto_merge, null);
+    writeFileSync(join(f.root, "output"), "");
+    assert.match(await probeOutput(f), /resume_refresh=true/);
+    Object.assign(globalThis, { fetch: transport });
+    await runReleaseContinuation("resume-refresh");
+    assert.deepEqual(f.pr.auto_merge, { merge_method: "squash" });
+  });
+});
+
+test("refresh reuses the successful earlier preparation when request is rerun before or after push", async () => {
+  for (const pushes of [0, 1]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    if (pushes) {
+      f.pr.head.sha = f.c.headSha;
+      process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    }
+    process.env.GITHUB_RUN_ATTEMPT = "2";
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(f.state.comments.length, pushes ? 1 : 2, "a rerun renews only a push lease that can still move the head");
+    assert.equal(JSON.parse(f.state.comments.at(-1)!.body.split("\n")[1]).requestAttempt, pushes ? 1 : 2);
+    assert.deepEqual(JSON.parse(f.state.comments.at(-1)!.body.split("\n")[1]).next, f.receipt);
+    process.env.ARTIFACT_ID = "21";
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /Prepared refresh receipt changed/);
+    process.env.ARTIFACT_ID = "20";
+    const remoteHead = process.env.REMOTE_BRANCH_SHA!;
+    const third = "6".repeat(40);
+    process.env.REMOTE_BRANCH_SHA = third;
+    Object.assign(f.pr.head, { sha: third });
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /outside the recorded/);
+    process.env.REMOTE_BRANCH_SHA = remoteHead;
+    Object.assign(f.pr.head, { sha: remoteHead });
+    f.pr.head.sha = f.c.headSha;
+    await runReleaseContinuation("finish-refresh");
+    assert.equal(outputReceipt(await probeOutput(f)).candidate.runAttempt, 1);
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
+  });
+});
+
+test("refresh restages a confirmed transition after body loss and admits a new preparation on an advanced base", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    const oldBody = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.pr, { body: oldBody, head: { ...f.pr.head, sha: f.c.headSha } });
+    process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(f.pr.body, oldBody);
+    Object.assign(f.state, { main: "7".repeat(40) });
+    const output = await probeOutput(f);
+    assert.match(output, /action=refresh/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    const replacement = { ...f.c, baseSha: f.state.main, headSha: "8".repeat(40) };
+    process.env.VERIFIED_COMMIT = replacement.headSha;
+    writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(replacement));
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(f.state.comments.length, 2);
+    assert.equal(f.pr.body, oldBody);
+    assert.deepEqual(JSON.parse(f.state.comments[1].body.split("\n")[1]).next.candidate, replacement);
+  });
+  await withAdapter(async f => {
+    const old = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    const candidate = { ...f.c, baseSha: "7".repeat(40), headSha: "8".repeat(40) };
+    process.env.VERIFIED_COMMIT = candidate.headSha;
+    writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(candidate));
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.pr.head, { sha: old });
+    await assert.rejects(runReleaseContinuation("probe"), /outside the recorded/);
+  });
+});
+
+test("refresh refuses journal authentication lost during staging or a changed body before merge", async () => {
+  for (const stage of [true, false]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    const transport = globalThis.fetch;
+    if (stage) {
+      globalThis.fetch = async (input, init) => String(input).includes("/comments?") ? new Response("[]") : transport(input, init);
+      await assert.rejects(runReleaseContinuation("stage-refresh"), /Unconfirmed/);
+      assert.equal(f.control.writes, 1);
+    } else {
+      await promoteRefreshFixture(f);
+      globalThis.fetch = async (input, init) => {
+        if (String(input).includes("/comments?")) Object.assign(f.pr, { body: candidateBody(f.receipt) });
+        return transport(input, init);
+      };
+      await assert.rejects(runReleaseContinuation("resume-refresh"), /receipt changed/);
+    }
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh leaves a confirmed merged receipt for publication when squash completes immediately", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (existsSync(join(f.root, "merge-args"))) setMergeState(f, true);
+      return transport(input, init);
+    };
+    await runReleaseContinuation("resume-refresh");
+    assert.ok(f.pr.merged);
+    assert.deepEqual(JSON.parse(f.state.comments[0].body.split("\n")[1]).next, f.receipt);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    writeFileSync(join(f.root, "output"), "");
+    assert.deepEqual(outputReceipt(await probeOutput(f)), f.receipt);
+  });
+});
+
+test("refresh confirms the journal still belongs to the selected candidate before admitting new preparation", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    Object.assign(f.state, { main: "7".repeat(40) });
+    const body = f.pr.body;
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/git/ref/heads/main")) f.state.comments.splice(0);
+      return transport(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /Unconfirmed/);
+    assert.equal(f.pr.body, body);
+  });
+});
+
+test("refresh staging retries reject auto-merge enabled during journal authentication", async () => {
+  for (const phase of ["staged", "promoted", "late-push"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    const oldBody = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    if (phase !== "staged") {
+      f.pr.head.sha = f.c.headSha;
+      process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+      if (phase === "promoted") await probeOutput(f);
+      Object.assign(f.pr, { body: phase === "promoted" ? candidateBody(f.receipt) : oldBody });
+    }
+    const before = f.pr.body;
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes("/comments?")) Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+      return transport(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /receipt changed/);
+    assert.equal(f.pr.body, before);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh preserves notes added before promotion and while submitting protected squash", async () => {
+  for (const mode of ["finish-refresh", "resume-refresh"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    const before = "\n\nMaintainer note before promotion\n";
+    const during = "\n\nReviewer note added during submission\n";
+    await runReleaseContinuation("stage-refresh");
+    const description = f.pr.body;
+    f.pr.body += before;
+    f.pr.head.sha = f.c.headSha;
+    if (mode === "resume-refresh") await probeOutput(f);
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (existsSync(join(f.root, "merge-args")) && !f.pr.body.includes(during)) {
+        Object.assign(f.pr, { body: f.pr.body + during });
+      }
+      return transport(input, init);
+    };
+    await runReleaseContinuation(mode);
+    assert.equal(f.pr.body, description + before + during);
+    assert.deepEqual(outputReceipt(await probeOutput(f)), f.receipt);
+  });
+});
+
+test("refresh confirmation refuses a replaced journal at the same verified head", async () => {
+  for (const phase of ["before", "after"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const original = f.state.comments[0].body;
+    const different = original.replace('"oldHead":"' + "9".repeat(40), '"oldHead":"' + "8".repeat(40))
+      .replace('"headSha":"' + "9".repeat(40), '"headSha":"' + "8".repeat(40));
+    assert.notEqual(different, original);
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const changed = phase === "before" ? String(input).endsWith("/git/ref/heads/main") : existsSync(join(f.root, "merge-args"));
+      if (changed) {
+        const intent = JSON.parse(different.split("\n")[1]);
+        intent.previousDigest = releaseDigest(JSON.stringify(intent.previous));
+        f.state.comments[0].body = original.split("\n")[0] + "\n" + JSON.stringify(intent) + "\n-->";
+      }
+      return transport(input, init);
+    };
+    const description = f.pr.body;
+    await assert.rejects(runReleaseContinuation("resume-refresh"), new RegExp("journal changed " + phase + " auto-merge"));
+    assert.equal(existsSync(join(f.root, "merges")), phase === "after");
+    assert.equal(f.pr.body, description);
+  });
+});
+
+test("the probe recovers a merged release whose receipt disappeared during submission", async () => {
+  for (const mode of ["resume-refresh", "request"]) await withAdapter(async f => {
+    if (mode === "resume-refresh") await promoteRefreshFixture(f);
+    else {
+      setMergeState(f, false);
+      Object.assign(f.state, { main: f.c.baseSha });
+      Object.assign(f.pr, { body: "Original release notes" });
+    }
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (existsSync(join(f.root, "merge-args")) && !f.pr.merged) {
+        setMergeState(f, true);
+        Object.assign(f.pr, { body: mode === "request" ? null : "A maintainer edited the description" });
+        Object.assign(f.state, { main: f.e.mainSha });
+      }
+      return transport(input, init);
+    };
+    await runReleaseContinuation(mode);
+    assert.ok(f.pr.merged);
+    assert.equal(parseCandidateReceipt(f.pr.body ?? ""), null);
+    process.env.TRIGGER_SHA = f.e.mainSha;
+    writeFileSync(join(f.root, "output"), "");
+    const output = await probeOutput(f);
+    assert.match(output, /action=publish/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    if (mode === "resume-refresh") assert.match(f.pr.body, /A maintainer edited the description/);
+  });
+});
+
+test("marker-free merged recovery ignores terminal bodies, other heads and untrusted comments", async () => {
+  for (const defect of ["completed", "description-only", "human-completion", "other-head", "human"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    const complete = `Daily release ${f.c.tag} published and reconciled at ${f.e.pr.mergedSha}.`;
+    const body = ["completed", "description-only", "human-completion"].includes(defect) ? complete : "Ordinary notes";
+    Object.assign(f.pr, { body });
+    if (defect === "completed" || defect === "human-completion") {
+      f.state.comments.push({ user: { login: defect === "completed" ? "github-actions[bot]" : "maintainer" }, body: complete });
+    }
+    if (defect === "other-head") Object.assign(f.pr.head, { sha: "7".repeat(40) });
+    if (defect === "human") Object.assign(f.state.comments[0], { user: { login: "maintainer" } });
+    const writes = f.control.writes;
+    writeFileSync(join(f.root, "output"), "");
+    const output = await probeOutput(f);
+    if (defect === "description-only" || defect === "human-completion") assert.match(output, /action=publish/);
+    else assert.equal(output, "pending=false\n");
+    assert.equal(f.pr.body, body);
+    assert.equal(f.control.writes, writes);
+  });
+});
+
+test("exact-tag dispatch can resume a merged PR using its journaled receipt", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.pr.body = "Maintainer notes";
+    const merge = f.e.pr.mergedSha;
+    assert.ok(merge);
+    process.env.TRIGGER_SHA = "6".repeat(40);
+    Object.assign(f.state, { main: process.env.TRIGGER_SHA });
+    process.env.MERGED_SHA = merge;
+    assert.match(await probeOutput(f), /action=resume/);
+    const ref = `refs/tags/${f.c.tag}`;
+    const fetch = globalThis.fetch;
+    const dispatches: unknown[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("/workflows/release.yml/runs?")) return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.endsWith("/git/ref/tags/" + f.c.tag)) return Response.json({ ref, object: { type: "commit", sha: merge } });
+      if (url.endsWith("/workflows/release.yml/dispatches")) {
+        dispatches.push(JSON.parse(String(init?.body)));
+        return Response.json({});
+      }
+      return fetch(input, init);
+    };
+    await runReleaseContinuation("resume-merged");
+    assert.deepEqual(dispatches, [{ ref, inputs: { "publication-commit": merge } }]);
+    assert.equal(f.pr.body, "Maintainer notes");
+  });
+});
+
+test("journaled refresh refuses an unrelated lease even when both description markers disappear", async () => {
+  for (const body of [null, "Maintainer replaced the description", "terminal"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.pr, { body: body === "terminal" ? retiredCandidateBody(f.receipt, "Retired") : body });
+    process.env.REMOTE_BRANCH_SHA = f.pr.head.sha = "7".repeat(40);
+    const writes = f.control.writes;
+    await assert.rejects(runReleaseContinuation("probe"), /outside the recorded/);
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /outside the recorded/);
+    assert.equal(f.control.writes, writes);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("merged refresh selects the journaled live head even when the previous receipt remains", async () => {
+  for (const retire of [false, true]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    const oldBody = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    setMergeState(f, true);
+    f.pr.head.sha = f.c.headSha;
+    f.pr.body = oldBody;
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    process.env.RETIRE_UNPUBLISHED = String(retire);
+    const output = await probeOutput(f);
+    assert.match(output, retire ? /action=retire/ : /action=publish/);
+    assert.deepEqual(JSON.parse(output.match(/^receipt=(.*)$/m)![1]), f.receipt);
+  });
+});
+
+for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
+  test(`squash rejects a prior receipt restored during the live base lookup (${mode})`, async () => {
+    await withAdapter(async f => {
+      previousRefreshHead(f);
+      const oldBody = f.pr.body;
+      if (mode !== "request") await runReleaseContinuation("stage-refresh");
+      f.pr.head.sha = f.c.headSha;
+      f.pr.body = candidateBody(f.receipt);
+      const transport = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const response = await transport(input, init);
+        if (String(input).endsWith("/git/ref/heads/main")) f.pr.body = oldBody;
+        return response;
+      };
+      await assert.rejects(runReleaseContinuation(mode), /receipt changed/i);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+      assert.equal(f.pr.body, oldBody);
+    });
+  });
+}
+
+/** Put each squash entry point at the same live verified head. */
+async function prepareSquashFixture(f: ReturnType<typeof remoteFixture> & { root: string }, mode: string): Promise<void> {
+  if (mode === "request") {
+    setMergeState(f, false);
+    f.state.main = f.c.baseSha;
+  } else await promoteRefreshFixture(f);
+}
+
+/** Inject a change while the last live-main read is in flight. */
+function changeDuringFinalBaseRead(change: () => void): () => number {
+  const transport = globalThis.fetch;
+  let baseReads = 0;
+  globalThis.fetch = async (input, init) => {
+    const response = await transport(input, init);
+    if (String(input).endsWith("/git/ref/heads/main") && ++baseReads === 2) change();
+    return response;
+  };
+  return () => baseReads;
+}
+
+for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
+  test(`squash refuses a journal lost during the last base read (${mode})`, async () => {
+    await withAdapter(async f => {
+      await prepareSquashFixture(f, mode);
+      const baseReads = changeDuringFinalBaseRead(() => f.state.comments.splice(0));
+      await assert.rejects(runReleaseContinuation(mode), /persistence was not confirmed|journal changed/i);
+      assert.equal(baseReads(), 2);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    });
+  });
+  test(`squash refuses main movement during final journal authentication (${mode})`, async () => {
+    await withAdapter(async f => {
+      await prepareSquashFixture(f, mode);
+      let advanced = false, finalBaseRead = false;
+      changeDuringFinalBaseRead(() => { finalBaseRead = true; });
+      const transport = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const path = String(input);
+        if (finalBaseRead && !advanced && path.includes("/issues/42/comments?")) {
+          f.state.main = "7".repeat(40);
+          advanced = true;
+        }
+        return transport(input, init);
+      };
+      await assert.rejects(runReleaseContinuation(mode), /base advanced/i);
+      assert.equal(advanced, true);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    });
+  });
+  test(`squash binds the final notes, manifest and packed bytes (${mode})`, async () => {
+    for (const [file, message] of [
+      ["RELEASE_NOTES.md", /Stale release notes/], ["candidate.json", /Stale candidate artifact/],
+      ["package.tgz", /Stale package artifact/],
+    ] as const) await withAdapter(async f => {
+      await prepareSquashFixture(f, mode);
+      changeDuringFinalBaseRead(() => writeFileSync(join(f.handoff, file), "changed after preflight"));
+      await assert.rejects(runReleaseContinuation(mode), message);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    });
+  });
+}
+
+test("squash rechecks all journal pages together with the live base and PR", async () => {
+  for (const change of ["none", "base", "journal", "different-journal", "cursor", "method", "receipt", "unreadable"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    // Keep an authentic journal on page two and enough other comments to make page boundaries observable.
+    f.state.comments.push(...Array.from({ length: 50 }, (_, index) => ({ user: { login: "maintainer" }, body: "note " + index })));
+    const transport = globalThis.fetch;
+    const pageReads: (string | null)[][] = [];
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/graphql")) {
+        const { before0, before1 } = JSON.parse(String(init?.body)).variables;
+        // Discover the older cursor on pr0, then fault the joint read of both pages.
+        if (before1 === undefined) {
+          pageReads.push([before0]);
+          return transport(input, init);
+        }
+        pageReads.push([before0, before1]);
+        if (change === "base") Object.assign(f.state, { main: "7".repeat(40) });
+        if (change === "journal") f.state.comments[0].body = "Unjournaled";
+        if (change === "different-journal") {
+          const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
+          journal.body = prefix + "\n" + JSON.stringify({ ...JSON.parse(json), superseded: [43] }) + "\n-->";
+        }
+        if (change === "cursor") f.state.comments.shift();
+        if (change === "method") Object.assign(f.pr, { auto_merge: { merge_method: "merge" } });
+        if (change === "receipt") Object.assign(f.pr, { body: candidateBody(f.receipt) });
+        if (change === "unreadable") return new Response(JSON.stringify({ data: { repository: {} }, errors: [{ message: "incomplete" }] }));
+      }
+      return transport(input, init);
+    };
+    if (change === "none") {
+      await runReleaseContinuation("resume-refresh");
+      assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), /--auto --squash/);
+    } else {
+      await assert.rejects(runReleaseContinuation("resume-refresh"), /base advanced|persistence was not confirmed|journal (pages )?changed|auto-merge method changed|receipt changed|Unconfirmed|Unreadable release archive/i);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+    }
+    assert.deepEqual(pageReads, [[null], ["1"], [null, "1"]], change);
+  });
+});
+
+test("staging refuses invalid handoff bytes before recording a branch lease", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    writeFileSync(join(f.handoff, "RELEASE_NOTES.md"), "changed");
+    await assert.rejects(runReleaseContinuation("stage-refresh"), /Stale release notes/);
+    assert.equal(f.control.writes, 0);
+  });
+});
+
+test("squash refuses a different journal that names the same receipt", async () => {
+  for (const boundary of ["entry", "final"]) await withAdapter(async f => {
+    await prepareSquashFixture(f, "request");
+    const transport = globalThis.fetch;
+    let baseReads = 0, replaced = false;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      const replace = boundary === "entry" ? path.endsWith("/pulls/42") && f.state.comments.length > 0
+        : path.endsWith("/git/ref/heads/main") && ++baseReads === 2;
+      if (!replaced && replace) {
+        const journal = f.state.comments[0], [marker, json] = journal.body.split("\n");
+        journal.body = marker + "\n" + JSON.stringify({ ...JSON.parse(json), superseded: [43] }) + "\n-->";
+        replaced = true;
+      }
+      return transport(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("request"), /journal changed before auto-merge/);
+    assert.equal(replaced, true);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("refresh recovery closes only prepared supersession targets across interruption boundaries", async () => {
+  for (const phase of ["before-squash", "after-squash", "after-merge", "conflict", "operator", "stripped-journal", "advanced-target",
+    "late-advanced-target", "stale-receipt", "stale-retirement-request", "request", "advanced-request", "changed-request-plan", "wrong-successor", "unqueued-successor",
+    "advanced-resume", "legacy-unbound"]) await withAdapter(async f => {
+    process.env.SUPERSEDED_PR_NUMBERS = "43";
+    process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "7".repeat(40) });
+    await promoteRefreshFixture(f);
+    if (phase === "after-merge") {
+      setMergeState(f, true);
+      f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    } else if (!["before-squash", "advanced-resume", "unqueued-successor"].includes(phase)) Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+    const target = { ...f.pr, number: 43, state: "open", merged: false, merged_at: null,
+      head: { ...f.pr.head, sha: "7".repeat(40) } };
+    target.body = candidateBody({ candidate: { ...f.c, headSha: phase.startsWith("stale-") ? "6".repeat(40) : target.head.sha }, artifactId: 21 });
+    if (["advanced-target", "advanced-request"].includes(phase)) target.head.sha = "8".repeat(40);
+    if (phase === "legacy-unbound") {
+      const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
+      const intent = JSON.parse(json);
+      delete intent.supersededHeads;
+      journal.body = prefix + "\n" + JSON.stringify(intent) + "\n-->";
+      target.body = "Legacy unreceipted target";
+    }
+    const unrelated = { ...target, number: 44, body: phase === "conflict" ? target.body : "Unreceipted release PR" };
+    const transport = globalThis.fetch;
+    const mutations: { path: string; method: string }[] = [];
+    let targetReads = 0;
+    globalThis.fetch = async (input, init) => {
+      const { pathname: path } = new URL(String(input));
+      const method = init?.method ?? "GET";
+      if (path.endsWith("/issues")) return new Response(JSON.stringify([f.pr, target, unrelated].map(pr => ({ ...pr, pull_request: { merged_at: pr.merged_at } }))));
+      if (path.endsWith("/issues/43/comments") || path.endsWith("/issues/44/comments")) {
+        if (method === "POST") mutations.push({ path, method });
+        return new Response("[]");
+      }
+      if (path.endsWith("/pulls/43") || path.endsWith("/pulls/44")) {
+        const pr = path.endsWith("/43") ? target : unrelated;
+        if (pr === target && method === "GET" && ++targetReads === 2 && phase === "late-advanced-target") {
+          pr.head.sha = "8".repeat(40);
+          pr.body = "No stale receipt to protect the moved target";
+        }
+        if (method === "PATCH") {
+          mutations.push({ path, method });
+          Object.assign(pr, JSON.parse(String(init?.body)));
+        }
+        return new Response(JSON.stringify(pr));
+      }
+      return transport(input, init);
+    };
+    if (phase === "operator") process.env.RETIRE_UNPUBLISHED = "true";
+    if (phase === "stripped-journal") {
+      const api = globalThis.fetch;
+      let successorJournalReads = 0, stripped = false;
+      globalThis.fetch = async (input, init) => {
+        if (String(input).includes("/issues/42/comments?") && ++successorJournalReads === 5) {
+          f.state.comments.splice(0);
+          stripped = true;
+        }
+        return api(input, init);
+      };
+      await assert.rejects(runReleaseContinuation("probe"), /Untrusted successor receipt/);
+      assert.equal(stripped, true, "the journal must disappear at the closure boundary");
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (["conflict", "operator"].includes(phase)) {
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (phase === "stale-receipt" || phase === "advanced-target") {
+      await assert.rejects(runReleaseContinuation("probe"), /Release receipt does not match its live head/);
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (phase === "stale-retirement-request") {
+      process.env.RELEASE_COMMIT = f.c.headSha;
+      await assert.rejects(runReleaseContinuation("supersede"), (error: unknown) =>
+        error instanceof Error && error.cause instanceof Error && error.cause.message === "Release receipt does not match the retirement head");
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (["request", "advanced-request", "changed-request-plan", "wrong-successor", "unqueued-successor"].includes(phase)) {
+      process.env.RELEASE_COMMIT = phase === "wrong-successor" ? "9".repeat(40) : f.c.headSha;
+      if (phase === "changed-request-plan") process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "8".repeat(40) });
+      if (phase.endsWith("-successor")) await assert.rejects(runReleaseContinuation("supersede"), /Untrusted successor refresh/);
+      else await runReleaseContinuation("supersede");
+      assert.equal(target.state, phase === "request" ? "closed" : "open");
+      assert.ok(phase === "request" ? mutations.length > 0 : mutations.length === 0);
+      return;
+    }
+    const output = await probeOutput(f);
+    assert.match(output, phase === "after-merge" ? /action=publish/ : /action=pending/);
+    if (["before-squash", "advanced-resume"].includes(phase)) {
+      assert.match(output, /resume_refresh=true/);
+      assert.equal(target.state, "open");
+      if (phase === "advanced-resume") target.head.sha = "8".repeat(40);
+      await runReleaseContinuation("resume-refresh");
+    }
+    if (["advanced-resume", "late-advanced-target", "legacy-unbound"].includes(phase)) {
+      assert.deepEqual(mutations, []);
+      assert.equal(target.state, "open");
+      return;
+    }
+    assert.equal(target.state, "closed");
+    assert.match(target.body, /Superseded by release PR #42/);
+    assert.ok(mutations.every(call => call.path.includes("/43")));
+    assert.equal(unrelated.state, "open");
+    const writes = mutations.length;
+    await runReleaseContinuation("probe");
+    assert.equal(mutations.length, writes);
+  });
+});
+
+const receiptStates = ["open", "merged", "closed-unmerged"] as const;
+const receiptLeases = ["none", "in-flight", "expired-unverified", "expired-verified"] as const;
+const receiptArtifacts = ["available", "missing", undefined] as const;
+const receiptHeads = ["H", "J"] as const;
+const supersessionRecords = ["none", "number-only", "current", "source", "unrelated"] as const;
+const mergeSha = "a".repeat(40);
+
+/** Generate all observations of a receipt in the documented matrix. */
+function receiptMatrix(number: number): ReceiptTransitionFacts[] {
+  return receiptStates.flatMap(state => receiptHeads.flatMap(head => receiptLeases.flatMap(lease => receiptArtifacts.map(artifact => ({
+    number, state, head: number + head, receiptHead: number + head, mergeSha: state === "merged" ? mergeSha : null,
+    landedFrom: head === "J" ? [number + "H"] : [], lease, artifact,
+  })))));
+}
+
+/** Construct a directed supersession record from one cell of the inventory matrix. */
+function supersessionRecord(record: typeof supersessionRecords[number], other: ReceiptTransitionFacts) {
+  switch (record) {
+    case "none": return undefined;
+    case "number-only": return {};
+    case "current": return { [other.number]: other.head };
+    case "source": return { [other.number]: other.number + "H" };
+    case "unrelated": return { [other.number]: "outside the journal" };
+  }
+}
+
+test("receipt transition matrix enumerates inventory, artifact recovery and release effects", () => {
+  const refusals = { kind: "refuse", reason: "Multiple pending release intents; reconcile explicitly before admitting more work" };
+  const noReceipt = { kind: "hold", reason: "no-receipt" };
+  const byState = {
+    open: { open: "both", merged: "right", "closed-unmerged": "left" },
+    merged: { open: "left", merged: "neither", "closed-unmerged": "left" },
+    "closed-unmerged": { open: "right", merged: "right", "closed-unmerged": "neither" },
+  };
+  const hold = { kind: "hold", reason: "staged-push", freshPreparation: false };
+  const first = receiptMatrix(41), second = receiptMatrix(42);
+  let rows = 0;
+  for (const operator of [false, true]) {
+    const probe = { operation: "probe", operator } as const;
+    assert.deepEqual(decideReceiptTransition([], probe), noReceipt); rows++;
+    for (const left of first) {
+      const expected = !operator && left.state === "closed-unmerged" ? noReceipt : { kind: "leader", number: 41 };
+      assert.deepEqual(decideReceiptTransition([left], probe), expected); rows++;
+      for (const right of second) for (const leftRecord of supersessionRecords) for (const rightRecord of supersessionRecords) {
+        const pair = [
+          { ...left, supersededHeads: supersessionRecord(leftRecord, right) },
+          { ...right, supersededHeads: supersessionRecord(rightRecord, left) },
+        ];
+        const rule = byState[left.state][right.state];
+        const leftMatches = ["current", "source"].includes(leftRecord);
+        const rightMatches = ["current", "source"].includes(rightRecord);
+        let expected: object = refusals;
+        if (!operator && left.state === "closed-unmerged" && right.state === "closed-unmerged") expected = noReceipt;
+        else if (!operator && right.state === "closed-unmerged") expected = { kind: "leader", number: 41 };
+        else if (!operator && left.state === "closed-unmerged") expected = { kind: "leader", number: 42 };
+        else {
+          const leftLeads = leftMatches && (!operator || left.state === "merged") && (rule === "left" || rule === "both");
+          const rightLeads = rightMatches && (!operator || right.state === "merged") && (rule === "right" || rule === "both");
+          if (leftLeads !== rightLeads) expected = { kind: "leader", number: leftLeads ? 41 : 42 };
+        }
+        assert.deepEqual(decideReceiptTransition(pair, probe), expected, JSON.stringify({ operator, pair }));
+        rows++;
+      }
+    }
+  }
+
+  for (const receipt of first) for (const currentMain of [false, true]) for (const mergeKnown of [false, true]) {
+    const facts = [{ ...receipt, mergeSha: mergeKnown ? receipt.mergeSha : null }];
+    const eligible = receipt.lease === "none" || receipt.lease === "expired-verified";
+    const reason = "Verified unpublished receipt";
+    const retired = { kind: "retire", targets: [{ number: 41, reason, expiredLease: receipt.lease === "expired-verified" }] };
+    const exactMergeRefusal = { kind: "refuse", reason: "Cannot retire a merged release without its exact merge SHA" };
+    const freshPreparation = receipt.state === "open" && receipt.lease === "in-flight" && currentMain;
+
+    const expectedRetirement = !mergeKnown && receipt.state === "merged" ? exactMergeRefusal
+      : eligible ? retired : { ...hold, freshPreparation };
+    assert.deepEqual(decideReceiptTransition(facts, { operation: "retire", reason, mainAdvanced: currentMain }), expectedRetirement, JSON.stringify(facts));
+
+    const expectedRecheck = receipt.lease !== "expired-verified" && expectedRetirement !== exactMergeRefusal
+      ? { kind: "refuse", reason: "Staged refresh evidence changed before retirement." } : expectedRetirement;
+    assert.deepEqual(decideReceiptTransition(facts, { operation: "retire", reason, mainAdvanced: currentMain, requireExpiredLease: true }), expectedRecheck);
+
+    const expectedRecovery = receipt.state !== "open" || receipt.artifact !== "missing" || receipt.lease === "none"
+      ? { kind: "leader", number: 41 } : !currentMain ? { kind: "hold", reason: "stale-trigger" }
+        : eligible ? retired : hold;
+    assert.deepEqual(decideReceiptTransition(facts, { operation: "recover-expired-artifact", currentMain, reason }), expectedRecovery, JSON.stringify(facts));
+    rows += 3;
+  }
+
+  const safe = { number: 41, state: "open", head: "H", mergeSha: null, lease: "none" } as const;
+  const closed = { ...safe, number: 42, state: "closed-unmerged", lease: "expired-verified" } as const;
+  const reason = "Retire verified heads";
+  assert.deepEqual(decideReceiptTransition([], { operation: "retire", reason }), noReceipt);
+  assert.deepEqual(decideReceiptTransition([safe, closed], { operation: "retire", reason }), {
+    kind: "retire", targets: [{ number: 41, reason, expiredLease: false }, { number: 42, reason, expiredLease: true }],
+  });
+  assert.deepEqual(decideReceiptTransition([safe, { ...closed, lease: "in-flight" }], { operation: "retire", reason }), hold);
+  assert.deepEqual(decideReceiptTransition([safe, closed], { operation: "recover-expired-artifact", currentMain: true, reason }),
+    { kind: "refuse", reason: "Expired artifact recovery requires a unique release receipt" });
+  assert.deepEqual(decideReceiptTransition([{ ...safe, receiptHead: "outside the journal" }, closed],
+    { operation: "probe", operator: false }), { kind: "refuse", reason: "Release receipt does not match its live head" });
+  rows += 5;
+
+  const continuations = ["pending", "refresh", "publish", "recover", "complete", "stranded", "retire", "occupied", "resume", "wait-refresh"] as const;
+  for (const receipt of first) for (const exact of [false, true]) for (const mergeKnown of [false, true]) {
+    const facts = [{ ...receipt, receiptHead: exact ? receipt.head : "another head", mergeSha: mergeKnown ? receipt.mergeSha : null }];
+    const open = receipt.state === "open", merged = receipt.state === "merged" && mergeKnown;
+    const settled = receipt.lease === "none" || receipt.lease === "expired-verified";
+    const actions = [
+      [{ action: "arm-squash" }, open && settled && receipt.artifact === "available"],
+      [{ action: "close" }, open && settled],
+      [{ action: "resolve-threads" }, open],
+      [{ action: "disable-auto" }, open],
+      [{ action: "record-preparation" }, open],
+      [{ action: "dispatch", commit: mergeSha }, merged],
+      [{ action: "dispatch", commit: "a different commit" }, false],
+    ] as const;
+    for (const [request, expected] of actions) {
+      const decision = decideReceiptTransition(facts, { operation: "effect", ...request });
+      assert.equal(decision.kind === "allow", exact && expected, JSON.stringify({ facts, request }));
+      rows++;
+    }
+    for (const continuation of continuations) for (const action of ["publish", "reconcile-publication", "complete"] as const) {
+      const outcomes = { publish: ["publish"], "reconcile-publication": ["publish", "recover", "complete"], complete: ["complete"] };
+      const decision = decideReceiptTransition(facts, { operation: "effect", action, continuation });
+      assert.equal(decision.kind === "allow", exact && merged && outcomes[action].includes(continuation), JSON.stringify({ facts, action, continuation }));
+      rows++;
+    }
+  }
+  for (const facts of [[], [safe, closed]]) {
+    assert.equal(decideReceiptTransition(facts, { operation: "effect", action: "arm-squash" }).kind, "refuse");
+    rows++;
+  }
+  assert.equal(rows, 270873);
+});
+
+test("resume_refresh cannot arm H with an available artifact while a leased push to J can land", async t => {
+  for (const lease of ["in-flight", "expired-ref-moved", "expired-ref-unchanged"] as const) await t.test(lease, () => withAdapter(async f => {
+    const old = previousRefreshHead(f);
+    const prior = parseCandidateReceipt(f.pr.body)!;
+    const policy = join(f.root, "protection.json"), replacementPolicy = readFileSync(policy, "utf8");
+    writeFileSync(policy, replacementPolicy.replaceAll(f.c.headSha, old));
+    await runReleaseContinuation("stage-refresh");
+    if (lease !== "in-flight") {
+      const branchTarget = lease === "expired-ref-unchanged" ? old : f.c.headSha;
+      Object.assign(f.state, { branchTarget });
+      settleStagedPushFixture(f, branchTarget);
+    }
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/actions/artifacts/18")) return Response.json({ ...f.artifact, workflow_run: { id: prior.candidate.runId }, name: "verified-daily-release-" + old });
+      if (url.includes("/actions/runs/8/") && url.includes("/jobs?")) {
+        return Response.json({ total_count: 1, jobs: [{ name: "release / prepare", status: "completed", conclusion: "success", run_id: 8, head_sha: f.c.baseSha }] });
+      }
+      return transport(input, init);
+    };
+    const output = await probeOutput(f);
+    assert.match(output, /^action=pending$/m);
+    assert.deepEqual(outputReceipt(output), prior);
+    assert.equal(/^resume_refresh=true$/m.test(output), lease === "expired-ref-unchanged");
+    process.env.CANDIDATE_RECEIPT = JSON.stringify(prior);
+    writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(prior.candidate));
+    if (lease === "expired-ref-unchanged") {
+      await runReleaseContinuation("resume-refresh");
+    } else {
+      await assert.rejects(runReleaseContinuation("resume-refresh"), /Cannot arm protected squash while the staged push lease is unverified/);
+      assert.equal(existsSync(join(f.root, "merge-args")), false);
+      f.pr.head.sha = f.c.headSha;
+      writeFileSync(policy, replacementPolicy);
+      assert.equal(f.pr.auto_merge, null, "the landed replacement has no armed squash");
+      writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(f.c));
+      const landed = await probeOutput(f);
+      assert.match(landed, /^resume_refresh=true$/m);
+      assert.deepEqual(outputReceipt(landed), f.receipt);
+      process.env.CANDIDATE_RECEIPT = JSON.stringify(f.receipt);
+      await runReleaseContinuation("resume-refresh");
+    }
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
+    assert.ok(readFileSync(join(f.root, "merge-args"), "utf8").trimEnd().endsWith("--match-head-commit " + f.pr.head.sha));
+  }));
+});
+
+test("a recorded predecessor push lease leaves the merged successor eligible for publication or retirement", async t => {
+  for (const transition of ["open successor #42 recorded #41 at H before its push landed at J", "probe", "supersede", "resume-refresh", "retire-recorded-head", "retire-landed-head"]) await t.test(transition, () => withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const predecessor = supersededPr(f.pr);
+    const [marker, payload] = f.state.comments.pop()!.body.split("\n");
+    const staged = JSON.parse(payload) as { previous: CandidateReceipt; next: CandidateReceipt; previousDigest: string };
+    const landedHead = "8".repeat(40);
+    for (const receipt of [staged.previous, staged.next]) {
+      Object.assign(receipt.candidate, { tag: "v2026.11.05", version: "2026.11.05", baseSha: "6".repeat(40) });
+    }
+    staged.next.candidate.headSha = landedHead;
+    staged.previousDigest = releaseDigest(JSON.stringify(staged.previous));
+    predecessor.body = candidateBody(staged.previous);
+    const makeJournal = (intent: object) => ({ user: { login: "github-actions[bot]" },
+      body: marker + "\n" + JSON.stringify({ ...intent, number: 41, branch: predecessor.head.ref }) + "\n-->" });
+    const journals = [makeJournal(staged)];
+
+    f.pr.body = "Newer unreceipted release PR";
+    process.env.SUPERSEDED_PR_NUMBERS = "41";
+    process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 41: oldHead });
+    process.env.RELEASE_COMMIT = f.c.headSha;
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    const transport = globalThis.fetch;
+    const predecessorWrites: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const { pathname: path } = new URL(String(input));
+      if (path.endsWith("/issues")) return new Response(JSON.stringify([predecessor, f.pr].map(pr => ({
+        ...pr, pull_request: { merged_at: pr.merged_at },
+      }))));
+      if (path.endsWith("/pulls/41") || path.endsWith("/issues/41/comments")) {
+        if (init?.method && init.method !== "GET") predecessorWrites.push(init.method);
+        const data = path.endsWith("/comments") ? journals : predecessor;
+        return new Response(JSON.stringify(data));
+      }
+      return transport(input, init);
+    };
+    const originalPredecessor = structuredClone(predecessor);
+    if (transition.startsWith("open successor")) {
+      predecessor.head.sha = landedHead;
+      f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+      const output = await probeOutput(f);
+      assert.match(output, /pr_number=42/);
+      assert.match(output, /resume_refresh=true/);
+      journals.push(makeJournal({ oldHead: landedHead, previous: staged.next, previousDigest: releaseDigest(JSON.stringify(staged.next)),
+        next: { ...staged.next, candidate: { ...staged.next.candidate, headSha: "7".repeat(40) } } }));
+      assert.equal(await probeOutput(f), output, "a subsequent unlanded stage preserves the proven H-to-J move");
+      assert.deepEqual(predecessorWrites, []);
+      process.env.RETIRE_UNPUBLISHED = "true";
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+      return;
+    }
+    if (transition === "resume-refresh") await runReleaseContinuation("resume-refresh");
+    if (transition === "supersede") {
+      Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+      await runReleaseContinuation("supersede");
+    }
+
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    if (transition.startsWith("retire-")) {
+      if (transition === "retire-landed-head") Object.assign(predecessor.head, { sha: landedHead });
+      process.env.RETIRE_UNPUBLISHED = "true";
+      const output = await probeOutput(f);
+      assert.match(output, /pending=false\naction=retire\nretired=true/);
+      assert.match(output, /pr_number=42\n/);
+      assert.deepEqual(outputReceipt(output), f.receipt);
+      assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+      assert.deepEqual(predecessorWrites, []);
+      return;
+    }
+    const output = await probeOutput(f);
+    assert.match(output, /pending=true\naction=publish/);
+    assert.match(output, /pr_number=42\n/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    assert.equal(await probeOutput(f), output);
+    assert.equal(predecessor.head.sha, oldHead);
+    assert.deepEqual(predecessor, originalPredecessor);
+    assert.deepEqual(predecessorWrites, []);
+
+    Object.assign(predecessor.head, { sha: landedHead });
+    const successorJournal = f.state.comments.at(-1)!;
+    const originalJournal = successorJournal.body;
+    const [prefix, json] = originalJournal.split("\n");
+    successorJournal.body = prefix + "\n" + JSON.stringify({ ...JSON.parse(json), supersededHeads: { 41: "7".repeat(40) } }) + "\n-->";
+    for (const retire of ["false", "true"]) {
+      process.env.RETIRE_UNPUBLISHED = retire;
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+    }
+    delete process.env.RETIRE_UNPUBLISHED;
+    successorJournal.body = originalJournal;
+    assert.equal(await probeOutput(f), output);
+
+    await runReleaseContinuation("attempt");
+    const attempt = f.state.comments.at(-1)!.body;
+    assert.match(attempt, /pm-ops-publication-v1/);
+    assert.match(attempt, new RegExp(f.pr.merge_commit_sha!));
+    // The registry and release API now report the successor's published artifact.
+    Object.assign(f.state, { registry: true, tag: f.pr.merge_commit_sha, release: true });
+    const writes = f.control.writes;
+    assert.match(await probeOutput(f), /action=complete\n/);
+    await assert.rejects(runReleaseContinuation("attempt"), /Publish is not admitted/);
+    assert.equal(f.control.writes, writes);
+
+    // Selection may follow the landed lease, but closure still requires the prepared head.
+    assert.deepEqual(predecessor, { ...originalPredecessor, head: { ...originalPredecessor.head, sha: landedHead } });
+    assert.deepEqual(predecessorWrites, []);
+  }));
+});
+
+test("refresh staging retries require the same well-formed supersession plan and a retained journal", async () => {
+  for (const plan of ["43 43", "42", "0", "bogus", "retry", "retry-head", "lost"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    if (plan === "retry" || plan === "retry-head") {
+      process.env.SUPERSEDED_PR_NUMBERS = "43";
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "7".repeat(40) });
+      await runReleaseContinuation("stage-refresh");
+      const target = plan === "retry" ? 44 : 43;
+      process.env.SUPERSEDED_PR_NUMBERS = String(target);
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ [target]: "8".repeat(40) });
+    } else if (plan === "lost") {
+      const transport = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const response = await transport(input, init);
+        if (String(input).endsWith("/pulls/42") && f.state.comments.length) f.state.comments.splice(0);
+        return response;
+      };
+    } else process.env.SUPERSEDED_PR_NUMBERS = plan;
+    await assert.rejects(runReleaseContinuation("stage-refresh"),
+      plan.startsWith("retry") ? /supersession plan changed/ : plan === "lost" ? /Unconfirmed candidate refresh journal/ : /Invalid refresh supersession plan/);
+    assert.equal(f.control.writes, ["retry", "retry-head", "lost"].includes(plan) ? 1 : 0);
+  });
+});
+
+test("new supersession plans require one valid prepared head per target", async () => {
+  for (const heads of [null, [], 42, {}, { 44: "a".repeat(40) }, { 43: "bad-sha" }, { 43: "a".repeat(40), 44: "b".repeat(40) }]) {
+    await withAdapter(async f => {
+      previousRefreshHead(f);
+      process.env.SUPERSEDED_PR_NUMBERS = "43";
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify(heads);
+      await assert.rejects(runReleaseContinuation("stage-refresh"), /Invalid refresh supersession plan/);
+      assert.equal(f.control.writes, 0);
+    });
+  }
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
+    journal.body = prefix + "\n" + JSON.stringify({ ...JSON.parse(json), supersededHeads: { 43: "7".repeat(40) } }) + "\n-->";
+    await assert.rejects(runReleaseContinuation("probe"), /Refresh receipt identity changed/);
+    assert.equal(f.control.writes, 1, "only the preparation journal was written");
+  });
+});
+
+for (const mode of ["stage-refresh", "probe", "finish-refresh", "resume-refresh", "request", "retirement", "complete"]) {
+  test(`refresh preserves a maintainer edit at the shared-body write boundary (${mode})`, async () => {
+    await withAdapter(async f => {
+      previousRefreshHead(f);
+      if (mode === "request") {
+        f.pr.head.sha = f.c.headSha;
+        f.pr.body = "Original release notes";
+      } else if (mode !== "stage-refresh") {
+        await runReleaseContinuation("stage-refresh");
+        f.pr.head.sha = f.c.headSha;
+        if (mode === "resume-refresh") await probeOutput(f);
+        if (mode === "retirement") process.env.RETIRE_UNPUBLISHED = "true";
+        if (mode === "complete") {
+          setMergeState(f, true);
+          f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+          Object.assign(f.state, { release: true, registry: true, tag: f.e.pr.mergedSha });
+        }
+      }
+      const before = f.pr.body;
+      const note = "\n\nMaintainer note saved while the release transition was in flight";
+      let bodyWrites = 0;
+      const transport = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        if (init?.method === "PATCH" && init.body && "body" in JSON.parse(String(init.body))) {
+          f.pr.body = before + note;
+          bodyWrites++;
+        }
+        return transport(input, init);
+      };
+      await runReleaseContinuation(mode === "retirement" ? "probe" : mode);
+      if (bodyWrites === 0) f.pr.body += note;
+      assert.equal(f.pr.body, before + note);
+      assert.equal(bodyWrites, 0);
+    });
+  });
+}
+
+test("refresh recovers either verified push from the same authoritative old head", async () => {
+  for (const late of ["original", "replacement", "unrelated"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const replacement = { ...f.c, runId: 11, headSha: "8".repeat(40) };
+    process.env.VERIFIED_COMMIT = replacement.headSha;
+    process.env.GITHUB_RUN_ID = "11";
+    process.env.ARTIFACT_ID = "21";
+    writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(replacement));
+    await runReleaseContinuation("stage-refresh");
+    assert.equal(f.state.comments.length, 2);
+    f.pr.head.sha = late === "original" ? f.c.headSha : late === "replacement" ? replacement.headSha : "7".repeat(40);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const description = f.pr.body;
+    if (late === "unrelated") await assert.rejects(runReleaseContinuation("probe"), /outside the recorded/);
+    else {
+      const expected = late === "original" ? f.receipt : { candidate: replacement, artifactId: 21 };
+      const output = await probeOutput(f);
+      assert.match(output, /action=retire/);
+      assert.deepEqual(outputReceipt(output), expected);
+      assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), expected);
+      process.env.REMOTE_BRANCH_SHA = f.pr.head.sha;
+      await assertRetiredBranchReusable(f);
+    }
+    assert.equal(f.pr.body, description);
+  });
+});
+
+/** Expire the original push lease and report the exact release ref from GitHub. */
+function settleStagedPushFixture(f: ReturnType<typeof remoteFixture>, remoteHead: string): void {
+  f.state.comments[0].created_at = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+  const transport = globalThis.fetch;
+  globalThis.fetch = async (input, init) => String(input).endsWith("/git/ref/heads/" + f.pr.head.ref)
+    ? Response.json({ ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: remoteHead } }) : transport(input, init);
+}
+
+test("refresh journal terminal records preserve description and remain terminal across retries", async () => {
+  for (const disposition of ["merged", "closed-unpushed", "merged-unpushed", "complete", "retry", "lost"]) await withAdapter(async f => {
+    const old = previousRefreshHead(f);
+    const description = f.pr.body;
+    await runReleaseContinuation("stage-refresh");
+    if (disposition === "merged" || disposition === "merged-unpushed" || disposition === "complete") {
+      setMergeState(f, true);
+      f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    }
+    const unpushed = disposition.endsWith("-unpushed");
+    Object.assign(f.pr, { state: disposition === "closed-unpushed" ? "closed" : f.pr.state,
+      head: { ...f.pr.head, sha: unpushed ? old : f.c.headSha } });
+    if (disposition === "complete") {
+      Object.assign(f.state, { release: true, registry: true, tag: f.e.pr.mergedSha });
+      await runReleaseContinuation("complete");
+      assert.match(f.state.comments.at(-1)!.body, /published and reconciled/);
+    } else {
+      process.env.RETIRE_UNPUBLISHED = "true";
+      if (unpushed) {
+        assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+        settleStagedPushFixture(f, old);
+      }
+      if (disposition === "lost") {
+        Object.assign(f.control, { ignoreComment: true });
+        await assert.rejects(runReleaseContinuation("probe"), /retirement or completion was not confirmed/);
+        assert.equal(f.pr.state, "open");
+        Object.assign(f.control, { ignoreComment: false });
+      }
+      if (disposition === "retry") {
+        const transport = globalThis.fetch;
+        globalThis.fetch = async (input, init) => init?.method === "PATCH" ? new Response("{}", { status: 503 }) : transport(input, init);
+        await assert.rejects(runReleaseContinuation("probe"), /refused PATCH.*503/);
+        Object.assign(globalThis, { fetch: transport });
+        process.env.RETIRE_UNPUBLISHED = "false";
+        await assert.rejects(runReleaseContinuation("probe"), /Retry retire-unpublished/);
+        await assert.rejects(runReleaseContinuation("resume-refresh"), /Retry retire-unpublished/);
+        process.env.RETIRE_UNPUBLISHED = "true";
+      }
+      assert.match(await probeOutput(f), /action=retire/);
+      const retired = parseCandidateReceipt(f.state.comments.at(-1)!.body, true)!;
+      assert.equal(retired.candidate.headSha, unpushed ? old : f.c.headSha);
+      assert.equal(f.state.comments.length, 2, "one preparation and one retirement");
+      if (disposition === "retry") {
+        process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+        await assertRetiredBranchReusable(f);
+      }
+    }
+    assert.equal(f.pr.body, description);
+    writeFileSync(join(f.root, "output"), "");
+    assert.equal(await probeOutput(f), "pending=false\n");
+  });
+});
+
+/** Verify explicit retirement preserves the description and authorizes exact branch reuse. */
+async function assertJournalRetirement(f: ReturnType<typeof remoteFixture> & { root: string }, description: string): Promise<void> {
+  process.env.RETIRE_UNPUBLISHED = "true";
+  const output = await probeOutput(f);
+  assert.match(output, /action=retire/);
+  assert.deepEqual(outputReceipt(output), f.receipt);
+  assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+  assert.equal(f.pr.body, description);
+  assert.equal(f.pr.state, "closed");
+  process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+  await assertRetiredBranchReusable(f);
+}
+
+test("operator retirement discovers the comment-backed candidate after a manual close", async () => {
+  await withAdapter(async f => {
+    previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    const description = "Maintainer explanation for closing the PR";
+    Object.assign(f.pr, { body: description, state: "closed" });
+    f.artifact.expired = true;
+    assert.equal(await probeOutput(f), "pending=false\n");
+    await assertJournalRetirement(f, description);
+    assert.equal(f.calls.some(call => call.method === "PATCH"), false);
+  });
+});
+
+test("squash refuses base movement or a different auto-merge method during final authentication", async () => {
+  for (const change of ["base", "method"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (String(input).endsWith("/git/ref/heads/main")) {
+        if (change === "base") f.state.main = "7".repeat(40);
+        else f.pr.auto_merge = { merge_method: "merge" };
+      }
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("resume-refresh"), /base advanced|Auto-merge method changed/);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("legacy journal recovery requires a complete comment and an exact old receipt", async () => {
+  for (const defect of ["none", "legacy", "bad-digest", "wrong-head", "incomplete", "closed"]) await withAdapter(async f => {
+    previousRefreshHead(f);
+    if (defect === "legacy") Object.assign(f.pr, { body: null });
+    await runReleaseContinuation("stage-refresh");
+    const embedded = legacyRefreshBody(f);
+    const journal = f.state.comments[0];
+    const previous = parseCandidateReceipt(f.pr.body ?? "");
+    process.env.RETIRE_UNPUBLISHED = "true";
+    if (defect === "closed") {
+      Object.assign(f.pr, { state: "closed", merged: false, merged_at: null });
+      settleStagedPushFixture(f, f.pr.head.sha);
+      assert.match(await probeOutput(f), /action=retire/);
+      assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), previous);
+      assert.ok(!f.calls.some(call => call.method === "PATCH"));
+      assert.equal(await probeOutput(f), "pending=false\n");
+    } else if (defect === "none") {
+      assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+      assert.deepEqual(parseCandidateReceipt(f.pr.body ?? ""), previous);
+      assert.equal(f.control.writes, 1, "verified old receipt survives a pending lease");
+    } else if (defect === "legacy") {
+      assert.equal(await probeOutput(f), "pending=false\n");
+    } else {
+      if (defect === "bad-digest") f.pr.body = candidateBody(f.receipt);
+      if (defect === "incomplete") journal.body = journal.body.slice(0, -4);
+      if (defect === "wrong-head") {
+        const original = JSON.parse(journal.body.split("\n")[1]);
+        original.oldHead = "7".repeat(40);
+        journal.body = journal.body.split("\n")[0] + "\n" + JSON.stringify(original) + "\n-->";
+        f.pr.body = journal.body + "\n" + embedded.slice(embedded.indexOf("\n-->\n") + 5);
+      }
+      await assert.rejects(runReleaseContinuation("probe"), /Refresh receipt identity changed|Unconfirmed/);
+      assert.equal(f.control.writes, 1);
+    }
+  });
+});
+
+test("the unchanged head can resume its authenticated prior receipt after verified lease expiry", async () => {
+  await withAdapter(async f => {
+    const head = previousRefreshHead(f);
+    const previous = { candidate: { ...f.c, headSha: head }, artifactId: f.receipt.artifactId };
+    f.pr.body = candidateBody(previous);
+    f.artifact.name = "verified-daily-release-" + head;
+    const policy = join(f.root, "protection.json");
+    writeFileSync(policy, readFileSync(policy, "utf8").replaceAll(f.c.headSha, head));
+    await runReleaseContinuation("stage-refresh");
+    settleStagedPushFixture(f, head);
+    const output = await probeOutput(f);
+    assert.match(output, /resume_refresh=true/);
+    assert.deepEqual(outputReceipt(output), previous);
+    process.env.CANDIDATE_RECEIPT = JSON.stringify(previous);
+    writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(previous.candidate));
+    await runReleaseContinuation("resume-refresh");
+    assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), new RegExp("--match-head-commit " + head));
+  });
+});
+
+test("request refuses terminal and conflicting receipts while an already active legacy squash remains idempotent", async () => {
+  for (const phase of ["foreign", "terminal-closed", "terminal-stage", "terminal-request", "conflict", "legacy-squash"]) await withAdapter(async f => {
+    if (phase === "foreign") {
+      f.pr.user.login = "maintainer";
+      await assert.rejects(runReleaseContinuation("verify"), /receipt is missing or duplicated/);
+    } else if (phase === "terminal-closed") {
+      f.pr.body = retiredCandidateBody(f.receipt, "Retired");
+      await assert.rejects(runReleaseContinuation("verify"), /receipt is missing or duplicated/);
+    } else if (phase === "terminal-stage" || phase === "terminal-request") {
+      if (phase === "terminal-stage") previousRefreshHead(f);
+      else {
+        setMergeState(f, false);
+        f.state.main = f.c.baseSha;
+      }
+      f.pr.body = retiredCandidateBody(f.receipt, "Retired");
+      await assert.rejects(runReleaseContinuation(phase === "terminal-stage" ? "stage-refresh" : "request"), /receipt (identity )?changed/);
+    } else if (phase === "conflict") {
+      await promoteRefreshFixture(f);
+      process.env.ARTIFACT_ID = "21";
+      await assert.rejects(runReleaseContinuation("request"), /Prepared release receipt changed/);
+    } else {
+      setMergeState(f, false);
+      f.state.main = f.c.baseSha;
+      Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+      await runReleaseContinuation("resume-refresh");
+    }
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
+test("supersession retires the authenticated earlier candidate without editing its description", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const description = f.pr.body;
+    const successor = { ...f.pr, number: 43, body: candidateBody(f.receipt) };
+    const api: ReleaseApi = async (path, method, body) => {
+      if (path.endsWith("/pulls/43")) return successor;
+      if (path.includes("/issues/43/comments?")) return [];
+      const response = await globalThis.fetch("https://api.github.com/" + path, { method: method ?? "GET", body: body === undefined ? undefined : JSON.stringify(body) });
+      return response.json();
+    };
+    await closeSuperseded([42], 43, f.c.repository, api, f.c.workflow);
+    assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.pr.body, description);
+  });
+});
+
+test("supersession rechecks the successor independently for every predecessor", async () => {
+  for (const successor of ["closed", "merged", "different-receipt", "during-retirement"]) {
+    const f = remoteFixture();
+    Object.assign(f.pr, { state: "open", merged: false });
+    const first = supersededPr(f.pr);
+    const second = { ...structuredClone(first), number: 40 };
+    const mutated: number[] = [];
+    const api: ReleaseApi = async (path, method, body) => {
+      const pr = path.endsWith("/41") ? first : path.endsWith("/40") ? second : f.pr;
+      if (method === "PATCH") {
+        mutated.push(pr.number);
+        Object.assign(pr, body);
+        if (pr === first && pr.state === "closed") {
+          if (successor === "different-receipt") f.pr.body = candidateBody({ ...f.receipt, artifactId: 21 });
+          else Object.assign(f.pr, { state: "closed", merged: successor === "merged" });
+        }
+      } else if (method === "POST") {
+        mutated.push(Number(path.split("/").at(-2)));
+        if (successor === "during-retirement") Object.assign(f.pr, { state: "closed", merged: false });
+      }
+      return pr;
+    };
+    const merged = successor === "merged", replay = closeSuperseded([41, 40], 42, f.c.repository, api);
+    if (merged) await replay;
+    else await assert.rejects(replay, (error: unknown) =>
+      error instanceof Error && error.cause instanceof Error && /Untrusted successor PR|Supersession successor evidence changed/.test(error.cause.message));
+    assert.equal(first.state, successor === "during-retirement" ? "open" : "closed");
+    assert.equal(second.state, merged ? "closed" : "open");
+    assert.equal(mutated.includes(40), merged);
+  }
+});
+
+test("supersession verifies the successor at the close boundary and after the write", async () => {
+  for (const loss of ["before", "after"]) {
+    const f = remoteFixture(), target = supersededPr(f.pr);
+    setMergeState(f, false);
+    const loseSuccessor = () => { f.pr.state = "closed"; };
+    let retiredReads = 0, closeWrites = 0;
+    const api: ReleaseApi = async (path, method, body) => {
+      if (path.endsWith("/pulls/42")) return structuredClone(f.pr);
+      if (method === "PATCH") {
+        const patch = body as { state?: string; body?: string };
+        Object.assign(target, patch);
+        if (patch.state === "closed") {
+          closeWrites++;
+          if (loss === "after") loseSuccessor();
+        }
+      } else if (path.endsWith("/pulls/41") && parseCandidateReceipt(target.body ?? "", true)) {
+        if (++retiredReads === 1 && loss === "before") loseSuccessor();
+      }
+      return structuredClone(target);
+    };
+    await assert.rejects(closeSuperseded([41], 42, f.c.repository, api),
+      (error: unknown) => error instanceof Error && error.cause instanceof Error && /Untrusted successor PR/.test(error.cause.message));
+    assert.equal(closeWrites, loss === "after" ? 1 : 0);
+    assert.equal(target.state, loss === "after" ? "closed" : "open");
+  }
+});
+
+test("supersession refuses to close a head moved during successor revalidation", async () => {
+  const f = remoteFixture(), target = supersededPr(f.pr);
+  setMergeState(f, false);
+  const movedHead = "7".repeat(40);
+  let retired = false, closeWrites = 0;
+  const api: ReleaseApi = async (path, method, body) => {
+    if (path.endsWith("/pulls/42")) {
+      if (retired) target.head.sha = movedHead;
+      return structuredClone(f.pr);
+    }
+    if (method === "PATCH") {
+      const patch = body as { state?: string; body?: string };
+      if (patch.state === "closed") closeWrites++;
+      Object.assign(target, patch);
+    } else if (path.endsWith("/pulls/41") && parseCandidateReceipt(target.body ?? "", true)) {
+      retired = true;
+    }
+    return structuredClone(target);
+  };
+  await assert.rejects(closeSuperseded([41], 42, f.c.repository, api), (error: unknown) =>
+    error instanceof Error && error.cause instanceof Error && error.cause.message === "Release head changed before retirement closure");
+  assert.equal(target.head.sha, movedHead);
+  assert.equal(target.state, "open");
+  assert.equal(closeWrites, 0);
+});
+
+test("a supersession retry closes only the exact retirement it recorded", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const description = f.pr.body;
+    const successor = { ...structuredClone(f.pr), body: candidateBody(f.receipt) };
+    let closeAttempts = 0;
+    const api: ReleaseApi = async (path, method, body) => {
+      if (/\/pulls\/4[34]$/.test(path)) return { ...successor, number: Number(path.slice(-2)) };
+      if (/\/issues\/4[34]\/comments\?/.test(path)) return [];
+      if (method === "PATCH" && (body as { state?: string }).state === "closed" && ++closeAttempts === 1) throw new Error("synthetic close failure");
+      const response = await globalThis.fetch("https://api.github.com/" + path, { method: method ?? "GET", body: body === undefined ? undefined : JSON.stringify(body) });
+      return response.json();
+    };
+    await assert.rejects(closeSuperseded([42], 43, f.c.repository, api, f.c.workflow), /Could not retire or close/);
+    const retirement = f.state.comments.at(-1)?.body;
+    assert.deepEqual(parseCandidateReceipt(retirement!, true), f.receipt);
+    assert.equal(f.pr.state, "open");
+    await assert.rejects(closeSuperseded([42], 44, f.c.repository, api, f.c.workflow), /Could not retire or close/);
+    assert.equal(closeAttempts, 1);
+    await closeSuperseded([42], 43, f.c.repository, api, f.c.workflow);
+    assert.equal(closeAttempts, 2);
+    assert.deepEqual(f.state.comments.map(comment => comment.body).slice(1), [retirement]);
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.pr.body, description);
+  });
+});
+
+test("terminal journals survive caller renames while active journals retain caller binding", async () => {
+  for (const disposition of ["completed", "retired", "malformed-description", "active", "foreign-terminal", "wrong-merge"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    if (disposition === "retired") {
+      process.env.RETIRE_UNPUBLISHED = "true";
+      assert.match(await probeOutput(f), /action=retire/);
+    } else if (disposition !== "active") {
+      Object.assign(f.state, { release: true, registry: true, tag: f.e.pr.mergedSha });
+      await runReleaseContinuation("complete");
+      const latest = f.state.comments.at(-1)!;
+      if (disposition === "foreign-terminal") latest.user = { login: "maintainer" };
+      if (disposition === "wrong-merge") latest.body = latest.body.replace(f.e.pr.mergedSha!, "8".repeat(40));
+      if (disposition === "malformed-description") f.pr.body = "<!-- pm-ops-candidate-v1\ninvalid";
+    }
+    process.env.CALLER_WORKFLOW = f.c.repository + "/.github/workflows/renamed.yml@refs/heads/main";
+    const writes = f.control.writes;
+    if (["completed", "retired", "malformed-description"].includes(disposition)) assert.equal(await probeOutput(f), "pending=false\n");
+    else await assert.rejects(runReleaseContinuation("probe"), /identity changed/);
+    assert.equal(f.control.writes, writes);
+  });
+});
+
+test("idle discovery batches 499 terminal PRs without hiding pending exact-head recovery", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    const body = "Original maintainer notes";
+    f.pr.body = body;
+    const [journal] = f.state.comments;
+    const fixture = Array.from({ length: 499 }, (_, index) => {
+      const number = index + 100;
+      return {
+        pr: { ...f.pr, number },
+        comments: [
+          { user: journal.user, body: journal.body.replace('"number":42', '"number":' + number) },
+          { user: journal.user, body: `Daily release ${f.c.tag} published and reconciled at ${f.e.pr.mergedSha}.` },
+        ],
+      };
+    });
+    let discoverPending = false, fault = "", archiveRequests = 0;
+    const reads: string[] = [];
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/graphql" || /\/issues$|\/pulls\/\d+$|\/comments$/.test(url.pathname)) reads.push(url.pathname);
+      if (url.pathname.endsWith("/issues")) {
+        const page = Number(url.searchParams.get("page"));
+        const all = [...fixture, ...(discoverPending ? [{ pr: f.pr, comments: f.state.comments }] : [])];
+        return new Response(JSON.stringify(all.slice((page - 1) * 100, page * 100)
+          .map(({ pr, comments }) => ({ ...pr, comments: comments.length,
+            ...(fault === "reopened" && pr.number === f.pr.number ? { state: "closed" } : {}),
+            pull_request: { merged_at: fault === "reopened" && pr.number === f.pr.number ? "2026-11-06T04:00:00Z" : pr.merged_at } }))));
+      }
+      if (url.pathname === "/graphql") {
+        archiveRequests++;
+        if (fault === "api") return new Response(JSON.stringify({ errors: [{ message: "incomplete" }] }));
+        const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, string | number | null> };
+        assert.match(query, /comments\(last:50,before:\$before0\)/);
+        assert.equal(variables.repo, "package");
+        const entries = Object.entries(variables).filter(([key]) => key.startsWith("number"));
+        assert.ok(entries.length <= 25);
+        const repository = Object.fromEntries(entries.map(([key, value]) => {
+          const index = Number(key.slice(6)), number = Number(value);
+          if (fault === "missing" && number === 100) return ["pr" + index, null];
+          const { pr, comments } = number === f.pr.number ? { pr: f.pr, comments: f.state.comments } : fixture[number - 100];
+          const cursor = variables["before" + index];
+          const previous = number === 100 && (cursor === null || fault === "limit");
+          if (number === 100 && !previous) assert.equal(cursor, "older");
+          const reopened = fault === "reopened" && number === f.pr.number;
+          const closedUnmerged = fault === "closed-unmerged" && number === 103;
+          const page = reopened ? [] : number !== 100 ? comments : previous ? comments.slice(1) : comments.slice(0, 1);
+          return ["pr" + index, {
+            number, body: fault === "moving" && number === 100 && cursor ? "Changed archive" : pr.body, merged: !closedUnmerged && pr.merged,
+            state: reopened ? "OPEN" : pr.merged && !closedUnmerged ? "MERGED" : "CLOSED",
+            author: number === 101 ? null : { login: "github-actions", __typename: "Bot" },
+            mergeCommit: reopened || closedUnmerged ? null : { oid: pr.merge_commit_sha }, headRefName: pr.head.ref,
+            headRefOid: closedUnmerged ? "7".repeat(40) : pr.head.sha,
+            headRepository: { nameWithOwner: pr.head.repo.full_name }, baseRefName: pr.base.ref,
+            baseRepository: number === 102 ? null : { nameWithOwner: pr.base.repo.full_name },
+            comments: {
+              pageInfo: { hasPreviousPage: previous, startCursor: previous && fault !== "cursor" ? fault === "limit" ? String(archiveRequests) : "older" : null },
+              nodes: page.map(comment => ({ author: { login: "github-actions", __typename: comment.user?.login === "github-actions[bot]" ? "Bot" : "User" }, body: comment.body })),
+            },
+          }];
+        }));
+        return new Response(JSON.stringify({ data: { repository } }));
+      }
+      const historical = url.pathname.match(/\/(pulls|issues)\/(\d+)(?:\/comments)?$/);
+      if (historical && Number(historical[2]) >= 100) {
+        const entry = fixture[Number(historical[2]) - 100];
+        return new Response(JSON.stringify(historical[1] === "pulls" ? entry.pr : entry.comments));
+      }
+      return transport(input, init);
+    };
+    assert.equal(await probeOutput(f), "pending=false\n");
+    assert.equal(reads.length, 26, `idle discovery used ${reads.length} reads`);
+    assert.equal(reads.filter(path => /\/pulls\/\d+$|\/comments$/.test(path)).length, 0);
+    discoverPending = true;
+    f.state.comments.push({ user: { login: "maintainer" }, body: `Daily release ${f.c.tag} published and reconciled at ${f.e.pr.mergedSha}.` });
+    const output = await probeOutput(f);
+    assert.match(output, /action=publish/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    fault = "closed-unmerged";
+    assert.match(await probeOutput(f), /action=publish/);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    await assert.rejects(runReleaseContinuation("probe"), /outside the recorded candidate refresh/);
+    delete process.env.RETIRE_UNPUBLISHED;
+    fault = "reopened";
+    setMergeState(f, false);
+    f.state.main = f.c.baseSha;
+    const recoveryReads = reads.length;
+    const pending = await probeOutput(f);
+    assert.match(pending, /action=pending/);
+    assert.deepEqual(outputReceipt(pending), f.receipt);
+    assert.ok(reads.slice(recoveryReads).some(path => path.endsWith("/pulls/42")));
+    for (const [kind, message] of [
+      ["api", /Unreadable release archive/], ["missing", /Incomplete release archive evidence/],
+      ["cursor", /Incomplete release archive cursor/], ["moving", /changed during pagination/], ["limit", /bounded pagination limit/],
+    ] as const) {
+      fault = kind;
+      archiveRequests = 0;
+      await assert.rejects(runReleaseContinuation("probe"), message);
+      if (kind === "limit") assert.equal(archiveRequests, 500);
+    }
+    assert.equal(f.control.writes, 1, "only the preparation journal was written");
+  });
+});
+
+test("retirement closure and branch reuse prefer the exact journal over an older description", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    const previous = parseCandidateReceipt(f.pr.body)!;
+    const stale = retiredCandidateBody(previous, "Archived previous head");
+    f.pr.body = stale;
+    await assertJournalRetirement(f, stale);
+  });
+});
+
+test("deleted-account comments do not hide the workflow journal", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    f.state.comments.unshift({ user: null, body: "<!-- pm-ops-refresh-v1\ninvalid" });
+    assert.deepEqual(outputReceipt(await probeOutput(f)), f.receipt);
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("a PR with a deleted author cannot establish release ownership", async () => {
+  await withAdapter(async f => {
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input).endsWith("/pulls/42")
+      ? Response.json({ ...f.pr, user: null }) : transport(input, init);
+    assert.equal(await probeOutput(f), "pending=false\n");
+    assert.equal(f.control.writes, 0);
+  });
+});
+
+test("retirement can close an initial journaled candidate without a staged move", async () => {
+  await withAdapter(async f => {
+    await prepareSquashFixture(f, "request");
+    await runReleaseContinuation("request");
+    process.env.TRIGGER_SHA = f.state.main;
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("retirement leaves the PR open while an outstanding leased push could land at closure", async () => {
+  await withAdapter(async f => {
+    const prior = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") f.pr.head.sha = f.c.headSha;
+      return transport(input, init);
+    };
+    assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+    assert.equal(f.pr.state, "open");
+    assert.equal(f.pr.head.sha, prior);
+    assert.equal(f.state.comments.length, 1);
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    f.pr.head.sha = f.c.headSha;
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("manual close at H holds retirement until the staged H-to-J push is settled", async () => {
+  for (const landed of [false, true]) await withAdapter(async f => {
+    const head = previousRefreshHead(f);
+    const previous = parseCandidateReceipt(f.pr.body)!;
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.pr, { state: "closed" });
+    process.env.RETIRE_UNPUBLISHED = "true";
+    assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+    assert.equal(f.control.writes, 1, "the only write was staging the push");
+    assert.equal(f.pr.head.sha, head);
+
+    settleStagedPushFixture(f, f.c.headSha);
+    assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n", "expiry alone is insufficient");
+    assert.equal(f.control.writes, 1);
+
+    if (landed) f.pr.head.sha = f.c.headSha;
+    else settleStagedPushFixture(f, head);
+    const output = await probeOutput(f);
+    assert.match(output, /^pending=false\naction=retire\nretired=true\n/);
+    const expected = landed ? f.receipt : previous;
+    assert.deepEqual(outputReceipt(output), expected);
+    assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), expected);
+    assert.equal(f.calls.some(call => call.method === "PATCH"), false);
+  });
+});
+
+test("expired staged refresh retires the old head and admits fresh preparation", async () => {
+  for (const artifactMissing of [false, true]) await withAdapter(async f => {
+    const prior = previousRefreshHead(f);
+    const previous = parseCandidateReceipt(f.pr.body)!;
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.state.comments[0], { created_at: new Date(Date.now() - 25 * 60 * 60_000).toISOString() });
+    Object.assign(f.artifact, { expired: true });
+    Object.assign(f.state, { main: "6".repeat(40) });
+    process.env.TRIGGER_SHA = f.state.main;
+    const transport = globalThis.fetch;
+    let missing = artifactMissing;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/git/ref/heads/" + f.pr.head.ref)) return Response.json({
+        ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: prior },
+      });
+      if (missing && url.endsWith("/actions/artifacts/18")) return new Response(null, { status: 404 });
+      if (url.endsWith("/actions/runs/8/attempts/1")) return new Response(null, { status: 404 });
+      return transport(input, init);
+    };
+
+    if (artifactMissing) {
+      Object.assign(f.state, { registry: true });
+      await assert.rejects(runReleaseContinuation("probe"), /the version exists on npm/);
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.state.comments.length, 1);
+      Object.assign(f.state, { registry: false });
+
+      f.control.failWriteAt = 3; // The staged journal and retirement persist, but PR closure fails.
+      await assert.rejects(runReleaseContinuation("probe"), /GitHub API refused PATCH/);
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.state.comments.length, 2);
+
+      missing = false;
+      Object.assign(f.artifact, { expired: false });
+      await assert.rejects(runReleaseContinuation("probe"), /Unpublished release retirement was recorded before closure/);
+      missing = true;
+    }
+
+    const output = await probeOutput(f);
+    assert.match(output, /^pending=false\naction=retire\nretired=true\n/);
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.pr.head.sha, prior);
+    assert.equal(f.state.comments.length, 2, "closure retry keeps a single retirement record");
+    const retirement = f.state.comments.at(-1)!.body;
+    assert.deepEqual(parseCandidateReceipt(retirement, true), previous);
+    assert.match(retirement, /staged refresh lease expired without updating the release branch/);
+    assert.match(readFileSync(join(f.root, "summary"), "utf8"), /Retired unpublished release.*staged refresh lease expired/);
+    await assertRetiredBranchReusable(f);
+  });
+});
+
+test("expired artifact holds the old head open while a staged push can still land", async () => {
+  for (const cause of ["recent", "renewed", "unreadable-time", "remote-moved", "late-move", "late-record", "late-close", "remote-missing", "stale-trigger", "journal-removed"]) await withAdapter(async f => {
+    const prior = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.artifact, { expired: true });
+    const createdAt = cause === "recent" ? new Date().toISOString()
+      : cause === "unreadable-time" ? "unreadable" : new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+    Object.assign(f.state.comments[0], { created_at: createdAt });
+    if (cause === "renewed") {
+      process.env.GITHUB_RUN_ATTEMPT = "2";
+      await runReleaseContinuation("stage-refresh");
+    }
+    if (cause === "stale-trigger") Object.assign(f.state, { main: "6".repeat(40) });
+    const transport = globalThis.fetch;
+    let refReads = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (cause === "journal-removed" && url.includes("/actions/artifacts/")) f.state.comments.splice(0);
+      if (!url.endsWith("/git/ref/heads/" + f.pr.head.ref)) return transport(input, init);
+      if (cause === "remote-missing") return new Response(null, { status: 404 });
+      refReads++;
+      const readsUntilMove = { "remote-moved": 0, "late-move": 1, "late-record": 2, "late-close": 3 } as Readonly<Record<string, number>>;
+      const moved = refReads > (readsUntilMove[cause] ?? Infinity);
+      return Response.json({ ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: moved ? f.c.headSha : prior } });
+    };
+    if (cause.startsWith("late-")) {
+      await assert.rejects(runReleaseContinuation("probe"), /Staged refresh evidence changed before retirement/);
+    } else if (cause === "journal-removed") {
+      await assert.rejects(runReleaseContinuation("probe"), /Preparation job identity changed/);
+    } else {
+      assert.match(await probeOutput(f), /^pending=true\naction=wait-refresh\nretired=false\n/, cause);
+    }
+    assert.equal(f.pr.state, "open", cause);
+    assert.equal(f.pr.head.sha, prior, cause);
+    assert.equal(f.control.writes, ["renewed", "late-close"].includes(cause) ? 2 : 1, cause);
+  });
+});
+
+test("expired preparation cannot resume an untouched or already pushed release head", async () => {
+  for (const landed of [false, true]) await withAdapter(async f => {
+    if (landed) {
+      previousRefreshHead(f);
+      await runReleaseContinuation("stage-refresh");
+      f.pr.head.sha = f.c.headSha;
+    } else setMergeState(f, false);
+    Object.assign(f.artifact, { expired: true });
+    await assert.rejects(runReleaseContinuation("probe"), /Untrusted or expired preparation artifact/);
+    assert.equal(f.pr.state, "open");
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+  });
+});
+
+test("staged refresh on an unchanged PR head admits new preparation after main and caller inputs change", async () => {
+  await withAdapter(async f => {
+    setMergeState(f, false);
+    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+    const originalBody = f.pr.body;
+    const stage = async (candidate: typeof f.c, artifactId: number) => {
+      Object.assign(process.env, {
+        VERIFIED_COMMIT: candidate.headSha, GITHUB_RUN_ID: String(candidate.runId), ARTIFACT_ID: String(artifactId),
+      });
+      writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(candidate));
+      await runReleaseContinuation("stage-refresh");
+    };
+    await stage({ ...f.c, runId: 11, headSha: "8".repeat(40) }, 21);
+    Object.assign(f.state, { main: "6".repeat(40) });
+    process.env.RELEASE_CONFIG = '{"node-version":"26"}';
+
+    assert.match(await probeOutput(f), /pending=true\naction=stranded\nretired=false/);
+    process.env.TRIGGER_SHA = f.state.main;
+    for (const retire of ["false", "true", "false"]) {
+      process.env.RETIRE_UNPUBLISHED = retire;
+      assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.pr.head.sha, f.c.headSha);
+      assert.equal(f.pr.body, originalBody);
+      assert.equal(f.state.comments.length, 1);
+      assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    }
+
+    const current = { ...f.c, runId: 12, headSha: "7".repeat(40), baseSha: f.state.main, configDigest: releaseConfigDigest({ "node-version": "26" }) };
+    await stage(current, 22);
+    assert.deepEqual(JSON.parse(f.state.comments.at(-1)!.body.split("\n")[1]).next, { candidate: current, artifactId: 22 });
+  });
+});
+
+test("retirement rechecks the head and journal after persistence and before closing", async () => {
+  for (const change of ["head", "journal", "staged-push"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    let recorded = false, changed = false;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (init?.method === "POST") recorded = true;
+      if (recorded && !changed && String(input).endsWith("/pulls/42")) {
+        if (change === "head") f.pr.head.sha = "7".repeat(40);
+        else if (change === "journal") f.state.comments.pop();
+        else {
+          const [prefix, json] = f.state.comments[0].body.split("\n");
+          const intent = { ...JSON.parse(json), oldHead: f.c.headSha, previous: f.receipt, previousDigest: releaseDigest(JSON.stringify(f.receipt)),
+            next: { ...f.receipt, candidate: { ...f.c, headSha: "8".repeat(40) } } };
+          f.state.comments.push({ user: { login: "github-actions[bot]" }, body: prefix + "\n" + JSON.stringify(intent) + "\n-->" });
+        }
+        changed = true;
+      }
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /head changed before retirement closure|retirement was not confirmed before closure|staged refresh can still move it/);
+    assert.equal(changed, true);
+    assert.equal(f.pr.state, "open");
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    if (change === "staged-push") f.state.comments.pop();
+    f.pr.head.sha = f.c.headSha;
+    await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("an open retirement cannot hide an exact merge that lands after its journal write", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (init?.method === "POST" && String(input).endsWith("/comments")) setMergeState(f, true);
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /persistence was not confirmed/);
+    const interrupted = f.state.comments.at(-1)!.body;
+    assert.deepEqual(parseCandidateReceipt(interrupted, true), f.receipt);
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    process.env.RETIRE_UNPUBLISHED = "false";
+    assert.match(await probeOutput(f), /action=publish/);
+    process.env.REMOTE_BRANCH_SHA = f.c.headSha;
+    await assert.rejects(runReleaseContinuation("retired-branch"), /Unverified retired release branch/);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    assert.match(await probeOutput(f), /action=retire/);
+    assert.notEqual(f.state.comments.at(-1)!.body, interrupted);
+    await assertRetiredBranchReusable(f);
+  });
+});
+
+test("a merged retirement requires the same exact merge before and after the journal write", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    f.pr.merge_commit_sha = null;
+    const invalid = retiredCandidateBody(f.receipt, "Incomplete retirement") + "\n<!-- pm-ops-retired-merge-v1\nnull\n-->";
+    f.state.comments.push({ user: { login: "github-actions[bot]" }, body: invalid });
+    await assert.rejects(runReleaseContinuation("probe"), /without its exact merge SHA/);
+    assert.equal(f.state.comments.length, 2);
+    f.pr.merge_commit_sha = f.e.pr.mergedSha;
+    const transport = globalThis.fetch, changed = "7".repeat(40);
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (init?.method === "POST" && String(input).endsWith("/comments")) f.pr.merge_commit_sha = changed;
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /persistence was not confirmed/);
+    Object.assign(f.state, { main: changed });
+    process.env.TRIGGER_SHA = changed;
+    process.env.RETIRE_UNPUBLISHED = "false";
+    assert.match(await probeOutput(f), /action=publish/);
+  });
+});
+
+test("legacy supersession retry retains its retired receipt and rejects a different successor", async () => {
+  for (const receipted of [true, false]) {
+    const f = remoteFixture(), old = supersededPr(f.pr);
+    if (!receipted) old.body = "Legacy release notes";
+    let closes = 0, journalWrites = 0;
+    const api: ReleaseApi = async (path, method, body) => {
+      if (method === "POST") { journalWrites++; return {}; }
+      if (method === "PATCH") {
+        const patch = body as { state?: string };
+        if (patch.state && ++closes === 1) throw new Error("synthetic close failure");
+        Object.assign(old, patch);
+        return {};
+      }
+      return path.endsWith("/41") ? old : { ...f.pr, number: Number(path.slice(-2)) };
+    };
+    await assert.rejects(closeSuperseded([41], 42, f.c.repository, api), /Could not retire or close/);
+    const retirement = old.body;
+    await assert.rejects(closeSuperseded([41], 43, f.c.repository, api), /Could not retire or close/);
+    await closeSuperseded([41], 42, f.c.repository, api);
+    assert.equal(closes, 2);
+    assert.equal(journalWrites, 1);
+    assert.equal(old.state, "closed");
+    assert.equal(old.body, retirement);
+    assert.deepEqual(parseCandidateReceipt(retirement, true), receipted ? f.receipt : null);
+  }
 });
 
 test("entry point captures npm and GitHub-only manifests without executing package bytes", async () => {
@@ -677,18 +2904,42 @@ test("entry point captures npm and GitHub-only manifests without executing packa
 });
 
 test("entry point confirms durable receipt before enabling exact-head protected squash auto-merge", async () => {
-  await withAdapter(async f => {
-    f.pr.state = "open"; f.pr.merged = false; f.pr.body = "ordinary bot PR";
-    await runReleaseContinuation("ownership"); await runReleaseContinuation("request");
-    assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+  for (const withSupersession of [false, true]) await withAdapter(async f => {
+    f.pr.state = "open"; f.pr.merged = false; f.pr.body = "ordinary bot PR"; f.state.main = f.c.baseSha;
+    const transport = globalThis.fetch, events = join(f.root, "transitions");
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (String(input).endsWith("/graphql")) {
+        const proof = await response.clone().json() as { data: { repository: { pr0: { comments: { nodes: { body: string; author: { login: string } }[] } } } } };
+        assert.ok(proof.data.repository.pr0.comments.nodes.some(node =>
+          node.author.login === "github-actions" && node.body === f.state.comments[0]?.body && node.body.includes(JSON.stringify(f.receipt))));
+        appendFileSync(events, "journal-confirmed\n");
+      }
+      return response;
+    };
+    await runReleaseContinuation("ownership");
+    if (withSupersession) {
+      process.env.SUPERSEDED_PR_NUMBERS = "41";
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 41: "7".repeat(40) });
+    }
+    await runReleaseContinuation("record-request");
+    const committedPlan = JSON.parse(f.state.comments[0].body.split("\n")[1]).supersededHeads;
+    assert.deepEqual(committedPlan, withSupersession ? { 41: "7".repeat(40) } : undefined);
+    assert.equal(existsSync(join(f.root, "merges")), false, "cleanup can fail with the original preparation already recorded");
+    assert.match(await probeOutput(f), /resume_refresh=true/);
+    await runReleaseContinuation("request");
+    assert.equal(f.state.comments.length, 1, "submission reuses the initial receipt");
+    assert.deepEqual(JSON.parse(f.state.comments[0].body.split("\n")[1]).next, f.receipt);
+    assert.equal(f.pr.body, "ordinary bot PR");
     assert.equal(readFileSync(join(f.root, "merges"), "utf8"), "merge\n");
-    assert.ok(f.calls.findIndex(call => call.method === "PATCH") < f.calls.length - 1);
+    assert.equal(readFileSync(events, "utf8"), "journal-confirmed\nmerge\n");
+    assert.equal(f.calls.some(call => call.method === "PATCH"), false);
     process.env.SUPERSEDED_PR_NUMBERS = "42"; await runReleaseContinuation("supersede");
     delete process.env.SUPERSEDED_PR_NUMBERS; await runReleaseContinuation("supersede");
   });
   await withAdapter(async f => {
-    f.pr.state = "open"; Object.assign(f.pr, { body: null }); f.control.ignorePersistence = true;
-    await assert.rejects(runReleaseContinuation("request"), /persistence/); assert.equal(existsSync(join(f.root, "merges")), false);
+    Object.assign(f.pr, { state: "open", merged: false, body: null }); f.control.ignoreComment = true;
+    await assert.rejects(runReleaseContinuation("request"), /Unconfirmed/); assert.equal(existsSync(join(f.root, "merges")), false);
   });
   for (const defect of ["author", "head", "state", "branch"]) await withAdapter(async f => {
     f.pr.state = "open";
@@ -1017,7 +3268,7 @@ test("retired branch reuse refuses unowned, unmerged, changed or unreceipted rem
 
 test("a failed superseded close cannot leave an active receipt to block discovery", async () => {
   const f = remoteFixture(); f.pr.state = "open";
-  const old = structuredClone(f.pr); old.number = 41; old.head.ref = "release/2026.11.05";
+  const old = supersededPr(f.pr);
   const api: ReleaseApi = async (path, method = "GET", body) => {
     if (method === "PATCH") {
       const patch = body as { body?: string; state?: string };
@@ -1066,7 +3317,7 @@ test("fresh retirement and retired-branch reuse refuse an intent changed after d
     const transport = globalThis.fetch; let reads = 0;
     globalThis.fetch = async (input, init) => {
       const target = String(input).endsWith("/pulls/42") && init?.method === "GET";
-      const patch = target && ++reads === (transition === "probe" ? 4 : 1);
+      const patch = target && ++reads === (transition === "probe" ? 4 : 2);
       const response = await transport(input, init);
       return patch ? new Response(JSON.stringify({ ...f.pr, body: transition === "probe" ? "changed after discovery" : null }), { status: 200 }) : response;
     };

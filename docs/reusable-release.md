@@ -126,7 +126,7 @@ The inventory main snapshot predates #152; the implementation uses its audited P
    Both first-run and resumed coordinates use the existing `npmVersionToTag` formatter: `2026.8.9-2` produces `v2026.08.09-2` and a new `release/2026.08.09-2` branch. PR titles, release commits and GitHub Releases consume that same planned tag. Refreshes retain the verified existing PR branch name, including legacy unpadded names.
 3. Version stamping uses the existing TypeScript lexer for extension descriptors, not a regex matching the first arbitrary `version` property. npm projects update package/lock/manifest metadata, run the optional prepare hook, rebuild dist cleanly, generate/check CHANGELOG.md with package-owned pm-changelog scripts, and generate notes with the notes script. Rust updates Cargo and the committed justfile date, then uses the package's pinned just recipes. This preserves its changelog SDK pairing and locked parity oracle.
 4. npm and Bun run the configured verification gate before preparation is accepted. A fixed-argv TypeScript adapter validates the Bun script name and propagates real execution failures; the canonical attestation auditor remains unchanged. Rust runs `just release-check`. A read-only job stamps `.github/pm-release-candidate.json` with version, base SHA, run/attempt and configuration digest before verification, then commits the verified local metadata and packs the verified npm artifact with lifecycle scripts disabled. When `npm-publish` and `bun-verify` are both enabled, the caller's `@unbrained/pm-cli` devDependency (or the release tools' fallback) must be an exact `YYYY.M.D` version with an optional numeric `-N` suffix before packing, matching the later Bun installation check; in that configuration ranges and tags stop preparation before publication. GitHub-only (`npm-publish: false`) and Bun-disabled callers skip this check and need no exact pin. A Git bundle, tree/commit identities, SHA-256 of the package, and notes cross the artifact boundary.
-5. The `request` job verifies that handoff, checks npm OIDC identity before mutating a branch when `npm-publish: true`, verifies the base has not moved, and leases all branch writes. An existing unverified branch is refused. A retired merged bot branch may be reused only after its exact head and retired receipt are freshly revalidated; the push still uses the prepared lease. It persists the exact candidate receipt, then requests protected squash auto-merge with `--match-head-commit` and exits. There is no runner-held PR-check wait or timeout diagnosis. Once per request, the workflow may resolve an unresolved review thread only when its complete, nonempty comment set is authored by Bot accounts whose GraphQL logins are explicitly allowlisted: `sourcery-ai`, `cubic-dev-ai`, and `coderabbitai`. Human replies, unknown bots, missing authors and truncated comment sets remain blocking; GitHub still enforces branch protection. Superseded receipt retirement is persisted and confirmed before close, and every retirement/close failure fails visibly. Cosmetic metadata edits are best-effort; durable candidate persistence is mandatory before auto-merge. Merged branch deletion retains its prepared-head lease.
+5. The `request` job verifies that handoff, checks npm OIDC identity before mutating a branch when `npm-publish: true`, verifies the base has not moved, and leases all branch writes. An existing unverified branch is refused. A retired merged bot branch may be reused only after its exact head and retired receipt are freshly revalidated; the push still uses the prepared lease. It persists the exact candidate receipt, then requests protected squash auto-merge with `--match-head-commit` and exits. There is no runner-held PR-check wait or timeout diagnosis. The initial request and refresh recovery run the same review cleanup before requesting a merge. It checks the bot-owned PR at the prepared head and resolves an open thread only when the paginated thread list reached its terminal page and the thread’s complete, nonempty comment set comes from `sourcery-ai`, `cubic-dev-ai`, or `coderabbitai` Bot accounts. Human replies, unknown bots, missing authors and truncated comment sets remain subject to GitHub branch protection. Superseded receipt retirement is persisted and confirmed before close, and every retirement/close failure fails visibly. Cosmetic metadata edits are best-effort; durable candidate persistence is mandatory before auto-merge. Merged branch deletion retains its prepared-head lease.
 6. The caller runs an hourly reconciliation-only schedule and catches up before daily preparation. The `reconcile` job, whose continuation code uses only Node built-ins, loads tools at `job.workflow_sha`, reads the durable PR receipt and live GitHub/npm evidence, and exits without installing project dependencies when no candidate is pending; no npm bootstrap runs. Open PRs stay pending; a changed base permits fresh preparation. If main moves before prepare admission or before request writes its branch, a dedicated `restart_prepare` job redispatches the same caller on main without inputs. It permits at most two bot dispatches per caller workflow and release calendar day, counting `triggering_actor.login` (falling back to `actor.login`) equal to `github-actions[bot]` in the caller's main-branch `workflow_dispatch` run history since the start of that day. Owner dispatches do not count. It reads live GitHub publication dates in the release timezone before dispatch and stops if `publishedToday` is true. Unreadable or incomplete history or publication evidence fails closed with a clear error. Exhaustion retains the existing main-advanced refusal. Every dispatched run repeats version stamping, build, changelog, verification and immutable candidate creation at its own exact trigger SHA; no existing artifact is retargeted. The rejected run remains failed and logs old head, new head and restart count in the restart job summary. Reconciliation-only and explicit retirement never dispatch a preparation restart. An operator may explicitly retire open, manually closed or merged unpublished intent, including when preparation evidence has expired or been deleted. Cancellation still requires exact ownership/head and live absence of publication evidence; open intent is durably retired and its closure confirmed. Fresh preparation can reuse only that exact retired branch under the existing head lease. Later cleanup or audit failure does not invalidate a successful preparation job; missing, skipped, failed, ambiguous or truncated job proof is refused. A merged candidate enters `release` only after exact head/tree/run/artifact/configuration/protection checks. Preparation workflow paths normalize the [REST API’s documented `path@main` form](https://docs.github.com/en/rest/actions/workflow-runs), with same-repository and main-ref checks. New npm publication requires workflow trigger SHA = merged default-branch SHA, preserving provenance source identity. When main advances after the protected squash, reconciliation checks ancestry, creates the candidate tag at the merge commit and dispatches the caller on that tag. The child reads the active receipt, owned PR, live tag and event SHA before publishing the verified bytes. An automatic retirement of an unpublishable merged candidate records the reason and fails the run. Already attested npm publication may repair its exact tag/Release after main advances. A caller-configuration change can retire only untouched unpublished intent, including an open PR after disabling its auto-merge; publication evidence or a mismatched attempt journal requires operator reconciliation. The reconcile job needs pull-request write permission for retirement while contents stay read-only. No push or PR-closed notification is needed. The same `daily-release` concurrency group serializes schedules and manual retries; do not add a caller group with the same name. See [the migration and recovery contract](release-migration.md).
 7. npm trusted publishing uses OIDC and `--provenance --ignore-scripts`. No stored npm token is accepted. The packed artifact is published; package scripts do not run in the privileged job by default. If a coordinate already exists, registry-served SLSA provenance must bind its SHA-512 artifact digest and source commit before it can be reconciled. The verifier authenticates its Sigstore signature, Fulcio executing-workflow identity and transparency evidence, independently checks the certificate source repository/commit/ref, and binds the signed repository, workflow path, source commit, artifact digest and admitted source ref. For provenance, the admitted source ref is main or the exact candidate release tag. Before the first publish request, a bot comment records the attempt identity. A later absent registry coordinate with an existing attempt is an explicit ambiguous-outcome refusal, never permission to republish. The publisher retains its bounded provenance visibility readback. A successful npm response alone does not bypass the provenance readback.
 8. Extra publish hooks run before GitHub Release creation. A resumed npm release already has its dispatch tag. The remote tag must name the verified commit. A separate read-only job verifies Bun installation and bunx activation in a disposable tracker. Every Bun install attempt binds a fresh cache under runner temp and clears the configured cache before querying the registry. Bun failure stays visible; the GitHub Release is already created after publication and tagging. Post-release hooks can upload self-host bundles. Their bot journal records attempt and completion, and the candidate receipt survives until completion. Recovery after GitHub Release creation runs a never-started hook; a completed hook is skipped. An interrupted attempt requires operator verification and is never blindly replayed. Set `audit-script` for package-owned completeness checks: its separate job runs after release, recovery and Bun verification, including days with no new release, and passes `GH_TOKEN` for explicit repair opt-in. Its failures feed the isolated alert job. Hooks are npm script names, passed through environment values, never interpolated shell source.
@@ -151,6 +151,7 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `resume_merged` | `contents: write`, `actions: write`, `pull-requests: read` | Recheck the owned merge, create or reuse its tag and dispatch its caller. |
 | `prepare` | `contents: read`, `pull-requests: read` | Read source and candidate PRs; prepare verified artifacts. |
 | `restart_prepare` | `contents: read`, `actions: write` | Redispatch only a rejected preparation, after checking the daily cap and two-restart bound. |
+| `resume_refresh` | `actions: read`, `contents: write`, `pull-requests: write` | Read the recorded artifact and request protected auto-merge for an interrupted refresh. |
 | `request` | `contents: write`, `pull-requests: write`, `id-token: write` | Persist intent and request protected auto-merge after the npm OIDC preflight. |
 | `release` | `contents: write`, `pull-requests: write`, `actions: read`, `checks: read`, `issues: read`, `id-token: write` | Revalidate run, artifact and protection evidence; publish verified bytes and complete journals. |
 | `audit` | `contents: write` | Run package-owned completeness repair. |
@@ -164,7 +165,7 @@ Publication requires `release-enabled`. On a bot tag dispatch with approval disa
 
 | Caller ref | Jobs |
 | --- | --- |
-| Main only | `check_resume_heading`, `prepare`, `recover`, `request`, `restart_prepare`, `resume_merged` |
+| Main only | `check_resume_heading`, `prepare`, `recover`, `request`, `restart_prepare`, `resume_merged`, `resume_refresh` |
 | Main or exact bot dispatch | `alert`, `reconcile`, `release`, `verify_bun` |
 | Main or successful release | `audit` |
 
@@ -380,6 +381,117 @@ coordinate predates that attempt. It never publishes, tags or deletes that
 version. Missing, invalid or newer publication timestamps retain the existing
 refusal: they cannot distinguish an unrelated artifact from delayed provenance
 for this release.
+
+### Interrupted candidate refresh
+
+Before refreshing an open PR, the request job disables auto-merge and appends a
+workflow-authored comment with the previous receipt, both branch heads, the
+preparation run, the immutable artifact ID and the prepared heads of any
+superseded PRs. It verifies the journal and
+checks again that auto-merge is disabled before the leased push. The probe
+selects the previous receipt if the push never happened. It selects the
+journaled replacement when the lease lands and refuses an unrelated open head
+even if someone removed the description markers.
+
+The request and scheduled recovery check that live main still matches the
+prepared base. They read live main, the PR and all journal pages together
+before requesting exact-head squash. They verify the downloaded
+manifest, release notes and packed package against the selected receipt. The
+request confirms the initial receipt before reading review threads, so recovery
+can select the PR if cleanup fails. Both paths require a complete review-thread
+read before resolving eligible bot-only threads. Both jobs retry each resolution
+up to three times and require GitHub to confirm it before proceeding to squash. Each attempt rechecks the thread
+and confirms the PR is still open, unmerged, and at the prepared head before
+resolving it. A human reply skips resolution. A failed thread or PR read uses
+the same retry budget.
+GitHub handles the read and resolution as separate requests. Scheduled recovery
+repeats the request if squash auto-merge is still disabled. The journal stays
+available through merge.
+Reconciliation and operator retirement use the authenticated receipt for the
+merged head even when the description names the previous candidate. Staging,
+receipt selection and squash confirmation leave the description available for
+maintainer notes. Journaled publication and retirement append their final status
+to the same PR conversation. A retirement recorded while a PR is open applies
+when the PR closes unmerged.
+If the PR merges first, reconciliation checks the merge for publication. An
+explicit retirement of a verified unpublished merge records its exact merge SHA.
+Rerunning only the request uses the attempt from the successful preparation outputs.
+
+For an active-intent inventory, include workflow-authored comments alongside
+legacy receipts in PR descriptions. A description-only count is a lower bound.
+Check the recorded repository, PR, branch, candidate head and exact merge when
+classifying each receipt. Exclude an archived candidate only with exact-head
+terminal proof. For large histories, the workflow batches archived PRs and their
+comment pages. It re-reads each live candidate before acting. Unreadable or incomplete pages block the inventory.
+A terminal receipt stays terminal after a caller workflow rename. Active candidates
+still require the current caller identity.
+
+### Receipt transition matrix
+
+The probe uses workflow-authenticated receipts from the same repository,
+caller and release branch. The following tables apply to each observed
+receipt and to the set of receipts found on a run.
+
+| Fact | States |
+| --- | --- |
+| PR | Open, merged with an exact merge SHA, or closed without merge |
+| Head | Prepared head H, or a staged target J authenticated by a journal from H. A head outside the receipt and journal is refused. |
+| Outgoing push from the current head | None, in flight, expired with the exact ref verified, or expired without that proof |
+| Supersession | No record, legacy PR number only, exact predecessor head, recorded source of a landed target, or a different head |
+| Preparation artifact | Available for verification, missing or expired, or unread for inventory and explicit retirement |
+
+| Inventory | Decision |
+| --- | --- |
+| Empty | No pending release. A tag dispatch requires an active receipt. |
+| One active receipt | Select it and verify its current source and publication evidence. |
+| Multiple receipts | Only a unique open or merged successor can lead. It must record each other active PR at its current head or at a journaled source of that head. A merged predecessor always requires independent reconciliation. |
+| No unique successor | Refuse ambiguous intent. A legacy number-only plan never identifies a leader among competing receipts. |
+
+The ordinary probe excludes closed-unmerged receipts. The operator probe
+also sees them and can retire a manually closed PR. An open successor can lead
+ordinary recovery after a predecessor's staged H-to-J push lands. With
+competing receipts, operator retirement requires a merged successor. A merged
+successor can lead either probe after that same advance. Supersession cleanup still requires the predecessor to be open at the
+exact head recorded by a successor with confirmed squash auto-merge or a
+merge. A predecessor that moved to J stays untouched by that cleanup. Each
+write rechecks the successor and predecessor.
+
+| Outgoing lease from the current head | Retirement for open, merged, and closed-unmerged PRs |
+| --- | --- |
+| None, including at a landed target with no further push staged | Eligible for exact-head retirement |
+| In flight | Hold retirement |
+| Expired, remote ref missing or different | Hold retirement |
+| Expired, remote ref still at the current head | Eligible for exact-head retirement |
+
+A merged retirement also requires the exact merge SHA. All retirements require
+the applicable publication checks. An interrupted retirement of an open PR is
+recorded before closing it. The close rechecks the head, lease and retirement
+record. A push from the current head can expire more than 24 hours after
+GitHub recorded its journal entry. This covers the hosted request job's
+maximum token lifetime and time for an interrupted receive to settle. A new
+request-job attempt renews an unused lease.
+
+| Ordinary probe at an open head with a staged push | Decision |
+| --- | --- |
+| Available artifact, current `main` equals the prepared base | Pending. Skip fresh preparation. Resume squash only after the push lands or its lease expires and the exact ref is verified. |
+| Available artifact, current `main` has advanced | Fresh preparation can refresh the PR under the exact head lease. |
+| Missing artifact, trigger behind current `main` or lease still unverified | Hold. |
+| Missing artifact, trigger at current `main` and expired lease verified | Verify that the exact candidate has no live publication, retire it, and admit fresh preparation. |
+
+Explicit retirement can proceed without the original preparation artifact.
+If an in-flight lease holds retirement and `main` has advanced, an open PR
+can still admit fresh preparation under the exact head lease. A manually
+closed or merged PR stays on hold until the lease check passes. Publication
+and resumption require the original preparation artifact. Fresh preparation
+can reuse a retired branch only under its exact head lease.
+
+| Release action | Required evidence |
+| --- | --- |
+| Arm protected squash | Owned open PR at the verified receipt head, current prepared base, and the downloaded artifact. Every outgoing lease from that head has settled. The final GitHub snapshot includes the journal timestamps and the branch target. |
+| Retire or close | Exact retirement evidence and a settled outgoing lease. Closing also requires an open PR and confirmation that retirement was recorded. |
+| Resolve review threads | Fresh open PR ownership and the expected head, plus a complete recheck of the bot-only thread before the mutation. |
+| Publish or reconcile publication | An exact merged receipt and the corresponding publication decision from fresh evidence. |
+| Dispatch exact-commit publication | An owned merged receipt that matches the exact dispatch commit, with caller workflow, ancestry and tag checks. |
 
 ### Operator retirement
 
