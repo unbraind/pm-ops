@@ -2,17 +2,18 @@ id: ops-github-db3225403a4b-320
 title: "Daily Release: a candidate refresh interrupted between the force-push and the receipt update blocks the release, and retire-unpublished cannot clear it"
 description: "GH issue #320: https://github.com/unbraind/pm-ops/issues/320 · author @unbraind · created 2026-11-24T21:57:31Z · updated 2026-11-25T00:19:52Z"
 type: Issue
+pm_format_version: 2
 status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-03T05:34:06.206Z"
+updated_at: "2026-12-03T09:36:31.111Z"
 author: pm-github
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
 actual_result: Both probes refuse the old receipt against the new branch head.
-comments[61]{created_at,author,text}:
+comments[66]{created_at,author,text}:
   "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
   "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
   "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
@@ -74,27 +75,147 @@ comments[61]{created_at,author,text}:
   "2026-12-03T05:22:27.817Z",codex-sol,"PRRT_kwDOTOTl1M6-9-zb selector proof: the stale linked command exited 0 with 8 tests and omitted the retirement regression. The corrected command preserves the other alternatives and arguments and passed 9 tests, including retirement leaves the PR open while an outstanding leased push could land at closure. The correction was appended through pm update and the obsolete link removed through the tracker CLI."
   "2026-12-03T05:22:30.139Z",codex-sol,"Local gates: linked selection 15 passed 269 tests with no failures or skips across the continuation adapter, daily release workflow, and release review files. Linked selection 14 passed 9 tests with no failures or skips. Build, test typecheck, lint, docstring, duplication, publish attestation, production audit, and release-runtime audit passed. The build left tracked dist unchanged. Strict local tracker health still reports extension_host_pm_cli_version_skew for the installed extension. Dependency pins are outside this review."
   "2026-12-03T05:34:06.206Z",codex-sol,"Exact head e63fd771814e730f761736605c4b680d70678da1 passed the GitHub Actions CI matrix and CodeQL. Greptile scored 4/5 because an unreadable thread recheck exited on the first attempt. PRRT_kwDOTOTl1M6-_SKm revert proof: retaining the follow-up regression with the pushed workflow exited 1 in the transient read case. The local fix retries the read under the same three-attempt budget in both jobs, permits resolution only after a fresh eligible read, and fails after three unreadable reads with no mutation. Linked selection 13 passed 95 tests with zero failures or skips. Test typecheck, lint, and publish attestation passed. This follow-up stays local under the single-push instruction."
+  "2026-12-03T09:26:40.173Z",codex-sol,"PR #344 CodeRabbit round: verify the staged predecessor lease during probe, recheck the release PR on each thread resolution attempt, and read the retirement target after revalidating its successor. Preserve ambiguity refusal and exact-head closure."
+  "2026-12-03T09:33:05.299Z",codex-sol,"PRRT_kwDOTOTl1M6_AFUI revert proof: reverting only probe leader selection with the regression present made all five lease scenarios exit 1 with Multiple pending release intents. They cover publication after probe, supersession replay and resume-refresh plus operator retirement at the recorded and landed heads. Relaxing the staged source-head comparison separately failed the refusal assertion for a mismatched lease. Selection never authorizes closing the moved predecessor."
+  "2026-12-03T09:33:07.309Z",codex-sol,"PRRT_kwDOTOTl1M6_AFUC revert proof: reverting only the two workflow PR rechecks made the guarded bot thread cleanup test exit 1. The request job issued a resolution mutation after the head moved. The fixed fixture also covers a closed or merged PR, an unreadable PR and a head move between retry attempts in both jobs."
+  "2026-12-03T09:33:09.320Z",codex-sol,"PRRT_kwDOTOTl1M6_AFUE revert proof: reverting only the successor check ordering made the moved-head regression exit 1. Closure reached the PATCH and the mismatch was detected by the post-close readback. The fixed test verifies the head change is detected while the predecessor is still open, before any close PATCH."
+  "2026-12-03T09:35:07.211Z",codex-sol,"Local verification for PR #344: node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts passed 234 of 234, with zero skipped, cancelled or todo. The linked targeted command passed 8 of 8 through pinned pm. Build, test typecheck, lint, docstring and duplication gates passed. GitHub supplies the full CI and release gate results."
 files[4]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
   test/daily-release-workflow.test.ts,project
   test/release-continuation-adapter.test.ts,project
-tests[15]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
-  node --test --test-concurrency=2 test/changelog-sections.test.ts test/compatibility-floor.test.ts test/daily-release-workflow.test.ts test/dependency-contract.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-discovery-evidence.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-review.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-sections.test.ts test/identity-audit.test.ts,project,1200,codex-agent,"2026-11-30T17:21:25.328Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  node --test --test-concurrency=2 --test-name-pattern=refresh test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts,project,300,codex-agent,"2026-11-30T18:52:00.663Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"refresh|actual protected-PR request shell|durable receipt before|merged release whose receipt|marker-free merged recovery\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts",project,300,codex-agent,"2026-11-30T20:55:19.122Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  node --test --test-concurrency=2 test/job-local-npm.test.ts,project,1000,codex-agent,"2026-11-30T21:10:35.166Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"unrelated lease|merged refresh selects|prior receipt restored|shared-body write boundary|terminal records|from the same authoritative|base movement|legacy journal recovery|terminal and conflicting|supersession retires|unchanged head\" test/release-continuation-adapter.test.ts",project,300,codex-agent,"2026-11-30T22:46:21.103Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  node --test --test-concurrency=2 test/changelog-sections.test.ts test/compatibility-floor.test.ts test/daily-release-workflow.test.ts test/dependency-contract.test.ts test/identity-audit.test.ts test/job-local-npm.test.ts test/ops.test.ts test/release-caller-attestation.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-discovery-evidence.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-recovery-signer.test.ts test/release-review.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-sections.test.ts,project,1200,codex-agent,"2026-11-30T22:46:38.670Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"unrelated lease|merged refresh selects|prior receipt restored|shared-body write boundary|terminal records|from the same authoritative|base movement|legacy journal recovery|terminal and conflicting|supersession retires|unchanged head|comment-backed candidate after a manual close\" test/release-continuation-adapter.test.ts",project,300,codex-agent,"2026-11-30T23:11:52.604Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"squash refuses a journal lost|squash binds the final|staging refuses invalid handoff|refresh recovery closes|staging retries require|guarded bot thread cleanup|legacy journal recovery|idle discovery batches\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts",project,300,codex-agent,"2026-12-01T02:46:07.677Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"squash refuses a different journal|guarded bot thread cleanup|shared release selector\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts",project,300,codex-agent,"2026-12-01T03:11:38.285Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"main movement during final|squash rechecks all journal|refresh recovery closes|staging retries require|new supersession plans|guarded bot thread cleanup|workflow binds superseded targets|shared release selector\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts",project,300,codex-agent,"2026-12-01T04:19:08.558Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"rechecks the successor independently|idle discovery batches|entry point confirms durable receipt|journal pages together|refresh recovery closes|guarded bot thread cleanup|workflow binds superseded targets|in-scope release guide|canonical attestation auditor\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts",project,300,codex-agent,"2026-12-01T05:03:13.507Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  node --test --test-concurrency=2 test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts,project,420,codex-agent,"2026-12-02T04:57:29.237Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-review.test.ts,project,420,codex-sol,"2026-12-03T02:56:55.177Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  "node --test --test-concurrency=2 --test-name-pattern=\"supersession retry|terminal journals survive|idle discovery batches|retirement closure and branch reuse|retirement leaves the PR open while an outstanding leased push could land at closure|retirement rechecks the head|guarded bot thread cleanup|in-scope release guide\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts",project,300,codex-sol,"2026-12-03T05:18:54.167Z",local_mutation,fix/candidate-refresh-interrupted-receipt
-  node --test --test-concurrency=2 test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts,project,420,codex-sol,"2026-12-03T05:19:06.845Z",local_mutation,fix/candidate-refresh-interrupted-receipt
+tests[16]:
+  - command: node --test --test-concurrency=2 test/changelog-sections.test.ts test/compatibility-floor.test.ts test/daily-release-workflow.test.ts test/dependency-contract.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-discovery-evidence.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-review.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-sections.test.ts test/identity-audit.test.ts
+    scope: project
+    timeout_seconds: 1200
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T17:21:25.328Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: node --test --test-concurrency=2 --test-name-pattern=refresh test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T18:52:00.663Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"refresh|actual protected-PR request shell|durable receipt before|merged release whose receipt|marker-free merged recovery\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T20:55:19.122Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: node --test --test-concurrency=2 test/job-local-npm.test.ts
+    scope: project
+    timeout_seconds: 1000
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T21:10:35.166Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"unrelated lease|merged refresh selects|prior receipt restored|shared-body write boundary|terminal records|from the same authoritative|base movement|legacy journal recovery|terminal and conflicting|supersession retires|unchanged head\" test/release-continuation-adapter.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T22:46:21.103Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: node --test --test-concurrency=2 test/changelog-sections.test.ts test/compatibility-floor.test.ts test/daily-release-workflow.test.ts test/dependency-contract.test.ts test/identity-audit.test.ts test/job-local-npm.test.ts test/ops.test.ts test/release-caller-attestation.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-discovery-evidence.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-recovery-signer.test.ts test/release-review.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-sections.test.ts
+    scope: project
+    timeout_seconds: 1200
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T22:46:38.670Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"unrelated lease|merged refresh selects|prior receipt restored|shared-body write boundary|terminal records|from the same authoritative|base movement|legacy journal recovery|terminal and conflicting|supersession retires|unchanged head|comment-backed candidate after a manual close\" test/release-continuation-adapter.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-30T23:11:52.604Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"squash refuses a journal lost|squash binds the final|staging refuses invalid handoff|refresh recovery closes|staging retries require|guarded bot thread cleanup|legacy journal recovery|idle discovery batches\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T02:46:07.677Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"squash refuses a different journal|guarded bot thread cleanup|shared release selector\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T03:11:38.285Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"main movement during final|squash rechecks all journal|refresh recovery closes|staging retries require|new supersession plans|guarded bot thread cleanup|workflow binds superseded targets|shared release selector\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T04:19:08.558Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"rechecks the successor independently|idle discovery batches|entry point confirms durable receipt|journal pages together|refresh recovery closes|guarded bot thread cleanup|workflow binds superseded targets|in-scope release guide|canonical attestation auditor\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T05:03:13.507Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: node --test --test-concurrency=2 test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts
+    scope: project
+    timeout_seconds: 420
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-02T04:57:29.237Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-review.test.ts
+    scope: project
+    timeout_seconds: 420
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T02:56:55.177Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"supersession retry|terminal journals survive|idle discovery batches|retirement closure and branch reuse|retirement leaves the PR open while an outstanding leased push could land at closure|retirement rechecks the head|guarded bot thread cleanup|in-scope release guide\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts"
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T05:18:54.167Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: node --test --test-concurrency=2 test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts
+    scope: project
+    timeout_seconds: 420
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T05:19:06.845Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"recorded predecessor push lease|head moved during successor revalidation|same guarded bot thread cleanup\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts"
+    scope: project
+    timeout_seconds: 120
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T09:32:20.783Z"
+      source_kind: local_mutation
+      source_ref: fix/candidate-refresh-interrupted-receipt
+    updated_by: codex-sol
+    updated_at: "2026-12-03T09:36:31.101Z"
 docs[1]{path,scope}:
   docs/reusable-release.md,project
 github_close_reason: ""

@@ -516,9 +516,9 @@ async function closeRetiredCandidate(pr: RestPr, repository: string, retirement:
     assertNoStagedPush(pr, repository, comments);
     if (!comments.includes(retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
   }
+  if (assertSuccessor) await assertSuccessor();
   const live = await api(path) as RestPr;
   if (!sameHead(live) || live.state !== "open") throw new Error("Release head changed before retirement closure");
-  if (assertSuccessor) await assertSuccessor();
   await api(path, "PATCH", { state: "closed" });
   const closed = await api(path) as RestPr;
   if (!sameHead(closed) || closed.state !== "closed"
@@ -1129,20 +1129,29 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const open = new Set<number>();
   if (mode === "probe") {
     const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
-    const candidates: { number: number; head: string; receipt: CandidateReceipt; supersededHeads?: Record<string, string> }[] = [];
+    const candidates: { number: number; head: string; merged: boolean; receipt: CandidateReceipt;
+      landedFrom?: string; supersededHeads?: Record<string, string> }[] = [];
     for (const pr of prs) {
       if (pr.state === "open") open.add(pr.number);
       const selected = await selectCandidate(pr, repository, workflow, githubApi, true);
       if (selected.journal) await checkCandidateState(pr, repository, githubApi);
-      if (selected.receipt) candidates.push({ number: pr.number, head: pr.head.sha, receipt: selected.receipt,
+      if (selected.receipt) candidates.push({ number: pr.number, head: pr.head.sha, merged: pr.merged, receipt: selected.receipt,
+        landedFrom: selected.pushed ? selected.intent?.oldHead : undefined,
         supersededHeads: selected.pushed ? selected.intent?.supersededHeads : undefined });
     }
     if (!candidates.length) {
       if (process.env.GITHUB_REF?.startsWith("refs/tags/")) throw new Error("Tag dispatch has no owned active receipt. Inspect the release PR on main.");
       output("pending", "false"); return;
     }
-    const leaders = candidates.filter(candidate => candidates.every(other => other === candidate
-      || (!options.retireUnpublished && open.has(other.number) && candidate.supersededHeads?.[other.number] === other.head)));
+    const leaders = candidates.filter(candidate => candidates.every(other => {
+      if (other === candidate) return true;
+      const preparedHead = candidate.supersededHeads?.[other.number];
+      if (!preparedHead || other.merged) return false;
+      // Reconcile a merged successor even when the predecessor consumed its staged lease.
+      // Closure still requires the exact prepared head.
+      if (candidate.merged) return preparedHead === other.head || preparedHead === other.landedFrom;
+      return !options.retireUnpublished && open.has(other.number) && preparedHead === other.head;
+    }));
     if (leaders.length !== 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
     receipt = leaders[0].receipt;
     Object.assign(options, { prNumber: leaders[0].number });

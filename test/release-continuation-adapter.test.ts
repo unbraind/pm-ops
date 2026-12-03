@@ -1648,8 +1648,8 @@ test("refresh recovery closes only prepared supersession targets across interrup
   });
 });
 
-test("an outstanding predecessor push lease leaves the merged successor publishable on repeat probes", async () => {
-  for (const transition of ["probe", "supersede", "resume-refresh"]) await withAdapter(async f => {
+test("a recorded predecessor push lease leaves the merged successor eligible for publication or retirement", async t => {
+  for (const transition of ["probe", "supersede", "resume-refresh", "retire-recorded-head", "retire-landed-head"]) await t.test(transition, () => withAdapter(async f => {
     const oldHead = previousRefreshHead(f);
     await runReleaseContinuation("stage-refresh");
     const predecessor = supersededPr(f.pr);
@@ -1693,6 +1693,17 @@ test("an outstanding predecessor push lease leaves the merged successor publisha
 
     setMergeState(f, true);
     f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    if (transition.startsWith("retire-")) {
+      if (transition === "retire-landed-head") Object.assign(predecessor.head, { sha: landedHead });
+      process.env.RETIRE_UNPUBLISHED = "true";
+      const output = await probeOutput(f);
+      assert.match(output, /pending=false\naction=retire\nretired=true/);
+      assert.match(output, /pr_number=42\n/);
+      assert.deepEqual(outputReceipt(output), f.receipt);
+      assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
+      assert.deepEqual(predecessorWrites, []);
+      return;
+    }
     const output = await probeOutput(f);
     assert.match(output, /pending=true\naction=publish/);
     assert.match(output, /pr_number=42\n/);
@@ -1701,6 +1712,19 @@ test("an outstanding predecessor push lease leaves the merged successor publisha
     assert.equal(predecessor.head.sha, oldHead);
     assert.deepEqual(predecessor, originalPredecessor);
     assert.deepEqual(predecessorWrites, []);
+
+    Object.assign(predecessor.head, { sha: landedHead });
+    const successorJournal = f.state.comments.at(-1)!;
+    const originalJournal = successorJournal.body;
+    const [prefix, json] = originalJournal.split("\n");
+    successorJournal.body = prefix + "\n" + JSON.stringify({ ...JSON.parse(json), supersededHeads: { 41: "7".repeat(40) } }) + "\n-->";
+    for (const retire of ["false", "true"]) {
+      process.env.RETIRE_UNPUBLISHED = retire;
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+    }
+    delete process.env.RETIRE_UNPUBLISHED;
+    successorJournal.body = originalJournal;
+    assert.equal(await probeOutput(f), output);
 
     await runReleaseContinuation("attempt");
     const attempt = f.state.comments.at(-1)!.body;
@@ -1713,11 +1737,10 @@ test("an outstanding predecessor push lease leaves the merged successor publisha
     await assert.rejects(runReleaseContinuation("attempt"), /Publish is not admitted/);
     assert.equal(f.control.writes, writes);
 
-    // A late push produces a different candidate. Its receipt must stay available.
-    Object.assign(predecessor.head, { sha: landedHead });
-    await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+    // Selection may follow the landed lease, but closure still requires the prepared head.
+    assert.deepEqual(predecessor, { ...originalPredecessor, head: { ...originalPredecessor.head, sha: landedHead } });
     assert.deepEqual(predecessorWrites, []);
-  });
+  }));
 });
 
 test("refresh staging retries require the same well-formed supersession plan and a retained journal", async () => {
@@ -2071,7 +2094,7 @@ test("supersession verifies the successor at the close boundary and after the wr
           if (loss === "after") loseSuccessor();
         }
       } else if (path.endsWith("/pulls/41") && parseCandidateReceipt(target.body ?? "", true)) {
-        if (++retiredReads === 2 && loss === "before") loseSuccessor();
+        if (++retiredReads === 1 && loss === "before") loseSuccessor();
       }
       return structuredClone(target);
     };
@@ -2080,6 +2103,32 @@ test("supersession verifies the successor at the close boundary and after the wr
     assert.equal(closeWrites, loss === "after" ? 1 : 0);
     assert.equal(target.state, loss === "after" ? "closed" : "open");
   }
+});
+
+test("supersession refuses to close a head moved during successor revalidation", async () => {
+  const f = remoteFixture(), target = supersededPr(f.pr);
+  setMergeState(f, false);
+  const movedHead = "7".repeat(40);
+  let retired = false, closeWrites = 0;
+  const api: ReleaseApi = async (path, method, body) => {
+    if (path.endsWith("/pulls/42")) {
+      if (retired) target.head.sha = movedHead;
+      return structuredClone(f.pr);
+    }
+    if (method === "PATCH") {
+      const patch = body as { state?: string; body?: string };
+      if (patch.state === "closed") closeWrites++;
+      Object.assign(target, patch);
+    } else if (path.endsWith("/pulls/41") && parseCandidateReceipt(target.body ?? "", true)) {
+      retired = true;
+    }
+    return structuredClone(target);
+  };
+  await assert.rejects(closeSuperseded([41], 42, f.c.repository, api), (error: unknown) =>
+    error instanceof Error && error.cause instanceof Error && error.cause.message === "Release head changed before retirement closure");
+  assert.equal(target.head.sha, movedHead);
+  assert.equal(target.state, "open");
+  assert.equal(closeWrites, 0);
 });
 
 test("a supersession retry closes only the exact retirement it recorded", async () => {

@@ -399,8 +399,10 @@ before requesting exact-head squash. They verify the downloaded
 manifest, release notes and packed package against the selected receipt. Both
 paths require a complete review-thread read before resolving eligible bot-only
 threads. Both jobs retry each resolution up to three times and require GitHub
-to confirm it before proceeding to squash. Each attempt rechecks the thread.
-A human reply skips resolution, and a failed read uses the same retry budget.
+to confirm it before proceeding to squash. Each attempt rechecks the thread
+and confirms the PR is still open, unmerged, and at the prepared head before
+resolving it. A human reply skips resolution, and a failed thread read uses the
+same retry budget.
 GitHub handles the read and resolution as separate requests. Scheduled recovery
 repeats the request if squash auto-merge is still disabled. The journal stays
 available through merge.
@@ -426,10 +428,13 @@ still require the current caller identity.
 After the replacement head has confirmed squash auto-merge or has merged,
 scheduled recovery can replay its recorded supersession plan. Only targets
 still at their prepared heads qualify, including on an interrupted close retry.
-Each retirement and close rechecks the successor, including immediately before
-and after closing the predecessor. An outstanding push lease leaves that
-predecessor open and produces a warning for follow-up. The verified successor
-can continue to publication. Older number-only plans remain readable but
+Each retirement and close rechecks the successor. The close re-reads the
+predecessor head after the successor check and verifies the outcome afterward.
+An outstanding push lease leaves the predecessor open and produces a warning
+for follow-up. The verified successor can continue to publication. If the lease
+lands, the merged successor still leads publication or operator retirement when
+its supersession plan records the source head of that lease. The workflow leaves
+the moved predecessor untouched. Older number-only plans remain readable but
 cannot authorize a close.
 
 The workflow serializes release runs in each repository. An interrupted Git

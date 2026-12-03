@@ -187,6 +187,14 @@ test("request and refresh recovery execute the same guarded bot thread cleanup b
     writeFileSync(join(root, "gh"), `#!/bin/sh
 if [ "$2" != graphql ]; then
   [ "$REVIEW_PREFLIGHT" != fail ] || exit 7
+  if [ -s "$REVIEW_FIXTURE/rechecked" ]; then
+    case "$REVIEW_LIVE_PR" in
+      moved|closed|merged) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
+      unreadable) exit 7 ;;
+      retry-moved)
+        if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/moved.json"; exit; fi ;;
+    esac
+  fi
   cat "$REVIEW_FIXTURE/pull.json"
   exit
 fi
@@ -256,6 +264,10 @@ exit 9
     const second = page([earlier], false);
     const pr = { state: "open", merged: false, user: { login: "github-actions[bot]" }, base: { ref: "main", repo: { full_name: repository } },
       head: { ref: "release/2026.11.06", sha: head, repo: { full_name: repository } } };
+    for (const [file, changed] of [["moved", { head: { ...pr.head, sha: "c".repeat(40) } }],
+      ["closed", { state: "closed" }], ["merged", { merged: true }]] as const) {
+      writeFileSync(join(root, file + ".json"), JSON.stringify({ ...pr, ...changed }));
+    }
     const jobs = [
       ["request", "Request protected squash for verified candidate", "${{ steps.release_pr.outputs.pr_number }}", "${{ needs.prepare.outputs.commit }}"],
       ["resume_refresh", "Resume protected merge for the verified refresh", "${{ needs.reconcile.outputs.pr_number }}", "${{ needs.reconcile.outputs.headSha }}"],
@@ -268,7 +280,7 @@ exit 9
       assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
       const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
-        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "" } };
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "", REVIEW_LIVE_PR: "" } };
       const script = jobSteps[cleanup].run!;
       const runCleanup = (command: string, runOptions = options) => {
         writeFileSync(join(root, "pages-read"), "");
@@ -286,6 +298,15 @@ exit 9
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
       }
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
+      for (const mode of ["moved", "closed", "merged", "unreadable", "retry-moved"]) {
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        const retry = mode === "retry-moved";
+        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_LIVE_PR: mode, REVIEW_MUTATION: retry ? "retry" : "" } });
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), retry ? "t=eligible\n" : "", `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", `${job} ${mode}`);
+        assert.equal(result.status, mode === "unreadable" ? 1 : 0, `${job} ${mode}: ${result.stderr}`);
+      }
       for (const [mode, reads, attempts, status, resolved] of [
         ["human", 1, 0, 0, false],
         ["retry-human", 2, 1, 0, false],
