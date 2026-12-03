@@ -182,6 +182,19 @@ test("the merge fixture changes only the named PR at the requested squash head",
   });
 });
 
+test("release PR command coordinates refuse untrusted non-decimal numbers before invoking gh", async () => {
+  await withAdapter(async f => {
+    for (const raw of ["42e0", 0, "0", "9007199254740993", null, { number: 42 }]) {
+      const run = () => assert.fail("Unvalidated PR coordinate reached the GitHub CLI");
+      assert.throws(() => requiredProtection(raw as number, f.c.headSha, run), /Invalid candidate PR number/);
+    }
+    process.env.RELEASE_PR_NUMBER = "42e0";
+    for (const mode of ["resume-refresh", "request"]) await assert.rejects(runReleaseContinuation(mode), /Invalid candidate PR number/);
+    assert.equal(f.calls.length, 0);
+    assert.equal(existsSync(join(f.root, "merge-args")), false);
+  });
+});
+
 /** Serve the PR, journal page and current base from one fixture response. */
 function liveMergeGraphQL(f: ReturnType<typeof remoteFixture>, { query, variables }: { query: string; variables: Record<string, unknown> }): Response {
   const { pr, state } = f;

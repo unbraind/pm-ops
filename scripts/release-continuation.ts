@@ -42,6 +42,15 @@ function required(name: string): string {
   return value;
 }
 
+/** Use only a positive decimal PR coordinate in GitHub CLI arguments. */
+function releasePrNumber(value: string | number): number {
+  const number = Number(value);
+  if ((typeof value !== "number" && typeof value !== "string") || !/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(number)) {
+    throw new Error("Invalid candidate PR number");
+  }
+  return number;
+}
+
 /** Read GET absence explicitly and refuse every failed authenticated GitHub mutation. */
 export async function githubApi(path: string, method = "GET", body?: unknown): Promise<unknown> {
   const response = await fetch(`https://api.github.com/${path}`, {
@@ -997,6 +1006,7 @@ function requiredProjectPath(): string {
 /** Read complete classic check policy with contents-read access and bind every context to the PR head. */
 export function requiredProtection(number: number, expectedHead: string,
   run: (args: string[]) => string = args => execFileSync("gh", args, { encoding: "utf8", timeout: 30_000 }), withRuns = false): { states: string[]; review: string; runs?: string[]; failures?: string[] } {
+  const prNumber = releasePrNumber(number);
   const [owner, repository] = required("GITHUB_REPOSITORY").split("/");
   const branch = JSON.parse(run(["api", `repos/${owner}/${repository}/branches/main`])) as {
     name: string; protected: boolean; protection?: { enabled: boolean; required_status_checks?: {
@@ -1011,7 +1021,7 @@ export function requiredProtection(number: number, expectedHead: string,
     || rule.contexts.some(context => !rule.checks.some(check => check.context === context)) || rule.checks.some(check => !rule.contexts.includes(check.context))
     || !Array.isArray(rules) || rules.length !== 0) throw new Error("Required protection policy is unreadable, incomplete or includes unsupported active rulesets");
   const query = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid baseRefName reviewDecision commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name detailsUrl status conclusion isRequired(pullRequestNumber:$n) checkSuite{app{databaseId} workflowRun{url}}} ... on StatusContext{context targetUrl state isRequired(pullRequestNumber:$n)}}}}}}}}}}`;
-  const response = JSON.parse(run(["api", "graphql", "-f", `query=${query}`, "-F", `o=${owner}`, "-F", `r=${repository}`, "-F", `n=${number}`])) as {
+  const response = JSON.parse(run(["api", "graphql", "-f", `query=${query}`, "-F", `o=${owner}`, "-F", `r=${repository}`, "-F", `n=${prNumber}`])) as {
     errors?: unknown[]; data: { repository: { pullRequest: {
       headRefOid: string; baseRefName: string; reviewDecision: string | null;
       commits: { nodes: { commit: { oid: string; statusCheckRollup: { contexts: { totalCount: number; pageInfo: { hasNextPage: boolean }; nodes: {
@@ -1144,10 +1154,10 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
     const handoff = join(required("RUNNER_TEMP"), "release-artifact");
     verifyDownloadedReceipt(handoff, receipt);
-    const repository = required("GITHUB_REPOSITORY"), number = required("RELEASE_PR_NUMBER");
+    const repository = required("GITHUB_REPOSITORY"), number = releasePrNumber(required("RELEASE_PR_NUMBER"));
     const selected = await requestVerifiedMerge(repository, number, receipt, handoff);
     if (selected.journal && selected.pushed && selected.intent?.superseded?.length) {
-      await closeSuperseded(selected.intent.superseded, Number(number), repository, githubApi, receipt.candidate.workflow,
+      await closeSuperseded(selected.intent.superseded, number, repository, githubApi, receipt.candidate.workflow,
         { successorHead: receipt.candidate.headSha, journal: selected.journal });
     }
     return;
@@ -1276,7 +1286,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if (mode === "request" || mode === "record-request" || mode === "finish-refresh" || mode === "stage-refresh") {
     const candidate = JSON.parse(readFileSync(join(handoff, "candidate.json"), "utf8")) as ReleaseCandidate;
     const receipt = checkedReceipt({ candidate, artifactId: Number(required("ARTIFACT_ID")) });
-    const number = required("RELEASE_PR_NUMBER");
+    const number = releasePrNumber(required("RELEASE_PR_NUMBER"));
     const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
     if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "open" || pr.head.ref !== required("RELEASE_BRANCH")
       || candidate.repository !== repository || candidate.workflow !== workflow) {
@@ -1398,7 +1408,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
       if (decideReceiptTransition(facts, { operation: "effect", action: "disable-auto" }).kind === "allow") {
-        execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+        execFileSync("gh", ["pr", "merge", String(releasePrNumber(result.pr.number)), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
       }
       const checkedAt = Date.parse(options.now);
       const comments = await workflowCommentRecords(live, repository, githubApi);
@@ -1489,7 +1499,7 @@ async function verifyMergeBase(candidate: ReleaseCandidate): Promise<void> {
 }
 
 /** Request protected squash only with a fresh owned head, exact receipt and current base. */
-async function requestVerifiedMerge(repository: string, number: string, receipt: CandidateReceipt, handoff: string, expectedJournal?: string | null): Promise<CandidateSelection> {
+async function requestVerifiedMerge(repository: string, number: number, receipt: CandidateReceipt, handoff: string, expectedJournal?: string | null): Promise<CandidateSelection> {
   const { candidate } = receipt, path = `repos/${repository}/pulls/${number}`;
   const authenticate = async (pr: RestPr, comments?: string[]) => {
     if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.sha !== candidate.headSha) {
@@ -1512,7 +1522,7 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
     throw new Error("Release PR closed before auto-merge");
   }
   if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") {
-    execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+    execFileSync("gh", ["pr", "merge", String(number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
     pr = await checkCandidateState(pr, repository, githubApi);
     if (pr.auto_merge !== null) throw new Error("Previous auto-merge request was not disabled on the open release PR");
   }
@@ -1533,7 +1543,7 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
     const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha, artifact: "available", lease }],
       { operation: "effect", action: "arm-squash" });
     if (decision.kind !== "allow") throw new Error("Cannot arm protected squash while the staged push lease is unverified. Finish the refresh first.");
-    execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
+    execFileSync("gh", ["pr", "merge", String(number), "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
   }
   const live = await githubApi(path) as RestPr;
   if ((await authenticate(live)).journal !== journal) throw new Error("Candidate refresh journal changed after auto-merge submission");
