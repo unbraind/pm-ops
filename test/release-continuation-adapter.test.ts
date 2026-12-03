@@ -2310,6 +2310,16 @@ test("deleted-account comments do not hide the workflow journal", async () => {
   });
 });
 
+test("a PR with a deleted author cannot establish release ownership", async () => {
+  await withAdapter(async f => {
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input).endsWith("/pulls/42")
+      ? Response.json({ ...f.pr, user: null }) : transport(input, init);
+    assert.equal(await probeOutput(f), "pending=false\n");
+    assert.equal(f.control.writes, 0);
+  });
+});
+
 test("retirement can close an initial journaled candidate without a staged move", async () => {
   await withAdapter(async f => {
     await prepareSquashFixture(f, "request");
@@ -2349,12 +2359,13 @@ test("expired staged refresh retires the old head and admits fresh preparation",
     Object.assign(f.state, { main: "6".repeat(40) });
     process.env.TRIGGER_SHA = f.state.main;
     const transport = globalThis.fetch;
+    let missing = artifactMissing;
     globalThis.fetch = async (input, init) => {
       const url = String(input);
       if (url.endsWith("/git/ref/heads/" + f.pr.head.ref)) return Response.json({
         ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: prior },
       });
-      if (artifactMissing && url.endsWith("/actions/artifacts/18")) return new Response(null, { status: 404 });
+      if (missing && url.endsWith("/actions/artifacts/18")) return new Response(null, { status: 404 });
       if (url.endsWith("/actions/runs/8/attempts/1")) return new Response(null, { status: 404 });
       return transport(input, init);
     };
@@ -2370,6 +2381,11 @@ test("expired staged refresh retires the old head and admits fresh preparation",
       await assert.rejects(runReleaseContinuation("probe"), /GitHub API refused PATCH/);
       assert.equal(f.pr.state, "open");
       assert.equal(f.state.comments.length, 2);
+
+      missing = false;
+      Object.assign(f.artifact, { expired: false });
+      await assert.rejects(runReleaseContinuation("probe"), /Unpublished release retirement was recorded before closure/);
+      missing = true;
     }
 
     const output = await probeOutput(f);
@@ -2386,7 +2402,7 @@ test("expired staged refresh retires the old head and admits fresh preparation",
 });
 
 test("expired artifact holds the old head open while a staged push can still land", async () => {
-  for (const cause of ["recent", "renewed", "unreadable-time", "remote-moved", "remote-missing", "stale-trigger"]) await withAdapter(async f => {
+  for (const cause of ["recent", "renewed", "unreadable-time", "remote-moved", "late-move", "remote-missing", "stale-trigger"]) await withAdapter(async f => {
     const prior = previousRefreshHead(f);
     await runReleaseContinuation("stage-refresh");
     Object.assign(f.artifact, { expired: true });
@@ -2399,13 +2415,19 @@ test("expired artifact holds the old head open while a staged push can still lan
     }
     if (cause === "stale-trigger") Object.assign(f.state, { main: "6".repeat(40) });
     const transport = globalThis.fetch;
+    let refReads = 0;
     globalThis.fetch = async (input, init) => {
       if (!String(input).endsWith("/git/ref/heads/" + f.pr.head.ref)) return transport(input, init);
       if (cause === "remote-missing") return new Response(null, { status: 404 });
-      return Response.json({ ref: "refs/heads/" + f.pr.head.ref,
-        object: { type: "commit", sha: cause === "remote-moved" ? f.c.headSha : prior } });
+      refReads++;
+      const moved = cause === "remote-moved" || (cause === "late-move" && refReads > 1);
+      return Response.json({ ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: moved ? f.c.headSha : prior } });
     };
-    assert.match(await probeOutput(f), /^pending=true\naction=wait-refresh\nretired=false\n/, cause);
+    if (cause === "late-move") {
+      await assert.rejects(runReleaseContinuation("probe"), /Staged refresh evidence changed before retirement/);
+    } else {
+      assert.match(await probeOutput(f), /^pending=true\naction=wait-refresh\nretired=false\n/, cause);
+    }
     assert.equal(f.pr.state, "open", cause);
     assert.equal(f.pr.head.sha, prior, cause);
     assert.equal(f.control.writes, cause === "renewed" ? 2 : 1, cause);

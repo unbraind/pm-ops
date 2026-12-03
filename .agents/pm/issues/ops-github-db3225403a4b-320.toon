@@ -7,13 +7,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-03T12:54:27.521Z"
+updated_at: "2026-12-03T13:08:54.445Z"
 author: pm-github
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
 actual_result: Both probes refuse the old receipt against the new branch head.
-comments[76]{created_at,author,text}:
+comments[78]{created_at,author,text}:
   "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
   "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
   "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
@@ -90,6 +90,8 @@ comments[76]{created_at,author,text}:
   "2026-12-03T12:45:06.190Z",codex-sol,"PRRT_kwDOTOTl1M6_HCDH revert proof: reverting only the workflow made the retargeted same-head PR fixture record t=eligible in test/daily-release-workflow.test.ts. Restoring both job checks passed the retargeted, foreign-head, deleted-author and unreadable/retried-read controls."
   "2026-12-03T12:49:20.031Z",codex-sol,"PRRT_kwDOTOTl1M6_HCDR revert proof: reverting only scripts/release-continuation.ts made both named expired staged refresh and expired artifact holds regressions fail in test/release-continuation-adapter.test.ts. Restoring it passed both, including the current-main prepare gate output, the exact closed-head branch reuse check, the interrupted closure retry, and the wait across live, moved and unreadable leases. The recovery uses a 24-hour window from GitHub comment time and checks the authoritative branch ref before recording and closing retirement."
   "2026-12-03T12:54:23.520Z",codex-sol,"A request-job rerun receives a new token even when it reuses earlier verified preparation. The staged move now records the request attempt separately and renews the lease before an unlanded retry. Reverting the adapter also made the rerun regression fail with one journal instead of two. All three expiry and renewal regressions passed after restoration. The existing pinned PM link ran only test/release-continuation-adapter.test.ts and test/daily-release-workflow.test.ts: 238 passed. Build, test typecheck, lint, docstring and duplication gates passed."
+  "2026-12-03T13:05:41.634Z",codex-sol,"Exact head 7554ee6 passed the Node 22, Windows, lock compatibility, CodeQL and Greptile checks. The Node 26 tests passed but its 100% branch gate identified uncovered paths for missing PR author, a restored artifact after terminal retirement persistence, and staged ref movement during retirement recheck. Adding fixtures for those paths in the existing adapter test file."
+  "2026-12-03T13:08:51.357Z",codex-sol,"Node 26 scoped replay ran only test/release-continuation-adapter.test.ts and test/daily-release-workflow.test.ts: 239 passed and all three CI-reported branches executed. Independently removing each guard failed its fixture: missing-author login threw on null, restored-artifact retirement lost the required closure diagnostic, and a late ref move no longer rejected. The scoped report leaves the existing tools entry point to its own CI suite. Test typecheck and lint passed."
 files[4]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
