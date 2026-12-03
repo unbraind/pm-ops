@@ -8,7 +8,7 @@
 
 ### Dependencies
 
-- Bump cross-spawn from 7.0.6 to 7.1.2
+- Bump cross-spawn from 7.0.6 to 7.1.2 ([#360](https://github.com/unbraind/pm-ops/pull/360))
 
 ## 2026.11.27 - 2026-11-27
 
