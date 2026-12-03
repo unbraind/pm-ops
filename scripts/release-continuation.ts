@@ -88,17 +88,21 @@ interface ArchivedPrPage {
   number: number; body: string; state: "OPEN" | "MERGED" | "CLOSED"; merged: boolean;
   author: ArchiveActor | null; mergeCommit: { oid: string } | null;
   headRefName: string; headRefOid: string; headRepository: { nameWithOwner: string } | null;
+  headRef?: { target: { oid: string; __typename: string } | null } | null;
   baseRefName: string; baseRepository: { nameWithOwner: string } | null;
   autoMergeRequest?: { mergeMethod: string } | null;
-  comments: { pageInfo: { hasPreviousPage: boolean; startCursor: string | null }; nodes: { author: ArchiveActor | null; body: string }[] };
+  comments: { pageInfo: { hasPreviousPage: boolean; startCursor: string | null }; nodes: { author: ArchiveActor | null; body: string; createdAt?: string }[] };
 }
+
+/** Complete workflow-authored comments and, for squash, the live branch target. */
+interface JournalArchive { pr: RestPr; comments: WorkflowComment[]; branchTarget: string | undefined }
 
 const archiveBatchSize = 25;
 const archiveRequestLimit = 500;
 
 /** Fetch complete comment pages, optionally binding a live PR and its journal to the prepared base. */
-async function journalArchives(repository: string, numbers: number[], api: ReleaseApi, prepared?: ReleaseCandidate): Promise<Map<number, { pr: RestPr; comments: string[] }>> {
-  const result = new Map<number, { pr: RestPr; comments: string[] }>();
+async function journalArchives(repository: string, numbers: number[], api: ReleaseApi, prepared?: ReleaseCandidate): Promise<Map<number, JournalArchive>> {
+  const result = new Map<number, JournalArchive>();
   const [owner, repo] = repository.split("/");
   let requests = 0;
   for (let start = 0; start < numbers.length; start += archiveBatchSize) {
@@ -122,8 +126,8 @@ async function journalArchives(repository: string, numbers: number[], api: Relea
         return `pr${index}:pullRequest(number:$number${index}){
           number body state merged author{login __typename} mergeCommit{oid}
           headRefName headRefOid headRepository{nameWithOwner} baseRefName baseRepository{nameWithOwner}
-          ${prepared ? "autoMergeRequest{mergeMethod}" : ""}
-          comments(last:50,before:$before${index}){pageInfo{hasPreviousPage startCursor} nodes{author{login __typename} body}}
+          ${prepared ? "autoMergeRequest{mergeMethod} headRef{target{__typename oid}}" : ""}
+          comments(last:50,before:$before${index}){pageInfo{hasPreviousPage startCursor} nodes{author{login __typename} body createdAt}}
         }`;
       });
       const response = await api("graphql", "POST", {
@@ -145,9 +149,13 @@ async function journalArchives(repository: string, numbers: number[], api: Relea
           ...(prepared ? { auto_merge: value.autoMergeRequest && { merge_method: value.autoMergeRequest.mergeMethod.toLowerCase() } } : {}),
         };
         const previous = result.get(number);
-        if (previous && JSON.stringify(previous.pr) !== JSON.stringify(pr)) throw new Error("Release archive changed during pagination");
-        const comments = value.comments.nodes.filter(comment => isWorkflowActor(comment.author)).map(comment => comment.body);
-        result.set(number, { pr, comments: comments.concat(previous?.comments ?? []) });
+        const branchTarget = value.headRef?.target?.__typename === "Commit" ? value.headRef.target.oid : undefined;
+        if (previous && (JSON.stringify(previous.pr) !== JSON.stringify(pr) || previous.branchTarget !== branchTarget)) {
+          throw new Error("Release archive changed during pagination");
+        }
+        const comments = value.comments.nodes.filter(comment => isWorkflowActor(comment.author))
+          .map<WorkflowComment>(({ body, createdAt }) => ({ body, created_at: createdAt }));
+        result.set(number, { pr, comments: comments.concat(previous?.comments ?? []), branchTarget });
         const info = value.comments.pageInfo;
         if (info.hasPreviousPage) {
           if (!info.startCursor || info.startCursor === before) throw new Error("Incomplete release archive cursor");
@@ -181,7 +189,7 @@ export async function discoverCandidatePrs(repository: string, base: string, api
       (issue.state === "open" || scope === "operator" || typeof issue.pull_request.merged_at === "string"));
   });
   const archived = eligible.filter(issue => issue.state === "closed");
-  const history = workflow && archived.length >= archiveBatchSize ? await journalArchives(repository, archived.map(issue => issue.number), api) : new Map<number, { pr: RestPr; comments: string[] }>();
+  const history = workflow && archived.length >= archiveBatchSize ? await journalArchives(repository, archived.map(issue => issue.number), api) : new Map<number, JournalArchive>();
   const result: RestPr[] = [];
   const participates = (pr: RestPr) => scope !== "active"
     || decideReceiptTransition([receiptTransitionFacts(pr)], { operation: "probe", operator: false }).kind === "leader";
@@ -190,7 +198,7 @@ export async function discoverCandidatePrs(repository: string, base: string, api
     if (workflow && snapshot?.pr.state === "closed" &&
       (!participates(snapshot.pr) ||
         !ownsContinuationPr(identity(snapshot.pr), repository, base) ||
-        !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments, scope === "operator").receipt)) continue;
+        !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments.map(comment => comment.body), scope === "operator").receipt)) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
     if (participates(pr) && ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
   }
@@ -276,7 +284,7 @@ function decodeRefresh(journal: string, pr: RestPr, repository: string): Candida
 }
 
 /** Metadata from workflow-authored issue comments. */
-interface WorkflowComment { body: string; created_at: string }
+interface WorkflowComment { body: string; created_at?: string }
 
 /** Authenticate REST comment authors and preserve GitHub's oldest-first order. */
 async function workflowCommentRecords(pr: RestPr, repository: string, api: ReleaseApi): Promise<WorkflowComment[]> {
@@ -435,6 +443,7 @@ function completedCandidateBody(receipt: CandidateReceipt, pr: RestPr): string {
 const stagedPushLeaseMs = 24 * 60 * 60_000;
 
 type PushLease = "none" | "in-flight" | "expired-unverified" | "expired-verified";
+type ContinuationAction = ReturnType<typeof decideReleaseContinuation> | "wait-refresh";
 
 /** Authenticated PR and preparation facts used for release admission and retirement. */
 export interface ReceiptTransitionFacts {
@@ -452,16 +461,47 @@ export interface ReceiptTransitionFacts {
 type ReceiptTransitionRequest =
   | { operation: "probe"; operator: boolean }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
-  | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean };
+  | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
+  | { operation: "effect"; action: "arm-squash" | "close" | "resolve-threads" | "disable-auto" | "record-preparation" }
+  | { operation: "effect"; action: "publish" | "reconcile-publication" | "complete"; continuation: ContinuationAction }
+  | { operation: "effect"; action: "dispatch"; commit: string };
 
 type ReceiptTransition =
   | { kind: "leader"; number: number }
+  | { kind: "allow" }
   | { kind: "retire"; targets: { number: number; reason: string; expiredLease: boolean }[] }
   | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push"; freshPreparation?: boolean }
   | { kind: "refuse"; reason: string };
 
 /** Apply the receipt transition matrix without remote reads or mutations. */
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition {
+  if (request.operation === "effect") {
+    const [receipt] = receipts;
+    if (receipts.length !== 1 || receipt.receiptHead !== receipt.head) {
+      return { kind: "refuse", reason: "Release action requires an exact head" };
+    }
+    let allowed: boolean;
+    switch (request.action) {
+      case "arm-squash":
+      case "close":
+        if (receipt.lease !== "none" && receipt.lease !== "expired-verified") return { kind: "hold", reason: "staged-push" };
+        allowed = receipt.state === "open" && (request.action === "close" || receipt.artifact === "available");
+        break;
+      case "resolve-threads":
+      case "disable-auto":
+      case "record-preparation":
+        allowed = receipt.state === "open";
+        break;
+      default:
+        allowed = receipt.state === "merged" && /^[a-f0-9]{40}$/.test(receipt.mergeSha ?? "") && (
+          request.action === "dispatch" ? request.commit === receipt.mergeSha
+            : request.action === "reconcile-publication" ? ["publish", "recover", "complete"].includes(request.continuation)
+              : request.continuation === request.action
+        );
+    }
+    return allowed ? { kind: "allow" } : { kind: "refuse", reason: "Release state does not admit " + request.action };
+  }
+
   if (request.operation === "probe") {
     const active = request.operator ? receipts : receipts.filter(receipt => receipt.state !== "closed-unmerged");
     if (!active.length) return { kind: "hold", reason: "no-receipt" };
@@ -511,15 +551,31 @@ function receiptTransitionFacts(pr: RestPr): ReceiptTransitionFacts {
     state: pr.merged ? "merged" : pr.state === "open" ? "open" : "closed-unmerged" };
 }
 
-/** Find all pushes with a lease from the current head and verify the ref after expiry. */
-async function readPushLease(pr: RestPr, repository: string, comments: WorkflowComment[], checkedAt: number, api: ReleaseApi): Promise<PushLease> {
+/** Classify review cleanup only after confirming every required ownership field is readable. */
+function reviewCleanupEligible(pr: RestPr | null, repository: string, head: string): boolean {
+  if (typeof pr?.state !== "string" || typeof pr.merged !== "boolean" || typeof pr.head?.sha !== "string"
+    || typeof pr.head.ref !== "string" || typeof pr.base?.ref !== "string" || typeof pr.base.repo?.full_name !== "string"
+    || (pr.user !== null && typeof pr.user?.login !== "string")
+    || (pr.head.repo !== null && typeof pr.head.repo?.full_name !== "string")) throw new Error("Incomplete release PR");
+  return ownsContinuationPr(identity(pr), repository, "main")
+    && decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: head }], { operation: "effect", action: "resolve-threads" }).kind === "allow";
+}
+
+/** Classify outgoing leases before looking for affirmative remote-ref proof of expiry. */
+function stagedPushLease(pr: RestPr, repository: string, comments: WorkflowComment[], checkedAt: number): PushLease {
   const staged = comments.filter(({ body }) => {
     if (!body.startsWith(refreshMarker)) return false;
     const intent = decodeRefresh(body, pr, repository);
     return intent.oldHead === pr.head.sha && intent.next.candidate.headSha !== pr.head.sha;
   });
   if (!staged.length) return "none";
-  if (!staged.every(({ created_at }) => checkedAt - Date.parse(created_at) > stagedPushLeaseMs)) return "in-flight";
+  return staged.every(({ created_at }) => checkedAt - Date.parse(created_at ?? "") > stagedPushLeaseMs) ? "expired-unverified" : "in-flight";
+}
+
+/** Find all pushes with a lease from the current head and verify the ref after expiry. */
+async function readPushLease(pr: RestPr, repository: string, comments: WorkflowComment[], checkedAt: number, api: ReleaseApi): Promise<PushLease> {
+  const lease = stagedPushLease(pr, repository, comments, checkedAt);
+  if (lease !== "expired-unverified") return lease;
   const ref = await api(`repos/${repository}/git/ref/heads/${pr.head.ref}`) as { ref: string; object: { type: string; sha: string } } | null;
   return ref?.ref === `refs/heads/${pr.head.ref}` && ref.object?.type === "commit" && ref.object.sha === pr.head.sha
     ? "expired-verified" : "expired-unverified";
@@ -533,13 +589,14 @@ interface RetirementCheck { checkedAt: number; requireExpiredLease: boolean; req
 
 /** Re-evaluate the matrix at each retirement write, using fresh comments and the exact remote ref. */
 async function assertRetirementLease(pr: RestPr, repository: string, comments: WorkflowComment[], checkedAt: number, api: ReleaseApi,
-  reason: string, requireExpiredLease = false): Promise<void> {
+  reason: string, requireExpiredLease = false): Promise<PushLease> {
   const lease = await readPushLease(pr, repository, comments, checkedAt, api);
   const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), lease }], { operation: "retire", reason, requireExpiredLease });
   if (decision.kind === "refuse") throw new Error(decision.reason);
   if (decision.kind !== "retire") {
     throw new StagedPushError("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
   }
+  return lease;
 }
 
 /** Append a terminal record and confirm it before reporting completion or closing an open PR. */
@@ -578,8 +635,8 @@ async function retireReceipt(pr: RestPr, repository: string, reason: string, api
     await recordTerminalJournal(pr, repository, body, api, retirement);
     return body;
   }
-  if (retirement) await assertRetirementLease(pr, repository, await workflowCommentRecords(pr, repository, api),
-    retirement.checkedAt, api, reason, retirement.requireExpiredLease);
+  const comments = retirement ? await workflowCommentRecords(pr, repository, api) : [];
+  await assertRetirementLease(pr, repository, comments, retirement?.checkedAt ?? Date.now(), api, reason, retirement?.requireExpiredLease);
   const originalBody = pr.body, head = pr.head.sha, state = pr.state, merged = pr.merged;
   const current = await api("repos/" + repository + "/pulls/" + pr.number) as RestPr;
   if (!ownsContinuationPr(identity(current), repository, "main") || current.head.sha !== head || current.body !== originalBody || current.state !== state || current.merged !== merged
@@ -615,18 +672,22 @@ async function retiredBranchBody(pr: RestPr, repository: string, api: ReleaseApi
 
 /** Re-read the retired head before closing and verify the outcome before admitting new work. */
 async function closeRetiredCandidate(pr: RestPr, repository: string, retirement: string, api: ReleaseApi, journal: string | null | undefined,
-  assertSuccessor?: () => Promise<void>, lease?: RetirementCheck): Promise<void> {
+  assertSuccessor?: () => Promise<void>, retirementCheck?: RetirementCheck): Promise<void> {
   const path = `repos/${repository}/pulls/${pr.number}`;
   const sameHead = (live: RestPr) => ownsContinuationPr(identity(live), repository, "main")
     && live.head.ref === pr.head.ref && live.head.sha === pr.head.sha && !live.merged;
   if (assertSuccessor) await assertSuccessor();
-  if (journal || lease) {
+  let lease: PushLease = "none";
+  if (journal || retirementCheck) {
     const comments = await workflowCommentRecords(pr, repository, api);
-    if (lease) await assertRetirementLease(pr, repository, comments, lease.checkedAt, api, retirement, lease.requireExpiredLease);
+    if (retirementCheck) lease = await assertRetirementLease(pr, repository, comments, retirementCheck.checkedAt, api, retirement, retirementCheck.requireExpiredLease);
     if (journal && !comments.some(comment => comment.body === retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
   }
   const live = await api(path) as RestPr;
-  if (!sameHead(live) || live.state !== "open" || (lease?.requireDisabled && live.auto_merge !== null)) throw new Error("Release head changed before retirement closure");
+  if (!sameHead(live) || (retirementCheck?.requireDisabled && live.auto_merge !== null)
+    || decideReceiptTransition([{ ...receiptTransitionFacts(live), receiptHead: pr.head.sha, lease }], { operation: "effect", action: "close" }).kind !== "allow") {
+    throw new Error("Release head changed before retirement closure");
+  }
   await api(path, "PATCH", { state: "closed" });
   const closed = await api(path) as RestPr;
   if (!sameHead(closed) || closed.state !== "closed"
@@ -742,7 +803,7 @@ export async function releaseWaitReason(number: number, head: string, repository
 }
 
 /** Find the latest candidate-bound attempt using both the recorded and GitHub comment times. */
-function latestPublicationAttempt(comments: { body: string; created_at: string }[], c: ReleaseCandidate): number | undefined {
+function latestPublicationAttempt(comments: WorkflowComment[], c: ReleaseCandidate): number | undefined {
   if (comments.length === 0) return undefined;
   const digest = releaseDigest(JSON.stringify(c));
   let latest = -Infinity;
@@ -750,7 +811,7 @@ function latestPublicationAttempt(comments: { body: string; created_at: string }
     try {
       if (!comment.body.endsWith("\n-->")) throw new Error("Incomplete attempt receipt");
       const record = JSON.parse(comment.body.slice(attemptMarker.length, -4)) as { candidate: string; attemptedAt: string };
-      const recordedAt = Date.parse(record.attemptedAt), createdAt = Date.parse(comment.created_at);
+      const recordedAt = Date.parse(record.attemptedAt), createdAt = Date.parse(comment.created_at ?? "");
       if (record.candidate !== digest || !Number.isFinite(recordedAt) || new Date(recordedAt).toISOString() !== record.attemptedAt
         || !Number.isFinite(createdAt)) {
         throw new Error("Attempt identity or timestamp disagrees");
@@ -795,7 +856,7 @@ export async function inspectCandidate(receipt: CandidateReceipt, options: {
   repository: string; triggerSha: string; workflow: string; publishingWorkflowRef: string; configDigest: string; timezone: string; now: string; retireUnpublished?: boolean; recoverExpiredRefresh?: boolean; prNumber?: number;
 }, api: ReleaseApi = githubApi, readRegistry = registryJson,
 checks: (number: number, head: string) => { states: string[]; review: string } = requiredProtection,
-verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mainSha: string; toolsSha: string; signerWorkflow: string; journal: string | null; expiredRefresh?: true }> {
+verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr: RestPr; mainSha: string; toolsSha: string; signerWorkflow: string; journal: string | null; expiredRefresh?: true; lease?: PushLease }> {
   const c = receipt.candidate;
   const configChanged = c.configDigest !== options.configDigest;
   validateReleaseCandidate(c);
@@ -813,7 +874,8 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   }
   if (matching.length !== 1) throw new Error("Candidate PR receipt is missing or duplicated");
   const latest = await api(`${repo}/pulls/${matching[0].number}`) as RestPr;
-  const selected = await selectCandidate(latest, options.repository, options.workflow, api, finishRecordedRetirement);
+  const commentsAtHead = await workflowCommentRecords(latest, options.repository, api);
+  const selected = selectFromJournal(latest, options.repository, options.workflow, commentsAtHead.map(comment => comment.body), finishRecordedRetirement);
   if (JSON.stringify(selected.receipt) !== JSON.stringify(receipt)) throw new Error("Candidate receipt changed during reconciliation");
   const pr = selected.journal ? await checkCandidateState(latest, options.repository, api) : latest;
   const main = await api(`${repo}/git/ref/heads/${metadata.default_branch}`) as { object: { sha: string } };
@@ -920,7 +982,9 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
   if (isResumeRun || (advanced && (action === "publish" || action === "resume"))) {
     await assertPublicationWorkflow(options.repository, c.workflow, pr.merge_commit_sha!, main.object.sha, api);
   }
-  return { action, pr, mainSha: main.object.sha, toolsSha, signerWorkflow, journal: selected.journal };
+  const lease = options.recoverExpiredRefresh && action === "pending" && selected.journal && pr.auto_merge?.merge_method !== "squash"
+    ? await readPushLease(pr, options.repository, commentsAtHead, Date.parse(options.now), api) : undefined;
+  return { action, pr, mainSha: main.object.sha, toolsSha, signerWorkflow, journal: selected.journal, lease };
 }
 
 /** Read package path as data; traversal and absolute paths are refused before API calls. */
@@ -1071,6 +1135,11 @@ function verifyDownloadedReceipt(handoff: string, receipt: CandidateReceipt): vo
 
 /** Invoke one bounded workflow transition; every schedule starts with discovery, never preparation. */
 export async function runReleaseContinuation(mode: string | undefined, verifyProvenance?: typeof verifySigstoreBundle): Promise<void> {
+  if (mode === "review-cleanup") {
+    const pr = JSON.parse(readFileSync(0, "utf8")) as RestPr | null;
+    console.log(reviewCleanupEligible(pr, required("GITHUB_REPOSITORY"), required("RELEASE_COMMIT")) ? "yes" : "no");
+    return;
+  }
   if (mode === "resume-refresh") {
     const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
     const handoff = join(required("RUNNER_TEMP"), "release-artifact");
@@ -1118,8 +1187,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       if (!Number.isSafeInteger(number) || number < 1) throw new Error("Invalid candidate PR number");
       const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
       const candidate = receipt.candidate;
-      if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || !pr.merged || pr.merge_commit_sha !== commit
-        || pr.head.sha !== candidate.headSha || candidate.repository !== repository) {
+      if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || candidate.repository !== repository
+        || decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha }], { operation: "effect", action: "dispatch", commit }).kind !== "allow") {
         throw new Error("Owned merged PR or release receipt changed before tag creation");
       }
       const selected = await selectCandidate(pr, repository, candidate.workflow, githubApi);
@@ -1216,7 +1285,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     if (mode === "stage-refresh") {
       const oldHead = required("REMOTE_BRANCH_SHA");
       const requestAttempt = Number(required("GITHUB_RUN_ATTEMPT"));
-      if (pr.head.sha !== oldHead || pr.auto_merge !== null || pr.merged || candidate.headSha !== required("VERIFIED_COMMIT")
+      if (decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: oldHead }], { operation: "effect", action: "record-preparation" }).kind !== "allow"
+        || pr.auto_merge !== null || candidate.headSha !== required("VERIFIED_COMMIT")
         || candidate.runId !== Number(required("GITHUB_RUN_ID"))
         || candidate.runAttempt !== Number(required("PREPARE_ATTEMPT"))
         || !Number.isSafeInteger(requestAttempt) || requestAttempt < candidate.runAttempt) throw new Error("Refresh preparation identity changed");
@@ -1249,7 +1319,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       verifyDownloadedReceipt(handoff, receipt);
       return;
     }
-    if (pr.head.sha !== candidate.headSha) throw new Error("Release PR identity changed before auto-merge");
+    if (decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha }], { operation: "effect", action: "record-preparation" }).kind !== "allow") {
+      throw new Error("Release PR identity changed before auto-merge");
+    }
     const selected = await selectCandidate(pr, repository, workflow, githubApi);
     let journal = selected.journal;
     if (mode === "finish-refresh") {
@@ -1310,6 +1382,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if (result.action === "pending" || result.action === "refresh") process.stdout.write(`Release PR #${result.pr.number}: ${await releaseWaitReason(result.pr.number, receipt.candidate.headSha, repository)}\n`);
   const finishRetirement = options.retireUnpublished || (options.recoverExpiredRefresh && expiredRefreshRetirementReason(receipt.candidate)) || false;
   const live = result.journal ? await confirmSelectedCandidate(result.pr, receipt, result.journal, finishRetirement) : result.pr;
+  const facts = [{ ...receiptTransitionFacts(live), receiptHead: receipt.candidate.headSha, lease: result.lease }];
   if (result.action === "wait-refresh") {
     process.stdout.write("::notice::Expired preparation retained until a current-main run can verify the staged push has expired without landing.\n");
   }
@@ -1324,7 +1397,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   let retired = false;
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
-      if (result.pr.state === "open" && !result.pr.merged) execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+      if (decideReceiptTransition(facts, { operation: "effect", action: "disable-auto" }).kind === "allow") {
+        execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+      }
       const checkedAt = Date.parse(options.now);
       const comments = await workflowCommentRecords(live, repository, githubApi);
       const lease = await readPushLease(live, repository, comments, checkedAt, githubApi);
@@ -1361,8 +1436,13 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     if (result.action === "occupied") process.stdout.write("::notice::Pre-existing npm coordinate " + receipt.candidate.packageName + "@" + receipt.candidate.version + "; " + (retired ? "candidate retired for fresh daily preparation; npm and tags were left untouched." : "wait for a run triggered at current main before retirement.") + "\n");
     else process.stdout.write("::warning::Release intent is stranded; " + (retired ? "unpublished receipt retired for fresh daily preparation." : "wait for a run triggered at current main before retirement.") + "\n");
   }
-  if (mode === "verify" && !["publish", "recover", "complete"].includes(result.action)) throw new Error("Publication requires admitted current-source identity");
-  if (mode === "probe" && result.action === "pending" && result.journal && live.auto_merge?.merge_method !== "squash") output("resume_refresh", "true");
+  if (mode === "verify" && decideReceiptTransition(facts, { operation: "effect", action: "reconcile-publication", continuation: result.action }).kind !== "allow") {
+    throw new Error("Publication requires admitted current-source identity");
+  }
+  if (mode === "probe" && result.action === "pending" && result.journal && live.auto_merge?.merge_method !== "squash"
+    && decideReceiptTransition([{ ...facts[0], artifact: "available" }], { operation: "effect", action: "arm-squash" }).kind === "allow") {
+    output("resume_refresh", "true");
+  }
   output("pending", result.action === "refresh" || retired ? "false" : "true");
   output("action", result.action);
   output("retired", retired ? "true" : "false");
@@ -1375,13 +1455,13 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   output("tools_sha", result.toolsSha);
   output("signer_workflow", result.signerWorkflow);
   if (mode === "attempt") {
-    if (result.action !== "publish") throw new Error("Publish is not admitted by fresh evidence");
+    if (decideReceiptTransition(facts, { operation: "effect", action: "publish", continuation: result.action }).kind !== "allow") throw new Error("Publish is not admitted by fresh evidence");
     await githubApi(`repos/${repository}/issues/${result.pr.number}/comments`, "POST", { body: `${attemptMarker}${JSON.stringify({ candidate: releaseDigest(JSON.stringify(receipt.candidate)), commit: result.pr.merge_commit_sha, attemptedAt: options.now })}\n-->` });
   } else if (mode === "post-hook") {
-    if (result.action !== "complete") throw new Error("Post-release hook requires reconciled publication");
+    if (decideReceiptTransition(facts, { operation: "effect", action: "complete", continuation: result.action }).kind !== "allow") throw new Error("Post-release hook requires reconciled publication");
     await reconcilePostHook(receipt, result.pr, repository);
   } else if (mode === "complete") {
-    if (result.action !== "complete") throw new Error("Publication is not completely reconciled");
+    if (decideReceiptTransition(facts, { operation: "effect", action: "complete", continuation: result.action }).kind !== "allow") throw new Error("Publication is not completely reconciled");
     await reconcilePostHook(receipt, result.pr, repository, true);
     const body = completedCandidateBody(receipt, result.pr);
     if (result.journal) await recordTerminalJournal(live, repository, body, githubApi);
@@ -1428,7 +1508,9 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
   if (expectedJournal !== undefined && expectedJournal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   let pr = await checkCandidateState(initial, repository, githubApi);
   if (pr.merged) return selected;
-  if (pr.state !== "open") throw new Error("Release PR closed before auto-merge");
+  if (decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha }], { operation: "effect", action: "disable-auto" }).kind !== "allow") {
+    throw new Error("Release PR closed before auto-merge");
+  }
   if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") {
     execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--disable-auto"], { stdio: "inherit" });
     pr = await checkCandidateState(pr, repository, githubApi);
@@ -1443,9 +1525,14 @@ async function requestVerifiedMerge(repository: string, number: string, receipt:
   assertCandidateState(pr, observed.pr, repository, false);
   pr = observed.pr;
   if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") throw new Error("Auto-merge method changed before protected squash submission");
-  if ((await authenticate(pr, observed.comments)).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
+  if ((await authenticate(pr, observed.comments.map(comment => comment.body))).journal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   verifyDownloadedReceipt(handoff, receipt);
   if (!pr.auto_merge) {
+    const observedLease = stagedPushLease(pr, repository, observed.comments, Date.now());
+    const lease = observedLease === "expired-unverified" && observed.branchTarget === pr.head.sha ? "expired-verified" : observedLease;
+    const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha, artifact: "available", lease }],
+      { operation: "effect", action: "arm-squash" });
+    if (decision.kind !== "allow") throw new Error("Cannot arm protected squash while the staged push lease is unverified. Finish the refresh first.");
     execFileSync("gh", ["pr", "merge", number, "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
   }
   const live = await githubApi(path) as RestPr;

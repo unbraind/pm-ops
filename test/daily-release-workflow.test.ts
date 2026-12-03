@@ -186,7 +186,10 @@ test("request and refresh recovery execute the same guarded bot thread cleanup b
   try {
     writeFileSync(join(root, "gh"), `#!/bin/sh
 if [ "$2" != graphql ]; then
-  [ "$REVIEW_PREFLIGHT" != fail ] || exit 7
+  case "$REVIEW_PREFLIGHT" in
+    fail) exit 7 ;;
+    incomplete) jq 'del(.merged)' "$REVIEW_FIXTURE/pull.json"; exit ;;
+  esac
   if [ -s "$REVIEW_FIXTURE/rechecked" ]; then
     case "$REVIEW_LIVE_PR" in
       moved|closed|merged|retargeted|foreign-head|deleted-author) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
@@ -227,6 +230,9 @@ if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
   exit
 fi
 [ "$3" = "-f" ] || exit 9
+[ "$5" = "-F" ] && [ "$6" = "o=\${GITHUB_REPOSITORY%/*}" ] &&
+  [ "$7" = "-F" ] && [ "$8" = "r=\${GITHUB_REPOSITORY#*/}" ] &&
+  [ "$9" = "-F" ] && [ "\${10}" = "n=$RELEASE_PR_NUMBER" ] || exit 9
 case "$4" in
   *'after:$endCursor'*'pageInfo{hasNextPage endCursor}'*) ;;
   *) exit 9 ;;
@@ -285,6 +291,7 @@ exit 9
       assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
       const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
+        CONTINUATION_SCRIPT: fileURLToPath(new URL("../scripts/release-continuation.ts", import.meta.url)),
         GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "", REVIEW_LIVE_PR: "" } };
       const script = jobSteps[cleanup].run!;
       const runCleanup = (command: string, runOptions = options) => {
@@ -336,17 +343,23 @@ exit 9
         assert.equal(readFileSync(join(root, "sleeps"), "utf8"), ["", "1\n", "1\n2\n"][reads - 1], label);
         if (status !== 0) assert.match(result.stderr, /Could not confirm resolution of bot review thread eligible for release PR #42/);
       }
-      for (const broken of [script.replace("resolveReviewThread", "unresolveReviewThread"), script.replace("threadId:$t", 'threadId:"other"')]) {
+      for (const [original, replacement] of [
+        ["resolveReviewThread", "unresolveReviewThread"], ["threadId:$t", 'threadId:"other"'],
+        ['o="$owner"', "o=foreign"], ['r="$repo"', "r=foreign"], ['n="$pr_number"', "n=43"],
+      ]) {
+        const broken = script.replace(original, replacement);
         assert.notEqual(broken, script);
-        assert.equal(runCleanup(broken, options).status, 1);
+        assert.notEqual(runCleanup(broken, options).status, 0, `${job} must refuse changed GraphQL input ${replacement}`);
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
       }
       writeFileSync(join(root, "resolved"), "");
       writeFileSync(join(root, "attempted"), "");
-      const preflight = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PREFLIGHT: "fail" } });
-      assert.equal(preflight.status, 1, `${job} must fail if the PR preflight cannot be read`);
-      assert.match(preflight.stderr, /Could not read review cleanup preflight/);
-      assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "");
+      for (const [mode, error] of [["fail", /Could not read review cleanup preflight/], ["incomplete", /Incomplete release PR/]] as const) {
+        const preflight = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PREFLIGHT: mode } });
+        assert.equal(preflight.status, 1, `${job} must fail if the PR preflight is ${mode}`);
+        assert.match(preflight.stderr, error);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "");
+      }
 
       for (const [label, pages, reads] of [
         ["empty cursor", [page([earlier], true, "")], 1],
@@ -367,7 +380,7 @@ exit 9
 
 test("the release guide requires a moved base for fresh preparation under an outstanding lease", () => {
   const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
-  assert.match(docs, /\| Available artifact, current `main` equals the prepared base \| Pending\. Skip fresh preparation\. \|/);
+  assert.match(docs, /\| Available artifact, current `main` equals the prepared base \| Pending\. Skip fresh preparation\. Resume squash only after the push lands or its lease expires and the exact ref is verified\. \|/);
   assert.match(docs, /\| Available artifact, current `main` has advanced \| Fresh preparation can refresh the PR under the exact head lease\. \|/);
   assert.match(docs, /\| Expired, remote ref missing or different \| Hold retirement \|/);
 });
@@ -425,7 +438,10 @@ test("the workflow binds superseded targets to the exact planning snapshot", () 
       if (head === older.headRefOid) {
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stdout, /^superseded_pr_numbers=41$/m);
-        assert.ok(result.stdout.includes("superseded_pr_heads=" + JSON.stringify({ 41: head })));
+        const expected = "superseded_pr_heads=" + JSON.stringify({ 41: head });
+        const assertExactHeads = (output: string) => assert.deepEqual(output.split("\n").filter(line => line.startsWith("superseded_pr_heads=")), [expected]);
+        assertExactHeads(result.stdout);
+        assert.throws(() => assertExactHeads(result.stdout.replace(expected, expected + "extra")), assert.AssertionError);
       } else {
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Missing prepared head for superseded release PR #41/);

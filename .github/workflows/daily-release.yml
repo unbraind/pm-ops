@@ -1232,13 +1232,7 @@ jobs:
             echo "::error::Could not read review cleanup preflight for release PR #$pr_number" >&2
             exit 1
           fi
-          eligible="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
-            if (
-              .state == "open" and .merged == false and .user.login == "github-actions[bot]"
-              and .base.repo.full_name == $repo and .base.ref == "main"
-              and .head.repo.full_name == $repo and .head.sha == $head
-              and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
-            ) then "yes" else "no" end' <<< "$pull")"
+          eligible="$(node "$CONTINUATION_SCRIPT" review-cleanup <<< "$pull")"
           if [[ "$eligible" != yes ]]; then exit 0; fi
 
           query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}'
@@ -1311,17 +1305,7 @@ jobs:
               elif [[ "$eligible" != yes ]]; then
                 continue 2
               elif ! eligible="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" |
-                  jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
-                    if (.state | type) != "string" or (.merged | type) != "boolean" or (.head.sha | type) != "string"
-                      or (.head.ref | type) != "string" or (.base.ref | type) != "string" or (.base.repo.full_name | type) != "string"
-                      or (has("user") | not) or (.user != null and (.user.login | type) != "string")
-                      or (.head | has("repo") | not) or (.head.repo != null and (.head.repo.full_name | type) != "string")
-                      then error("Incomplete release PR")
-                    elif .state == "open" and .merged == false and .user.login == "github-actions[bot]"
-                      and .base.repo.full_name == $repo and .base.ref == "main"
-                      and .head.repo.full_name == $repo and .head.sha == $head
-                      and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
-                      then "yes" else "no" end')"; then
+                  node "$CONTINUATION_SCRIPT" review-cleanup)"; then
                 echo "::warning::Could not recheck release PR #$pr_number before review resolution on attempt $attempt" >&2
               elif [[ "$eligible" != yes ]]; then
                 exit 0
@@ -1398,6 +1382,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
           RELEASE_COMMIT: ${{ needs.reconcile.outputs.headSha }}
+          CONTINUATION_SCRIPT: scripts/release-continuation.ts
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY%/*}"
@@ -1408,13 +1393,7 @@ jobs:
             echo "::error::Could not read review cleanup preflight for release PR #$pr_number" >&2
             exit 1
           fi
-          eligible="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
-            if (
-              .state == "open" and .merged == false and .user.login == "github-actions[bot]"
-              and .base.repo.full_name == $repo and .base.ref == "main"
-              and .head.repo.full_name == $repo and .head.sha == $head
-              and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
-            ) then "yes" else "no" end' <<< "$pull")"
+          eligible="$(node "$CONTINUATION_SCRIPT" review-cleanup <<< "$pull")"
           if [[ "$eligible" != yes ]]; then exit 0; fi
 
           query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}'
@@ -1487,17 +1466,7 @@ jobs:
               elif [[ "$eligible" != yes ]]; then
                 continue 2
               elif ! eligible="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" |
-                  jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
-                    if (.state | type) != "string" or (.merged | type) != "boolean" or (.head.sha | type) != "string"
-                      or (.head.ref | type) != "string" or (.base.ref | type) != "string" or (.base.repo.full_name | type) != "string"
-                      or (has("user") | not) or (.user != null and (.user.login | type) != "string")
-                      or (.head | has("repo") | not) or (.head.repo != null and (.head.repo.full_name | type) != "string")
-                      then error("Incomplete release PR")
-                    elif .state == "open" and .merged == false and .user.login == "github-actions[bot]"
-                      and .base.repo.full_name == $repo and .base.ref == "main"
-                      and .head.repo.full_name == $repo and .head.sha == $head
-                      and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
-                      then "yes" else "no" end')"; then
+                  node "$CONTINUATION_SCRIPT" review-cleanup)"; then
                 echo "::warning::Could not recheck release PR #$pr_number before review resolution on attempt $attempt" >&2
               elif [[ "$eligible" != yes ]]; then
                 exit 0

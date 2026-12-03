@@ -473,7 +473,7 @@ request-job attempt renews an unused lease.
 
 | Ordinary probe at an open head with a staged push | Decision |
 | --- | --- |
-| Available artifact, current `main` equals the prepared base | Pending. Skip fresh preparation. |
+| Available artifact, current `main` equals the prepared base | Pending. Skip fresh preparation. Resume squash only after the push lands or its lease expires and the exact ref is verified. |
 | Available artifact, current `main` has advanced | Fresh preparation can refresh the PR under the exact head lease. |
 | Missing artifact, trigger behind current `main` or lease still unverified | Hold. |
 | Missing artifact, trigger at current `main` and expired lease verified | Verify that the exact candidate has no live publication, retire it, and admit fresh preparation. |
@@ -484,6 +484,14 @@ can still admit fresh preparation under the exact head lease. A manually
 closed or merged PR stays on hold until the lease check passes. Publication
 and resumption require the original preparation artifact. Fresh preparation
 can reuse a retired branch only under its exact head lease.
+
+| Release action | Required evidence |
+| --- | --- |
+| Arm protected squash | Owned open PR at the verified receipt head, current prepared base, and the downloaded artifact. Every outgoing lease from that head has settled. The final GitHub snapshot includes the journal timestamps and the branch target. |
+| Retire or close | Exact retirement evidence and a settled outgoing lease. Closing also requires an open PR and confirmation that retirement was recorded. |
+| Resolve review threads | Fresh open PR ownership and the expected head, plus a complete recheck of the bot-only thread before the mutation. |
+| Publish or reconcile publication | An exact merged receipt and the corresponding publication decision from fresh evidence. |
+| Dispatch exact-commit publication | An owned merged receipt that matches the exact dispatch commit, with caller workflow, ancestry and tag checks. |
 
 ### Operator retirement
 
