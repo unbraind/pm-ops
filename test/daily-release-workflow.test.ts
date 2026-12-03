@@ -164,7 +164,7 @@ test("the reusable request journals before pushing and resumes the same preparat
   assert.ok(submit.run.includes('node "$CONTINUATION_SCRIPT" "$RELEASE_TRANSITION"'));
   assert.doesNotMatch(request.slice(finish), /--body/);
   const job = workflow.jobs.resume_refresh;
-  assert.equal(job.if, "needs.reconcile.outputs.resume_refresh == 'true'");
+  assert.equal(job.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.resume_refresh == 'true'");
   assert.equal(job.needs, "reconcile");
   assert.ok(workflow.jobs.alert.needs.includes("resume_refresh"));
   const guard = job.steps.findIndex(s => s.run === "node dist/continuation-runtime.js");
@@ -185,7 +185,11 @@ test("request and refresh recovery execute the same guarded bot thread cleanup b
   const head = "b".repeat(40), repository = "example/package";
   try {
     writeFileSync(join(root, "gh"), `#!/bin/sh
-if [ "$2" != graphql ]; then cat "$REVIEW_FIXTURE/pull.json"; exit; fi
+if [ "$2" != graphql ]; then
+  [ "$REVIEW_PREFLIGHT" != fail ] || exit 7
+  cat "$REVIEW_FIXTURE/pull.json"
+  exit
+fi
 if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
   [ "$4" = 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' ] || exit 8
   printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/attempted"
@@ -198,27 +202,18 @@ if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
   printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}'
   exit
 fi
-selector='.[0]'
-if [ "$3" = "--paginate" ]; then
-  case "$5" in
-    *'after:$endCursor'*'pageInfo{hasNextPage endCursor}'*) selector='.[]' ;;
-    *) exit 9 ;;
-  esac
+[ "$3" = "-f" ] || exit 9
+case "$4" in
+  *'after:$endCursor'*'pageInfo{hasNextPage endCursor}'*) ;;
+  *) exit 9 ;;
+esac
+request=$(wc -l < "$REVIEW_FIXTURE/pages-read")
+if [ "$request" -gt 0 ]; then
+  expected=$(jq -r --argjson previous "$((request - 1))" '.[$previous].data.repository.pullRequest.reviewThreads.pageInfo.endCursor' "$REVIEW_FIXTURE/threads.json")
+  [ "\${12}" = "endCursor=$expected" ] || exit 9
 fi
-while [ "$#" -gt 1 ]; do
-  if [ "$1" = "--jq" ]; then
-    jq -r "$selector | $2" "$REVIEW_FIXTURE/threads.json" || exit
-    if [ "$selector" = '.[]' ]; then
-      if ! jq -e 'last.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage == false' "$REVIEW_FIXTURE/threads.json" >/dev/null; then
-        echo 'review pagination was interrupted' >&2
-        exit 9
-      fi
-    fi
-    exit
-  fi
-  shift
-done
-exit 9
+printf '%s\\n' "$request" >> "$REVIEW_FIXTURE/pages-read"
+jq -ec --argjson request "$request" '.[$request]' "$REVIEW_FIXTURE/threads.json"
 `, { mode: 0o755 });
     writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$REVIEW_FIXTURE/sleeps"\n', { mode: 0o755 });
     const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
@@ -229,8 +224,8 @@ exit 9
       { ...earlier, id: "unknown-author", comments: { totalCount: 1, nodes: [{ author: null }] } },
       { ...earlier, id: "other-bot", comments: { totalCount: 1, nodes: [{ author: { login: "other", __typename: "Bot" } }] } },
     ];
-    const page = (nodes: typeof excluded, hasNextPage: boolean) => ({
-      data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor: "first-page" } } } } },
+    const page = (nodes: typeof excluded, hasNextPage: boolean, endCursor = "first-page") => ({
+      data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } },
     });
     const first = page(Array.from({ length: 100 }, (_, index) => ({ ...excluded[index % excluded.length], id: `excluded-${index}` })), true);
     const second = page([earlier], false);
@@ -248,15 +243,19 @@ exit 9
       assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
       const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
-        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "" } };
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "" } };
       const script = jobSteps[cleanup].run!;
+      const runCleanup = (command: string, runOptions = options) => {
+        writeFileSync(join(root, "pages-read"), "");
+        return runBashFixture(command, runOptions);
+      };
       writeFileSync(join(root, "threads.json"), JSON.stringify([first, second]));
       for (const eligible of [true, false]) {
         const observedHead = eligible ? head : "c".repeat(40);
         writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
         writeFileSync(join(root, "resolved"), "");
         writeFileSync(join(root, "attempted"), "");
-        const result = runBashFixture(script, options);
+        const result = runCleanup(script, options);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
       }
@@ -265,7 +264,7 @@ exit 9
         writeFileSync(join(root, "resolved"), "");
         writeFileSync(join(root, "attempted"), "");
         writeFileSync(join(root, "sleeps"), "");
-        const mutation = runBashFixture(script, { ...options, env: { ...options.env, REVIEW_MUTATION: mode } });
+        const mutation = runCleanup(script, { ...options, env: { ...options.env, REVIEW_MUTATION: mode } });
         assert.equal(mutation.status, status, `${job} ${mode}: ${mutation.stderr}`);
         assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(count));
         assert.equal(readFileSync(join(root, "sleeps"), "utf8"), count === 2 ? "1\n" : "1\n2\n");
@@ -274,15 +273,29 @@ exit 9
       }
       for (const broken of [script.replace("resolveReviewThread", "unresolveReviewThread"), script.replace("threadId:$t", 'threadId:"other"')]) {
         assert.notEqual(broken, script);
-        assert.equal(runBashFixture(broken, options).status, 1);
+        assert.equal(runCleanup(broken, options).status, 1);
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
       }
       writeFileSync(join(root, "resolved"), "");
-      writeFileSync(join(root, "threads.json"), JSON.stringify([page([earlier], true)]));
-      const partial = runBashFixture(script, options);
-      assert.equal(partial.status, 1);
-      assert.match(partial.stderr, /review pagination was interrupted/);
-      assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", "an incomplete walk cannot authorize a resolution");
+      writeFileSync(join(root, "attempted"), "");
+      const preflight = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PREFLIGHT: "fail" } });
+      assert.equal(preflight.status, 1, `${job} must fail if the PR preflight cannot be read`);
+      assert.match(preflight.stderr, /Could not read review cleanup preflight/);
+      assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "");
+
+      for (const [label, pages, reads] of [
+        ["empty cursor", [page([earlier], true, "")], 1],
+        ["cycling cursor", [page([earlier], true), page([], true, "second-page"), page([], true)], 3],
+        ["invalid page info", [{ data: { repository: { pullRequest: { reviewThreads: { nodes: [earlier] } } } } }], 1],
+        ["missing terminal page", [page([earlier], true)], 2],
+        ["page limit", Array.from({ length: 51 }, (_, index) => page(index === 0 ? [earlier] : [], true, String(index))), 50],
+      ] as const) {
+        writeFileSync(join(root, "threads.json"), JSON.stringify(pages));
+        const incomplete = runCleanup(script);
+        assert.notEqual(incomplete.status, 0, `${job} ${label}: ${incomplete.stderr}`);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8").trim().split("\n").length, reads, label);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "", label);
+      }
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -336,7 +349,7 @@ test("the workflow binds superseded targets to the exact planning snapshot", () 
     for (const head of [older.headRefOid, "missing-head"]) {
       writeFileSync(prs, JSON.stringify([{ ...older, headRefOid: head }, newer]));
       const result: { status: number | null; stdout: string; stderr: string } = spawnSync(process.execPath, ["--input-type=module", "-", prs, tags], { input: program, encoding: "utf8", env: { ...process.env,
-        PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)), RELEASE_TODAY: "2026.11.04", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
+        PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)), RELEASE_TODAY: "2026.11.04", RELEASE_COMMIT_TIMESTAMP: "2026-11-04T00:00:00Z", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
       if (head === older.headRefOid) {
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stdout, /^superseded_pr_numbers=41$/m);
@@ -1244,7 +1257,7 @@ test("decision checks the expected commit day even when the configured release c
       ["2026.10.23", undefined, false, true],
     ] as const) {
       writeFileSync(module, "exports.decideDailyRelease = facts => { if (facts.expectedCommitTimestamp !== '2026-10-24T23:30:00Z') throw Error('missing committer timestamp'); return "
-        + JSON.stringify({ npm_version: version, heading_date: heading, should_release: release }) + "; };");
+        + JSON.stringify({ npm_version: version, heading_date: heading, should_release: release, superseded_pr_numbers: "" }) + "; };");
       writeFileSync(output, "");
       const result = runBashFixture('release_prs_file="$PR_FILE"\ntags_file="$TAG_FILE"\n' + decision, { cwd: root, encoding: "utf8", env: {
         ...process.env, PM_OPS_MODULE: module, PR_FILE: join(root, "prs.json"), TAG_FILE: join(root, "tags"), GITHUB_OUTPUT: output,

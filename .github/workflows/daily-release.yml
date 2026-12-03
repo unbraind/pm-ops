@@ -678,7 +678,6 @@ jobs:
             if (!validHead) throw new Error('Missing prepared head for superseded release PR #' + number);
             return [number, head];
           }));
-          console.log('superseded_pr_heads=' + JSON.stringify(supersededHeads));
           // Refuse an installed planner that still pins the scheduling day.
           const versionDay = plan.npm_version.replace(/^v/, '').split('-')[0].split('.').map(part => part.padStart(2, '0')).join('-');
           const commitDay = e.RELEASE_COMMIT_TIMESTAMP.slice(0, 10);
@@ -686,6 +685,7 @@ jobs:
           if (plan.should_release && (plan.heading_date ?? '') !== expectedPin) {
             throw new Error('Release decision returned an incorrect heading_date; rebuild or upgrade the release tools before preparing.');
           }
+          console.log('superseded_pr_heads=' + JSON.stringify(supersededHeads));
           for (const [key, value] of Object.entries(plan)) console.log(key + '=' + value);
           NODE
       - name: Generate recovery notes
@@ -1227,33 +1227,64 @@ jobs:
           repo="${GITHUB_REPOSITORY#*/}"
           pr_number="$RELEASE_PR_NUMBER"
           [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" 2>/dev/null |
-            jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
+          if ! pull="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number")"; then
+            echo "::error::Could not read review cleanup preflight for release PR #$pr_number" >&2
+            exit 1
+          fi
+          eligible="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
+            if (
               .state == "open" and .merged == false and .user.login == "github-actions[bot]"
               and .base.repo.full_name == $repo and .base.ref == "main"
               and .head.repo.full_name == $repo and .head.sha == $head
               and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
-            ' >/dev/null; then
-            exit 0
-          fi
-          if ! unresolved="$(gh api graphql --paginate \
-              -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}' \
-              -F o="$owner" -F r="$repo" -F n="$pr_number" \
-              --jq '.data.repository.pullRequest.reviewThreads
-                    | if (.nodes | type) != "array" or
-                         (.pageInfo.hasNextPage == true and (.pageInfo.endCursor | type) != "string")
-                      then error("Incomplete review threads") else .nodes[] end
-                    | select(.isResolved==false)
-                    | select(.comments.totalCount ==
-                             ([.comments.nodes[]?] | length))
-                    | select(.comments.nodes | length > 0)
-                    | select(all(.comments.nodes[];
-                        .author.__typename == "Bot" and
-                        (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-                    | .id')"; then
-            echo "::error::Could not read all review-thread pages for release PR #$pr_number"
+            ) then "yes" else "no" end' <<< "$pull")"
+          if [[ "$eligible" != yes ]]; then exit 0; fi
+
+          query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}'
+          thread_pages=()
+          cursor=
+          seen_cursors=()
+          complete=false
+          for ((page_number = 1; page_number <= 50; page_number++)); do
+            args=(-f query="$query" -F o="$owner" -F r="$repo" -F n="$pr_number")
+            if [[ -n "$cursor" ]]; then args+=(-f endCursor="$cursor"); fi
+            page="$(gh api graphql "${args[@]}")"
+            threads="$(jq -ce '
+              if (.errors // [] | length) != 0 then error("Review thread query failed") else
+                .data.repository.pullRequest.reviewThreads
+                | if (.nodes | type) != "array" or (.pageInfo.hasNextPage | type) != "boolean"
+                  then error("Incomplete review threads") else . end
+              end' <<< "$page")"
+            thread_pages+=("$threads")
+            if [[ "$(jq -r '.pageInfo.hasNextPage' <<< "$threads")" == false ]]; then
+              complete=true
+              break
+            fi
+            if ! cursor="$(jq -er '.pageInfo.endCursor | select(type == "string" and length > 0)' <<< "$threads")"; then
+              echo "::error::Missing review-thread cursor for release PR #$pr_number" >&2
+              exit 1
+            fi
+            for seen_cursor in "${seen_cursors[@]}"; do
+              if [[ "$cursor" == "$seen_cursor" ]]; then
+                echo "::error::Repeated review-thread cursor for release PR #$pr_number" >&2
+                exit 1
+              fi
+            done
+            seen_cursors+=("$cursor")
+          done
+          if [[ "$complete" != true ]]; then
+            echo "::error::Could not read all review-thread pages for release PR #$pr_number" >&2
             exit 1
           fi
+          unresolved="$(printf '%s\n' "${thread_pages[@]}" | jq -r '.nodes[]
+              | select(.isResolved==false)
+              | select(.comments.totalCount ==
+                       ([.comments.nodes[]?] | length))
+              | select(.comments.nodes | length > 0)
+              | select(all(.comments.nodes[];
+                  .author.__typename == "Bot" and
+                  (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+              | .id')"
           while IFS= read -r thread_id; do
             [[ -z "$thread_id" ]] && continue
             resolved=false
@@ -1299,7 +1330,7 @@ jobs:
     needs: prepare
   resume_refresh:
     needs: reconcile
-    if: needs.reconcile.outputs.resume_refresh == 'true'
+    if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.resume_refresh == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1337,33 +1368,64 @@ jobs:
           repo="${GITHUB_REPOSITORY#*/}"
           pr_number="$RELEASE_PR_NUMBER"
           [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" 2>/dev/null |
-            jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
+          if ! pull="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number")"; then
+            echo "::error::Could not read review cleanup preflight for release PR #$pr_number" >&2
+            exit 1
+          fi
+          eligible="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg head "$RELEASE_COMMIT" '
+            if (
               .state == "open" and .merged == false and .user.login == "github-actions[bot]"
               and .base.repo.full_name == $repo and .base.ref == "main"
               and .head.repo.full_name == $repo and .head.sha == $head
               and (.head.ref | test("^release/[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}(-[0-9]+)?$"))
-            ' >/dev/null; then
-            exit 0
-          fi
-          if ! unresolved="$(gh api graphql --paginate \
-              -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}' \
-              -F o="$owner" -F r="$repo" -F n="$pr_number" \
-              --jq '.data.repository.pullRequest.reviewThreads
-                    | if (.nodes | type) != "array" or
-                         (.pageInfo.hasNextPage == true and (.pageInfo.endCursor | type) != "string")
-                      then error("Incomplete review threads") else .nodes[] end
-                    | select(.isResolved==false)
-                    | select(.comments.totalCount ==
-                             ([.comments.nodes[]?] | length))
-                    | select(.comments.nodes | length > 0)
-                    | select(all(.comments.nodes[];
-                        .author.__typename == "Bot" and
-                        (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-                    | .id')"; then
-            echo "::error::Could not read all review-thread pages for release PR #$pr_number"
+            ) then "yes" else "no" end' <<< "$pull")"
+          if [[ "$eligible" != yes ]]; then exit 0; fi
+
+          query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}}}'
+          thread_pages=()
+          cursor=
+          seen_cursors=()
+          complete=false
+          for ((page_number = 1; page_number <= 50; page_number++)); do
+            args=(-f query="$query" -F o="$owner" -F r="$repo" -F n="$pr_number")
+            if [[ -n "$cursor" ]]; then args+=(-f endCursor="$cursor"); fi
+            page="$(gh api graphql "${args[@]}")"
+            threads="$(jq -ce '
+              if (.errors // [] | length) != 0 then error("Review thread query failed") else
+                .data.repository.pullRequest.reviewThreads
+                | if (.nodes | type) != "array" or (.pageInfo.hasNextPage | type) != "boolean"
+                  then error("Incomplete review threads") else . end
+              end' <<< "$page")"
+            thread_pages+=("$threads")
+            if [[ "$(jq -r '.pageInfo.hasNextPage' <<< "$threads")" == false ]]; then
+              complete=true
+              break
+            fi
+            if ! cursor="$(jq -er '.pageInfo.endCursor | select(type == "string" and length > 0)' <<< "$threads")"; then
+              echo "::error::Missing review-thread cursor for release PR #$pr_number" >&2
+              exit 1
+            fi
+            for seen_cursor in "${seen_cursors[@]}"; do
+              if [[ "$cursor" == "$seen_cursor" ]]; then
+                echo "::error::Repeated review-thread cursor for release PR #$pr_number" >&2
+                exit 1
+              fi
+            done
+            seen_cursors+=("$cursor")
+          done
+          if [[ "$complete" != true ]]; then
+            echo "::error::Could not read all review-thread pages for release PR #$pr_number" >&2
             exit 1
           fi
+          unresolved="$(printf '%s\n' "${thread_pages[@]}" | jq -r '.nodes[]
+              | select(.isResolved==false)
+              | select(.comments.totalCount ==
+                       ([.comments.nodes[]?] | length))
+              | select(.comments.nodes | length > 0)
+              | select(all(.comments.nodes[];
+                  .author.__typename == "Bot" and
+                  (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+              | .id')"
           while IFS= read -r thread_id; do
             [[ -z "$thread_id" ]] && continue
             resolved=false

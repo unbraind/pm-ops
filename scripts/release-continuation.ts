@@ -308,7 +308,7 @@ function journalSelection(pr: RestPr, comments: string[], selected: CandidateSel
   }
   if (pr.merged) {
     const complete = completedCandidateBody(receipt, pr);
-    if (comments.includes(complete) || pr.body === complete) return noCandidate;
+    if (comments.includes(complete)) return noCandidate;
   }
   return selected;
 }
@@ -420,13 +420,21 @@ function completedCandidateBody(receipt: CandidateReceipt, pr: RestPr): string {
 }
 
 /** An interrupted writer may still consume its staged git lease after the workflow stops. */
-function assertNoStagedPush(pr: RestPr, repository: string, comments: string[]): void {
+function hasStagedPush(pr: RestPr, repository: string, comments: string[]): boolean {
   for (const comment of comments) {
     if (!comment.startsWith(refreshMarker)) continue;
     const intent = decodeRefresh(comment, pr, repository);
     if (intent.oldHead === pr.head.sha && intent.next.candidate.headSha !== pr.head.sha) {
-      throw new Error("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
+      return true;
     }
+  }
+  return false;
+}
+
+/** Never close a release head while a staged writer can still move it. */
+function assertNoStagedPush(pr: RestPr, repository: string, comments: string[]): void {
+  if (hasStagedPush(pr, repository, comments)) {
+    throw new Error("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
   }
 }
 
@@ -1031,19 +1039,25 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if (mode === "retired-branch") {
     const branch = required("RELEASE_BRANCH"), head = required("REMOTE_BRANCH_SHA");
     const prs = await pages<RestPr>(githubApi, "repos/" + repository + "/pulls?state=closed&base=main&head=" + repository.split("/")[0] + ":" + branch);
-    const matching: { number: number; body: string }[] = [];
-    for (const pr of prs) {
-      if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.ref !== branch || pr.head.sha !== head) continue;
+    const matching: { pr: RestPr; body: string }[] = [];
+    for (const summary of prs) {
+      if (!ownsContinuationPr(identity(summary), repository, "main") || summary.head.ref !== branch || summary.head.sha !== head) continue;
+      const pr = await githubApi(`repos/${repository}/pulls/${summary.number}`) as RestPr;
+      if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || pr.head.ref !== branch || pr.head.sha !== head) {
+        throw new Error("Retired release branch identity changed");
+      }
       const body = await retiredBranchBody(pr, repository);
-      if (body) matching.push({ number: pr.number, body });
+      if (body) matching.push({ pr, body });
     }
     if (matching.length !== 1) throw new Error("Unverified retired release branch");
-    const pr = await githubApi("repos/" + repository + "/pulls/" + matching[0].number) as RestPr;
+    const [observed] = matching;
+    const pr = await githubApi("repos/" + repository + "/pulls/" + observed.pr.number) as RestPr;
     const body = await retiredBranchBody(pr, repository);
     const receipt = parseCandidateReceipt(body ?? "", true);
     const cancelled = receipt !== null && [true, false].some(operator => body === retiredCandidateBody(receipt, unpublishedRetirementReason(receipt.candidate, operator)));
     if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || (!pr.merged && !cancelled) || pr.head.ref !== branch || pr.head.sha !== head
-      || body !== matching[0].body || !receipt || receipt.candidate.repository !== repository || receipt.candidate.headSha !== head) throw new Error("Retired release branch identity changed");
+      || pr.merged !== observed.pr.merged || (pr.merged && pr.merge_commit_sha !== observed.pr.merge_commit_sha)
+      || body !== observed.body || !receipt || receipt.candidate.repository !== repository || receipt.candidate.headSha !== head) throw new Error("Retired release branch identity changed");
     return;
   }
   if (mode === "request" || mode === "finish-refresh" || mode === "stage-refresh") {
@@ -1144,6 +1158,14 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
       if (result.pr.state === "open" && !result.pr.merged) execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+      if (live.state === "open" && result.journal && hasStagedPush(live, repository, await workflowComments(live, repository, githubApi))) {
+        await checkCandidateState(live, repository, githubApi, true);
+        process.stdout.write("::notice::Release head still has a staged push. Fresh preparation can refresh it under its exact head lease.\n");
+        output("pending", "false");
+        output("action", "refresh");
+        output("retired", "false");
+        return;
+      }
       const reason = result.action === "occupied"
         ? `Retired release ${receipt.candidate.tag}: npm already held ${receipt.candidate.packageName}@${receipt.candidate.version} before this candidate was prepared, without matching provenance. Fresh daily preparation is required; npm and tags were left untouched.`
         : result.action === "stranded" && result.pr.merged

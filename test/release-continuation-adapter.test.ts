@@ -47,7 +47,11 @@ function remoteFixture() {
     if (method !== "GET") return {};
     if (path === `repos/${c.repository}`) return { default_branch: "main" };
     if (path.includes("/issues?")) return [{ ...pr, pull_request: { merged_at: pr.merged_at } }];
-    if (path.includes("/pulls?")) return [pr];
+    if (path.includes("/pulls?")) {
+      const summary: Partial<typeof pr> = { ...pr };
+      delete summary.merged;
+      return [summary];
+    }
     if (path.endsWith("/pulls/42")) return pr;
     if (path.endsWith("/pulls/43")) return { ...pr, number: 43 };
     if (path.includes("/jobs?")) return { total_count: 1, jobs: [{ name: "release / prepare", status: "completed", conclusion: "success", run_id: c.runId, head_sha: c.baseSha }] };
@@ -810,7 +814,7 @@ test("an interrupted refresh before push preserves a legacy or verified body and
       assert.equal(await probeOutput(f), "pending=false\n");
       assert.equal(f.pr.body, previousBody);
     } else {
-      await assert.rejects(runReleaseContinuation("probe"), /staged refresh can still move it/);
+      assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
       assert.equal(f.pr.state, "open");
       assert.equal(f.state.comments.length, 1);
       assert.equal(f.pr.body, previousBody);
@@ -1301,18 +1305,55 @@ test("the probe recovers a merged release whose receipt disappeared during submi
 });
 
 test("marker-free merged recovery ignores terminal bodies, other heads and untrusted comments", async () => {
-  for (const defect of ["completed", "other-head", "human"]) await withAdapter(async f => {
+  for (const defect of ["completed", "description-only", "human-completion", "other-head", "human"]) await withAdapter(async f => {
     await promoteRefreshFixture(f);
     setMergeState(f, true);
-    const body = defect === "completed" ? `Daily release ${f.c.tag} published and reconciled at ${f.e.pr.mergedSha}.` : "Ordinary notes";
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    const complete = `Daily release ${f.c.tag} published and reconciled at ${f.e.pr.mergedSha}.`;
+    const body = ["completed", "description-only", "human-completion"].includes(defect) ? complete : "Ordinary notes";
     Object.assign(f.pr, { body });
+    if (defect === "completed" || defect === "human-completion") {
+      f.state.comments.push({ user: { login: defect === "completed" ? "github-actions[bot]" : "maintainer" }, body: complete });
+    }
     if (defect === "other-head") Object.assign(f.pr.head, { sha: "7".repeat(40) });
     if (defect === "human") Object.assign(f.state.comments[0].user, { login: "maintainer" });
     const writes = f.control.writes;
     writeFileSync(join(f.root, "output"), "");
-    assert.equal(await probeOutput(f), "pending=false\n");
+    const output = await probeOutput(f);
+    if (defect === "description-only" || defect === "human-completion") assert.match(output, /action=publish/);
+    else assert.equal(output, "pending=false\n");
     assert.equal(f.pr.body, body);
     assert.equal(f.control.writes, writes);
+  });
+});
+
+test("exact-tag dispatch can resume a merged PR using its journaled receipt", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    setMergeState(f, true);
+    f.pr.body = "Maintainer notes";
+    const merge = f.e.pr.mergedSha;
+    assert.ok(merge);
+    process.env.TRIGGER_SHA = "6".repeat(40);
+    Object.assign(f.state, { main: process.env.TRIGGER_SHA });
+    process.env.MERGED_SHA = merge;
+    assert.match(await probeOutput(f), /action=resume/);
+    const ref = `refs/tags/${f.c.tag}`;
+    const fetch = globalThis.fetch;
+    const dispatches: unknown[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("/workflows/release.yml/runs?")) return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.endsWith("/git/ref/tags/" + f.c.tag)) return Response.json({ ref, object: { type: "commit", sha: merge } });
+      if (url.endsWith("/workflows/release.yml/dispatches")) {
+        dispatches.push(JSON.parse(String(init?.body)));
+        return Response.json({});
+      }
+      return fetch(input, init);
+    };
+    await runReleaseContinuation("resume-merged");
+    assert.deepEqual(dispatches, [{ ref, inputs: { "publication-commit": merge } }]);
+    assert.equal(f.pr.body, "Maintainer notes");
   });
 });
 
@@ -1823,7 +1864,7 @@ test("legacy journal recovery requires a complete comment and an exact old recei
       assert.ok(!f.calls.some(call => call.method === "PATCH"));
       assert.equal(await probeOutput(f), "pending=false\n");
     } else if (defect === "none") {
-      await assert.rejects(runReleaseContinuation("probe"), /staged refresh can still move it/);
+      assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
       assert.deepEqual(parseCandidateReceipt(f.pr.body ?? ""), previous);
       assert.equal(f.control.writes, 1, "verified old receipt survives a pending lease");
     } else if (defect === "legacy") {
@@ -2156,13 +2197,47 @@ test("retirement leaves the PR open while an outstanding leased push could land 
       if (init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") f.pr.head.sha = f.c.headSha;
       return transport(input, init);
     };
-    await assert.rejects(runReleaseContinuation("probe"), /staged refresh can still move it/);
+    assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
     assert.equal(f.pr.state, "open");
     assert.equal(f.pr.head.sha, prior);
     assert.equal(f.state.comments.length, 1);
     assert.ok(!f.calls.some(call => call.method === "PATCH"));
     f.pr.head.sha = f.c.headSha;
     await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("staged refresh on an unchanged PR head admits new preparation after main and caller inputs change", async () => {
+  await withAdapter(async f => {
+    setMergeState(f, false);
+    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+    const originalBody = f.pr.body;
+    const stage = async (candidate: typeof f.c, artifactId: number) => {
+      Object.assign(process.env, {
+        VERIFIED_COMMIT: candidate.headSha, GITHUB_RUN_ID: String(candidate.runId), ARTIFACT_ID: String(artifactId),
+      });
+      writeFileSync(join(f.handoff, "candidate.json"), JSON.stringify(candidate));
+      await runReleaseContinuation("stage-refresh");
+    };
+    await stage({ ...f.c, runId: 11, headSha: "8".repeat(40) }, 21);
+    Object.assign(f.state, { main: "6".repeat(40) });
+    process.env.RELEASE_CONFIG = '{"node-version":"26"}';
+
+    assert.match(await probeOutput(f), /pending=true\naction=stranded\nretired=false/);
+    process.env.TRIGGER_SHA = f.state.main;
+    for (const retire of ["false", "true", "false"]) {
+      process.env.RETIRE_UNPUBLISHED = retire;
+      assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.pr.head.sha, f.c.headSha);
+      assert.equal(f.pr.body, originalBody);
+      assert.equal(f.state.comments.length, 1);
+      assert.ok(!f.calls.some(call => call.method === "PATCH"));
+    }
+
+    const current = { ...f.c, runId: 12, headSha: "7".repeat(40), baseSha: f.state.main, configDigest: releaseConfigDigest({ "node-version": "26" }) };
+    await stage(current, 22);
+    assert.deepEqual(JSON.parse(f.state.comments.at(-1)!.body.split("\n")[1]).next, { candidate: current, artifactId: 22 });
   });
 });
 
@@ -2701,7 +2776,7 @@ test("fresh retirement and retired-branch reuse refuse an intent changed after d
     const transport = globalThis.fetch; let reads = 0;
     globalThis.fetch = async (input, init) => {
       const target = String(input).endsWith("/pulls/42") && init?.method === "GET";
-      const patch = target && ++reads === (transition === "probe" ? 4 : 1);
+      const patch = target && ++reads === (transition === "probe" ? 4 : 2);
       const response = await transport(input, init);
       return patch ? new Response(JSON.stringify({ ...f.pr, body: transition === "probe" ? "changed after discovery" : null }), { status: 200 }) : response;
     };
