@@ -1309,10 +1309,14 @@ jobs:
                 echo "::warning::Could not recheck bot review thread $thread_id for release PR #$pr_number on attempt $attempt" >&2
               elif [[ "$eligible" != yes ]]; then
                 continue 2
-              elif ! pull="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number")"; then
-                echo "::error::Could not recheck release PR #$pr_number before review resolution" >&2
-                exit 1
-              elif ! jq -e --arg head "$RELEASE_COMMIT" '.state == "open" and .merged == false and .head.sha == $head' <<< "$pull" >/dev/null; then
+              elif ! eligible="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" |
+                  jq -er --arg head "$RELEASE_COMMIT" '
+                    if (.state | type) != "string" or (.merged | type) != "boolean" or (.head.sha | type) != "string"
+                      then error("Incomplete release PR")
+                    elif .state == "open" and .merged == false and .head.sha == $head
+                      then "yes" else "no" end')"; then
+                echo "::warning::Could not recheck release PR #$pr_number before review resolution on attempt $attempt" >&2
+              elif [[ "$eligible" != yes ]]; then
                 exit 0
               elif gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
@@ -1475,10 +1479,14 @@ jobs:
                 echo "::warning::Could not recheck bot review thread $thread_id for release PR #$pr_number on attempt $attempt" >&2
               elif [[ "$eligible" != yes ]]; then
                 continue 2
-              elif ! pull="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number")"; then
-                echo "::error::Could not recheck release PR #$pr_number before review resolution" >&2
-                exit 1
-              elif ! jq -e --arg head "$RELEASE_COMMIT" '.state == "open" and .merged == false and .head.sha == $head' <<< "$pull" >/dev/null; then
+              elif ! eligible="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" |
+                  jq -er --arg head "$RELEASE_COMMIT" '
+                    if (.state | type) != "string" or (.merged | type) != "boolean" or (.head.sha | type) != "string"
+                      then error("Incomplete release PR")
+                    elif .state == "open" and .merged == false and .head.sha == $head
+                      then "yes" else "no" end')"; then
+                echo "::warning::Could not recheck release PR #$pr_number before review resolution on attempt $attempt" >&2
+              elif [[ "$eligible" != yes ]]; then
                 exit 0
               elif gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \

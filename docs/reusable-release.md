@@ -401,8 +401,8 @@ paths require a complete review-thread read before resolving eligible bot-only
 threads. Both jobs retry each resolution up to three times and require GitHub
 to confirm it before proceeding to squash. Each attempt rechecks the thread
 and confirms the PR is still open, unmerged, and at the prepared head before
-resolving it. A human reply skips resolution, and a failed thread read uses the
-same retry budget.
+resolving it. A human reply skips resolution. A failed thread or PR read uses
+the same retry budget.
 GitHub handles the read and resolution as separate requests. Scheduled recovery
 repeats the request if squash auto-merge is still disabled. The journal stays
 available through merge.

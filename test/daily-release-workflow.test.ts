@@ -191,6 +191,8 @@ if [ "$2" != graphql ]; then
     case "$REVIEW_LIVE_PR" in
       moved|closed|merged) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
       unreadable) exit 7 ;;
+      incomplete) printf '%s\\n' '{"state":"open"}'; exit ;;
+      retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
       retry-moved)
         if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/moved.json"; exit; fi ;;
     esac
@@ -298,14 +300,24 @@ exit 9
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
       }
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
-      for (const mode of ["moved", "closed", "merged", "unreadable", "retry-moved"]) {
+      for (const [mode, reads, attempts, resolved, status] of [
+        ["retry-read", 2, 1, true, 0],
+        ["unreadable", 3, 0, false, 1],
+        ["incomplete", 3, 0, false, 1],
+        ["moved", 1, 0, false, 0],
+        ["closed", 1, 0, false, 0],
+        ["merged", 1, 0, false, 0],
+        ["retry-moved", 2, 1, false, 0],
+      ] as const) {
         writeFileSync(join(root, "resolved"), "");
         writeFileSync(join(root, "attempted"), "");
-        const retry = mode === "retry-moved";
-        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_LIVE_PR: mode, REVIEW_MUTATION: retry ? "retry" : "" } });
-        assert.equal(readFileSync(join(root, "attempted"), "utf8"), retry ? "t=eligible\n" : "", `${job} ${mode}`);
-        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", `${job} ${mode}`);
-        assert.equal(result.status, mode === "unreadable" ? 1 : 0, `${job} ${mode}: ${result.stderr}`);
+        writeFileSync(join(root, "sleeps"), "");
+        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_LIVE_PR: mode, REVIEW_MUTATION: mode === "retry-moved" ? "retry" : "" } });
+        assert.equal(result.status, status, `${job} ${mode}: ${result.stderr}`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(attempts), `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), resolved ? "t=eligible\n" : "", `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "rechecked"), "utf8"), "t=eligible\n".repeat(reads), `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), ["", "1\n", "1\n2\n"][reads - 1], `${job} ${mode}`);
       }
       for (const [mode, reads, attempts, status, resolved] of [
         ["human", 1, 0, 0, false],
