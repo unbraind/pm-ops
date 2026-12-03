@@ -98,7 +98,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
   const root = mkdtempSync(join(tmpdir(), "release-adapter-")), handoff = join(root, "release-artifact"); mkdirSync(handoff);
   const f = remoteFixture(), originalFetch = globalThis.fetch;
   const values: Record<string, string> = { GITHUB_REPOSITORY: f.c.repository, GH_TOKEN: "synthetic-token", RELEASE_CONFIG: "{}", CALLER_WORKFLOW: `${f.c.repository}/${f.c.workflow}@refs/heads/main`,
-    RUNNER_TEMP: root, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, "output"), NPM_PROJECT_DIR: ".", TRIGGER_SHA: f.e.triggerSha, RELEASE_TIMEZONE: "Europe/Vienna", RELEASE_PR_NUMBER: "42", RELEASE_BRANCH: f.pr.head.ref,
+    RUNNER_TEMP: root, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, "output"), GITHUB_STEP_SUMMARY: join(root, "summary"), NPM_PROJECT_DIR: ".", TRIGGER_SHA: f.e.triggerSha, RELEASE_TIMEZONE: "Europe/Vienna", RELEASE_PR_NUMBER: "42", RELEASE_BRANCH: f.pr.head.ref,
     REMOTE_BRANCH_SHA: f.c.headSha, ARTIFACT_ID: "20", PREPARE_ATTEMPT: "1", RELEASE_BASE_SHA: f.c.baseSha, VERIFIED_COMMIT: f.c.headSha, VERIFIED_TREE: f.c.tree, NPM_VERSION: f.c.version, RELEASE_TAG: f.c.tag,
     PREPARED_NPM_LIFECYCLE: "unknown", PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
@@ -725,7 +725,7 @@ test("pilot schedules the shared workflow hourly and daily; empty reconciliation
   assert.doesNotMatch(JSON.stringify(request), /1800|did not merge within 30 minutes|awaiting_approval/);
   assert.doesNotMatch(JSON.stringify(request.filter(current => current.name !== "Resolve eligible bot review threads")), /sleep /);
   const adapter = readFileSync(new URL("../scripts/release-continuation.ts", import.meta.url), "utf8");
-  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded, supersededHeads);');
+  const durable = adapter.indexOf('await recordCandidateJournal(pr, repository, existing.receipt, receipt, superseded, supersededHeads, requestAttempt);');
   assert.ok(durable >= 0 && durable < adapter.indexOf('"--auto", "--squash"'));
   assert.ok(adapter.includes('"--match-head-commit", candidate.headSha'));
 });
@@ -835,7 +835,7 @@ test("refresh requires bot confirmation before a leased push and before acceptin
     f.pr.body = legacyRefreshBody(f);
     f.pr.head.sha = f.c.headSha;
     const staged = f.pr.body;
-    f.state.comments[0].user.login = "other";
+    Object.assign(f.state.comments[0], { user: { login: "other" } });
     await assert.rejects(runReleaseContinuation("probe"), /Unconfirmed/);
     assert.equal(f.pr.body, staged);
     f.state.comments.length = 0;
@@ -1100,7 +1100,9 @@ test("refresh reuses the successful earlier preparation when request is rerun be
     }
     process.env.GITHUB_RUN_ATTEMPT = "2";
     await runReleaseContinuation("stage-refresh");
-    assert.equal(f.state.comments.length, 1, "the request rerun keeps the original durable preparation");
+    assert.equal(f.state.comments.length, pushes ? 1 : 2, "a rerun renews only a push lease that can still move the head");
+    assert.equal(JSON.parse(f.state.comments.at(-1)!.body.split("\n")[1]).requestAttempt, pushes ? 1 : 2);
+    assert.deepEqual(JSON.parse(f.state.comments.at(-1)!.body.split("\n")[1]).next, f.receipt);
     process.env.ARTIFACT_ID = "21";
     await assert.rejects(runReleaseContinuation("stage-refresh"), /Prepared refresh receipt changed/);
     process.env.ARTIFACT_ID = "20";
@@ -1316,7 +1318,7 @@ test("marker-free merged recovery ignores terminal bodies, other heads and untru
       f.state.comments.push({ user: { login: defect === "completed" ? "github-actions[bot]" : "maintainer" }, body: complete });
     }
     if (defect === "other-head") Object.assign(f.pr.head, { sha: "7".repeat(40) });
-    if (defect === "human") Object.assign(f.state.comments[0].user, { login: "maintainer" });
+    if (defect === "human") Object.assign(f.state.comments[0], { user: { login: "maintainer" } });
     const writes = f.control.writes;
     writeFileSync(join(f.root, "output"), "");
     const output = await probeOutput(f);
@@ -2170,7 +2172,7 @@ test("terminal journals survive caller renames while active journals retain call
       Object.assign(f.state, { release: true, registry: true, tag: f.e.pr.mergedSha });
       await runReleaseContinuation("complete");
       const latest = f.state.comments.at(-1)!;
-      if (disposition === "foreign-terminal") latest.user.login = "maintainer";
+      if (disposition === "foreign-terminal") latest.user = { login: "maintainer" };
       if (disposition === "wrong-merge") latest.body = latest.body.replace(f.e.pr.mergedSha!, "8".repeat(40));
       if (disposition === "malformed-description") f.pr.body = "<!-- pm-ops-candidate-v1\ninvalid";
     }
@@ -2334,6 +2336,93 @@ test("retirement leaves the PR open while an outstanding leased push could land 
     assert.ok(!f.calls.some(call => call.method === "PATCH"));
     f.pr.head.sha = f.c.headSha;
     await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("expired staged refresh retires the old head and admits fresh preparation", async () => {
+  for (const artifactMissing of [false, true]) await withAdapter(async f => {
+    const prior = previousRefreshHead(f);
+    const previous = parseCandidateReceipt(f.pr.body)!;
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.state.comments[0], { created_at: new Date(Date.now() - 25 * 60 * 60_000).toISOString() });
+    Object.assign(f.artifact, { expired: true });
+    Object.assign(f.state, { main: "6".repeat(40) });
+    process.env.TRIGGER_SHA = f.state.main;
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/git/ref/heads/" + f.pr.head.ref)) return Response.json({
+        ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: prior },
+      });
+      if (artifactMissing && url.endsWith("/actions/artifacts/18")) return new Response(null, { status: 404 });
+      if (url.endsWith("/actions/runs/8/attempts/1")) return new Response(null, { status: 404 });
+      return transport(input, init);
+    };
+
+    if (artifactMissing) {
+      Object.assign(f.state, { registry: true });
+      await assert.rejects(runReleaseContinuation("probe"), /the version exists on npm/);
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.state.comments.length, 1);
+      Object.assign(f.state, { registry: false });
+
+      f.control.failWriteAt = 3; // The staged journal and retirement persist, but PR closure fails.
+      await assert.rejects(runReleaseContinuation("probe"), /GitHub API refused PATCH/);
+      assert.equal(f.pr.state, "open");
+      assert.equal(f.state.comments.length, 2);
+    }
+
+    const output = await probeOutput(f);
+    assert.match(output, /^pending=false\naction=retire\nretired=true\n/);
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.pr.head.sha, prior);
+    assert.equal(f.state.comments.length, 2, "closure retry keeps a single retirement record");
+    const retirement = f.state.comments.at(-1)!.body;
+    assert.deepEqual(parseCandidateReceipt(retirement, true), previous);
+    assert.match(retirement, /staged refresh lease expired without updating the release branch/);
+    assert.match(readFileSync(join(f.root, "summary"), "utf8"), /Retired unpublished release.*staged refresh lease expired/);
+    await assertRetiredBranchReusable(f);
+  });
+});
+
+test("expired artifact holds the old head open while a staged push can still land", async () => {
+  for (const cause of ["recent", "renewed", "unreadable-time", "remote-moved", "remote-missing", "stale-trigger"]) await withAdapter(async f => {
+    const prior = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.artifact, { expired: true });
+    const createdAt = cause === "recent" ? new Date().toISOString()
+      : cause === "unreadable-time" ? "unreadable" : new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+    Object.assign(f.state.comments[0], { created_at: createdAt });
+    if (cause === "renewed") {
+      process.env.GITHUB_RUN_ATTEMPT = "2";
+      await runReleaseContinuation("stage-refresh");
+    }
+    if (cause === "stale-trigger") Object.assign(f.state, { main: "6".repeat(40) });
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (!String(input).endsWith("/git/ref/heads/" + f.pr.head.ref)) return transport(input, init);
+      if (cause === "remote-missing") return new Response(null, { status: 404 });
+      return Response.json({ ref: "refs/heads/" + f.pr.head.ref,
+        object: { type: "commit", sha: cause === "remote-moved" ? f.c.headSha : prior } });
+    };
+    assert.match(await probeOutput(f), /^pending=true\naction=wait-refresh\nretired=false\n/, cause);
+    assert.equal(f.pr.state, "open", cause);
+    assert.equal(f.pr.head.sha, prior, cause);
+    assert.equal(f.control.writes, cause === "renewed" ? 2 : 1, cause);
+  });
+});
+
+test("expired preparation cannot resume an untouched or already pushed release head", async () => {
+  for (const landed of [false, true]) await withAdapter(async f => {
+    if (landed) {
+      previousRefreshHead(f);
+      await runReleaseContinuation("stage-refresh");
+      f.pr.head.sha = f.c.headSha;
+    } else setMergeState(f, false);
+    Object.assign(f.artifact, { expired: true });
+    await assert.rejects(runReleaseContinuation("probe"), /Untrusted or expired preparation artifact/);
+    assert.equal(f.pr.state, "open");
+    assert.ok(!f.calls.some(call => call.method === "PATCH"));
   });
 });
 

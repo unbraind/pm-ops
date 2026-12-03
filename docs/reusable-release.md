@@ -441,7 +441,22 @@ The workflow serializes release runs in each repository. An interrupted Git
 push can still land after its runner stops. If an authenticated refresh still
 leases an open PR's current head, reconciliation leaves the PR open and
 admits fresh preparation under that same head lease. Operator retirement
-reports the same outcome while the staged push is outstanding. Explicit
+reports the same outcome while the staged push is outstanding. A staged push
+can expire more than 24 hours after GitHub recorded its journal comment. This
+window includes the hosted request job's maximum token lifetime and time for an
+interrupted push to settle. A new request-job attempt renews an unused lease in
+the journal while retaining the original preparation receipt. Reconciliation
+checks every staged push from the
+current head and verifies the remote release ref still holds that head before
+recording retirement and again before closure.
+
+If the prior artifact has expired or disappeared, a run triggered at current
+`main` waits while any staged push could still land. Once the leases have
+expired, it checks that the exact candidate has no live publication, records
+that it was retired unpublished, and reports the reason in the run summary.
+A regular release run then admits fresh preparation from current `main` and
+reuses the closed branch only under its exact head lease. Publication and
+resumption still require the original preparation artifact. Explicit
 retirement can still record the exact head of a manually closed PR.
 
 ### Operator retirement
