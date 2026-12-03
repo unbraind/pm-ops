@@ -3,17 +3,19 @@ title: "Daily Release: a candidate refresh interrupted between the force-push an
 description: "GH issue #320: https://github.com/unbraind/pm-ops/issues/320 · author @unbraind · created 2026-11-24T21:57:31Z · updated 2026-11-25T00:19:52Z"
 type: Issue
 pm_format_version: 2
-status: open
+status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-03T09:52:12.468Z"
+updated_at: "2026-12-03T12:45:02.893Z"
+assignee: codex-sol
+claim_principal: codex-sol
 author: pm-github
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
 actual_result: Both probes refuse the old receipt against the new branch head.
-comments[71]{created_at,author,text}:
+comments[73]{created_at,author,text}:
   "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
   "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
   "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
@@ -85,6 +87,8 @@ comments[71]{created_at,author,text}:
   "2026-12-03T09:45:53.614Z",codex-sol,"Greptile follow-up verification: node --test --test-concurrency=2 test/daily-release-workflow.test.ts passed 54 of 54 through pinned pm, with zero skipped, cancelled or todo. Test typecheck and lint passed."
   "2026-12-03T09:50:55.718Z",codex-sol,"CI failure and revert proof on 2cdf70f: the Node 26 release gate stopped at duplication. Running npm run duplication on the unmodified head exited 1 with two clone pairs and 12 duplicated lines in the review cleanup fixture. Consolidate PR, thread and mutation cases into one data-driven assertion loop with the same coverage."
   "2026-12-03T09:52:07.688Z",codex-sol,"After consolidating the fixture, the duplication gate reports 0% and zero clone pairs at the existing threshold. The pinned pm run of node --test --test-concurrency=2 test/daily-release-workflow.test.ts passed 54 of 54, with zero skipped, cancelled or todo. Test typecheck and lint passed."
+  "2026-12-03T12:42:14.238Z",codex-sol,"Continuing PR #344 after d2c32c0. Read all three unresolved review threads. This round covers nullable release authors, expired staged-refresh recovery, and per-attempt review cleanup ownership checks."
+  "2026-12-03T12:45:02.864Z",codex-sol,"PRRT_kwDOTOTl1M6_HCDK revert proof: the named deleted-account comments regression in test/release-continuation-adapter.test.ts failed with TypeError reading login from null when only the adapter was reverted, and passed after restoration. REST release comment filtering now shares the same null handling, and PR ownership fails closed for a missing author."
 files[4]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project

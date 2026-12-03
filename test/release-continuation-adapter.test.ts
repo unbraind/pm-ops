@@ -41,7 +41,7 @@ function remoteFixture() {
   const publicationRun = { ...run, head_sha: e.pr.mergedSha, referenced_workflows: [{ path: "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main", sha: "8".repeat(40) }] };
   const artifact = { expired: false, workflow_run: { id: c.runId }, name: `verified-daily-release-${c.headSha}` };
   const calls: { path: string; method: string; body?: unknown }[] = [];
-  const state = { tag: null as string | null, release: false, registry: false, registryUnavailable: false, occupied: false, coordinatePublishedAt: "2026-10-12T12:00:00Z", checks: ["SUCCESS"], comments: [] as { user: { login: string }; body: string; created_at?: string }[], publishedAt: "", npmPublishedAt: "2026-11-05T12:00:00Z", main: e.mainSha, tree: c.tree, parents: [c.baseSha], pkgVersion: c.version, pkgName: c.packageName };
+  const state = { tag: null as string | null, release: false, registry: false, registryUnavailable: false, occupied: false, coordinatePublishedAt: "2026-10-12T12:00:00Z", checks: ["SUCCESS"], comments: [] as { user: { login: string } | null; body: string; created_at?: string }[], publishedAt: "", npmPublishedAt: "2026-11-05T12:00:00Z", main: e.mainSha, tree: c.tree, parents: [c.baseSha], pkgVersion: c.version, pkgName: c.packageName };
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push({ path, method, body });
     if (method !== "GET") return {};
@@ -179,7 +179,7 @@ function liveMergeGraphQL(f: ReturnType<typeof remoteFixture>, { query, variable
       autoMergeRequest: pr.auto_merge && { mergeMethod: pr.auto_merge.merge_method?.toUpperCase() },
       comments: { pageInfo: { hasPreviousPage: start > 0, startCursor: String(start) },
         nodes: state.comments.slice(start, end).map(comment => ({ body: comment.body,
-          author: { login: "github-actions", __typename: comment.user.login === "github-actions[bot]" ? "Bot" : "User" } })) },
+          author: { login: "github-actions", __typename: comment.user?.login === "github-actions[bot]" ? "Bot" : "User" } })) },
     }];
   }));
   return new Response(JSON.stringify({ data: { repository: { liveBase: { target: { oid: state.main } }, ...pages } } }));
@@ -2242,7 +2242,7 @@ test("idle discovery batches 499 terminal PRs without hiding pending exact-head 
             baseRepository: number === 102 ? null : { nameWithOwner: pr.base.repo.full_name },
             comments: {
               pageInfo: { hasPreviousPage: previous, startCursor: previous && fault !== "cursor" ? fault === "limit" ? String(archiveRequests) : "older" : null },
-              nodes: page.map(comment => ({ author: { login: "github-actions", __typename: comment.user.login === "github-actions[bot]" ? "Bot" : "User" }, body: comment.body })),
+              nodes: page.map(comment => ({ author: { login: "github-actions", __typename: comment.user?.login === "github-actions[bot]" ? "Bot" : "User" }, body: comment.body })),
             },
           }];
         }));
@@ -2296,6 +2296,15 @@ test("retirement closure and branch reuse prefer the exact journal over an older
     const stale = retiredCandidateBody(previous, "Archived previous head");
     f.pr.body = stale;
     await assertJournalRetirement(f, stale);
+  });
+});
+
+test("deleted-account comments do not hide the workflow journal", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    f.state.comments.unshift({ user: null, body: "<!-- pm-ops-refresh-v1\ninvalid" });
+    assert.deepEqual(outputReceipt(await probeOutput(f)), f.receipt);
+    await assertJournalRetirement(f, f.pr.body!);
   });
 });
 

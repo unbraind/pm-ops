@@ -21,7 +21,7 @@ export interface CandidateReceipt { candidate: ReleaseCandidate; artifactId: num
 interface RestPr {
   number: number; body: string | null; state: string; merged: boolean; merge_commit_sha: string | null;
   auto_merge?: { merge_method?: string } | null;
-  user: { login: string }; head: { ref: string; sha: string; repo: { full_name: string } | null };
+  user: { login: string } | null; head: { ref: string; sha: string; repo: { full_name: string } | null };
   base: { ref: string; repo: { full_name: string } };
 }
 
@@ -273,10 +273,18 @@ function decodeRefresh(journal: string, pr: RestPr, repository: string): Candida
   return intent;
 }
 
-/** Read only workflow-authored comments in GitHub's oldest-first order. */
+/** Metadata from workflow-authored issue comments. */
+interface WorkflowComment { body: string; created_at: string }
+
+/** Authenticate REST comment authors and preserve GitHub's oldest-first order. */
+async function workflowCommentRecords(pr: RestPr, repository: string, api: ReleaseApi): Promise<WorkflowComment[]> {
+  const comments = await pages<WorkflowComment & { user: { login: string } | null }>(api, `repos/${repository}/issues/${pr.number}/comments`);
+  return comments.filter(comment => comment.user?.login === "github-actions[bot]");
+}
+
+/** Read the bodies used by the release journals. */
 async function workflowComments(pr: RestPr, repository: string, api: ReleaseApi): Promise<string[]> {
-  const comments = await pages<{ user: { login: string }; body: string }>(api, `repos/${repository}/issues/${pr.number}/comments`);
-  return comments.filter(comment => comment.user.login === "github-actions[bot]").map(comment => comment.body);
+  return (await workflowCommentRecords(pr, repository, api)).map(comment => comment.body);
 }
 
 /** The selected receipt carries the workflow record that authenticated it, when available. */
@@ -530,7 +538,7 @@ async function closeRetiredCandidate(pr: RestPr, repository: string, retirement:
 
 /** Convert authoritative REST fields to the shared ownership and identity contract. */
 function identity(pr: RestPr): ContinuationPr {
-  return { number: pr.number, author: pr.user.login, repository: pr.base.repo.full_name,
+  return { number: pr.number, author: pr.user?.login ?? "", repository: pr.base.repo.full_name,
     headRepository: pr.head.repo?.full_name ?? "", base: pr.base.ref, branch: pr.head.ref, head: pr.head.sha,
     state: pr.state, merged: pr.merged, mergedSha: pr.merge_commit_sha };
 }
@@ -686,8 +694,7 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
     if (isResumeRun) throw new Error("Tag dispatch cannot retire intent. Retry reconciliation on main.");
     const tagSha = await tagCommit(api, options.repository, c.tag);
     const release = await api(`${repo}/releases/tags/${c.tag}`);
-    const comments = (await pages<{ user: { login: string }; body: string; created_at: string }>(api, `${repo}/issues/${pr.number}/comments`))
-      .filter(comment => comment.user.login === "github-actions[bot]");
+    const comments = await workflowCommentRecords(pr, options.repository, api);
     if (comments.some(comment => comment.body.startsWith(postHookMarker))) {
       throw new Error("Operator retirement refused because a post-release hook journal exists. Verify the hook outcome and reconcile publication.");
     }
@@ -754,11 +761,11 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
     registryPredatesPreparation = typeof published === "string" && typeof run.created_at === "string"
       && Date.parse(published) < Date.parse(run.created_at);
   }
-  const comments = pr.merged || configChanged ? await pages<{ user: { login: string }; body: string }>(api, `${repo}/issues/${pr.number}/comments`) : [];
-  const attempts = comments.filter(comment => comment.user.login === "github-actions[bot]" && comment.body.startsWith(attemptMarker))
-    .map(comment => JSON.parse(comment.body.slice(attemptMarker.length, -4)) as { candidate: string });
+  const comments = pr.merged || configChanged ? await workflowComments(pr, options.repository, api) : [];
+  const attempts = comments.filter(comment => comment.startsWith(attemptMarker))
+    .map(comment => JSON.parse(comment.slice(attemptMarker.length, -4)) as { candidate: string });
   if (attempts.some(attempt => attempt.candidate !== releaseDigest(JSON.stringify(c)))) throw new Error("Publication attempt identity disagrees; operator reconciliation is required");
-  const attempted = attempts.length !== 0 || comments.some(comment => comment.user.login === "github-actions[bot]" && comment.body.startsWith(postHookMarker));
+  const attempted = attempts.length !== 0 || comments.some(comment => comment.startsWith(postHookMarker));
   let publishedToday = false;
   if (pr.merged && !configChanged && (registry === "absent" || (!c.npmPublish && !release))) {
     const today = day(options.now, options.timezone);
@@ -917,9 +924,9 @@ async function reconcilePostHook(receipt: CandidateReceipt, pr: RestPr, reposito
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]*$/.test(script)) throw new Error("Unsafe post-release script");
   const fingerprint = releaseDigest(JSON.stringify({ candidate: receipt.candidate, commit: pr.merge_commit_sha, script }));
   const endpoint = "repos/" + repository + "/issues/" + pr.number + "/comments";
-  const comments = await pages<{ user: { login: string }; body: string }>(githubApi, endpoint);
-  const records = comments.filter(comment => comment.user.login === "github-actions[bot]" && comment.body.startsWith(postHookMarker))
-    .map(comment => JSON.parse(comment.body.slice(postHookMarker.length, -4)) as { fingerprint: string; state: string }).filter(record => record.fingerprint === fingerprint);
+  const comments = await workflowComments(pr, repository, githubApi);
+  const records = comments.filter(comment => comment.startsWith(postHookMarker))
+    .map(comment => JSON.parse(comment.slice(postHookMarker.length, -4)) as { fingerprint: string; state: string }).filter(record => record.fingerprint === fingerprint);
   if (records.some(record => record.state === "complete")) return;
   if (completionOnly || records.length) throw new Error("Post-release hook is incomplete or ambiguous; preserve intent for operator verification");
   const record = async (state: string) => githubApi(endpoint, "POST", { body: postHookMarker + JSON.stringify({ fingerprint, state }) + "\n-->" });
