@@ -5,11 +5,14 @@ export { assertReleaseHeadingDate } from "./release-changelog-options.js";
 export function releaseDigest(value) {
     return createHash("sha256").update(value).digest("hex");
 }
-/** Bind caller inputs while preserving receipts created before a default-empty shell input existed. */
+/** Select receipt-bound inputs while preserving receipts predating the optional npm shell. */
+function releaseConfigEntries(inputs) {
+    return Object.entries(inputs).filter(([key, value]) => key !== "reconcile-only" && key !== "retire-unpublished"
+        && !(key === "npm-script-shell" && value === ""));
+}
+/** Bind the caller configuration without depending on input key order. */
 export function releaseConfigDigest(inputs) {
-    return releaseDigest(JSON.stringify(Object.entries(inputs)
-        .filter(([key, value]) => !["reconcile-only", "retire-unpublished"].includes(key) && !(key === "npm-script-shell" && value === ""))
-        .sort(([a], [b]) => a < b ? -1 : 1)));
+    return releaseDigest(JSON.stringify(releaseConfigEntries(inputs).sort(([a], [b]) => a < b ? -1 : 1)));
 }
 /** Read an explicit Cargo package version without crossing into a dependency or workspace table. */
 export function cargoPackageVersion(text) {
@@ -85,6 +88,103 @@ export function decideUnpublishedRetirement(c, e) {
     }
     return "retire";
 }
+const publicationGateForms = [
+    /^github\.repository\s*==\s*'[\w.-]+\/[\w.-]+'$/,
+    /^vars\.PM_RELEASE_APPROVED\s*==\s*'true'$/,
+    /^\(\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(\s*github\.ref\s*,\s*'refs\/tags\/v'\s*\)\s*\)$/,
+];
+const publicationGateGrammar = "omit release-enabled, set it to true, or use ${{ ... }} with any of "
+    + "github.repository == 'OWNER/REPO', vars.PM_RELEASE_APPROVED == 'true', and "
+    + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once";
+/** Return the first value outside the caller's tag-safe approval grammar. */
+function invalidPublicationGateOperand(enabled) {
+    if (enabled === true)
+        return undefined;
+    const source = typeof enabled === "object" ? "<non-scalar value>" : String(enabled);
+    const expression = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(source);
+    if (!expression)
+        return source;
+    const seen = new Set();
+    // The documented operands are complete matches and none contains &&.
+    for (const part of expression[1].split("&&")) {
+        const operand = part.trim();
+        const form = publicationGateForms.find(pattern => pattern.test(operand));
+        if (!form || seen.has(form))
+            return operand;
+        seen.add(form);
+    }
+    return undefined;
+}
+const publicationModeForms = new Map([
+    ["reconcile-only", {
+            pattern: /^\s*\$\{\{\s*\(\s*github\.event_name\s*==\s*'schedule'\s*&&\s*github\.event\.schedule\s*==\s*'[\w*/, \t-]+'\s*\)\s*\|\|\s*inputs\.retire-unpublished\s*==\s*true\s*\}\}\s*$/,
+            expression: "${{ (github.event_name == 'schedule' && github.event.schedule == 'CRON') || inputs.retire-unpublished == true }}",
+        }],
+    ["retire-unpublished", {
+            pattern: /^\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*inputs\.retire-unpublished\s*==\s*true\s*\}\}\s*$/,
+            expression: "${{ github.event_name == 'workflow_dispatch' && inputs.retire-unpublished == true }}",
+        }],
+]);
+/** Narrow parsed YAML without treating a scalar or sequence as a block of inputs. */
+function inputMapping(value) {
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+        return undefined;
+    return value;
+}
+/**
+ * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
+ * The approval operands have the same meaning on main and the release tag. The mode forms
+ * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
+ */
+export function publicationDispatchErrors(dispatchInputs, withBlock) {
+    const errors = [];
+    const declarations = inputMapping(dispatchInputs) ?? {};
+    const commit = inputMapping(declarations["publication-commit"]) ?? {};
+    if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
+        || (commit.default !== undefined && commit.default !== ""))
+        errors.push("publication-commit must be an optional string without a default value");
+    const inputs = inputMapping(withBlock === undefined ? {} : withBlock);
+    if (!inputs)
+        return [...errors, "with must be a mapping of reusable workflow inputs"];
+    for (const [label, entries] of [["workflow_dispatch inputs", declarations], ["with", inputs]]) {
+        const keys = Object.keys(entries);
+        if (new Set(keys.map(key => key.toLowerCase())).size !== keys.length)
+            errors.push(`${label} contains ambiguous input names that differ only by case`);
+    }
+    if (inputs["npm-publish"] === false)
+        return errors;
+    for (const [name, declaration] of Object.entries(declarations)) {
+        if (name === "publication-commit")
+            continue;
+        const input = inputMapping(declaration);
+        if (!input || (input.required === true && (input.default === undefined || input.default === null))) {
+            errors.push(`workflow_dispatch input ${name} must be optional or have a default value`);
+        }
+    }
+    const retirement = inputMapping(declarations["retire-unpublished"]);
+    for (const [name, value] of Object.entries(inputs)) {
+        const key = name.toLowerCase();
+        const mode = publicationModeForms.get(key);
+        if (mode) {
+            if (value !== false && !(typeof value === "string" && mode.pattern.test(value)
+                && retirement?.type === "boolean" && retirement.default === false)) {
+                const received = typeof value === "object" ? "<non-scalar value>" : JSON.stringify(value);
+                errors.push(`${name} rejects ${received}. Accepted forms: omit the input, set it to false, or use ${mode.expression} with the boolean workflow_dispatch input retire-unpublished set to default: false`);
+            }
+        }
+        else if (key === "release-enabled") {
+            const invalid = invalidPublicationGateOperand(value);
+            if (invalid !== undefined)
+                errors.push(`${name} rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}. Received: ${JSON.stringify(typeof value === "string" ? value : invalid)}`);
+        }
+        else if (!(typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
+            || (typeof value === "string" && !value.includes("${{")))) {
+            const received = typeof value === "object" ? "<non-scalar value>" : String(value);
+            errors.push(`${name} must be a context-free literal for release tag dispatch (a string, boolean or finite number). Received: ${received}`);
+        }
+    }
+    return errors;
+}
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export function decideReleaseContinuation(c, e) {
     assertContinuationIdentity(c, e);
@@ -131,11 +231,13 @@ export function decideReleaseContinuation(c, e) {
         throw new Error("Daily automatic publication cap reached");
     if (e.registry === "verified")
         return "recover";
-    if (e.mainSha !== e.pr.mergedSha || e.triggerSha !== e.pr.mergedSha) {
-        if (e.tagSha !== null)
-            throw new Error("Stranded publication has a tag; operator reconciliation is required");
-        return "stranded";
+    if (e.mainSha !== e.pr.mergedSha && e.mergeIsAncestorOfMain !== true) {
+        throw new Error("Cannot prove the protected release merge is on current main. Restore its ancestry or explicitly retire the unpublished receipt.");
     }
+    if (c.npmPublish && e.releaseSha !== null)
+        throw new Error("GitHub Release exists without matching npm publication; operator reconciliation is required");
+    if (e.triggerSha !== e.pr.mergedSha && c.npmPublish)
+        return "resume";
     return "publish";
 }
 //# sourceMappingURL=release-continuation.js.map

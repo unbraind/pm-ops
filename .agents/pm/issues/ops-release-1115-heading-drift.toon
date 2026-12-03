@@ -7,10 +7,10 @@ status: open
 priority: 2
 tags[3]: "area:release","gh:unbraind/pm-ops#292","gh:unbraind/pm-ops#295"
 created_at: "2026-11-16T19:17:51.165Z"
-updated_at: "2026-12-02T19:26:45.562Z"
+updated_at: "2026-12-03T00:29:38.091Z"
 author: codex-sol
 acceptance_criteria: "Resolve the existing tagged release-heading date policy mismatch; npm run changelog:check and release date checks agree before and after rollover without changing historical tags."
-comments[363]{created_at,author,text}:
+comments[366]{created_at,author,text}:
   "2026-11-16T19:18:50.836Z",codex-sol,"Verified npm run changelog:check fails on untouched origin/main c29fe88 as well as the fix branch. Tag v2026.11.15 targets c29fe88 with commit time 2026-11-16T17:43:01Z. Regeneration changes only the first heading date from 2026-11-15 to 2026-11-16. No historical tags or changelog content were changed for #290."
   "2026-11-16T19:24:41.440Z","harness:claude-code","2026-11-16 20:0xZ (orchestrator): root cause filed as unbraind/pm-ops#292. v2026.11.15 was prepared and tagged on 11-16, prepare rendered the heading from the version (2026-11-15), and after tagging pm-changelog uses the real tag date (2026-11-16, by design per pm-changelog#120). Regenerated CHANGELOG.md in PR #291 so 'npm run changelog:check' passes on this branch (exit 0); main stays red until #291 or another regeneration merges."
   "2026-11-16T22:58:09.756Z",pi-ops-292,"Root cause (issue #292): prepare renders the pending version's heading with --date-from-version, so a resumed candidate (version day before today) is stamped with its version day. The release step then tags it today; pm-changelog by design derives a tagged window's heading from the tag commit date (pm-changelog#120), so post-tag regeneration on unchanged main renders a different day and changelog:check is red on main. The release PR's own CI passes (candidate still untagged), so the failure only appears after the merge.\n\nDesign: use the generator's existing --date-fallback flag (applies only while no release tag exists; ignored once the tag exists, so it matches post-tag invocations byte-for-byte). decideDailyRelease now outputs heading_date: today in RELEASE_TIMEZONE, padded ISO, when the version's calendar day is before today; empty for a same-day release, which is therefore unchanged. The 'Generate changelog and release notes' step, in the same in-place package.json policy rewrite that already appends --include-empty, swaps --date-from-version for --date-fallback <heading_date> in the three changelog scripts when resumed, refreshes a stale pin when a candidate is re-prepared on a later day, and restores --date-from-version when the pending version is current again. The release commit carries the pinned spelling, so the release PR's CI (untagged candidate), prepare's nested release:check and post-tag checks on main all regenerate the same bytes with no follow-up regeneration. The date verifier accepts a pinned --date-fallback day (explicit ISO day only) as an equally clock-free alternative to --date-from-version. Rust/justfile releases (CHANGELOG_DATE derived from the tag name) keep their own spelling and are not touched."
@@ -374,7 +374,10 @@ comments[363]{created_at,author,text}:
   "2026-12-02T19:11:30.073Z",codex-agent,"Fix commit 42b4cc28b8eb5abe566def04a21431bdfe8daa26 covers PRRT_kwDOTOTl1M6-u8zO. Both new regressions failed with the earlier shell probe and passed with the fix. The linked run passed 148 of 149 tests. The only failure was a new workflow assertion expecting an array for a scalar dependency. After correcting that assertion, all 45 workflow tests passed on rerun. The 104 changelog and continuation tests had already passed. Test typecheck and lint passed again. The earlier merge from main and the orchestrator disposition of the 13 Minor findings in unbraind/pm-ops#359 were preserved. Exact-head CI is pending push."
   "2026-12-02T19:26:11.767Z",codex-agent,"On pushed head b7a7e2472e2a2d6c0cf4cd77197336d2e5a84451, Actions run 46950168926 reported one Node 22 test failure. The registry credential audit treated the new npm_config_script_shell binding as a credential. Permit only the exact npm-script-shell input mapping and retain the other credential checks."
   "2026-12-02T19:26:41.923Z",codex-agent,"The registry credential guard now permits only the literal workflow input binding. The linked release-workflow test passed 21 of 21, including the credential guard. Test typecheck and lint passed. The original source fix and both revert proofs remain applicable. Fresh exact-head CI is pending push."
-files[53]:
+  "2026-12-03T00:08:13.458Z",codex-agent,"Continuing on the existing PR branch. Merge the exact-tag continuation from main while retaining the release-hook grammar, durable npm-shell configuration and attestation checks. All 464 review threads were resolved at a90ad27."
+  "2026-12-03T00:16:04.561Z",codex-agent,"Merge resolution against main 5903b60:\n- release-continuation.ts: kept the shared caller dispatch grammar and receipt input selection. Preserved omission of an empty npm-script-shell from the digest.\n- scripts/release-continuation.ts: combined the exact-tag resume and provenance adapter with the prepared-hook heading, npm lifecycle and durable shell checks.\n- dist/release-continuation.d.ts, dist/release-continuation.d.ts.map, dist/release-continuation.js and dist/release-continuation.js.map: regenerated all four outputs from the combined source.\n- test/daily-release-workflow.test.ts: retained both workflow test blocks and verified that the protected merge heading check gates tag creation. Removing that job dependency in a disposable copy produced 1 failing regression test.\n- test/release-continuation-adapter.test.ts: combined both fixtures and retained the committer-day, exact-tag dispatch, ancestry and signer tests. Applied Git fixture isolation to the new merge fixture.\n- test/release-runtime.test.ts: copied both sides of the native adapter import graph into the install-free fixture.\nThe auto-merged reusable workflow, caller validator and docs retain the structural dispatch rule and npm shell binding. A separate contents-read job checks the protected merge before tag creation so a refused heading remains eligible for retirement. The release job rechecks before npm publication."
+  "2026-12-03T00:29:34.308Z",codex-agent,"Merge verification: the first named 14-file run passed 1126/1127. The sole failure identified the missing npm-script-shell entry in the explicit dispatch input inventory in test/resume-merged-release.test.ts. Classified it as literal and exercised /bin/bash acceptance alongside dynamic-value refusal. The affected resume and caller files then passed 445/445 through the pinned pm test runner in a disposable tracker. The other 682 tests passed and were unaffected. Zero skipped or TODO.\nRevert proofs: removing the pre-dispatch heading job dependency or omitting the empty-shell digest compatibility rule in separate disposable mutations produced one targeted failure each. Both tests passed on the merged code.\nTypecheck, lint, both builds, docstrings (525 declarations in 57 files), release date validation (five invocations) and publish attestation (one invocation) passed. The pinned tracker health reported a local pm-github host-version skew and no pending merge receipts. Exact-head checks will be observed on the existing PR."
+files[57]:
   - path: .agents/pm/history/_workspace.jsonl
     scope: project
   - path: .coderabbit.yaml
@@ -487,7 +490,15 @@ files[53]:
   - path: test/verify-release-changelog-date.test.ts
     scope: project
     note: Round GU root hook selector controls
-tests[106]:
+  - path: release-caller.ts
+    scope: project
+  - path: scripts/resume-merged-release.ts
+    scope: project
+  - path: test/resume-merged-release.test.ts
+    scope: project
+  - path: test/release-caller.test.ts
+    scope: project
+tests[108]:
   - command: npm run typecheck
     scope: project
     provenance:
@@ -1244,11 +1255,29 @@ tests[106]:
       created_at: "2026-12-02T19:26:17.242Z"
       source_kind: local_mutation
       source_ref: fix/resumed-release-heading-date
-docs[5]:
+  - command: node --test --test-concurrency=2 test/resume-merged-release.test.ts test/release-caller.test.ts test/release-hook-grammar.test.ts test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/release-permissions-docs.test.ts test/release-recovery-signer.test.ts test/changelog-sections.test.ts test/attestation-union.test.ts test/release-caller-attestation.test.ts test/verify-release-changelog-date.test.ts
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-03T00:13:03.181Z"
+      source_kind: local_mutation
+      source_ref: fix/resumed-release-heading-date
+  - command: node --test --test-concurrency=2 test/resume-merged-release.test.ts test/release-caller.test.ts
+    scope: project
+    timeout_seconds: 240
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-03T00:13:11.062Z"
+      source_kind: local_mutation
+      source_ref: fix/resumed-release-heading-date
+docs[6]:
   - path: .coderabbit.yaml
     scope: project
     note: Pinned shell corpus and shared release construct decisions
   - path: CHANGELOG.md
+    scope: project
+  - path: docs/release-migration.md
     scope: project
   - path: docs/reusable-release.md
     scope: project
