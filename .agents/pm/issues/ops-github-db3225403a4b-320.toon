@@ -6,13 +6,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-03T02:43:50.296Z"
+updated_at: "2026-12-03T02:58:04.419Z"
 author: pm-github
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
 actual_result: Both probes refuse the old receipt against the new branch head.
-comments[52]{created_at,author,text}:
+comments[54]{created_at,author,text}:
   "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
   "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
   "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
@@ -65,12 +65,14 @@ comments[52]{created_at,author,text}:
   "2026-12-03T02:43:14.952Z",codex-sol,"Adapter revert proofs in a disposable copy. PRRT_kwDOTOTl1M6-cpft: accepting completion from the description hides live journaled work and returns pending=false. PRRT_kwDOTOTl1M6-cpf2: matching before fetching PR details rejects a valid retirement for the exact merged SHA. GitHub list records omit merged while detail records include it. PRRT_kwDOTOTl1M6-cpf8: removing the leased-refresh admission path restores the staged-push retirement error after main and caller inputs change. Each reverted run exited 1 and each restored run exited 0."
   "2026-12-03T02:43:18.020Z",codex-sol,"Staged heads stay open and keep their journal. Current-main reconciliation grants fresh preparation through the normal leased refresh, including after an explicit retirement request, while a stale trigger cannot grant that transition. Merge 3600a02 also preserves main’s heading date check and exact-tag dispatch for comment-backed receipts. Strict tracker health reports installed extension host version skew between pm-cli 2026.11.24 and pm-github 2026.12.2. The dependency pins and unrelated items are outside this review."
   "2026-12-03T02:43:50.295Z",codex-sol,"Pinned linked selection 13 passed 227/227 tests with zero test skips or failures. It ran only test/release-continuation-adapter.test.ts and test/daily-release-workflow.test.ts with two workers and telemetry disabled. Build and test typecheck passed, and the build left tracked dist unchanged. Lint passed, the docstring gate covered 539 declarations in 57 files, duplication found zero clones across 169 sources, and the publish attestation gate verified the workflow’s single publish invocation."
+  "2026-12-03T02:56:53.246Z",codex-sol,"Exact head 2999f38 failed both Linux jobs on the same release-review assertion. The older compatibility test extracts the production selector from gh --jq. Restored that transport in the workflow while keeping cursor validation, bounded pagination and a mandatory terminal page before any thread resolution. The scoped test file remains unchanged. Both audit gates report zero vulnerabilities."
+  "2026-12-03T02:58:04.419Z",codex-sol,"Linked selection 14 passed 95/95 with zero skips over test/daily-release-workflow.test.ts and test/release-review.test.ts. Reverting only the selector transport to 2999f38 failed the existing selector test with missing review selector. Restoring it passed. Independent PRRT_kwDOTOTl1M6-cpfm and PRRT_kwDOTOTl1M6-cpfq reverts still failed on preflight and empty-cursor behavior, respectively. Restoring each passed. Build, test typecheck, lint and publish attestation passed again."
 files[4]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
   test/daily-release-workflow.test.ts,project
   test/release-continuation-adapter.test.ts,project
-tests[13]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[14]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/changelog-sections.test.ts test/compatibility-floor.test.ts test/daily-release-workflow.test.ts test/dependency-contract.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-discovery-evidence.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-review.test.ts test/release-runtime.test.ts test/release-workflow.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-sections.test.ts test/identity-audit.test.ts,project,1200,codex-agent,"2026-11-30T17:21:25.328Z",local_mutation,fix/candidate-refresh-interrupted-receipt
   node --test --test-concurrency=2 --test-name-pattern=refresh test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts,project,300,codex-agent,"2026-11-30T18:52:00.663Z",local_mutation,fix/candidate-refresh-interrupted-receipt
   "node --test --test-concurrency=2 --test-name-pattern=\"refresh|actual protected-PR request shell|durable receipt before|merged release whose receipt|marker-free merged recovery\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts",project,300,codex-agent,"2026-11-30T20:55:19.122Z",local_mutation,fix/candidate-refresh-interrupted-receipt
@@ -84,6 +86,7 @@ tests[13]{command,scope,timeout_seconds,provenance{author,created_at,source_kind
   "node --test --test-concurrency=2 --test-name-pattern=\"main movement during final|squash rechecks all journal|refresh recovery closes|staging retries require|new supersession plans|guarded bot thread cleanup|workflow binds superseded targets|shared release selector\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/release-review.test.ts",project,300,codex-agent,"2026-12-01T04:19:08.558Z",local_mutation,fix/candidate-refresh-interrupted-receipt
   "node --test --test-concurrency=2 --test-name-pattern=\"rechecks the successor independently|idle discovery batches|entry point confirms durable receipt|journal pages together|refresh recovery closes|guarded bot thread cleanup|workflow binds superseded targets|in-scope release guide|canonical attestation auditor\" test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts",project,300,codex-agent,"2026-12-01T05:03:13.507Z",local_mutation,fix/candidate-refresh-interrupted-receipt
   node --test --test-concurrency=2 test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts,project,420,codex-agent,"2026-12-02T04:57:29.237Z",local_mutation,fix/candidate-refresh-interrupted-receipt
+  node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-review.test.ts,project,420,codex-sol,"2026-12-03T02:56:55.177Z",local_mutation,fix/candidate-refresh-interrupted-receipt
 docs[1]{path,scope}:
   docs/reusable-release.md,project
 github_close_reason: ""

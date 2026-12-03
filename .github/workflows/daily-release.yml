@@ -1248,19 +1248,29 @@ jobs:
           for ((page_number = 1; page_number <= 50; page_number++)); do
             args=(-f query="$query" -F o="$owner" -F r="$repo" -F n="$pr_number")
             if [[ -n "$cursor" ]]; then args+=(-f endCursor="$cursor"); fi
-            page="$(gh api graphql "${args[@]}")"
-            threads="$(jq -ce '
-              if (.errors // [] | length) != 0 then error("Review thread query failed") else
-                .data.repository.pullRequest.reviewThreads
-                | if (.nodes | type) != "array" or (.pageInfo.hasNextPage | type) != "boolean"
-                  then error("Incomplete review threads") else . end
-              end' <<< "$page")"
-            thread_pages+=("$threads")
-            if [[ "$(jq -r '.pageInfo.hasNextPage' <<< "$threads")" == false ]]; then
+            page="$(gh api graphql "${args[@]}" \
+              --jq '.data.repository.pullRequest.reviewThreads
+                | if (.nodes | type) != "array" then error("Incomplete review threads") else . end
+                | (.pageInfo // empty | @json),
+                  (.nodes[]
+                  | select(.isResolved==false)
+                  | select(.comments.totalCount ==
+                           ([.comments.nodes[]?] | length))
+                  | select(.comments.nodes | length > 0)
+                  | select(all(.comments.nodes[];
+                      .author.__typename == "Bot" and
+                      (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+                  | .id)')"
+            # The first line is pagination metadata. Thread IDs are used only
+            # after the final page has been confirmed.
+            page_info="${page%%$'\n'*}"
+            has_next="$(jq -er '.hasNextPage | select(type == "boolean") | tostring' <<< "$page_info")"
+            thread_pages+=("$page")
+            if [[ "$has_next" == false ]]; then
               complete=true
               break
             fi
-            if ! cursor="$(jq -er '.pageInfo.endCursor | select(type == "string" and length > 0)' <<< "$threads")"; then
+            if ! cursor="$(jq -er '.endCursor | select(type == "string" and length > 0)' <<< "$page_info")"; then
               echo "::error::Missing review-thread cursor for release PR #$pr_number" >&2
               exit 1
             fi
@@ -1276,15 +1286,11 @@ jobs:
             echo "::error::Could not read all review-thread pages for release PR #$pr_number" >&2
             exit 1
           fi
-          unresolved="$(printf '%s\n' "${thread_pages[@]}" | jq -r '.nodes[]
-              | select(.isResolved==false)
-              | select(.comments.totalCount ==
-                       ([.comments.nodes[]?] | length))
-              | select(.comments.nodes | length > 0)
-              | select(all(.comments.nodes[];
-                  .author.__typename == "Bot" and
-                  (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-              | .id')"
+          unresolved=
+          for page in "${thread_pages[@]}"; do
+            page_info="${page%%$'\n'*}"
+            unresolved+="${page#"$page_info"}"$'\n'
+          done
           while IFS= read -r thread_id; do
             [[ -z "$thread_id" ]] && continue
             resolved=false
@@ -1389,19 +1395,29 @@ jobs:
           for ((page_number = 1; page_number <= 50; page_number++)); do
             args=(-f query="$query" -F o="$owner" -F r="$repo" -F n="$pr_number")
             if [[ -n "$cursor" ]]; then args+=(-f endCursor="$cursor"); fi
-            page="$(gh api graphql "${args[@]}")"
-            threads="$(jq -ce '
-              if (.errors // [] | length) != 0 then error("Review thread query failed") else
-                .data.repository.pullRequest.reviewThreads
-                | if (.nodes | type) != "array" or (.pageInfo.hasNextPage | type) != "boolean"
-                  then error("Incomplete review threads") else . end
-              end' <<< "$page")"
-            thread_pages+=("$threads")
-            if [[ "$(jq -r '.pageInfo.hasNextPage' <<< "$threads")" == false ]]; then
+            page="$(gh api graphql "${args[@]}" \
+              --jq '.data.repository.pullRequest.reviewThreads
+                | if (.nodes | type) != "array" then error("Incomplete review threads") else . end
+                | (.pageInfo // empty | @json),
+                  (.nodes[]
+                  | select(.isResolved==false)
+                  | select(.comments.totalCount ==
+                           ([.comments.nodes[]?] | length))
+                  | select(.comments.nodes | length > 0)
+                  | select(all(.comments.nodes[];
+                      .author.__typename == "Bot" and
+                      (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+                  | .id)')"
+            # The first line is pagination metadata. Thread IDs are used only
+            # after the final page has been confirmed.
+            page_info="${page%%$'\n'*}"
+            has_next="$(jq -er '.hasNextPage | select(type == "boolean") | tostring' <<< "$page_info")"
+            thread_pages+=("$page")
+            if [[ "$has_next" == false ]]; then
               complete=true
               break
             fi
-            if ! cursor="$(jq -er '.pageInfo.endCursor | select(type == "string" and length > 0)' <<< "$threads")"; then
+            if ! cursor="$(jq -er '.endCursor | select(type == "string" and length > 0)' <<< "$page_info")"; then
               echo "::error::Missing review-thread cursor for release PR #$pr_number" >&2
               exit 1
             fi
@@ -1417,15 +1433,11 @@ jobs:
             echo "::error::Could not read all review-thread pages for release PR #$pr_number" >&2
             exit 1
           fi
-          unresolved="$(printf '%s\n' "${thread_pages[@]}" | jq -r '.nodes[]
-              | select(.isResolved==false)
-              | select(.comments.totalCount ==
-                       ([.comments.nodes[]?] | length))
-              | select(.comments.nodes | length > 0)
-              | select(all(.comments.nodes[];
-                  .author.__typename == "Bot" and
-                  (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-              | .id')"
+          unresolved=
+          for page in "${thread_pages[@]}"; do
+            page_info="${page%%$'\n'*}"
+            unresolved+="${page#"$page_info"}"$'\n'
+          done
           while IFS= read -r thread_id; do
             [[ -z "$thread_id" ]] && continue
             resolved=false

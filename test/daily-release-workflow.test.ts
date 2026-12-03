@@ -213,7 +213,15 @@ if [ "$request" -gt 0 ]; then
   [ "\${12}" = "endCursor=$expected" ] || exit 9
 fi
 printf '%s\\n' "$request" >> "$REVIEW_FIXTURE/pages-read"
-jq -ec --argjson request "$request" '.[$request]' "$REVIEW_FIXTURE/threads.json"
+payload=$(jq -ec --argjson request "$request" '.[$request]' "$REVIEW_FIXTURE/threads.json") || exit
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--jq" ]; then
+    printf '%s\\n' "$payload" | jq -r "$2"
+    exit
+  fi
+  shift
+done
+exit 9
 `, { mode: 0o755 });
     writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$REVIEW_FIXTURE/sleeps"\n', { mode: 0o755 });
     const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
