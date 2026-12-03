@@ -183,15 +183,16 @@ export async function discoverCandidatePrs(repository: string, base: string, api
   const archived = eligible.filter(issue => issue.state === "closed");
   const history = workflow && archived.length >= archiveBatchSize ? await journalArchives(repository, archived.map(issue => issue.number), api) : new Map<number, { pr: RestPr; comments: string[] }>();
   const result: RestPr[] = [];
+  const participates = (pr: RestPr) => scope !== "active"
+    || decideReceiptTransition([receiptTransitionFacts(pr)], { operation: "probe", operator: false }).kind === "leader";
   for (const issue of eligible) {
     const snapshot = history.get(issue.number);
     if (workflow && snapshot?.pr.state === "closed" &&
-      ((scope === "active" && !snapshot.pr.merged) ||
+      (!participates(snapshot.pr) ||
         !ownsContinuationPr(identity(snapshot.pr), repository, base) ||
         !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments, scope === "operator").receipt)) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
-    if (scope === "active" && pr.state === "closed" && !pr.merged) continue;
-    if (ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
+    if (participates(pr) && ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
   }
   return result;
 }
@@ -433,40 +434,122 @@ function completedCandidateBody(receipt: CandidateReceipt, pr: RestPr): string {
 // from the server-recorded journal time for an interrupted receive to settle.
 const stagedPushLeaseMs = 24 * 60 * 60_000;
 
-/** Find every journaled push that could move the exact current release head. */
-function stagedPushes(pr: RestPr, repository: string, comments: WorkflowComment[]): WorkflowComment[] {
-  return comments.filter(({ body }) => {
+type PushLease = "none" | "in-flight" | "expired-unverified" | "expired-verified";
+
+/** Authenticated PR and preparation facts used for release admission and retirement. */
+export interface ReceiptTransitionFacts {
+  number: number;
+  state: "open" | "merged" | "closed-unmerged";
+  head: string;
+  receiptHead?: string;
+  mergeSha: string | null;
+  landedFrom?: readonly string[];
+  supersededHeads?: Readonly<Record<string, string>>;
+  lease?: PushLease;
+  artifact?: "available" | "missing";
+}
+
+type ReceiptTransitionRequest =
+  | { operation: "probe"; operator: boolean }
+  | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
+  | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean };
+
+type ReceiptTransition =
+  | { kind: "leader"; number: number }
+  | { kind: "retire"; targets: { number: number; reason: string; expiredLease: boolean }[] }
+  | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push"; freshPreparation?: boolean }
+  | { kind: "refuse"; reason: string };
+
+/** Apply the receipt transition matrix without remote reads or mutations. */
+export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition {
+  if (request.operation === "probe") {
+    const active = request.operator ? receipts : receipts.filter(receipt => receipt.state !== "closed-unmerged");
+    if (!active.length) return { kind: "hold", reason: "no-receipt" };
+    if (active.some(receipt => receipt.receiptHead !== undefined && receipt.receiptHead !== receipt.head)) {
+      return { kind: "refuse", reason: "Release receipt does not match its live head" };
+    }
+    const leaders = active.filter(candidate => active.every(other => {
+      if (other === candidate) return true;
+      const recordedHead = candidate.supersededHeads?.[other.number];
+      return candidate.state !== "closed-unmerged" && (!request.operator || candidate.state === "merged")
+        && other.state !== "merged" && !!recordedHead
+        && (recordedHead === other.head || !!other.landedFrom?.includes(recordedHead));
+    }));
+    if (leaders.length === 1) return { kind: "leader", number: leaders[0].number };
+    return { kind: "refuse", reason: "Multiple pending release intents; reconcile explicitly before admitting more work" };
+  }
+
+  if (!receipts.length) return { kind: "hold", reason: "no-receipt" };
+  if (request.operation === "recover-expired-artifact") {
+    if (receipts.length !== 1) return { kind: "refuse", reason: "Expired artifact recovery requires a unique release receipt" };
+    const [receipt] = receipts;
+    if (receipt.state !== "open" || receipt.artifact !== "missing" || receipt.lease === "none") {
+      return { kind: "leader", number: receipt.number };
+    }
+    if (!request.currentMain) return { kind: "hold", reason: "stale-trigger" };
+  }
+
+  if (receipts.some(receipt => receipt.state === "merged" && !/^[a-f0-9]{40}$/.test(receipt.mergeSha ?? ""))) {
+    return { kind: "refuse", reason: "Cannot retire a merged release without its exact merge SHA" };
+  }
+  if (request.operation === "retire" && request.requireExpiredLease && receipts.some(receipt => receipt.lease !== "expired-verified")) {
+    return { kind: "refuse", reason: "Staged refresh evidence changed before retirement." };
+  }
+  if (receipts.some(receipt => receipt.lease !== "none" && receipt.lease !== "expired-verified")) {
+    return { kind: "hold", reason: "staged-push",
+      freshPreparation: request.operation === "retire" && request.mainAdvanced === true && receipts.length === 1
+        && receipts[0].state === "open" && receipts[0].lease === "in-flight" };
+  }
+  return { kind: "retire", targets: receipts.map(receipt => ({
+    number: receipt.number, reason: request.reason, expiredLease: receipt.lease === "expired-verified",
+  })) };
+}
+
+/** Normalize live PR identity for the matrix. */
+function receiptTransitionFacts(pr: RestPr): ReceiptTransitionFacts {
+  return { number: pr.number, head: pr.head.sha, mergeSha: pr.merge_commit_sha,
+    state: pr.merged ? "merged" : pr.state === "open" ? "open" : "closed-unmerged" };
+}
+
+/** Find all pushes with a lease from the current head and verify the ref after expiry. */
+async function readPushLease(pr: RestPr, repository: string, comments: WorkflowComment[], checkedAt: number, api: ReleaseApi): Promise<PushLease> {
+  const staged = comments.filter(({ body }) => {
     if (!body.startsWith(refreshMarker)) return false;
     const intent = decodeRefresh(body, pr, repository);
     return intent.oldHead === pr.head.sha && intent.next.candidate.headSha !== pr.head.sha;
   });
-}
-
-/** Require every outgoing lease to have elapsed and the authoritative release ref to still hold the old head. */
-async function stagedPushesExpired(pr: RestPr, repository: string, staged: WorkflowComment[], checkedAt: number, api: ReleaseApi): Promise<boolean> {
-  if (!staged.length || !staged.every(({ created_at }) => checkedAt - Date.parse(created_at) > stagedPushLeaseMs)) return false;
+  if (!staged.length) return "none";
+  if (!staged.every(({ created_at }) => checkedAt - Date.parse(created_at) > stagedPushLeaseMs)) return "in-flight";
   const ref = await api(`repos/${repository}/git/ref/heads/${pr.head.ref}`) as { ref: string; object: { type: string; sha: string } } | null;
-  return ref?.ref === `refs/heads/${pr.head.ref}` && ref.object?.type === "commit" && ref.object.sha === pr.head.sha;
+  return ref?.ref === `refs/heads/${pr.head.ref}` && ref.object?.type === "commit" && ref.object.sha === pr.head.sha
+    ? "expired-verified" : "expired-unverified";
 }
 
-/** A live push lease defers supersession cleanup without invalidating the successor. */
+/** An unverified push lease defers retirement without invalidating a successor. */
 class StagedPushError extends Error {}
 
-/** Never close a release head while a staged writer can still move it. */
-async function assertNoStagedPush(pr: RestPr, repository: string, comments: WorkflowComment[], api: ReleaseApi, checkedAt?: number): Promise<void> {
-  const staged = stagedPushes(pr, repository, comments);
-  if (checkedAt === undefined ? staged.length > 0 : !await stagedPushesExpired(pr, repository, staged, checkedAt, api)) {
+/** Preserve the planning boundary when rechecking leases immediately before a write. */
+interface RetirementCheck { checkedAt: number; requireExpiredLease: boolean; requireDisabled?: boolean }
+
+/** Re-evaluate the matrix at each retirement write, using fresh comments and the exact remote ref. */
+async function assertRetirementLease(pr: RestPr, repository: string, comments: WorkflowComment[], checkedAt: number, api: ReleaseApi,
+  reason: string, requireExpiredLease = false): Promise<void> {
+  const lease = await readPushLease(pr, repository, comments, checkedAt, api);
+  const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), lease }], { operation: "retire", reason, requireExpiredLease });
+  if (decision.kind === "refuse") throw new Error(decision.reason);
+  if (decision.kind !== "retire") {
     throw new StagedPushError("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
   }
 }
 
 /** Append a terminal record and confirm it before reporting completion or closing an open PR. */
-async function recordTerminalJournal(pr: RestPr, repository: string, body: string, api: ReleaseApi, leaseCheckedAt?: number): Promise<void> {
+async function recordTerminalJournal(pr: RestPr, repository: string, body: string, api: ReleaseApi,
+  retirement?: RetirementCheck): Promise<void> {
   const endpoint = `repos/${repository}/issues/${pr.number}/comments`;
   const comments = await workflowCommentRecords(pr, repository, api);
-  if (pr.state === "open") await assertNoStagedPush(pr, repository, comments, api, leaseCheckedAt);
+  if (retirement) await assertRetirementLease(pr, repository, comments, retirement.checkedAt, api, body, retirement.requireExpiredLease);
   if (!comments.some(comment => comment.body === body)) {
-    await checkCandidateState(pr, repository, api, leaseCheckedAt !== undefined);
+    await checkCandidateState(pr, repository, api, retirement?.requireDisabled);
     await api(endpoint, "POST", { body });
   }
   if (!(await workflowComments(pr, repository, api)).includes(body)) throw new Error("Release receipt retirement or completion was not confirmed");
@@ -485,21 +568,22 @@ function expiredRefreshRetirementReason(candidate: ReleaseCandidate): string {
 }
 
 /** Retire only a freshly owned intent and confirm persistence before allowing new admission. */
-async function retireReceipt(pr: RestPr, repository: string, reason: string, api: ReleaseApi, selected?: CandidateReceipt, journal?: string | null, leaseCheckedAt?: number): Promise<string> {
+async function retireReceipt(pr: RestPr, repository: string, reason: string, api: ReleaseApi, selected?: CandidateReceipt, journal?: string | null, retirement?: RetirementCheck): Promise<string> {
   const receipt = selected ?? parseCandidateReceipt(pr.body ?? "");
   if (receipt && (receipt.candidate.repository !== repository || receipt.candidate.headSha !== pr.head.sha)) {
     throw new Error("Release receipt does not match the retirement head");
   }
   if (selected && journal) {
-    const merge = pr.merge_commit_sha;
-    if (pr.merged && !/^[a-f0-9]{40}$/.test(merge ?? "")) throw new Error("Cannot retire a merged release without its exact merge SHA");
-    const body = retiredCandidateBody(selected, reason) + (pr.merged ? retiredMergeMarker + merge + "\n-->" : "");
-    await recordTerminalJournal(pr, repository, body, api, leaseCheckedAt);
+    const body = retiredCandidateBody(selected, reason) + (pr.merged ? retiredMergeMarker + pr.merge_commit_sha + "\n-->" : "");
+    await recordTerminalJournal(pr, repository, body, api, retirement);
     return body;
   }
+  if (retirement) await assertRetirementLease(pr, repository, await workflowCommentRecords(pr, repository, api),
+    retirement.checkedAt, api, reason, retirement.requireExpiredLease);
   const originalBody = pr.body, head = pr.head.sha, state = pr.state, merged = pr.merged;
   const current = await api("repos/" + repository + "/pulls/" + pr.number) as RestPr;
-  if (!ownsContinuationPr(identity(current), repository, "main") || current.head.sha !== head || current.body !== originalBody || current.state !== state || current.merged !== merged) throw new Error("Release intent changed before retirement");
+  if (!ownsContinuationPr(identity(current), repository, "main") || current.head.sha !== head || current.body !== originalBody || current.state !== state || current.merged !== merged
+    || (retirement?.requireDisabled && current.auto_merge !== null)) throw new Error("Release intent changed before retirement");
   if (reason.startsWith("Superseded by release PR #")) {
     if (originalBody === reason) return originalBody;
     if (/^Superseded by release PR #[1-9]\d*\.$/.test(originalBody ?? "")) throw new Error("Supersession retirement belongs to a different successor");
@@ -531,18 +615,18 @@ async function retiredBranchBody(pr: RestPr, repository: string, api: ReleaseApi
 
 /** Re-read the retired head before closing and verify the outcome before admitting new work. */
 async function closeRetiredCandidate(pr: RestPr, repository: string, retirement: string, api: ReleaseApi, journal: string | null | undefined,
-  assertSuccessor?: () => Promise<void>, leaseCheckedAt?: number): Promise<void> {
+  assertSuccessor?: () => Promise<void>, lease?: RetirementCheck): Promise<void> {
   const path = `repos/${repository}/pulls/${pr.number}`;
   const sameHead = (live: RestPr) => ownsContinuationPr(identity(live), repository, "main")
     && live.head.ref === pr.head.ref && live.head.sha === pr.head.sha && !live.merged;
-  if (journal) {
-    const comments = await workflowCommentRecords(pr, repository, api);
-    await assertNoStagedPush(pr, repository, comments, api, leaseCheckedAt);
-    if (!comments.some(comment => comment.body === retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
-  }
   if (assertSuccessor) await assertSuccessor();
+  if (journal || lease) {
+    const comments = await workflowCommentRecords(pr, repository, api);
+    if (lease) await assertRetirementLease(pr, repository, comments, lease.checkedAt, api, retirement, lease.requireExpiredLease);
+    if (journal && !comments.some(comment => comment.body === retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
+  }
   const live = await api(path) as RestPr;
-  if (!sameHead(live) || live.state !== "open" || (leaseCheckedAt !== undefined && live.auto_merge !== null)) throw new Error("Release head changed before retirement closure");
+  if (!sameHead(live) || live.state !== "open" || (lease?.requireDisabled && live.auto_merge !== null)) throw new Error("Release head changed before retirement closure");
   await api(path, "PATCH", { state: "closed" });
   const closed = await api(path) as RestPr;
   if (!sameHead(closed) || closed.state !== "closed"
@@ -745,11 +829,17 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: string; pr: RestPr; mai
     && selected.intent.next.candidate.headSha !== pr.head.sha) {
     earlyArtifact = await readArtifact();
     if (earlyArtifact === null || earlyArtifact.expired === true) {
-      const staged = stagedPushes(pr, options.repository, await workflowCommentRecords(pr, options.repository, api));
-      if (options.triggerSha !== main.object.sha || !await stagedPushesExpired(pr, options.repository, staged, Date.parse(options.now), api)) {
-        return { ...recovery, action: "wait-refresh" };
+      const currentMain = options.triggerSha === main.object.sha;
+      const lease = currentMain
+        ? await readPushLease(pr, options.repository, await workflowCommentRecords(pr, options.repository, api), Date.parse(options.now), api)
+        : undefined;
+      const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), lease, artifact: "missing" }], {
+        operation: "recover-expired-artifact", currentMain, reason: expiredRefreshRetirementReason(c),
+      });
+      if (decision.kind === "retire") {
+        return { ...recovery, action: await inspectUnpublishedRetirement(pr, c, options, metadata.default_branch, api, readRegistry), expiredRefresh: true };
       }
-      return { ...recovery, action: await inspectUnpublishedRetirement(pr, c, options, metadata.default_branch, api, readRegistry), expiredRefresh: true };
+      if (decision.kind !== "leader") return { ...recovery, action: "wait-refresh" };
     }
   }
   if (selected.retirementPending) throw new Error("Unpublished release retirement was recorded before closure. Retry retire-unpublished.");
@@ -943,9 +1033,9 @@ export async function closeSuperseded(numbers: number[], successor: number, repo
       const comments = workflow ? await workflowCommentRecords(pr, repository, api) : [];
       const selected = workflow ? selectFromJournal(pr, repository, workflow, comments.map(comment => comment.body), reason) : undefined;
       await assertCurrentSuccessor();
-      await assertNoStagedPush(pr, repository, comments, api);
-      const retirement = await retireReceipt(pr, repository, reason, api, selected?.receipt ?? undefined, selected?.journal);
-      await closeRetiredCandidate(pr, repository, retirement, api, selected?.journal, assertCurrentSuccessor);
+      const lease = workflow ? { checkedAt: Date.now(), requireExpiredLease: false } : undefined;
+      const retirement = await retireReceipt(pr, repository, reason, api, selected?.receipt ?? undefined, selected?.journal, lease);
+      await closeRetiredCandidate(pr, repository, retirement, api, selected?.journal, assertCurrentSuccessor, lease);
     } catch (error) {
       if (!(error instanceof StagedPushError)) throw new Error(`Could not retire or close superseded release PR #${number}`, { cause: error });
       process.stdout.write(`::warning::Superseded release PR #${number} remains open for follow-up: ${error.message}\n`);
@@ -1114,7 +1204,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       || body !== observed.body || !receipt || receipt.candidate.repository !== repository || receipt.candidate.headSha !== head) throw new Error("Retired release branch identity changed");
     return;
   }
-  if (mode === "request" || mode === "finish-refresh" || mode === "stage-refresh") {
+  if (mode === "request" || mode === "record-request" || mode === "finish-refresh" || mode === "stage-refresh") {
     const candidate = JSON.parse(readFileSync(join(handoff, "candidate.json"), "utf8")) as ReleaseCandidate;
     const receipt = checkedReceipt({ candidate, artifactId: Number(required("ARTIFACT_ID")) });
     const number = required("RELEASE_PR_NUMBER");
@@ -1169,7 +1259,15 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
         || (selected.intent && JSON.stringify(selected.receipt) !== JSON.stringify(receipt))) throw new Error("Prepared release receipt changed");
       verifyDownloadedReceipt(handoff, receipt);
       await checkCandidateState(pr, repository, githubApi);
-      journal ??= await recordCandidateJournal(pr, repository, selected.receipt, receipt);
+      if (!journal) {
+        const superseded = mode === "record-request" ? (process.env.SUPERSEDED_PR_NUMBERS ?? "").split(" ").filter(Boolean).map(Number) : [];
+        const heads = superseded.length ? preparedSupersessionHeads(superseded) : undefined;
+        journal = await recordCandidateJournal(pr, repository, selected.receipt, receipt, superseded, heads);
+      }
+    }
+    if (mode === "record-request") {
+      await confirmSelectedCandidate(pr, receipt, journal!, false);
+      return;
     }
     await requestVerifiedMerge(repository, number, receipt, handoff, journal);
     return;
@@ -1179,32 +1277,30 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const open = new Set<number>();
   if (mode === "probe") {
     const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
-    const candidates: { number: number; head: string; merged: boolean; receipt: CandidateReceipt;
-      landedFrom?: string; supersededHeads?: Record<string, string> }[] = [];
+    const candidates = new Map<number, CandidateReceipt>();
+    const facts: ReceiptTransitionFacts[] = [];
     for (const pr of prs) {
       if (pr.state === "open") open.add(pr.number);
-      const selected = await selectCandidate(pr, repository, workflow, githubApi, true);
+      const comments = await workflowComments(pr, repository, githubApi);
+      const selected = selectFromJournal(pr, repository, workflow, comments, true);
       if (selected.journal) await checkCandidateState(pr, repository, githubApi);
-      if (selected.receipt) candidates.push({ number: pr.number, head: pr.head.sha, merged: pr.merged, receipt: selected.receipt,
-        landedFrom: selected.pushed ? selected.intent?.oldHead : undefined,
-        supersededHeads: selected.pushed ? selected.intent?.supersededHeads : undefined });
+      if (!selected.receipt) continue;
+      const currentReceipt = JSON.stringify(selected.receipt);
+      const landed = comments.filter(body => body.startsWith(refreshMarker))
+        .map(body => decodeRefresh(body, pr, repository))
+        .filter(intent => intent.next.candidate.headSha === pr.head.sha && JSON.stringify(intent.next) === currentReceipt);
+      facts.push({ ...receiptTransitionFacts(pr), receiptHead: selected.receipt.candidate.headSha,
+        landedFrom: landed.map(intent => intent.oldHead), supersededHeads: landed.at(-1)?.supersededHeads });
+      candidates.set(pr.number, selected.receipt);
     }
-    if (!candidates.length) {
+    const decision = decideReceiptTransition(facts, { operation: "probe", operator: options.retireUnpublished });
+    if (decision.kind === "refuse") throw new Error(decision.reason);
+    if (decision.kind !== "leader") {
       if (process.env.GITHUB_REF?.startsWith("refs/tags/")) throw new Error("Tag dispatch has no owned active receipt. Inspect the release PR on main.");
       output("pending", "false"); return;
     }
-    const leaders = candidates.filter(candidate => candidates.every(other => {
-      if (other === candidate) return true;
-      const preparedHead = candidate.supersededHeads?.[other.number];
-      if (!preparedHead || other.merged) return false;
-      // Reconcile a merged successor even when the predecessor consumed its staged lease.
-      // Closure still requires the exact prepared head.
-      if (candidate.merged) return preparedHead === other.head || preparedHead === other.landedFrom;
-      return !options.retireUnpublished && open.has(other.number) && preparedHead === other.head;
-    }));
-    if (leaders.length !== 1) throw new Error("Multiple pending release intents; reconcile explicitly before admitting more work");
-    receipt = leaders[0].receipt;
-    Object.assign(options, { prNumber: leaders[0].number });
+    receipt = candidates.get(decision.number)!;
+    Object.assign(options, { prNumber: decision.number });
   } else {
     receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
     verifyDownloadedReceipt(handoff, receipt);
@@ -1229,35 +1325,38 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
       if (result.pr.state === "open" && !result.pr.merged) execFileSync("gh", ["pr", "merge", String(result.pr.number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
-      let leaseCheckedAt: number | undefined;
-      if (live.state === "open" && result.journal) {
-        const staged = stagedPushes(live, repository, await workflowCommentRecords(live, repository, githubApi));
-        if (result.expiredRefresh || (staged.length && options.retireUnpublished)) {
-          const checkedAt = Date.parse(options.now);
-          if (await stagedPushesExpired(live, repository, staged, checkedAt, githubApi)) leaseCheckedAt = checkedAt;
-        }
-        if (result.expiredRefresh && leaseCheckedAt === undefined) throw new StagedPushError("Staged refresh evidence changed before retirement.");
-        if (staged.length && leaseCheckedAt === undefined) {
-          await checkCandidateState(live, repository, githubApi, true);
-          process.stdout.write("::notice::Release head still has a staged push. Fresh preparation can refresh it under its exact head lease.\n");
-          output("pending", "false");
-          output("action", "refresh");
-          output("retired", "false");
-          return;
-        }
-      }
-      const reason = leaseCheckedAt !== undefined ? expiredRefreshRetirementReason(receipt.candidate)
+      const checkedAt = Date.parse(options.now);
+      const comments = await workflowCommentRecords(live, repository, githubApi);
+      const lease = await readPushLease(live, repository, comments, checkedAt, githubApi);
+      const reason = lease === "expired-verified" ? expiredRefreshRetirementReason(receipt.candidate)
         : result.action === "occupied"
           ? `Retired release ${receipt.candidate.tag}: npm already held ${receipt.candidate.packageName}@${receipt.candidate.version} before this candidate was prepared, without matching provenance. Fresh daily preparation is required; npm and tags were left untouched.`
           : result.action === "stranded" && result.pr.merged
             ? `Retired unpublished release ${receipt.candidate.tag}: ${receipt.candidate.configDigest !== options.configDigest ? "caller configuration changed" : "the squash parent, tree or package version differs from preparation"}. Fresh preparation is required and uses the previous published tag.`
             : unpublishedRetirementReason(receipt.candidate, result.action === "retire");
-      const retirement = await retireReceipt(live, repository, reason, githubApi, receipt, result.journal, leaseCheckedAt);
-      if (result.pr.state === "open") await closeRetiredCandidate(live, repository, retirement, githubApi, result.journal, undefined, leaseCheckedAt);
-      if (leaseCheckedAt !== undefined && process.env.GITHUB_STEP_SUMMARY) {
-        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Release PR #${live.number}: ${reason}\n`);
+      const decision = decideReceiptTransition([{ ...receiptTransitionFacts(live), lease }], {
+        operation: "retire", reason, requireExpiredLease: result.expiredRefresh, mainAdvanced: result.mainSha !== receipt.candidate.baseSha,
+      });
+      if (decision.kind === "refuse") throw new Error(decision.reason);
+      if (decision.kind === "hold") {
+        const refresh = decision.freshPreparation;
+        await checkCandidateState(live, repository, githubApi, live.state === "open");
+        process.stdout.write(`::notice::Release PR #${live.number} retains its receipt pending verification of the staged push lease.\n`);
+        output("pending", refresh ? "false" : "true");
+        output("action", refresh ? "refresh" : "wait-refresh");
+        output("retired", "false");
+        return;
       }
-      retired = true;
+      if (decision.kind === "retire") {
+        const [target] = decision.targets;
+        const leaseCheck = { checkedAt, requireExpiredLease: target.expiredLease, requireDisabled: live.state === "open" };
+        const retirement = await retireReceipt(live, repository, target.reason, githubApi, receipt, result.journal, leaseCheck);
+        if (live.state === "open") await closeRetiredCandidate(live, repository, retirement, githubApi, result.journal, undefined, leaseCheck);
+        if (target.expiredLease && process.env.GITHUB_STEP_SUMMARY) {
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Release PR #${live.number}: ${target.reason}\n`);
+        }
+        retired = true;
+      }
     }
     if (result.action === "occupied") process.stdout.write("::notice::Pre-existing npm coordinate " + receipt.candidate.packageName + "@" + receipt.candidate.version + "; " + (retired ? "candidate retired for fresh daily preparation; npm and tags were left untouched." : "wait for a run triggered at current main before retirement.") + "\n");
     else process.stdout.write("::warning::Release intent is stranded; " + (retired ? "unpublished receipt retired for fresh daily preparation." : "wait for a run triggered at current main before retirement.") + "\n");

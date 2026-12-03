@@ -1202,6 +1202,7 @@ jobs:
               --title "Release ${REPO_NAME} ${RELEASE_TAG}" \
               --body "Automated daily release metadata for \`${RELEASE_TAG}\`. The release gate passed before this PR was created; npm publication and tagging remain blocked until this protected PR is merged.")"
             pr_number="${pr_url##*/}"
+            RELEASE_PR_NUMBER="$pr_number" node "$CONTINUATION_SCRIPT" record-request
           else
             transition=finish-refresh
             if ! edit_error="$(gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" \

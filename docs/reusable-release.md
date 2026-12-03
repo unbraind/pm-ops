@@ -396,10 +396,11 @@ even if someone removed the description markers.
 The request and scheduled recovery check that live main still matches the
 prepared base. They read live main, the PR and all journal pages together
 before requesting exact-head squash. They verify the downloaded
-manifest, release notes and packed package against the selected receipt. Both
-paths require a complete review-thread read before resolving eligible bot-only
-threads. Both jobs retry each resolution up to three times and require GitHub
-to confirm it before proceeding to squash. Each attempt rechecks the thread
+manifest, release notes and packed package against the selected receipt. The
+request confirms the initial receipt before reading review threads, so recovery
+can select the PR if cleanup fails. Both paths require a complete review-thread
+read before resolving eligible bot-only threads. Both jobs retry each resolution
+up to three times and require GitHub to confirm it before proceeding to squash. Each attempt rechecks the thread
 and confirms the PR is still open, unmerged, and at the prepared head before
 resolving it. A human reply skips resolution. A failed thread or PR read uses
 the same retry budget.
@@ -425,39 +426,64 @@ comment pages. It re-reads each live candidate before acting. Unreadable or inco
 A terminal receipt stays terminal after a caller workflow rename. Active candidates
 still require the current caller identity.
 
-After the replacement head has confirmed squash auto-merge or has merged,
-scheduled recovery can replay its recorded supersession plan. Only targets
-still at their prepared heads qualify, including on an interrupted close retry.
-Each retirement and close rechecks the successor. The close re-reads the
-predecessor head after the successor check and verifies the outcome afterward.
-An outstanding push lease leaves the predecessor open and produces a warning
-for follow-up. The verified successor can continue to publication. If the lease
-lands, the merged successor still leads publication or operator retirement when
-its supersession plan records the source head of that lease. The workflow leaves
-the moved predecessor untouched. Older number-only plans remain readable but
-cannot authorize a close.
+### Receipt transition matrix
 
-The workflow serializes release runs in each repository. An interrupted Git
-push can still land after its runner stops. If an authenticated refresh still
-leases an open PR's current head, reconciliation leaves the PR open and
-admits fresh preparation under that same head lease. Operator retirement
-reports the same outcome while the staged push is outstanding. A staged push
-can expire more than 24 hours after GitHub recorded its journal comment. This
-window includes the hosted request job's maximum token lifetime and time for an
-interrupted push to settle. A new request-job attempt renews an unused lease in
-the journal while retaining the original preparation receipt. Reconciliation
-checks every staged push from the
-current head and verifies the remote release ref still holds that head before
-recording retirement and again before closure.
+The probe uses workflow-authenticated receipts from the same repository,
+caller and release branch. The following tables apply to each observed
+receipt and to the set of receipts found on a run.
 
-If the prior artifact has expired or disappeared, a run triggered at current
-`main` waits while any staged push could still land. Once the leases have
-expired, it checks that the exact candidate has no live publication, records
-that it was retired unpublished, and reports the reason in the run summary.
-A regular release run then admits fresh preparation from current `main` and
-reuses the closed branch only under its exact head lease. Publication and
-resumption still require the original preparation artifact. Explicit
-retirement can still record the exact head of a manually closed PR.
+| Fact | States |
+| --- | --- |
+| PR | Open, merged with an exact merge SHA, or closed without merge |
+| Head | Prepared head H, or a staged target J authenticated by a journal from H. A head outside the receipt and journal is refused. |
+| Outgoing push from the current head | None, in flight, expired with the exact ref verified, or expired without that proof |
+| Supersession | No record, legacy PR number only, exact predecessor head, recorded source of a landed target, or a different head |
+| Preparation artifact | Available for verification, missing or expired, or unread for inventory and explicit retirement |
+
+| Inventory | Decision |
+| --- | --- |
+| Empty | No pending release. A tag dispatch requires an active receipt. |
+| One active receipt | Select it and verify its current source and publication evidence. |
+| Multiple receipts | Only a unique open or merged successor can lead. It must record each other active PR at its current head or at a journaled source of that head. A merged predecessor always requires independent reconciliation. |
+| No unique successor | Refuse ambiguous intent. A legacy number-only plan never identifies a leader among competing receipts. |
+
+The ordinary probe excludes closed-unmerged receipts. The operator probe
+also sees them and can retire a manually closed PR. An open successor can lead
+ordinary recovery after a predecessor's staged H-to-J push lands. With
+competing receipts, operator retirement requires a merged successor. A merged
+successor can lead either probe after that same advance. Supersession cleanup still requires the predecessor to be open at the
+exact head recorded by a successor with confirmed squash auto-merge or a
+merge. A predecessor that moved to J stays untouched by that cleanup. Each
+write rechecks the successor and predecessor.
+
+| Outgoing lease from the current head | Retirement for open, merged, and closed-unmerged PRs |
+| --- | --- |
+| None, including at a landed target with no further push staged | Eligible for exact-head retirement |
+| In flight | Hold retirement |
+| Expired, remote ref missing or different | Hold retirement |
+| Expired, remote ref still at the current head | Eligible for exact-head retirement |
+
+A merged retirement also requires the exact merge SHA. All retirements require
+the applicable publication checks. An interrupted retirement of an open PR is
+recorded before closing it. The close rechecks the head, lease and retirement
+record. A push from the current head can expire more than 24 hours after
+GitHub recorded its journal entry. This covers the hosted request job's
+maximum token lifetime and time for an interrupted receive to settle. A new
+request-job attempt renews an unused lease.
+
+| Ordinary probe at an open head with a staged push | Decision |
+| --- | --- |
+| Available artifact, current `main` equals the prepared base | Pending. Skip fresh preparation. |
+| Available artifact, current `main` has advanced | Fresh preparation can refresh the PR under the exact head lease. |
+| Missing artifact, trigger behind current `main` or lease still unverified | Hold. |
+| Missing artifact, trigger at current `main` and expired lease verified | Verify that the exact candidate has no live publication, retire it, and admit fresh preparation. |
+
+Explicit retirement can proceed without the original preparation artifact.
+If an in-flight lease holds retirement and `main` has advanced, an open PR
+can still admit fresh preparation under the exact head lease. A manually
+closed or merged PR stays on hold until the lease check passes. Publication
+and resumption require the original preparation artifact. Fresh preparation
+can reuse a retired branch only under its exact head lease.
 
 ### Operator retirement
 

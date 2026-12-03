@@ -365,6 +365,13 @@ exit 9
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("the release guide requires a moved base for fresh preparation under an outstanding lease", () => {
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /\| Available artifact, current `main` equals the prepared base \| Pending\. Skip fresh preparation\. \|/);
+  assert.match(docs, /\| Available artifact, current `main` has advanced \| Fresh preparation can refresh the PR under the exact head lease\. \|/);
+  assert.match(docs, /\| Expired, remote ref missing or different \| Hold retirement \|/);
+});
+
 test("the in-scope release guide includes authenticated comments in active-intent inventory", () => {
   const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
   assert.match(docs, /active-intent inventory[\s\S]*workflow-authored comments[\s\S]*description-only count is a lower bound/);

@@ -14,7 +14,7 @@ import { assertNoNpmInstalls } from "./npm-bootstrap-contract.ts";
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
 import { publicationSettleMs, releaseConfigDigest, releaseDigest } from "../release-continuation.ts";
-import { candidateBody, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi, type CandidateReceipt } from "../scripts/release-continuation.ts";
+import { candidateBody, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, decideReceiptTransition, type ReceiptTransitionFacts, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi, type CandidateReceipt } from "../scripts/release-continuation.ts";
 
 /** Isolate the cryptographic network boundary in transport fixtures; real signed bundles have separate tests. */
 async function syntheticSignature(): Promise<void> {}
@@ -608,6 +608,7 @@ test("actual protected-PR request shell exits while CI is pending and never read
     const output = readFileSync(join(root, "output"), "utf8");
     assert.match(output, /pr_number=42/);
     const transition = /^transition=(.+)$/m.exec(output)?.[1];
+    assert.equal(readFileSync(join(root, "transitions"), "utf8"), "continuation.ts record-request\n");
     const submitted = spawnSync("bash", ["--noprofile", "--norc"], { input: submit, encoding: "utf8", timeout: 2000, env: { ...requestEnv, RELEASE_TRANSITION: transition, RELEASE_PR_NUMBER: "42" } });
     assert.equal(submitted.status, 0, submitted.stderr);
     assert.match(readFileSync(join(root, "transitions"), "utf8"), /continuation.ts request/);
@@ -814,7 +815,7 @@ test("an interrupted refresh before push preserves a legacy or verified body and
       assert.equal(await probeOutput(f), "pending=false\n");
       assert.equal(f.pr.body, previousBody);
     } else {
-      assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
+      assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
       assert.equal(f.pr.state, "open");
       assert.equal(f.state.comments.length, 1);
       assert.equal(f.pr.body, previousBody);
@@ -1545,7 +1546,7 @@ test("squash refuses a different journal that names the same receipt", async () 
 
 test("refresh recovery closes only prepared supersession targets across interruption boundaries", async () => {
   for (const phase of ["before-squash", "after-squash", "after-merge", "conflict", "operator", "stripped-journal", "advanced-target",
-    "late-advanced-target", "stale-receipt", "request", "advanced-request", "changed-request-plan", "wrong-successor", "unqueued-successor",
+    "late-advanced-target", "stale-receipt", "stale-retirement-request", "request", "advanced-request", "changed-request-plan", "wrong-successor", "unqueued-successor",
     "advanced-resume", "legacy-unbound"]) await withAdapter(async f => {
     process.env.SUPERSEDED_PR_NUMBERS = "43";
     process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 43: "7".repeat(40) });
@@ -1556,7 +1557,7 @@ test("refresh recovery closes only prepared supersession targets across interrup
     } else if (!["before-squash", "advanced-resume", "unqueued-successor"].includes(phase)) Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
     const target = { ...f.pr, number: 43, state: "open", merged: false, merged_at: null,
       head: { ...f.pr.head, sha: "7".repeat(40) } };
-    target.body = candidateBody({ candidate: { ...f.c, headSha: phase === "stale-receipt" ? "6".repeat(40) : target.head.sha }, artifactId: 21 });
+    target.body = candidateBody({ candidate: { ...f.c, headSha: phase.startsWith("stale-") ? "6".repeat(40) : target.head.sha }, artifactId: 21 });
     if (["advanced-target", "advanced-request"].includes(phase)) target.head.sha = "8".repeat(40);
     if (phase === "legacy-unbound") {
       const journal = f.state.comments[0], [prefix, json] = journal.body.split("\n");
@@ -1607,13 +1608,19 @@ test("refresh recovery closes only prepared supersession targets across interrup
       assert.deepEqual(mutations, []);
       return;
     }
-    if (["conflict", "operator", "advanced-target"].includes(phase)) {
+    if (["conflict", "operator"].includes(phase)) {
       await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
       assert.deepEqual(mutations, []);
       return;
     }
-    if (phase === "stale-receipt") {
-      await assert.rejects(runReleaseContinuation("probe"), (error: unknown) =>
+    if (phase === "stale-receipt" || phase === "advanced-target") {
+      await assert.rejects(runReleaseContinuation("probe"), /Release receipt does not match its live head/);
+      assert.deepEqual(mutations, []);
+      return;
+    }
+    if (phase === "stale-retirement-request") {
+      process.env.RELEASE_COMMIT = f.c.headSha;
+      await assert.rejects(runReleaseContinuation("supersede"), (error: unknown) =>
         error instanceof Error && error.cause instanceof Error && error.cause.message === "Release receipt does not match the retirement head");
       assert.deepEqual(mutations, []);
       return;
@@ -1650,8 +1657,113 @@ test("refresh recovery closes only prepared supersession targets across interrup
   });
 });
 
+const receiptStates = ["open", "merged", "closed-unmerged"] as const;
+const receiptLeases = ["none", "in-flight", "expired-unverified", "expired-verified"] as const;
+const receiptArtifacts = ["available", "missing", undefined] as const;
+const receiptHeads = ["H", "J"] as const;
+const supersessionRecords = ["none", "number-only", "current", "source", "unrelated"] as const;
+const mergeSha = "a".repeat(40);
+
+/** Generate all observations of a receipt in the documented matrix. */
+function receiptMatrix(number: number): ReceiptTransitionFacts[] {
+  return receiptStates.flatMap(state => receiptHeads.flatMap(head => receiptLeases.flatMap(lease => receiptArtifacts.map(artifact => ({
+    number, state, head: number + head, receiptHead: number + head, mergeSha: state === "merged" ? mergeSha : null,
+    landedFrom: head === "J" ? [number + "H"] : [], lease, artifact,
+  })))));
+}
+
+/** Construct a directed supersession record from one cell of the inventory matrix. */
+function supersessionRecord(record: typeof supersessionRecords[number], other: ReceiptTransitionFacts) {
+  switch (record) {
+    case "none": return undefined;
+    case "number-only": return {};
+    case "current": return { [other.number]: other.head };
+    case "source": return { [other.number]: other.number + "H" };
+    case "unrelated": return { [other.number]: "outside the journal" };
+  }
+}
+
+test("receipt transition matrix enumerates inventory, retirement and artifact recovery", () => {
+  const refusals = { kind: "refuse", reason: "Multiple pending release intents; reconcile explicitly before admitting more work" };
+  const noReceipt = { kind: "hold", reason: "no-receipt" };
+  const byState = {
+    open: { open: "both", merged: "right", "closed-unmerged": "left" },
+    merged: { open: "left", merged: "neither", "closed-unmerged": "left" },
+    "closed-unmerged": { open: "right", merged: "right", "closed-unmerged": "neither" },
+  };
+  const hold = { kind: "hold", reason: "staged-push", freshPreparation: false };
+  const first = receiptMatrix(41), second = receiptMatrix(42);
+  let rows = 0;
+  for (const operator of [false, true]) {
+    const probe = { operation: "probe", operator } as const;
+    assert.deepEqual(decideReceiptTransition([], probe), noReceipt); rows++;
+    for (const left of first) {
+      const expected = !operator && left.state === "closed-unmerged" ? noReceipt : { kind: "leader", number: 41 };
+      assert.deepEqual(decideReceiptTransition([left], probe), expected); rows++;
+      for (const right of second) for (const leftRecord of supersessionRecords) for (const rightRecord of supersessionRecords) {
+        const pair = [
+          { ...left, supersededHeads: supersessionRecord(leftRecord, right) },
+          { ...right, supersededHeads: supersessionRecord(rightRecord, left) },
+        ];
+        const rule = byState[left.state][right.state];
+        const leftMatches = ["current", "source"].includes(leftRecord);
+        const rightMatches = ["current", "source"].includes(rightRecord);
+        let expected: object = refusals;
+        if (!operator && left.state === "closed-unmerged" && right.state === "closed-unmerged") expected = noReceipt;
+        else if (!operator && right.state === "closed-unmerged") expected = { kind: "leader", number: 41 };
+        else if (!operator && left.state === "closed-unmerged") expected = { kind: "leader", number: 42 };
+        else {
+          const leftLeads = leftMatches && (!operator || left.state === "merged") && (rule === "left" || rule === "both");
+          const rightLeads = rightMatches && (!operator || right.state === "merged") && (rule === "right" || rule === "both");
+          if (leftLeads !== rightLeads) expected = { kind: "leader", number: leftLeads ? 41 : 42 };
+        }
+        assert.deepEqual(decideReceiptTransition(pair, probe), expected, JSON.stringify({ operator, pair }));
+        rows++;
+      }
+    }
+  }
+
+  for (const receipt of first) for (const currentMain of [false, true]) for (const mergeKnown of [false, true]) {
+    const facts = [{ ...receipt, mergeSha: mergeKnown ? receipt.mergeSha : null }];
+    const eligible = receipt.lease === "none" || receipt.lease === "expired-verified";
+    const reason = "Verified unpublished receipt";
+    const retired = { kind: "retire", targets: [{ number: 41, reason, expiredLease: receipt.lease === "expired-verified" }] };
+    const exactMergeRefusal = { kind: "refuse", reason: "Cannot retire a merged release without its exact merge SHA" };
+    const freshPreparation = receipt.state === "open" && receipt.lease === "in-flight" && currentMain;
+
+    const expectedRetirement = !mergeKnown && receipt.state === "merged" ? exactMergeRefusal
+      : eligible ? retired : { ...hold, freshPreparation };
+    assert.deepEqual(decideReceiptTransition(facts, { operation: "retire", reason, mainAdvanced: currentMain }), expectedRetirement, JSON.stringify(facts));
+
+    const expectedRecheck = receipt.lease !== "expired-verified" && expectedRetirement !== exactMergeRefusal
+      ? { kind: "refuse", reason: "Staged refresh evidence changed before retirement." } : expectedRetirement;
+    assert.deepEqual(decideReceiptTransition(facts, { operation: "retire", reason, mainAdvanced: currentMain, requireExpiredLease: true }), expectedRecheck);
+
+    const expectedRecovery = receipt.state !== "open" || receipt.artifact !== "missing" || receipt.lease === "none"
+      ? { kind: "leader", number: 41 } : !currentMain ? { kind: "hold", reason: "stale-trigger" }
+        : eligible ? retired : hold;
+    assert.deepEqual(decideReceiptTransition(facts, { operation: "recover-expired-artifact", currentMain, reason }), expectedRecovery, JSON.stringify(facts));
+    rows += 3;
+  }
+
+  const safe = { number: 41, state: "open", head: "H", mergeSha: null, lease: "none" } as const;
+  const closed = { ...safe, number: 42, state: "closed-unmerged", lease: "expired-verified" } as const;
+  const reason = "Retire verified heads";
+  assert.deepEqual(decideReceiptTransition([], { operation: "retire", reason }), noReceipt);
+  assert.deepEqual(decideReceiptTransition([safe, closed], { operation: "retire", reason }), {
+    kind: "retire", targets: [{ number: 41, reason, expiredLease: false }, { number: 42, reason, expiredLease: true }],
+  });
+  assert.deepEqual(decideReceiptTransition([safe, { ...closed, lease: "in-flight" }], { operation: "retire", reason }), hold);
+  assert.deepEqual(decideReceiptTransition([safe, closed], { operation: "recover-expired-artifact", currentMain: true, reason }),
+    { kind: "refuse", reason: "Expired artifact recovery requires a unique release receipt" });
+  assert.deepEqual(decideReceiptTransition([{ ...safe, receiptHead: "outside the journal" }, closed],
+    { operation: "probe", operator: false }), { kind: "refuse", reason: "Release receipt does not match its live head" });
+  rows += 5;
+  assert.equal(rows, 260215);
+});
+
 test("a recorded predecessor push lease leaves the merged successor eligible for publication or retirement", async t => {
-  for (const transition of ["probe", "supersede", "resume-refresh", "retire-recorded-head", "retire-landed-head"]) await t.test(transition, () => withAdapter(async f => {
+  for (const transition of ["open successor #42 recorded #41 at H before its push landed at J", "probe", "supersede", "resume-refresh", "retire-recorded-head", "retire-landed-head"]) await t.test(transition, () => withAdapter(async f => {
     const oldHead = previousRefreshHead(f);
     await runReleaseContinuation("stage-refresh");
     const predecessor = supersededPr(f.pr);
@@ -1664,7 +1776,9 @@ test("a recorded predecessor push lease leaves the merged successor eligible for
     staged.next.candidate.headSha = landedHead;
     staged.previousDigest = releaseDigest(JSON.stringify(staged.previous));
     predecessor.body = candidateBody(staged.previous);
-    const journal = marker + "\n" + JSON.stringify({ ...staged, number: 41, branch: predecessor.head.ref }) + "\n-->";
+    const makeJournal = (intent: object) => ({ user: { login: "github-actions[bot]" },
+      body: marker + "\n" + JSON.stringify({ ...intent, number: 41, branch: predecessor.head.ref }) + "\n-->" });
+    const journals = [makeJournal(staged)];
 
     f.pr.body = "Newer unreceipted release PR";
     process.env.SUPERSEDED_PR_NUMBERS = "41";
@@ -1681,12 +1795,26 @@ test("a recorded predecessor push lease leaves the merged successor eligible for
       }))));
       if (path.endsWith("/pulls/41") || path.endsWith("/issues/41/comments")) {
         if (init?.method && init.method !== "GET") predecessorWrites.push(init.method);
-        const data = path.endsWith("/comments") ? [{ user: { login: "github-actions[bot]" }, body: journal }] : predecessor;
+        const data = path.endsWith("/comments") ? journals : predecessor;
         return new Response(JSON.stringify(data));
       }
       return transport(input, init);
     };
     const originalPredecessor = structuredClone(predecessor);
+    if (transition.startsWith("open successor")) {
+      predecessor.head.sha = landedHead;
+      f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+      const output = await probeOutput(f);
+      assert.match(output, /pr_number=42/);
+      assert.match(output, /resume_refresh=true/);
+      journals.push(makeJournal({ oldHead: landedHead, previous: staged.next, previousDigest: releaseDigest(JSON.stringify(staged.next)),
+        next: { ...staged.next, candidate: { ...staged.next.candidate, headSha: "7".repeat(40) } } }));
+      assert.equal(await probeOutput(f), output, "a subsequent unlanded stage preserves the proven H-to-J move");
+      assert.deepEqual(predecessorWrites, []);
+      process.env.RETIRE_UNPUBLISHED = "true";
+      await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+      return;
+    }
     if (transition === "resume-refresh") await runReleaseContinuation("resume-refresh");
     if (transition === "supersede") {
       Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
@@ -1853,23 +1981,36 @@ test("refresh recovers either verified push from the same authoritative old head
   });
 });
 
+/** Expire the original push lease and report the exact release ref from GitHub. */
+function settleStagedPushFixture(f: ReturnType<typeof remoteFixture>, remoteHead: string): void {
+  f.state.comments[0].created_at = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+  const transport = globalThis.fetch;
+  globalThis.fetch = async (input, init) => String(input).endsWith("/git/ref/heads/" + f.pr.head.ref)
+    ? Response.json({ ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: remoteHead } }) : transport(input, init);
+}
+
 test("refresh journal terminal records preserve description and remain terminal across retries", async () => {
-  for (const disposition of ["merged", "closed-unpushed", "complete", "retry", "lost"]) await withAdapter(async f => {
+  for (const disposition of ["merged", "closed-unpushed", "merged-unpushed", "complete", "retry", "lost"]) await withAdapter(async f => {
     const old = previousRefreshHead(f);
     const description = f.pr.body;
     await runReleaseContinuation("stage-refresh");
-    if (disposition === "closed-unpushed") Object.assign(f.pr, { state: "closed" });
-    else f.pr.head.sha = f.c.headSha;
-    if (disposition === "merged" || disposition === "complete") {
+    if (disposition === "merged" || disposition === "merged-unpushed" || disposition === "complete") {
       setMergeState(f, true);
       f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
     }
+    const unpushed = disposition.endsWith("-unpushed");
+    Object.assign(f.pr, { state: disposition === "closed-unpushed" ? "closed" : f.pr.state,
+      head: { ...f.pr.head, sha: unpushed ? old : f.c.headSha } });
     if (disposition === "complete") {
       Object.assign(f.state, { release: true, registry: true, tag: f.e.pr.mergedSha });
       await runReleaseContinuation("complete");
       assert.match(f.state.comments.at(-1)!.body, /published and reconciled/);
     } else {
       process.env.RETIRE_UNPUBLISHED = "true";
+      if (unpushed) {
+        assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+        settleStagedPushFixture(f, old);
+      }
       if (disposition === "lost") {
         Object.assign(f.control, { ignoreComment: true });
         await assert.rejects(runReleaseContinuation("probe"), /retirement or completion was not confirmed/);
@@ -1888,7 +2029,7 @@ test("refresh journal terminal records preserve description and remain terminal 
       }
       assert.match(await probeOutput(f), /action=retire/);
       const retired = parseCandidateReceipt(f.state.comments.at(-1)!.body, true)!;
-      assert.equal(retired.candidate.headSha, disposition === "closed-unpushed" ? old : f.c.headSha);
+      assert.equal(retired.candidate.headSha, unpushed ? old : f.c.headSha);
       assert.equal(f.state.comments.length, 2, "one preparation and one retirement");
       if (disposition === "retry") {
         process.env.REMOTE_BRANCH_SHA = f.c.headSha;
@@ -1956,12 +2097,13 @@ test("legacy journal recovery requires a complete comment and an exact old recei
     process.env.RETIRE_UNPUBLISHED = "true";
     if (defect === "closed") {
       Object.assign(f.pr, { state: "closed", merged: false, merged_at: null });
+      settleStagedPushFixture(f, f.pr.head.sha);
       assert.match(await probeOutput(f), /action=retire/);
       assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), previous);
       assert.ok(!f.calls.some(call => call.method === "PATCH"));
       assert.equal(await probeOutput(f), "pending=false\n");
     } else if (defect === "none") {
-      assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
+      assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
       assert.deepEqual(parseCandidateReceipt(f.pr.body ?? ""), previous);
       assert.equal(f.control.writes, 1, "verified old receipt survives a pending lease");
     } else if (defect === "legacy") {
@@ -2339,13 +2481,39 @@ test("retirement leaves the PR open while an outstanding leased push could land 
       if (init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") f.pr.head.sha = f.c.headSha;
       return transport(input, init);
     };
-    assert.equal(await probeOutput(f), "pending=false\naction=refresh\nretired=false\n");
+    assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
     assert.equal(f.pr.state, "open");
     assert.equal(f.pr.head.sha, prior);
     assert.equal(f.state.comments.length, 1);
     assert.ok(!f.calls.some(call => call.method === "PATCH"));
     f.pr.head.sha = f.c.headSha;
     await assertJournalRetirement(f, f.pr.body!);
+  });
+});
+
+test("manual close at H holds retirement until the staged H-to-J push is settled", async () => {
+  for (const landed of [false, true]) await withAdapter(async f => {
+    const head = previousRefreshHead(f);
+    const previous = parseCandidateReceipt(f.pr.body)!;
+    await runReleaseContinuation("stage-refresh");
+    Object.assign(f.pr, { state: "closed" });
+    process.env.RETIRE_UNPUBLISHED = "true";
+    assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n");
+    assert.equal(f.control.writes, 1, "the only write was staging the push");
+    assert.equal(f.pr.head.sha, head);
+
+    settleStagedPushFixture(f, f.c.headSha);
+    assert.equal(await probeOutput(f), "pending=true\naction=wait-refresh\nretired=false\n", "expiry alone is insufficient");
+    assert.equal(f.control.writes, 1);
+
+    if (landed) f.pr.head.sha = f.c.headSha;
+    else settleStagedPushFixture(f, head);
+    const output = await probeOutput(f);
+    assert.match(output, /^pending=false\naction=retire\nretired=true\n/);
+    const expected = landed ? f.receipt : previous;
+    assert.deepEqual(outputReceipt(output), expected);
+    assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), expected);
+    assert.equal(f.calls.some(call => call.method === "PATCH"), false);
   });
 });
 
@@ -2402,7 +2570,7 @@ test("expired staged refresh retires the old head and admits fresh preparation",
 });
 
 test("expired artifact holds the old head open while a staged push can still land", async () => {
-  for (const cause of ["recent", "renewed", "unreadable-time", "remote-moved", "late-move", "remote-missing", "stale-trigger"]) await withAdapter(async f => {
+  for (const cause of ["recent", "renewed", "unreadable-time", "remote-moved", "late-move", "late-record", "late-close", "remote-missing", "stale-trigger", "journal-removed"]) await withAdapter(async f => {
     const prior = previousRefreshHead(f);
     await runReleaseContinuation("stage-refresh");
     Object.assign(f.artifact, { expired: true });
@@ -2417,20 +2585,25 @@ test("expired artifact holds the old head open while a staged push can still lan
     const transport = globalThis.fetch;
     let refReads = 0;
     globalThis.fetch = async (input, init) => {
-      if (!String(input).endsWith("/git/ref/heads/" + f.pr.head.ref)) return transport(input, init);
+      const url = String(input);
+      if (cause === "journal-removed" && url.includes("/actions/artifacts/")) f.state.comments.splice(0);
+      if (!url.endsWith("/git/ref/heads/" + f.pr.head.ref)) return transport(input, init);
       if (cause === "remote-missing") return new Response(null, { status: 404 });
       refReads++;
-      const moved = cause === "remote-moved" || (cause === "late-move" && refReads > 1);
+      const readsUntilMove = { "remote-moved": 0, "late-move": 1, "late-record": 2, "late-close": 3 } as Readonly<Record<string, number>>;
+      const moved = refReads > (readsUntilMove[cause] ?? Infinity);
       return Response.json({ ref: "refs/heads/" + f.pr.head.ref, object: { type: "commit", sha: moved ? f.c.headSha : prior } });
     };
-    if (cause === "late-move") {
+    if (cause.startsWith("late-")) {
       await assert.rejects(runReleaseContinuation("probe"), /Staged refresh evidence changed before retirement/);
+    } else if (cause === "journal-removed") {
+      await assert.rejects(runReleaseContinuation("probe"), /Preparation job identity changed/);
     } else {
       assert.match(await probeOutput(f), /^pending=true\naction=wait-refresh\nretired=false\n/, cause);
     }
     assert.equal(f.pr.state, "open", cause);
     assert.equal(f.pr.head.sha, prior, cause);
-    assert.equal(f.control.writes, cause === "renewed" ? 2 : 1, cause);
+    assert.equal(f.control.writes, ["renewed", "late-close"].includes(cause) ? 2 : 1, cause);
   });
 });
 
@@ -2615,7 +2788,7 @@ test("entry point captures npm and GitHub-only manifests without executing packa
 });
 
 test("entry point confirms durable receipt before enabling exact-head protected squash auto-merge", async () => {
-  await withAdapter(async f => {
+  for (const withSupersession of [false, true]) await withAdapter(async f => {
     f.pr.state = "open"; f.pr.merged = false; f.pr.body = "ordinary bot PR"; f.state.main = f.c.baseSha;
     const transport = globalThis.fetch, events = join(f.root, "transitions");
     globalThis.fetch = async (input, init) => {
@@ -2628,7 +2801,18 @@ test("entry point confirms durable receipt before enabling exact-head protected 
       }
       return response;
     };
-    await runReleaseContinuation("ownership"); await runReleaseContinuation("request");
+    await runReleaseContinuation("ownership");
+    if (withSupersession) {
+      process.env.SUPERSEDED_PR_NUMBERS = "41";
+      process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 41: "7".repeat(40) });
+    }
+    await runReleaseContinuation("record-request");
+    const committedPlan = JSON.parse(f.state.comments[0].body.split("\n")[1]).supersededHeads;
+    assert.deepEqual(committedPlan, withSupersession ? { 41: "7".repeat(40) } : undefined);
+    assert.equal(existsSync(join(f.root, "merges")), false, "cleanup can fail with the original preparation already recorded");
+    assert.match(await probeOutput(f), /resume_refresh=true/);
+    await runReleaseContinuation("request");
+    assert.equal(f.state.comments.length, 1, "submission reuses the initial receipt");
     assert.deepEqual(JSON.parse(f.state.comments[0].body.split("\n")[1]).next, f.receipt);
     assert.equal(f.pr.body, "ordinary bot PR");
     assert.equal(readFileSync(join(f.root, "merges"), "utf8"), "merge\n");

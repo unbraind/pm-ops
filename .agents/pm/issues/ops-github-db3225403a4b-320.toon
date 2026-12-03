@@ -7,13 +7,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-03T13:08:54.445Z"
+updated_at: "2026-12-03T15:09:54.826Z"
 author: pm-github
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
 actual_result: Both probes refuse the old receipt against the new branch head.
-comments[78]{created_at,author,text}:
+comments[83]{created_at,author,text}:
   "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
   "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
   "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
@@ -92,6 +92,11 @@ comments[78]{created_at,author,text}:
   "2026-12-03T12:54:23.520Z",codex-sol,"A request-job rerun receives a new token even when it reuses earlier verified preparation. The staged move now records the request attempt separately and renews the lease before an unlanded retry. Reverting the adapter also made the rerun regression fail with one journal instead of two. All three expiry and renewal regressions passed after restoration. The existing pinned PM link ran only test/release-continuation-adapter.test.ts and test/daily-release-workflow.test.ts: 238 passed. Build, test typecheck, lint, docstring and duplication gates passed."
   "2026-12-03T13:05:41.634Z",codex-sol,"Exact head 7554ee6 passed the Node 22, Windows, lock compatibility, CodeQL and Greptile checks. The Node 26 tests passed but its 100% branch gate identified uncovered paths for missing PR author, a restored artifact after terminal retirement persistence, and staged ref movement during retirement recheck. Adding fixtures for those paths in the existing adapter test file."
   "2026-12-03T13:08:51.357Z",codex-sol,"Node 26 scoped replay ran only test/release-continuation-adapter.test.ts and test/daily-release-workflow.test.ts: 239 passed and all three CI-reported branches executed. Independently removing each guard failed its fixture: missing-author login threw on null, restored-artifact retirement lost the required closure diagnostic, and a late ref move no longer rejected. The scoped report leaves the existing tools entry point to its own CI suite. Test typecheck and lint passed."
+  "2026-12-03T14:51:50.798Z",codex-sol,"PR #344 transition matrix round: unify successor admission and retirement lease decisions, then verify both reported sequences and generated state combinations."
+  "2026-12-03T15:02:11.303Z",codex-sol,"PRRT_kwDOTOTl1M6_LVsJ revert proof: reverting only open-leader landed-head matching in the pure decision function exited 1 in the generated matrix and the named #41 H-to-J after #42 preparation row. The real probe again threw Multiple pending release intents."
+  "2026-12-03T15:02:13.407Z",codex-sol,"PRRT_kwDOTOTl1M6_LVsN revert proof: skipping the lease gate only for closed-unmerged receipts exited 1 in the generated matrix and named manual-close row. The old head was reported retired while its push could still land."
+  "2026-12-03T15:02:15.504Z",codex-sol,"PRRT_kwDOTOTl1M6_LVr1 revert proof: restoring the prior guide made its named staged-lease documentation test exit 1. The matrix gives pending and skips fresh preparation while main equals the prepared base."
+  "2026-12-03T15:09:48.899Z",codex-sol,"Final local evidence: the generated matrix evaluated 260,215 cases. Node 26 through pinned pm ran only test/release-continuation-adapter.test.ts and test/daily-release-workflow.test.ts (243 passed, zero failed/skipped/cancelled/todo). The targeted exact-head supersession retry also passed after adding its mismatched-receipt row. Publication and exact-merge proof are still required, and explicit retirement with competing active receipts still requires a merged leader."
 files[4]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
