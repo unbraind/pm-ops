@@ -399,10 +399,11 @@ before requesting exact-head squash. They verify the downloaded
 manifest, release notes and packed package against the selected receipt. Both
 paths require a complete review-thread read before resolving eligible bot-only
 threads. Both jobs retry each resolution up to three times and require GitHub
-to confirm it before proceeding to squash. Each attempt rechecks the thread and
-skips it if it has a human reply. GitHub handles the read and resolution as
-separate requests. Scheduled recovery repeats the request
-if squash auto-merge is still disabled. The journal stays available through merge.
+to confirm it before proceeding to squash. Each attempt rechecks the thread.
+A human reply skips resolution, and a failed read uses the same retry budget.
+GitHub handles the read and resolution as separate requests. Scheduled recovery
+repeats the request if squash auto-merge is still disabled. The journal stays
+available through merge.
 Reconciliation and operator retirement use the authenticated receipt for the
 merged head even when the description names the previous candidate. Staging,
 receipt selection and squash confirmation leave the description available for

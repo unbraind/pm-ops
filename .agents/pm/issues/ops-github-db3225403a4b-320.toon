@@ -6,13 +6,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-03T05:22:34.278Z"
+updated_at: "2026-12-03T05:34:06.206Z"
 author: pm-github
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
 actual_result: Both probes refuse the old receipt against the new branch head.
-comments[60]{created_at,author,text}:
+comments[61]{created_at,author,text}:
   "2026-11-30T17:02:44.469Z",codex-agent,Scope is the open candidate refresh. Reproducing both scheduled reconciliation and operator retirement with the local adapter. Merged-source publication is tracked by #334 and PR #342. Initial PR creation is a distinct transition.
   "2026-11-30T17:04:38.389Z",codex-agent,"Baseline behavioral reproduction on e5c9fd9: a bot-owned open release PR retains its valid old receipt while its head moves. The ordinary scheduled probe and retire-unpublished both fail with Release identity changed, 0/2 pass. The request shell performs a leased push before it writes the new receipt and can also erase the old receipt during its cosmetic edit."
   "2026-11-30T17:11:11.211Z",codex-agent,"Verified the independent first-PR case with a local replay: branch push succeeded, PR creation failed, retry rejected the existing branch through retired-branch. Tracked separately in #343. This delivery references #320 and leaves it open."
@@ -73,6 +73,7 @@ comments[60]{created_at,author,text}:
   "2026-12-03T05:22:06.047Z",codex-sol,"PRRT_kwDOTOTl1M6-9-zc revert proof: with only daily-release.yml restored to its pre-fix state in a disposable copy, the guarded bot thread cleanup test exited 1 because request cleanup attempted to resolve a thread with a newly posted human reply. With the fix, both jobs skip a human reply before the first attempt or after a failed attempt and recheck all retries. Incomplete comments cannot authorize resolution. An unreadable recheck fails before mutation."
   "2026-12-03T05:22:27.817Z",codex-sol,"PRRT_kwDOTOTl1M6-9-zb selector proof: the stale linked command exited 0 with 8 tests and omitted the retirement regression. The corrected command preserves the other alternatives and arguments and passed 9 tests, including retirement leaves the PR open while an outstanding leased push could land at closure. The correction was appended through pm update and the obsolete link removed through the tracker CLI."
   "2026-12-03T05:22:30.139Z",codex-sol,"Local gates: linked selection 15 passed 269 tests with no failures or skips across the continuation adapter, daily release workflow, and release review files. Linked selection 14 passed 9 tests with no failures or skips. Build, test typecheck, lint, docstring, duplication, publish attestation, production audit, and release-runtime audit passed. The build left tracked dist unchanged. Strict local tracker health still reports extension_host_pm_cli_version_skew for the installed extension. Dependency pins are outside this review."
+  "2026-12-03T05:34:06.206Z",codex-sol,"Exact head e63fd771814e730f761736605c4b680d70678da1 passed the GitHub Actions CI matrix and CodeQL. Greptile scored 4/5 because an unreadable thread recheck exited on the first attempt. PRRT_kwDOTOTl1M6-_SKm revert proof: retaining the follow-up regression with the pushed workflow exited 1 in the transient read case. The local fix retries the read under the same three-attempt budget in both jobs, permits resolution only after a fresh eligible read, and fails after three unreadable reads with no mutation. Linked selection 13 passed 95 tests with zero failures or skips. Test typecheck, lint, and publish attestation passed. This follow-up stays local under the single-push instruction."
 files[4]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project

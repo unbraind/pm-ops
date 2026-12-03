@@ -1306,11 +1306,10 @@ jobs:
                         and (.comments.nodes | length > 0) and all(.comments.nodes[];
                           .author.__typename == "Bot" and (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai")))
                         then "yes" else "no" end')"; then
-                echo "::error::Could not recheck bot review thread $thread_id for release PR #$pr_number" >&2
-                exit 1
-              fi
-              if [[ "$eligible" != yes ]]; then continue 2; fi
-              if gh api graphql \
+                echo "::warning::Could not recheck bot review thread $thread_id for release PR #$pr_number on attempt $attempt" >&2
+              elif [[ "$eligible" != yes ]]; then
+                continue 2
+              elif gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
                   -F t="$thread_id" |
                   jq -e '.data.resolveReviewThread.thread.isResolved == true' >/dev/null; then
@@ -1468,11 +1467,10 @@ jobs:
                         and (.comments.nodes | length > 0) and all(.comments.nodes[];
                           .author.__typename == "Bot" and (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai")))
                         then "yes" else "no" end')"; then
-                echo "::error::Could not recheck bot review thread $thread_id for release PR #$pr_number" >&2
-                exit 1
-              fi
-              if [[ "$eligible" != yes ]]; then continue 2; fi
-              if gh api graphql \
+                echo "::warning::Could not recheck bot review thread $thread_id for release PR #$pr_number on attempt $attempt" >&2
+              elif [[ "$eligible" != yes ]]; then
+                continue 2
+              elif gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
                   -F t="$thread_id" |
                   jq -e '.data.resolveReviewThread.thread.isResolved == true' >/dev/null; then

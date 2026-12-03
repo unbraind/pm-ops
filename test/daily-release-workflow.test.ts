@@ -200,6 +200,7 @@ if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
         if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/human-thread.json"; exit; fi ;;
       incomplete) cat "$REVIEW_FIXTURE/incomplete-thread.json"; exit ;;
       unreadable) exit 7 ;;
+      retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
     esac
     cat "$REVIEW_FIXTURE/live-thread.json"
     exit
@@ -285,14 +286,23 @@ exit 9
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
       }
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
-      for (const [mode, attempts, status] of [["human", 0, 0], ["retry-human", 1, 0], ["incomplete", 0, 0], ["unreadable", 0, 1]] as const) {
+      for (const [mode, reads, attempts, status, resolved] of [
+        ["human", 1, 0, 0, false],
+        ["retry-human", 2, 1, 0, false],
+        ["incomplete", 1, 0, 0, false],
+        ["retry-read", 2, 1, 0, true],
+        ["unreadable", 3, 0, 1, false],
+      ] as const) {
         writeFileSync(join(root, "resolved"), "");
         writeFileSync(join(root, "attempted"), "");
-        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_LIVE_THREAD: mode, REVIEW_MUTATION: "retry" } });
+        writeFileSync(join(root, "sleeps"), "");
+        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_LIVE_THREAD: mode, REVIEW_MUTATION: mode === "retry-human" ? "retry" : "" } });
         assert.equal(result.status, status, `${job} ${mode}: ${result.stderr}`);
         assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(attempts), `${job} ${mode}`);
-        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", `${job} ${mode}`);
-        assert.equal(readFileSync(join(root, "rechecked"), "utf8"), "t=eligible\n".repeat(attempts + 1), `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), resolved ? "t=eligible\n" : "", `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "rechecked"), "utf8"), "t=eligible\n".repeat(reads), `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), ["", "1\n", "1\n2\n"][reads - 1], `${job} ${mode}`);
+        if (status !== 0) assert.match(result.stderr, /Could not confirm resolution of bot review thread eligible for release PR #42/);
       }
       for (const [mode, count, status] of [["retry", 2, 0], ["fail", 3, 1], ["unconfirmed", 3, 1]] as const) {
         writeFileSync(join(root, "resolved"), "");
