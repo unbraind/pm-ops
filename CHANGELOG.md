@@ -6,6 +6,10 @@
 
 - Verify the clean trusted release-tool build before daily release planning ([ops-b2bs](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-b2bs.toon))
 
+### Dependencies
+
+- Bump cross-spawn from 7.0.6 to 7.1.2
+
 ## 2026.11.27 - 2026-11-27
 
 ### Fixed
