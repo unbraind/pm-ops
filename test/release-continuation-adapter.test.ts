@@ -1648,6 +1648,78 @@ test("refresh recovery closes only prepared supersession targets across interrup
   });
 });
 
+test("an outstanding predecessor push lease leaves the merged successor publishable on repeat probes", async () => {
+  for (const transition of ["probe", "supersede", "resume-refresh"]) await withAdapter(async f => {
+    const oldHead = previousRefreshHead(f);
+    await runReleaseContinuation("stage-refresh");
+    const predecessor = supersededPr(f.pr);
+    const [marker, payload] = f.state.comments.pop()!.body.split("\n");
+    const staged = JSON.parse(payload) as { previous: CandidateReceipt; next: CandidateReceipt; previousDigest: string };
+    const landedHead = "8".repeat(40);
+    for (const receipt of [staged.previous, staged.next]) {
+      Object.assign(receipt.candidate, { tag: "v2026.11.05", version: "2026.11.05", baseSha: "6".repeat(40) });
+    }
+    staged.next.candidate.headSha = landedHead;
+    staged.previousDigest = releaseDigest(JSON.stringify(staged.previous));
+    predecessor.body = candidateBody(staged.previous);
+    const journal = marker + "\n" + JSON.stringify({ ...staged, number: 41, branch: predecessor.head.ref }) + "\n-->";
+
+    f.pr.body = "Newer unreceipted release PR";
+    process.env.SUPERSEDED_PR_NUMBERS = "41";
+    process.env.SUPERSEDED_PR_HEADS = JSON.stringify({ 41: oldHead });
+    process.env.RELEASE_COMMIT = f.c.headSha;
+    await runReleaseContinuation("stage-refresh");
+    f.pr.head.sha = f.c.headSha;
+    const transport = globalThis.fetch;
+    const predecessorWrites: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const { pathname: path } = new URL(String(input));
+      if (path.endsWith("/issues")) return new Response(JSON.stringify([predecessor, f.pr].map(pr => ({
+        ...pr, pull_request: { merged_at: pr.merged_at },
+      }))));
+      if (path.endsWith("/pulls/41") || path.endsWith("/issues/41/comments")) {
+        if (init?.method && init.method !== "GET") predecessorWrites.push(init.method);
+        const data = path.endsWith("/comments") ? [{ user: { login: "github-actions[bot]" }, body: journal }] : predecessor;
+        return new Response(JSON.stringify(data));
+      }
+      return transport(input, init);
+    };
+    const originalPredecessor = structuredClone(predecessor);
+    if (transition === "resume-refresh") await runReleaseContinuation("resume-refresh");
+    if (transition === "supersede") {
+      Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+      await runReleaseContinuation("supersede");
+    }
+
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.e.mainSha;
+    const output = await probeOutput(f);
+    assert.match(output, /pending=true\naction=publish/);
+    assert.match(output, /pr_number=42\n/);
+    assert.deepEqual(outputReceipt(output), f.receipt);
+    assert.equal(await probeOutput(f), output);
+    assert.equal(predecessor.head.sha, oldHead);
+    assert.deepEqual(predecessor, originalPredecessor);
+    assert.deepEqual(predecessorWrites, []);
+
+    await runReleaseContinuation("attempt");
+    const attempt = f.state.comments.at(-1)!.body;
+    assert.match(attempt, /pm-ops-publication-v1/);
+    assert.match(attempt, new RegExp(f.pr.merge_commit_sha!));
+    // The registry and release API now report the successor's published artifact.
+    Object.assign(f.state, { registry: true, tag: f.pr.merge_commit_sha, release: true });
+    const writes = f.control.writes;
+    assert.match(await probeOutput(f), /action=complete\n/);
+    await assert.rejects(runReleaseContinuation("attempt"), /Publish is not admitted/);
+    assert.equal(f.control.writes, writes);
+
+    // A late push produces a different candidate. Its receipt must stay available.
+    Object.assign(predecessor.head, { sha: landedHead });
+    await assert.rejects(runReleaseContinuation("probe"), /Multiple pending release intents/);
+    assert.deepEqual(predecessorWrites, []);
+  });
+});
+
 test("refresh staging retries require the same well-formed supersession plan and a retained journal", async () => {
   for (const plan of ["43 43", "42", "0", "bogus", "retry", "retry-head", "lost"]) await withAdapter(async f => {
     previousRefreshHead(f);

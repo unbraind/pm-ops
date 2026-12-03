@@ -399,7 +399,9 @@ before requesting exact-head squash. They verify the downloaded
 manifest, release notes and packed package against the selected receipt. Both
 paths require a complete review-thread read before resolving eligible bot-only
 threads. Both jobs retry each resolution up to three times and require GitHub
-to confirm it before proceeding to squash. Scheduled recovery repeats the request
+to confirm it before proceeding to squash. Each attempt rechecks the thread and
+skips it if it has a human reply. GitHub handles the read and resolution as
+separate requests. Scheduled recovery repeats the request
 if squash auto-merge is still disabled. The journal stays available through merge.
 Reconciliation and operator retirement use the authenticated receipt for the
 merged head even when the description names the previous candidate. Staging,
@@ -424,7 +426,9 @@ After the replacement head has confirmed squash auto-merge or has merged,
 scheduled recovery can replay its recorded supersession plan. Only targets
 still at their prepared heads qualify, including on an interrupted close retry.
 Each retirement and close rechecks the successor, including immediately before
-and after closing the predecessor. Older number-only plans remain readable but
+and after closing the predecessor. An outstanding push lease leaves that
+predecessor open and produces a warning for follow-up. The verified successor
+can continue to publication. Older number-only plans remain readable but
 cannot authorize a close.
 
 The workflow serializes release runs in each repository. An interrupted Git

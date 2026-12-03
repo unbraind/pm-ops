@@ -431,10 +431,13 @@ function hasStagedPush(pr: RestPr, repository: string, comments: string[]): bool
   return false;
 }
 
+/** A live push lease defers supersession cleanup without invalidating the successor. */
+class StagedPushError extends Error {}
+
 /** Never close a release head while a staged writer can still move it. */
 function assertNoStagedPush(pr: RestPr, repository: string, comments: string[]): void {
   if (hasStagedPush(pr, repository, comments)) {
-    throw new Error("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
+    throw new StagedPushError("Cannot close a release head while a staged refresh can still move it. Finish the refresh first.");
   }
 }
 
@@ -864,7 +867,7 @@ export async function approveRequiredWorkflowRuns(number: number, head: string, 
 /** Bind supersession to the exact protected successor and, on replay, its selected journal. */
 interface SupersessionAuthorization { successorHead: string; journal?: string; heads?: Record<string, string> }
 
-/** Retire owned superseded receipts before closing; every failed mutation remains visible. */
+/** Retire exact-head predecessors and leave those with active push leases open for follow-up. */
 export async function closeSuperseded(numbers: number[], successor: number, repository: string, api: ReleaseApi = githubApi, workflow?: string, authorization?: SupersessionAuthorization): Promise<void> {
   const readSuccessor = async () => {
     let current = await api(`repos/${repository}/pulls/${successor}`) as RestPr;
@@ -892,11 +895,16 @@ export async function closeSuperseded(numbers: number[], successor: number, repo
       if (authorization && (admitted.preparedHeads?.[number] !== pr.head.sha
         || (authorization.heads && authorization.heads[number] !== pr.head.sha))) continue;
       const reason = `Superseded by release PR #${successor}.`;
-      const selected = workflow ? await selectCandidate(pr, repository, workflow, api, reason) : undefined;
+      const comments = workflow ? await workflowComments(pr, repository, api) : [];
+      const selected = workflow ? selectFromJournal(pr, repository, workflow, comments, reason) : undefined;
       await assertCurrentSuccessor();
+      assertNoStagedPush(pr, repository, comments);
       const retirement = await retireReceipt(pr, repository, reason, api, selected?.receipt ?? undefined, selected?.journal);
       await closeRetiredCandidate(pr, repository, retirement, api, selected?.journal, assertCurrentSuccessor);
-    } catch (error) { throw new Error(`Could not retire or close superseded release PR #${number}`, { cause: error }); }
+    } catch (error) {
+      if (!(error instanceof StagedPushError)) throw new Error(`Could not retire or close superseded release PR #${number}`, { cause: error });
+      process.stdout.write(`::warning::Superseded release PR #${number} remains open for follow-up: ${error.message}\n`);
+    }
   }
 }
 

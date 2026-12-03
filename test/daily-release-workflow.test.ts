@@ -191,6 +191,19 @@ if [ "$2" != graphql ]; then
   exit
 fi
 if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
+  if [ "$4" = 'query=query($t:ID!){node(id:$t){... on PullRequestReviewThread{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}' ]; then
+    [ "$6" = 't=eligible' ] || exit 8
+    printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/rechecked"
+    case "$REVIEW_LIVE_THREAD" in
+      human) cat "$REVIEW_FIXTURE/human-thread.json"; exit ;;
+      retry-human)
+        if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/human-thread.json"; exit; fi ;;
+      incomplete) cat "$REVIEW_FIXTURE/incomplete-thread.json"; exit ;;
+      unreadable) exit 7 ;;
+    esac
+    cat "$REVIEW_FIXTURE/live-thread.json"
+    exit
+  fi
   [ "$4" = 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' ] || exit 8
   printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/attempted"
   case "$REVIEW_MUTATION" in
@@ -232,6 +245,9 @@ exit 9
       { ...earlier, id: "unknown-author", comments: { totalCount: 1, nodes: [{ author: null }] } },
       { ...earlier, id: "other-bot", comments: { totalCount: 1, nodes: [{ author: { login: "other", __typename: "Bot" } }] } },
     ];
+    for (const [file, node] of [["live-thread", earlier], ["human-thread", excluded[0]], ["incomplete-thread", excluded[1]]] as const) {
+      writeFileSync(join(root, file + ".json"), JSON.stringify({ data: { node: { ...node, id: earlier.id } } }));
+    }
     const page = (nodes: typeof excluded, hasNextPage: boolean, endCursor = "first-page") => ({
       data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } },
     });
@@ -251,10 +267,11 @@ exit 9
       assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
       const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
-        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "" } };
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "" } };
       const script = jobSteps[cleanup].run!;
       const runCleanup = (command: string, runOptions = options) => {
         writeFileSync(join(root, "pages-read"), "");
+        writeFileSync(join(root, "rechecked"), "");
         return runBashFixture(command, runOptions);
       };
       writeFileSync(join(root, "threads.json"), JSON.stringify([first, second]));
@@ -268,6 +285,15 @@ exit 9
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
       }
       writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
+      for (const [mode, attempts, status] of [["human", 0, 0], ["retry-human", 1, 0], ["incomplete", 0, 0], ["unreadable", 0, 1]] as const) {
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_LIVE_THREAD: mode, REVIEW_MUTATION: "retry" } });
+        assert.equal(result.status, status, `${job} ${mode}: ${result.stderr}`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(attempts), `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "", `${job} ${mode}`);
+        assert.equal(readFileSync(join(root, "rechecked"), "utf8"), "t=eligible\n".repeat(attempts + 1), `${job} ${mode}`);
+      }
       for (const [mode, count, status] of [["retry", 2, 0], ["fail", 3, 1], ["unconfirmed", 3, 1]] as const) {
         writeFileSync(join(root, "resolved"), "");
         writeFileSync(join(root, "attempted"), "");

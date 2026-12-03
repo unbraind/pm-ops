@@ -1295,6 +1295,21 @@ jobs:
             [[ -z "$thread_id" ]] && continue
             resolved=false
             for attempt in 1 2 3; do
+              # A human reply may arrive after discovery or during a retry delay.
+              if ! eligible="$(gh api graphql \
+                  -f query='query($t:ID!){node(id:$t){... on PullRequestReviewThread{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}' \
+                  -F t="$thread_id" |
+                  jq -er --arg id "$thread_id" '.data.node
+                    | if .id != $id or (.isResolved | type) != "boolean" or (.comments.nodes | type) != "array"
+                        then error("Incomplete review thread") else . end
+                    | if .isResolved == false and .comments.totalCount == (.comments.nodes | length)
+                        and (.comments.nodes | length > 0) and all(.comments.nodes[];
+                          .author.__typename == "Bot" and (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai")))
+                        then "yes" else "no" end')"; then
+                echo "::error::Could not recheck bot review thread $thread_id for release PR #$pr_number" >&2
+                exit 1
+              fi
+              if [[ "$eligible" != yes ]]; then continue 2; fi
               if gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
                   -F t="$thread_id" |
@@ -1442,6 +1457,21 @@ jobs:
             [[ -z "$thread_id" ]] && continue
             resolved=false
             for attempt in 1 2 3; do
+              # A human reply may arrive after discovery or during a retry delay.
+              if ! eligible="$(gh api graphql \
+                  -f query='query($t:ID!){node(id:$t){... on PullRequestReviewThread{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}' \
+                  -F t="$thread_id" |
+                  jq -er --arg id "$thread_id" '.data.node
+                    | if .id != $id or (.isResolved | type) != "boolean" or (.comments.nodes | type) != "array"
+                        then error("Incomplete review thread") else . end
+                    | if .isResolved == false and .comments.totalCount == (.comments.nodes | length)
+                        and (.comments.nodes | length > 0) and all(.comments.nodes[];
+                          .author.__typename == "Bot" and (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai")))
+                        then "yes" else "no" end')"; then
+                echo "::error::Could not recheck bot review thread $thread_id for release PR #$pr_number" >&2
+                exit 1
+              fi
+              if [[ "$eligible" != yes ]]; then continue 2; fi
               if gh api graphql \
                   -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
                   -F t="$thread_id" |
