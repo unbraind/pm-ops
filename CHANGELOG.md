@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.4 - 2026-12-04
+
+No tracked changes.
+
 ## 2026.12.3 - 2026-12-03
 
 ### Fixed
