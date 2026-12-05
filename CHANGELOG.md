@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Release archiving follow-ups: padded suffix tags, retirement artifacts across rerun attempts, cutoff equality test ([ops-release-archiving-367](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-archiving-367.toon))
+- Archive orphaned Daily Release candidates after retirement ([ops-release-orphaned-candidate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-orphaned-candidate.toon))
+
 ## 2026.12.4 - 2026-12-04
 
 No tracked changes.
