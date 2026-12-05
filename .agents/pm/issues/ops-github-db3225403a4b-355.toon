@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-355
+title: Isolate npm and Bun verification storage in Daily Release
+description: "GH issue #355: https://github.com/unbraind/pm-ops/issues/355 · author @unbraind · created 2026-12-01T06:43:42Z · updated 2026-12-01T06:43:42Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#355","github_author:unbraind"
+created_at: "2026-12-01T06:43:42Z"
+updated_at: "2026-12-05T09:13:41.140Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T06:43:42Z"
+github_link_only: false
+github_number: 355
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T06:43:42Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/355"
+body: "The reusable Daily Release preparation job runs the caller's npm verification script, then runs the same script with Bun from the same checkout and temporary-directory environment. A caller that writes test fixtures, compiled output, or raw coverage can carry those allocations into the second gate.\n\nThe pinned workflow runs `npm run \"$VERIFY_SCRIPT\"` and calls `verifyBunScript` in the same step. The adapter runs `bun run <script>` without a separate scratch scope.\n\n- [Daily Release preparation gate](https://github.com/unbraind/pm-ops/blob/c46a2419c63af3b348e6b559b0733ab0d9942cc7/.github/workflows/daily-release.yml#L642-L656)\n- [Bun verification adapter](https://github.com/unbraind/pm-ops/blob/c46a2419c63af3b348e6b559b0733ab0d9942cc7/release-verification.ts)\n- [Observed runner failure in pm-vcs CI](https://github.com/unbraind/pm-vcs/issues/154)\n\nAdd a bounded byte and inode diagnostic and isolate each verification invocation's scratch on success and failure. Agree with callers which generated files may be reclaimed while preserving the build input and evidence needed to pack and publish the verified artifact. Exercise both invocations in one disposable checkout, with a forced gate failure and unrelated sentinels. The linked ENOSPC occurred in pm-vcs CI. Daily Release has the same lifetime hazard by inspection."

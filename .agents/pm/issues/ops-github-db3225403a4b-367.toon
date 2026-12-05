@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-367
+title: "Release archiving follow-ups: padded suffix tags, retirement artifacts across rerun attempts, cutoff equality test"
+description: "GH issue #367: https://github.com/unbraind/pm-ops/issues/367 · author @unbraind · created 2026-12-05T05:52:41Z · updated 2026-12-05T08:30:12Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#367","github_author:unbraind"
+created_at: "2026-12-05T05:52:41Z"
+updated_at: "2026-12-05T09:13:42.780Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-05T05:52:41Z"
+github_link_only: false
+github_number: 367
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-05T08:30:12Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/367"
+body: "Three follow-ups to the orphaned release-candidate archiving (decision function in `scripts/release-continuation.ts`, tag spellings in `daily-release.ts`). Each needs a regression that fails on revert.\n\n1. **Zero-padded suffix tags** (`daily-release.ts`, `tagExists` / `releaseTagSpellings`): spellings pad only month and day and keep the suffix text, so a remote tag `v2026.11.06-02` does not occupy the coordinate `2026.11.6-2`. Normalize the numeric suffix in the same spelling function, so both the pending-version check and the selected-version check see every equivalent tag.\n2. **Partial reruns hide an operator retirement** (`hasLaterOperatorRetirement`): the artifact name is built from the run's current `run_attempt`. After a partial re-run of unrelated jobs that number is higher than the attempt that uploaded the snapshot, so the lookup searches `pm-ops-release-retirement-v1-2` instead of the uploaded `…-v1-1`. List the run's artifacts and match the name prefix across attempts (newest valid first) instead of deriving one attempt number.\n3. **Equality case at the actual cutoff** (`test/release-continuation-adapter.test.ts`, \"same age as retirement\"): `run_started_at` equals the commit time, but the fixture's preparation upload is one second later and the verifier compares with the later timestamp, so changing `>` to `>=` still passes. Set `run_started_at` to the preparation time in the equality case and keep a later retirement as the passing control."

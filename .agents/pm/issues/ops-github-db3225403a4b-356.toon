@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-356
+title: Root dev graph still resolves advisory-affected glob and minimatch versions (unaudited)
+description: "GH issue #356: https://github.com/unbraind/pm-ops/issues/356 · author @unbraind · created 2026-12-01T21:14:37Z · updated 2026-12-01T21:14:37Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#356","github_author:unbraind"
+created_at: "2026-12-01T21:14:37Z"
+updated_at: "2026-12-05T09:13:41.433Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T21:14:37Z"
+github_link_only: false
+github_number: 356
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T21:14:37Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/356"
+body: "The private release-runtime audit was unblocked for GHSA-qxr8-q827-836c separately, but the published package's own development graph — kept separate from the private runtime per `.github/release-runtime/README.md` — still resolves versions inside the same advisory ranges. No gate fails on it today: `audit:prod` audits with `--omit=dev`, so these dev-only entries are never audited.\n\nInstances (all `dev: true` in the root lock):\n\n- `node_modules/glob` resolves 13.0.7 (reached through `node_modules/test-exclude`'s `^13.0.6`) — inside the [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c) range 13.0.5–14.0.5.\n- `node_modules/cacache/node_modules/glob` resolves 14.0.2 — forced by the root manifest's scoped override `overrides.sigstore.glob = \"14.0.2\"`, which pinned the earlier [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) fix release and is now itself inside the GHSA-qxr8-q827-836c range.\n- `node_modules/minimatch` resolves 11.0.4 under the root `overrides.minimatch = \"^11.0.1\"` — inside the [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw) / [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) / [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75) range 7.4.0–11.0.7.\n\nSuggested direction: bump the scoped `sigstore.glob` override to a release at or above 14.0.6, consider pinning the `minimatch` override floor at `^11.0.8`, and regenerate the root lock so the development graph resolves above all four advisories. The Node floor checks (`npm ci --include=dev --engine-strict` at Node 22.18.0) must keep passing.\n\nOut of scope of the private-runtime fix by design: that change is limited to the private release-runtime graph."
