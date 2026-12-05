@@ -20,3 +20,36 @@ Validation keeps the release thresholds unchanged:
 - `node --test test/dependency-contract.test.ts test/compatibility-floor.test.ts test/windows-proof-history.test.ts`
 
 The PM item records exact heads, replay scenarios, function reverts, pass/fail counts and remaining evidence limits.
+
+## Root development overrides
+
+These overrides apply only to the root npm lock, not to consumers or the
+[private release runtime](../.github/release-runtime/README.md).
+
+| Override | Why it remains |
+| --- | --- |
+| `sigstore.glob: 14.0.7` | Sigstore's transitive `cacache` still requests glob 13.x. Its allowed releases do not include the patch for [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c). |
+| `test-exclude.glob: 14.0.7` | The coverage tool's `test-exclude` requests `^13.0.6`. Both 13.0.6 and 13.0.7 are affected, and 14.0.7 is the newest patched 14.x compatible with Node 22.18.0. |
+| `minimatch: ^11.0.8` | Multiple dev dependencies still request earlier major versions. This floor clears [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) and [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75). |
+
+Remove overrides when the upstream ranges can resolve to patched releases,
+then regenerate the root lock and verify both `npm ls glob minimatch --all`
+and `npm audit --include=dev`.
+
+## Development audit in PR CI
+
+The existing hosted Node 26 job runs `npm run audit:dev` once per CI run.
+It audits the root lock with dev dependencies included and blocks high or
+critical findings. Lower severities are reported in the summary. Registry
+errors and incomplete reports fail the check. The production-only
+`audit:prod` and the private `audit:release-tools` remain unchanged.
+
+Prefer upgrading a dependency to making an exception. When an exception is
+needed, add one entry to
+[`.github/audit-dev-allowlist.json`](../.github/audit-dev-allowlist.json)
+with `package` and the exact advisory `url` reported by npm, a nonblank
+`reason`, and an `expires` date in `YYYY-MM-DD` format. Include the reason
+the finding can temporarily remain and the tracked removal plan in `reason`.
+An exception stops applying at 00:00 UTC on its expiry date. Expired entries
+fail CI even if unused, so remove them when the fix lands. An exception for
+one advisory does not suppress other advisories for the same package.
