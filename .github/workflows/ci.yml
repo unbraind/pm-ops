@@ -94,6 +94,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit root development dependency graph
+        if: matrix.node-version == 26
+        run: npm run audit:dev
+
       - name: Verify tracked pm project health
         if: steps.changes.outputs.code != 'true' || matrix.node-version == 26
         shell: bash

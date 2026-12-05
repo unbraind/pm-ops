@@ -1,0 +1,46 @@
+id: ops-github-db3225403a4b-356
+title: Root dev graph still resolves advisory-affected glob and minimatch versions (unaudited)
+description: "GH issue #356: https://github.com/unbraind/pm-ops/issues/356 · author @unbraind · created 2026-12-01T21:14:37Z · updated 2026-12-01T21:14:37Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#356","github_author:unbraind"
+created_at: "2026-12-01T21:14:37Z"
+updated_at: "2026-12-05T11:05:25.101Z"
+author: pm-github
+repro_steps: Inspect root package-lock.json and run npm ls glob minimatch --all and npm audit --include=dev.
+resolution: "Patched both root development glob paths and minimatch, removed the discovered dev tar exposure with its upstream CLI update, and added a root audit gate with time-limited exceptions."
+expected_result: Root dev graph has no glob/minimatch findings and CI fails on unexcepted high or critical root-graph advisories.
+comments[4]{created_at,author,text}:
+  "2026-12-05T11:04:24.868Z",codex-sol,"Reused the proposed import from gated issue-sync PR #332 and its history, without bringing unrelated tracker changes into this branch. Baseline origin/main c95e8da root lock SHA-256 9d588f192fae33e09551136d42bf9dc7a762a729291eb49e4c9aee7b349b29c0: npm ls glob minimatch --all confirms test-exclude glob 13.0.7, sigstore/cacache glob 14.0.2 and minimatch 11.0.4. The baseline dev audit reports 7 vulnerabilities (4 moderate, 3 high), including tar 7.5.23 in the root development CLI."
+  "2026-12-05T11:04:26.964Z",codex-sol,"The registry has no patched glob 13.x accepted by test-exclude ^13.0.6 or cacache ^13.0.0, so scoped sigstore and test-exclude overrides now resolve glob 14.0.7. The minimatch override floor is ^11.0.8 and resolves 11.0.10. The new test-exclude glob copy is nested under that package. The dev-only CLI update from 2026.11.24 to 2026.12.5 delivers tar 8.0.4 and avoids known-advisory exceptions. No private release-runtime files changed."
+  "2026-12-05T11:05:16.045Z",codex-sol,"Node 22.18.0 / npm 11.21.0: npm install --package-lock-only, npm ci and npm ci --include=dev --engine-strict passed. Bootstrapped the dev CLI with an initial script-disabled lock refresh because prepare otherwise sees the old installed CLI. npm ls glob minimatch --all confirms only glob 14.0.7 on both paths and minimatch 11.0.10 throughout. Full npm audit --include=dev output: found 0 vulnerabilities (exit 0). npm run audit:dev passed with info=0, low=0, moderate=0, high=0, critical=0, total=0. Root lock SHA-256 8f12a9e1d8493d4e64eeacbcb1b520f9af923c0f7ca10f905ddee4175224dfec."
+  "2026-12-05T11:05:19.196Z",codex-sol,"The existing Node 26 CI job now audits the root lock and fails on unexcepted high/critical findings, invalid or expired exceptions, and missing audit results. The exact advisory allowlist starts empty. Revert proofs: restoring just the baseline lock makes the new lock regression fail on glob 14.0.2; restoring just the old CI workflow makes the audit-step contract fail. After restoration, linked dependency/lock/workflow commands passed 8/8 plus 1/1, npm run typecheck and npm run build:test passed. Full suite and coverage remain assigned to CI."
+files[7]{path,scope}:
+  .github/audit-dev-allowlist.json,project
+  .github/workflows/ci.yml,project
+  package-lock.json,project
+  package.json,project
+  scripts/audit-dev.ts,project
+  test/ci-tiers.test.ts,project
+  test/root-dev-audit.test.ts,project
+tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/dependency-contract.test.ts test/root-dev-audit.test.ts test/ci-tiers.test.ts,project,codex-sol,"2026-12-05T11:04:33.837Z",local_mutation,ops-356-root-dev-audit
+  "node --test --test-name-pattern=\"PR lock gate uses both committed locks\" test/daily-release-workflow.test.ts",project,codex-sol,"2026-12-05T11:04:35.975Z",local_mutation,ops-356-root-dev-audit
+  npm run typecheck,project,codex-sol,"2026-12-05T11:04:38.101Z",local_mutation,ops-356-root-dev-audit
+  "npm run build:test",project,codex-sol,"2026-12-05T11:04:39.680Z",local_mutation,ops-356-root-dev-audit
+docs[3]{path,scope}:
+  CHANGELOG.md,project
+  docs/ci-tiers.md,project
+  docs/dependency-contract.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T21:14:37Z"
+github_link_only: false
+github_number: 356
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T21:14:37Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/356"
+body: "The private release-runtime audit was unblocked for GHSA-qxr8-q827-836c separately, but the published package's own development graph — kept separate from the private runtime per `.github/release-runtime/README.md` — still resolves versions inside the same advisory ranges. No gate fails on it today: `audit:prod` audits with `--omit=dev`, so these dev-only entries are never audited.\n\nInstances (all `dev: true` in the root lock):\n\n- `node_modules/glob` resolves 13.0.7 (reached through `node_modules/test-exclude`'s `^13.0.6`) — inside the [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c) range 13.0.5–14.0.5.\n- `node_modules/cacache/node_modules/glob` resolves 14.0.2 — forced by the root manifest's scoped override `overrides.sigstore.glob = \"14.0.2\"`, which pinned the earlier [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) fix release and is now itself inside the GHSA-qxr8-q827-836c range.\n- `node_modules/minimatch` resolves 11.0.4 under the root `overrides.minimatch = \"^11.0.1\"` — inside the [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw) / [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) / [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75) range 7.4.0–11.0.7.\n\nSuggested direction: bump the scoped `sigstore.glob` override to a release at or above 14.0.6, consider pinning the `minimatch` override floor at `^11.0.8`, and regenerate the root lock so the development graph resolves above all four advisories. The Node floor checks (`npm ci --include=dev --engine-strict` at Node 22.18.0) must keep passing.\n\nOut of scope of the private-runtime fix by design: that change is limited to the private release-runtime graph."

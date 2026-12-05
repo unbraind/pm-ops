@@ -112,6 +112,7 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck",
     "audit:prod": "node --input-type=module -e \"import { spawnSync } from 'node:child_process'; import { devNull } from 'node:os'; const env = { ...process.env, npm_config_userconfig: devNull, NPM_CONFIG_USERCONFIG: devNull }; for (const key of Object.keys(env)) if (key.toLowerCase() === 'npm_config_allow_scripts') delete env[key]; const win = process.platform === 'win32'; const r = spawnSync(win ? 'npm.cmd' : 'npm', ['audit', '--omit=dev', '--ignore-scripts'], { stdio: 'inherit', env, shell: win }); process.exit(r.status ?? 1);\"",
+    "audit:dev": "node scripts/audit-dev.ts",
     "pack:dry-run": "npm pack --dry-run",
     "changelog": "node scripts/pm-changelog.ts --dependency-updates --pm-root .agents/pm --mode prepend --output CHANGELOG.md --release-version-from-package --date-from-version --since-previous-tag --until-release-tag --item-url-base https://github.com/unbraind/pm-ops/blob/main/.agents/pm --respect-item-release --include-empty --pm-bin ./node_modules/.bin/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded",
     "changelog:full": "node scripts/pm-changelog.ts --dependency-updates --pm-root .agents/pm --mode replace --output CHANGELOG.md --all-release-tags --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-ops/blob/main/.agents/pm --respect-item-release --include-empty --pm-bin ./node_modules/.bin/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded",
@@ -168,7 +169,7 @@
     "@sigstore/protobuf-specs": "0.5.2",
     "@types/node": "26.6.6",
     "@types/semver": "7.8.0",
-    "@unbrained/pm-cli": "2026.11.24",
+    "@unbrained/pm-cli": "2026.12.5",
     "c8": "12.0.0",
     "eslint": "10.15.0",
     "jscpd": "5.4.3",
@@ -247,9 +248,12 @@
     "minTokens": 50
   },
   "overrides": {
-    "minimatch": "^11.0.1",
+    "minimatch": "^11.0.8",
     "sigstore": {
-      "glob": "14.0.2"
+      "glob": "14.0.7"
+    },
+    "test-exclude": {
+      "glob": "14.0.7"
     }
   }
 }
