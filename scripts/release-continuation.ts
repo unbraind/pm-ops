@@ -872,7 +872,8 @@ async function hasLaterBranchRetirement(prs: readonly RestPr[], repository: stri
       const journal = readRetirementRecord(body);
       const legacy = journal ? null : readRetirementRecord(pr.body ?? "");
       const receipt = journal ?? legacy;
-      if (!receipt || !(journal ? retirementMatchesState(body, pr) : pr.body === retiredCandidateBody(receipt, body))) continue;
+      // A legacy pair can survive a merge that interrupted retirement, but cannot bind to that merge.
+      if (!receipt || !(journal ? retirementMatchesState(body, pr) : !pr.merged && pr.body === retiredCandidateBody(receipt, body))) continue;
       const { candidate } = receipt;
       const reason = body.split("\n", 1)[0];
       if (candidate.repository === repository && releaseTagSpellings(tag).includes(candidate.tag) && candidate.workflow === workflow

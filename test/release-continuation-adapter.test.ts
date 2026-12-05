@@ -351,7 +351,8 @@ test("operator closes open unpublished intent and retires manually closed intent
 /** Independent inputs in the generated adapter matrix. */
 interface OrphanReplayOptions {
   tag?: { spelling: string; afterPreserve: boolean };
-  retirement?: "journal" | "legacy" | "operator";
+  retirement?: "journal" | "legacy pair on merged PR" | "legacy pair on closed-unmerged PR" | "operator";
+  interruptedLegacy?: { pr: ReturnType<typeof remoteFixture>["pr"]; comment: ReturnType<typeof remoteFixture>["state"]["comments"][number] };
   missingArtifact?: boolean;
   localCaller?: boolean;
   commitCount?: 1 | 2;
@@ -360,12 +361,12 @@ interface OrphanReplayOptions {
 /** Replay the public incidents through the actual retired-branch workflow entry point. */
 async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number], defect?: string, options: OrphanReplayOptions = {}): Promise<void> {
   await withAdapter(async f => {
-    const { tag } = options;
+    const { tag, interruptedLegacy } = options;
     const { head, parent, committedAt, preparationRun, preparedAt, main, retiredAt, retirementRun, toolsSha } = data;
     const local = options.localCaller || defect === "local caller" || defect === "wrong local reference";
-    const repository = local ? "unbraind/pm-ops" : data.repository;
+    const repository = interruptedLegacy?.pr.base.repo.full_name ?? (local ? "unbraind/pm-ops" : data.repository);
     const padded = defect === "padded branch" || !!tag;
-    const version = padded ? "2026.11.06" : data.version;
+    const version = interruptedLegacy?.pr.head.ref.slice("release/".length) ?? (padded ? "2026.11.06" : data.version);
     const branch = `release/${version}`, ref = `refs/heads/${branch}`, archive = `refs/heads/archive/${branch}/${head}`;
     const workflow = ".github/workflows/release.yml";
     Object.assign(process.env, { GITHUB_REPOSITORY: repository, CALLER_WORKFLOW: `${repository}/${workflow}@refs/heads/main`,
@@ -377,7 +378,7 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
     const message = defect === "non-release commit" ? "Change files" : `Release ${repository.split("/")[1]} v${version}`;
     const commit = { sha: head, parents: [{ sha: parent }], author: { login: name }, committer: { login: bot },
       commit: { author, committer, message } };
-    const prs = data.prs.map(pr => ({
+    const prs = interruptedLegacy ? [interruptedLegacy.pr] : data.prs.map(pr => ({
       ...f.pr, number: pr.number, body: null as string | null, head: { ref: branch, sha: pr.head, repo: { full_name: repository } },
       base: { ref: "main", repo: { full_name: repository } },
     }));
@@ -385,8 +386,12 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
     let preserved = false, missingArtifactReads = 0;
     const observedPrs = () => defect === "merged at head" ? [merged]
       : defect === "PR appeared" && preserved ? [{ ...merged, state: "open", merged: false }] : prs;
-    const validLegacy = options.retirement === "legacy" || defect === "legacy PR retirement" || defect === "legacy config retirement";
-    const legacy = validLegacy || defect === "legacy description mismatch" || defect === "legacy reason only";
+    const validLegacy = options.retirement === "legacy pair on closed-unmerged PR" || defect === "legacy PR retirement" || defect === "legacy config retirement";
+    const legacy = validLegacy || options.retirement === "legacy pair on merged PR" || Boolean(interruptedLegacy)
+      || defect === "legacy description mismatch" || defect === "legacy reason only";
+    if (legacy && !interruptedLegacy && options.retirement !== "legacy pair on merged PR") {
+      Object.assign(prs[0], { state: "closed", merged: false, merged_at: null, merge_commit_sha: null });
+    }
     const hasLateReceipt = options.retirement === "journal" || defect === "later PR retirement" || defect === "padded branch";
     const missingDownload = options.missingArtifact || ["disappearing artifact", "expired artifact", "only artifact disappeared", "unrelated download failure"].includes(defect ?? "");
     const missingRun = retirementRun + 1;
@@ -398,7 +403,7 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
       : `Retired unpublished release v${version} at the operator's explicit request.`;
     const receiptFor = (prHead: string) => ({ ...f.receipt, candidate: { ...f.c, repository, version: padded ? "2026.11.6" : version,
       tag: `v${version}`, workflow, headSha: prHead } });
-    if (legacy && defect !== "legacy reason only") {
+    if (legacy && !interruptedLegacy && defect !== "legacy reason only") {
       prs[0].body = retiredCandidateBody(receiptFor(defect === "legacy description mismatch" ? main : prs[0].head.sha), reason);
     }
     const snapshot = [{ branch: defect === "other retired branch" ? "release/2026.11.29" : branch, head: defect === "other retired head" ? main : head }];
@@ -420,10 +425,12 @@ cp "$RELEASE_FIXTURE/operator-snapshot.json" "$9/pm-ops-release-retirement.json"
         payload = defect === "PR snapshot changed" ? { ...pr, head: { ...pr?.head, sha: main } } : pr;
       }
       else if (path.includes("/comments?")) {
-        const pr = data.prs.find(pr => pr.number === Number(path.split("/")[1]))!;
-        payload = [{ user: { login: bot }, created_at: pr.retiredAt, body: `Retired unpublished release v${version}` }];
-        if (legacy) payload = [{ user: { login: bot }, created_at: retiredAt, body: reason }];
+        const pr = data.prs.find(pr => pr.number === Number(path.split("/")[1]));
+        payload = [{ user: { login: bot }, created_at: pr?.retiredAt, body: `Retired unpublished release v${version}` }];
+        if (interruptedLegacy) payload = [interruptedLegacy.comment];
+        else if (legacy) payload = [{ user: { login: bot }, created_at: retiredAt, body: reason }];
         else if (hasLateReceipt) {
+          assert.ok(pr, "journal replay requires a known PR");
           const receipt = receiptFor(pr.head);
           const exact = retiredCandidateBody(receipt, reason) + `\n<!-- pm-ops-retired-merge-v1\n${prs[0].merge_commit_sha}\n-->`;
           payload = [
@@ -496,7 +503,7 @@ cp "$RELEASE_FIXTURE/operator-snapshot.json" "$9/pm-ops-release-retirement.json"
     };
     const confirmRefuses = tag?.afterPreserve || ["tag appeared", "PR appeared", "head moved", "main moved", "missing receipt"].includes(defect ?? "");
     const admits = confirmRefuses || (!tag && !multipleCommits
-      && (!defect || hasLateReceipt || validLegacy || ["older open PR", "queued before preparation", "disappearing artifact", "expired artifact", "local caller"].includes(defect)));
+      && (legacy ? validLegacy : !defect || hasLateReceipt || ["older open PR", "queued before preparation", "disappearing artifact", "expired artifact", "local caller"].includes(defect)));
     const run = async () => {
       if (admits) {
         const log = mock.method(console, "log", () => {});
@@ -574,11 +581,42 @@ test("orphaned candidate replay searches independent retirement records and bind
 });
 
 test("orphaned candidate replay crosses tag, retirement record, artifact, caller and commit count", async t => {
-  for (const spelling of [null, ...tagSpellings]) for (const retirement of ["journal", "legacy", "operator"] as const)
+  for (const spelling of [null, ...tagSpellings]) for (const retirement of ["journal", "legacy pair on merged PR", "legacy pair on closed-unmerged PR", "operator"] as const)
     for (const missingArtifact of [false, true]) for (const localCaller of [false, true]) for (const commitCount of [1, 2] as const) {
       const options = { tag: spelling ? { spelling, afterPreserve: false } : undefined, retirement, missingArtifact, localCaller, commitCount };
       await t.test(JSON.stringify(options), () => replayOrphanedBranch(orphanedBranchReplays[0], undefined, options));
     }
+});
+
+test("orphaned candidate refuses legacy retirement when the PR merges after the description write", async () => {
+  const replay = orphanedBranchReplays[0];
+  let interruptedLegacy: OrphanReplayOptions["interruptedLegacy"];
+  await withAdapter(async f => {
+    setMergeState(f, false);
+    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const response = await transport(input, init);
+      if (init?.method === "PATCH" && String(input).endsWith(`/pulls/${f.pr.number}`)) {
+        assert.deepEqual(parseCandidateReceipt(f.pr.body, true), f.receipt);
+        setMergeState(f, true);
+        f.pr.merged_at = replay.retiredAt;
+      }
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /Release receipt retirement was not confirmed/);
+    assert.equal(f.pr.merged, true);
+    assert.deepEqual(f.calls.filter(call => call.method !== "GET").map(call => call.method), ["POST", "PATCH"]);
+    assert.equal(f.state.comments.length, 1);
+    const [comment] = f.state.comments;
+    assert.match(comment.body, /^Retired unpublished release /);
+    assert.equal(parseCandidateReceipt(comment.body, true), null, "the reason comment has no journal receipt");
+    assert.equal(f.pr.body, retiredCandidateBody(f.receipt, comment.body));
+    interruptedLegacy = { pr: f.pr, comment: { ...comment, created_at: replay.retiredAt } };
+  });
+  assert.ok(interruptedLegacy);
+  await replayOrphanedBranch(replay, undefined, { interruptedLegacy });
 });
 
 test("orphaned candidate replay requires exact preparation and retirement artifacts", async () => {
