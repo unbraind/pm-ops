@@ -3,17 +3,26 @@ import { createHash } from "node:crypto";
 
 export { assertReleaseHeadingDate } from "./release-changelog-options.ts";
 
-/** Enumerate the tag names that occupy one release coordinate. */
+/** Enumerate common and supplied spellings, with the canonical unpadded v-tag first. */
 export function releaseTagSpellings(coordinate: string): string[] {
-  const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(-\d+)?$/.exec(coordinate);
+  const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?$/.exec(coordinate);
   if (!parsed) return [];
-  const [, year, month, day, suffix = ""] = parsed;
+  const [, year, month, day, suffix] = parsed;
+  const normalizedSuffix = suffix?.replace(/^0+(?=\d)/, "");
+  const suffixes = normalizedSuffix === undefined ? [""]
+    : [normalizedSuffix, normalizedSuffix.padStart(2, "0"), suffix].map(part => `-${part}`);
   const spellings = new Set<string>();
   for (const prefix of ["v", ""]) for (const m of [String(Number(month)), month.padStart(2, "0")])
     for (const d of [String(Number(day)), day.padStart(2, "0")]) {
-      spellings.add(`${prefix}${year}.${m}.${d}${suffix}`);
+      for (const ending of suffixes) spellings.add(`${prefix}${year}.${m}.${d}${ending}`);
     }
   return [...spellings];
+}
+
+/** Match observed release tags without imposing a maximum suffix padding width. */
+export function sameReleaseTagCoordinate(coordinate: string, observed: string): boolean {
+  const [canonical] = releaseTagSpellings(coordinate);
+  return canonical !== undefined && canonical === releaseTagSpellings(observed)[0];
 }
 
 /** Immutable candidate prepared by a trusted default-branch workflow. */

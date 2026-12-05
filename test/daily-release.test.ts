@@ -67,6 +67,18 @@ test("untagged main metadata resumes its exact version across midnight while tag
   assert.equal(decideDailyRelease(facts({ currentPackageVersion: "2026.10.17", publishedToday: true })).should_release, false);
 });
 
+test("a padded numeric suffix occupies both pending and explicitly selected release coordinates", () => {
+  const version = "2026.11.6-2";
+  for (const suffix of ["02", "002"]) {
+    const releaseTags = [`v2026.11.06-${suffix}`];
+    const pending = decideDailyRelease(facts({ currentPackageVersion: version, releaseTags }));
+    assert.equal(pending.npm_version, "2026.10.19");
+    assert.equal(pending.should_release, true);
+    assert.equal(decideDailyRelease(facts({ packageVersion: version, releaseTags })).should_release, false);
+  }
+  assert.equal(decideDailyRelease(facts({ packageVersion: version, releaseTags: ["v2026.11.06-03"] })).should_release, true);
+});
+
 test("only unpublished untagged versions resume; registry-held versions use today's coordinate", () => {
   for (const version of ["2026.10.17", "2026.8.9-2"]) {
     for (const registryHasCurrentVersion of [true, false]) {

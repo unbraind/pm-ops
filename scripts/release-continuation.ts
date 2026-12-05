@@ -10,7 +10,7 @@ import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./
 import { originalPublicationSigner, publicationTagRef, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
 import { pathToFileURL } from "node:url";
 import {
-  cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, releaseConfigDigest, releaseDigest, releaseTagSpellings,
+  cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, releaseConfigDigest, releaseDigest, releaseTagSpellings, sameReleaseTagCoordinate,
   validateReleaseCandidate, verifyReleaseHandoff,
   type ContinuationEvidence, type ContinuationPr, type ReleaseCandidate, type RetirementEvidence,
 } from "../release-continuation.ts";
@@ -749,12 +749,13 @@ async function releaseBranchHistory(repo: string, main: string, head: string, ta
   const commits = comparison?.commits;
   const bot = "github-actions[bot]";
   const email = "41898282+github-actions[bot]@users.noreply.github.com";
+  const subjectPrefix = `Release ${repo.split("/").at(-1)} `;
   const botReleaseCommits = Array.isArray(commits) && commits.length > 0 && commits.length === comparison?.total_commits
     && commits.at(-1)?.sha === head && commits.every((entry, index) =>
       /^[a-f0-9]{40}$/.test(entry.sha) && entry.parents.length === 1 && entry.parents[0].sha === (index === 0 ? base : commits[index - 1].sha)
       && entry.author?.login === bot && entry.committer?.login === bot
       && [entry.commit.author, entry.commit.committer].every(identity => identity?.name === bot && identity.email === email)
-      && releaseTagSpellings(tag).some(spelling => entry.commit.message === `Release ${repo.split("/").at(-1)} ${spelling}`));
+      && entry.commit.message.startsWith(subjectPrefix) && sameReleaseTagCoordinate(tag, entry.commit.message.slice(subjectPrefix.length)));
   const newestCommit = botReleaseCommits ? Math.max(...commits.flatMap(entry =>
     [Date.parse(entry.commit.author.date), Date.parse(entry.commit.committer.date)])) : NaN;
   return { botReleaseCommits, commitCount: comparison?.total_commits ?? 0, mainAncestor, newestCommit, base };
@@ -817,7 +818,7 @@ async function recordRetirementSnapshot(repository: string): Promise<void> {
   if (!Array.isArray(refs)) throw new Error("Unreadable release branch inventory for retirement");
   const heads = refs.map(ref => ({ branch: ref.ref.slice("refs/heads/".length), head: ref.object.sha }))
     .filter(({ branch, head }) => releaseBranchPattern.test(branch) && /^[a-f0-9]{40}$/.test(head)
-      && (!tag || releaseTagSpellings(tag).includes(branch.slice("release/".length))));
+      && (!tag || sameReleaseTagCoordinate(tag, branch.slice("release/".length))));
   writeFileSync(join(required("RUNNER_TEMP"), retirementSnapshotFile), JSON.stringify(heads));
 }
 
@@ -842,16 +843,30 @@ async function hasLaterOperatorRetirement(repository: string, workflow: string, 
   const repo = `repos/${repository}`;
   const workflowFile = encodeURIComponent(workflow.split("/").at(-1)!);
   const runs = await pages<ReleaseRunIdentity>(async path => (await api(path) as { workflow_runs?: ReleaseRunIdentity[] } | null)?.workflow_runs,
-    `${repo}/actions/workflows/${workflowFile}/runs?branch=main&event=workflow_dispatch&status=success`);
+    `${repo}/actions/workflows/${workflowFile}/runs?branch=main&event=workflow_dispatch`);
   for (const run of runs) {
-    if (run.conclusion !== "success" || run.event !== "workflow_dispatch"
-      || !(Date.parse(run.run_started_at) > cutoff) || !isCallerReleaseRun(run, repository, workflow)) continue;
-    const jobs = await pages<RetirementJob>(async path => (await api(path) as { jobs?: RetirementJob[] } | null)?.jobs,
-      `${repo}/actions/runs/${releasePrNumber(run.id)}/attempts/${releasePrNumber(run.run_attempt)}/jobs`);
-    if (!jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
-      && job.steps?.some(step => step.name === "Upload operator release retirement" && step.conclusion === "success"))) continue;
-    const name = `pm-ops-release-retirement-v1-${run.run_attempt}`;
-    if (await namedRunArtifact(repo, run, name, api) && await retirementSnapshotIncludes(repository, run, name, target, api)) return true;
+    if (run.event !== "workflow_dispatch" || run.head_branch !== "main") continue;
+    const runPath = `${repo}/actions/runs/${releasePrNumber(run.id)}`;
+    const artifacts = await pages<RunArtifact>(async path => (await api(path) as { artifacts?: RunArtifact[] } | null)?.artifacts,
+      `${runPath}/artifacts`);
+    const snapshots = artifacts.map(artifact => ({
+      artifact, attempt: Number(/^pm-ops-release-retirement-v1-([1-9]\d*)$/.exec(artifact.name)?.[1]),
+    })).filter(({ artifact, attempt }) => Number.isSafeInteger(attempt) && attempt <= run.run_attempt
+      && artifact.expired === false && artifact.workflow_run?.id === run.id && artifact.workflow_run.head_sha === run.head_sha)
+      .sort((a, b) => b.attempt - a.attempt);
+    for (const { artifact, attempt } of snapshots) {
+      // Downloads select by name, so ambiguous names cannot authorize removal.
+      if (artifacts.filter(entry => entry.name === artifact.name).length !== 1) continue;
+      const attemptPath = `${runPath}/attempts/${attempt}`;
+      const original = attempt === run.run_attempt ? run : await api(attemptPath) as ReleaseRunIdentity | null;
+      if (!original || original.id !== run.id || original.run_attempt !== attempt || original.head_sha !== run.head_sha
+        || original.event !== "workflow_dispatch" || original.conclusion !== "success"
+        || !(Date.parse(original.run_started_at) > cutoff) || !isCallerReleaseRun(original, repository, workflow)) continue;
+      const jobs = await pages<RetirementJob>(async path => (await api(path) as { jobs?: RetirementJob[] } | null)?.jobs, `${attemptPath}/jobs`);
+      if (!jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
+        && job.steps?.some(step => step.name === "Upload operator release retirement" && step.conclusion === "success"))) continue;
+      if (await retirementSnapshotIncludes(repository, run, artifact.name, target, api)) return true;
+    }
   }
   return false;
 }
@@ -876,7 +891,7 @@ async function hasLaterBranchRetirement(prs: readonly RestPr[], repository: stri
       if (!receipt || !(journal ? retirementMatchesState(body, pr) : !pr.merged && pr.body === retiredCandidateBody(receipt, body))) continue;
       const { candidate } = receipt;
       const reason = body.split("\n", 1)[0];
-      if (candidate.repository === repository && releaseTagSpellings(tag).includes(candidate.tag) && candidate.workflow === workflow
+      if (candidate.repository === repository && sameReleaseTagCoordinate(tag, candidate.tag) && candidate.workflow === workflow
         && (reason.startsWith(`Retired unpublished release ${candidate.tag} `) || reason.startsWith(`Retired unpublished release ${candidate.tag}:`))
         && candidate.headSha === pr.head.sha) return true;
     }
@@ -891,6 +906,12 @@ function releaseArchiveRef(branch: string, head: string): string {
 
 /** Search every tag spelling even when the tag is unreachable from current main. */
 async function releaseTagExists(repository: string, coordinate: string, api: ReleaseApi, exclude?: string): Promise<boolean> {
+  if (coordinate.includes("-")) {
+    // Exact probes cannot enumerate arbitrary leading zeros on a numeric suffix.
+    const tags = await pages<{ name: string }>(api, `repos/${repository}/tags`);
+    if (tags.some(tag => typeof tag?.name !== "string")) throw new Error("Unreadable release tag inventory");
+    return tags.some(({ name }) => name !== exclude && sameReleaseTagCoordinate(coordinate, name));
+  }
   for (const tag of releaseTagSpellings(coordinate)) {
     if (tag !== exclude && await api(`repos/${repository}/git/ref/tags/${tag}`) !== null) return true;
   }
