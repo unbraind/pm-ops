@@ -2,15 +2,19 @@ id: ops-release-orphaned-candidate
 title: Archive orphaned Daily Release candidates after retirement
 description: "Daily Release was blocked in pm-reduce and pm-linear on 2026-12-02 until an operator deleted the orphaned release branch. https://github.com/unbraind/pm-ops/issues/358"
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[2]: "area:release","gh:unbraind/pm-ops#358"
 created_at: "2026-12-05T01:28:26.328Z"
-updated_at: "2026-12-05T04:58:17.133Z"
+updated_at: "2026-12-05T11:31:42.074Z"
+closed_at: "2026-12-05T11:31:42.058Z"
+completed_at: "2026-12-05T11:31:42.058Z"
 author: codex-sol
 severity: high
 repro_steps: "Retire unpublished intent, then request the same release version while the branch still points to a bot candidate with no current PR."
-expected_result: Archive the exact verified orphan with a receipt and continue. Refuse unverifiable heads with an exact operator command.
+resolution: "Fixed by unbraind/pm-ops#366, merged as 38a9833."
+expected_result: "The fix for GitHub issue #358 lands with regressions that fail on revert, and exact-head CI passes."
+actual_result: unbraind/pm-ops#366 merged as 38a9833 with exact-head CI green and the evidence recorded on this item; issue #358 is closed.
 comments[19]{created_at,author,text}:
   "2026-12-05T01:28:29.675Z",codex-sol,"Read issue #358 and both comments. Extend decideReceiptTransition and its generated matrix. Verify bot release history, exact branch head, missing version tag and trusted retirement time before recording and removing a candidate."
   "2026-12-05T01:35:33.420Z",codex-sol,"Public metadata confirms both old PR retirements predated the orphan commits. A successful explicit retirement now records a dedicated step even if no active PR remains. Request checks its exact workflow and attempt, snapshots PR and tag state, preserves the head under an archive ref, then removes the original with an exact-head Git lease. The incident fixtures project the new retirement step onto the historical run metadata."
@@ -55,4 +59,7 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/release-migration.md,project
   docs/reusable-release.md,project
+close_reason: Merged in unbraind/pm-ops#366 (38a9833); GitHub issue #358 closed by that PR. github_url linked so the gated importer updates this item instead of creating a duplicate mirror.
+github_number: 358
+github_url: "https://github.com/unbraind/pm-ops/issues/358"
 body: ""
