@@ -1,17 +1,21 @@
 /** Dependency-free decisions for durable release intents and runner-free reconciliation. */
 import { createHash } from "node:crypto";
 export { assertReleaseHeadingDate } from "./release-changelog-options.js";
-/** Enumerate the tag names that occupy one release coordinate. */
+/** Enumerate the supplied, unpadded and two-digit tag spellings for one release coordinate. */
 export function releaseTagSpellings(coordinate) {
-    const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(-\d+)?$/.exec(coordinate);
+    const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?$/.exec(coordinate);
     if (!parsed)
         return [];
-    const [, year, month, day, suffix = ""] = parsed;
+    const [, year, month, day, suffix] = parsed;
+    const normalizedSuffix = suffix?.replace(/^0+(?=\d)/, "");
+    const suffixes = normalizedSuffix === undefined ? [""]
+        : [normalizedSuffix, normalizedSuffix.padStart(2, "0"), suffix].map(part => `-${part}`);
     const spellings = new Set();
     for (const prefix of ["v", ""])
         for (const m of [String(Number(month)), month.padStart(2, "0")])
             for (const d of [String(Number(day)), day.padStart(2, "0")]) {
-                spellings.add(`${prefix}${year}.${m}.${d}${suffix}`);
+                for (const ending of suffixes)
+                    spellings.add(`${prefix}${year}.${m}.${d}${ending}`);
             }
     return [...spellings];
 }

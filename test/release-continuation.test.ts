@@ -8,10 +8,12 @@ import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetire
 
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
 
-test("release tag equivalence covers independent month and day padding and keeps the suffix", () => {
-  const expected = new Set(["2026.1.6-2", "2026.01.6-2", "2026.1.06-2", "2026.01.06-2",
-    "v2026.1.6-2", "v2026.01.6-2", "v2026.1.06-2", "v2026.01.06-2"]);
-  for (const tag of expected) assert.deepEqual(new Set(releaseTagSpellings(tag)), expected);
+test("release tag equivalence covers independent month, day and numeric suffix padding", () => {
+  for (const suffixes of [[""], ["-2", "-02"], ["-0", "-00"], ["-12"]]) {
+    const expected = new Set(["", "v"].flatMap(prefix => ["1", "01"].flatMap(month => ["6", "06"].flatMap(day =>
+      suffixes.map(suffix => `${prefix}2026.${month}.${day}${suffix}`)))));
+    for (const tag of expected) assert.deepEqual(new Set(releaseTagSpellings(tag)), expected);
+  }
   assert.deepEqual(releaseTagSpellings("nightly"), []);
 });
 

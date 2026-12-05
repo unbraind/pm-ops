@@ -1,0 +1,38 @@
+id: ops-release-archiving-367
+title: "Release archiving follow-ups: padded suffix tags, retirement artifacts across rerun attempts, cutoff equality test"
+description: Fix the three orphaned release-candidate archiving follow-ups in GitHub issue #367.
+type: Issue
+status: open
+priority: 2
+tags[2]: "area:release","gh:unbraind/pm-ops#367"
+created_at: "2026-12-05T08:20:34.209Z"
+updated_at: "2026-12-05T08:29:05.794Z"
+author: codex-sol
+repro_steps: "Plan against v2026.11.06-02, replay a partial rerun with a retirement snapshot from attempt 1, and replay a retirement starting at preparation upload time."
+resolution: "Normalize numeric suffix aliases, verify run-scoped retirement artifacts against their uploading attempts, and cover exact cutoff equality without weakening strict comparison."
+expected_result: "Equivalent suffix tags occupy one coordinate, an authenticated earlier-attempt snapshot remains usable after a partial rerun, and retirement must start strictly after preparation."
+comments[4]{created_at,author,text}:
+  "2026-12-05T08:20:37.355Z",codex-sol,"Read issue #367 and found no existing imported tracker item. Plan: extend shared tag equivalence and both planner checks, recover the authenticated snapshot across rerun attempts, and make the cutoff replay discriminate strict comparison. Verify each fault independently within the named-test budget."
+  "2026-12-05T08:23:53.522Z",codex-sol,"The snapshot inventory is run-scoped, but upload job proof and the cutoff are attempt-scoped. The adapter checks unique names newest first, authenticates the uploading attempt, and continues to an older valid snapshot if a newer one records a different head. The planner uses common spelling expansion for both coordinates and the observed tags."
+  "2026-12-05T08:25:24.913Z",codex-sol,"Revert proofs on Node 26: restoring the original tag-spelling function failed the generated equivalence table and planner regression (two failures). Restoring the original current-attempt retirement lookup refused to archive the attempt-1 snapshot in the partial-rerun replay. Mutating the cutoff from > to >= failed with Missing expected rejection at exact preparation upload time. Restoring all fixes passed all 13 focused cases, including the later-retirement control."
+  "2026-12-05T08:29:04.158Z",codex-sol,"Node 26: the PM-linked four-file run passed 527 tests with zero failures or skips. Targeted c8 reported zero uncovered statements, lines, branches or functions in the planner, tag spelling and operator retirement functions. The named-suite file report omits unchanged code covered by the full CI gate. Build, test compilation, lint, docstrings, duplication, lifecycle policy, publish attestation and clean-environment strict PM health passed. Standalone PM validation still reports pre-adoption backlog already tracked by ops-utza."
+files[13]{path,scope}:
+  daily-release.ts,project
+  dist/daily-release.js,project
+  dist/daily-release.js.map,project
+  dist/release-continuation.d.ts,project
+  dist/release-continuation.d.ts.map,project
+  dist/release-continuation.js,project
+  dist/release-continuation.js.map,project
+  release-continuation.ts,project
+  scripts/release-continuation.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/daily-release.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-continuation.test.ts test/release-continuation-adapter.test.ts test/daily-release-workflow.test.ts test/daily-release.test.ts,project,codex-sol,"2026-12-05T08:23:20.324Z",local_mutation,fix/release-archiving-followups-367
+docs[2]{path,scope,note}:
+  .github/workflows/daily-release.yml,project,Retirement artifact uploader contract
+  CHANGELOG.md,project,Release changelog
+body: ""

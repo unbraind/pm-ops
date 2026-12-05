@@ -846,12 +846,29 @@ async function hasLaterOperatorRetirement(repository: string, workflow: string, 
   for (const run of runs) {
     if (run.conclusion !== "success" || run.event !== "workflow_dispatch"
       || !(Date.parse(run.run_started_at) > cutoff) || !isCallerReleaseRun(run, repository, workflow)) continue;
-    const jobs = await pages<RetirementJob>(async path => (await api(path) as { jobs?: RetirementJob[] } | null)?.jobs,
-      `${repo}/actions/runs/${releasePrNumber(run.id)}/attempts/${releasePrNumber(run.run_attempt)}/jobs`);
-    if (!jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
-      && job.steps?.some(step => step.name === "Upload operator release retirement" && step.conclusion === "success"))) continue;
-    const name = `pm-ops-release-retirement-v1-${run.run_attempt}`;
-    if (await namedRunArtifact(repo, run, name, api) && await retirementSnapshotIncludes(repository, run, name, target, api)) return true;
+    const runPath = `${repo}/actions/runs/${releasePrNumber(run.id)}`;
+    const artifacts = await pages<RunArtifact>(async path => (await api(path) as { artifacts?: RunArtifact[] } | null)?.artifacts,
+      `${runPath}/artifacts`);
+    const snapshots = artifacts.map(artifact => ({
+      artifact, attempt: Number(/^pm-ops-release-retirement-v1-([1-9]\d*)$/.exec(artifact.name)?.[1]),
+    })).filter(({ artifact, attempt }) => Number.isSafeInteger(attempt) && attempt <= run.run_attempt
+      && artifact.expired === false && artifact.workflow_run?.id === run.id && artifact.workflow_run.head_sha === run.head_sha)
+      .sort((a, b) => b.attempt - a.attempt);
+    for (const { artifact, attempt } of snapshots) {
+      // Downloads select by name, so ambiguous names cannot authorize removal.
+      if (artifacts.filter(entry => entry.name === artifact.name).length !== 1) continue;
+      const attemptPath = `${runPath}/attempts/${attempt}`;
+      if (attempt !== run.run_attempt) {
+        const original = await api(attemptPath) as ReleaseRunIdentity | null;
+        if (!original || original.id !== run.id || original.run_attempt !== attempt || original.head_sha !== run.head_sha
+          || original.event !== "workflow_dispatch" || !(Date.parse(original.run_started_at) > cutoff)
+          || !isCallerReleaseRun(original, repository, workflow)) continue;
+      }
+      const jobs = await pages<RetirementJob>(async path => (await api(path) as { jobs?: RetirementJob[] } | null)?.jobs, `${attemptPath}/jobs`);
+      if (!jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
+        && job.steps?.some(step => step.name === "Upload operator release retirement" && step.conclusion === "success"))) continue;
+      if (await retirementSnapshotIncludes(repository, run, artifact.name, target, api)) return true;
+    }
   }
   return false;
 }

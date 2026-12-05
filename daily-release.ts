@@ -86,7 +86,7 @@ export function decideDailyRelease(input: DailyReleaseInput) {
   const candidates = selectReleasePullRequests(input.existingPrs);
   const existingPr = candidates[0];
   const current = input.currentPackageVersion;
-  const tags = new Set(input.releaseTags);
+  const tags = new Set(input.releaseTags.flatMap(releaseTagSpellings));
   const tagExists = (version: string) => releaseTagSpellings(version).some(tag => tags.has(tag));
   const pending = current && /^\d{4}\.\d{1,2}\.\d{1,2}(-\d+)?$/.test(current)
     && !input.registryHasCurrentVersion

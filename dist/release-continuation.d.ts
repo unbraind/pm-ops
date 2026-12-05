@@ -1,5 +1,5 @@
 export { assertReleaseHeadingDate } from "./release-changelog-options.ts";
-/** Enumerate the tag names that occupy one release coordinate. */
+/** Enumerate the supplied, unpadded and two-digit tag spellings for one release coordinate. */
 export declare function releaseTagSpellings(coordinate: string): string[];
 /** Immutable candidate prepared by a trusted default-branch workflow. */
 export interface ReleaseCandidate {
