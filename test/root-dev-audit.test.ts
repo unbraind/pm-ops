@@ -1,11 +1,11 @@
 /** Root development lock and audit contract, isolated from live registry responses. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { satisfies } from "semver";
+import { spawnSync } from "../subprocess.ts";
 import { evaluateDevAudit } from "../scripts/audit-dev.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -146,7 +146,7 @@ test("the npm script audits the root lock and fails on blocked findings and unav
     assert.match(invalid.stderr, /SyntaxError/);
     const oversized = run(env, 'console.log("x".repeat(17 * 1024 * 1024));');
     assert.equal(oversized.status, 1);
-    assert.match(oversized.stderr, /ENOBUFS/);
+    assert.match(oversized.stderr, /output_limit/);
     const noNpm: NodeJS.ProcessEnv = { ...process.env };
     delete noNpm.npm_execpath;
     const unconfigured = run(noNpm);

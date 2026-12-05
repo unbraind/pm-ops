@@ -1,8 +1,8 @@
 /** Audit the committed root lock, permitting only explicit, time-limited exceptions. */
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { resolve } from "node:path";
+import { spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 
 const severities = ["info", "low", "moderate", "high", "critical"] as const;
@@ -146,9 +146,8 @@ function main(): void {
     const result = spawnSync(process.execPath, [
       npm, "audit", "--package-lock-only", "--include=dev", "--include=optional", "--include=peer",
       "--ignore-scripts", "--audit-level=high", "--json",
-    ], { cwd, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    ], { cwd, env, encoding: "utf8" });
     if (result.stderr) process.stderr.write(result.stderr);
-    if (result.error) throw result.error;
     if (result.status !== 0 && result.status !== 1) throw new Error("npm audit did not complete");
     const allowlist: unknown = JSON.parse(readFileSync(resolve(cwd, ".github/audit-dev-allowlist.json"), "utf8"));
     const outcome = evaluateDevAudit(JSON.parse(result.stdout), allowlist, result.status, new Date().toISOString().slice(0, 10));

@@ -6,16 +6,18 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#356","github_author:unbraind"
 created_at: "2026-12-01T21:14:37Z"
-updated_at: "2026-12-05T11:05:25.101Z"
+updated_at: "2026-12-05T11:14:04.991Z"
 author: pm-github
 repro_steps: Inspect root package-lock.json and run npm ls glob minimatch --all and npm audit --include=dev.
 resolution: "Patched both root development glob paths and minimatch, removed the discovered dev tar exposure with its upstream CLI update, and added a root audit gate with time-limited exceptions."
 expected_result: Root dev graph has no glob/minimatch findings and CI fails on unexcepted high or critical root-graph advisories.
-comments[4]{created_at,author,text}:
+comments[6]{created_at,author,text}:
   "2026-12-05T11:04:24.868Z",codex-sol,"Reused the proposed import from gated issue-sync PR #332 and its history, without bringing unrelated tracker changes into this branch. Baseline origin/main c95e8da root lock SHA-256 9d588f192fae33e09551136d42bf9dc7a762a729291eb49e4c9aee7b349b29c0: npm ls glob minimatch --all confirms test-exclude glob 13.0.7, sigstore/cacache glob 14.0.2 and minimatch 11.0.4. The baseline dev audit reports 7 vulnerabilities (4 moderate, 3 high), including tar 7.5.23 in the root development CLI."
   "2026-12-05T11:04:26.964Z",codex-sol,"The registry has no patched glob 13.x accepted by test-exclude ^13.0.6 or cacache ^13.0.0, so scoped sigstore and test-exclude overrides now resolve glob 14.0.7. The minimatch override floor is ^11.0.8 and resolves 11.0.10. The new test-exclude glob copy is nested under that package. The dev-only CLI update from 2026.11.24 to 2026.12.5 delivers tar 8.0.4 and avoids known-advisory exceptions. No private release-runtime files changed."
   "2026-12-05T11:05:16.045Z",codex-sol,"Node 22.18.0 / npm 11.21.0: npm install --package-lock-only, npm ci and npm ci --include=dev --engine-strict passed. Bootstrapped the dev CLI with an initial script-disabled lock refresh because prepare otherwise sees the old installed CLI. npm ls glob minimatch --all confirms only glob 14.0.7 on both paths and minimatch 11.0.10 throughout. Full npm audit --include=dev output: found 0 vulnerabilities (exit 0). npm run audit:dev passed with info=0, low=0, moderate=0, high=0, critical=0, total=0. Root lock SHA-256 8f12a9e1d8493d4e64eeacbcb1b520f9af923c0f7ca10f905ddee4175224dfec."
   "2026-12-05T11:05:19.196Z",codex-sol,"The existing Node 26 CI job now audits the root lock and fails on unexcepted high/critical findings, invalid or expired exceptions, and missing audit results. The exact advisory allowlist starts empty. Revert proofs: restoring just the baseline lock makes the new lock regression fail on glob 14.0.2; restoring just the old CI workflow makes the audit-step contract fail. After restoration, linked dependency/lock/workflow commands passed 8/8 plus 1/1, npm run typecheck and npm run build:test passed. Full suite and coverage remain assigned to CI."
+  "2026-12-05T11:13:25.427Z",codex-sol,"Exact-head CI run 47512742223 at 8ac2a38: both release lock jobs, both native Windows jobs, the new hosted dev audit and CodeQL passed. Node 22 had one failure: the repository capture inventory rejects the raw child_process import in the new audit launcher. Use the existing bounded subprocess adapter in the launcher and its test, and assert the sanitized output_limit diagnostic for an oversized report."
+  "2026-12-05T11:14:02.425Z",codex-sol,"The launcher and test now use the repository bounded subprocess adapter; the oversized report fixture refuses with the sanitized output_limit diagnostic. The same four linked commands pass (8/8 and 1/1 named tests, typecheck and test typecheck), and the live npm run audit:dev again reports zero in every severity. The full capture inventory and suite remain in CI."
 files[7]{path,scope}:
   .github/audit-dev-allowlist.json,project
   .github/workflows/ci.yml,project
