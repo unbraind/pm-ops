@@ -2,15 +2,18 @@ id: ops-release-archiving-367
 title: "Release archiving follow-ups: padded suffix tags, retirement artifacts across rerun attempts, cutoff equality test"
 description: Fix the three orphaned release-candidate archiving follow-ups in GitHub issue #367.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#367"
 created_at: "2026-12-05T08:20:34.209Z"
-updated_at: "2026-12-05T08:43:12.305Z"
+updated_at: "2026-12-05T11:31:45.402Z"
+closed_at: "2026-12-05T11:31:45.364Z"
+completed_at: "2026-12-05T11:31:45.364Z"
 author: codex-sol
 repro_steps: "Plan against v2026.11.06-02, replay a partial rerun with a retirement snapshot from attempt 1, and replay a retirement starting at preparation upload time."
-resolution: "Normalize numeric tag coordinates including arbitrary observed padding, authenticate each retirement snapshot against its successful uploading attempt even after a later failed attempt, and preserve strict cutoff equality."
-expected_result: "Equivalent suffix tags occupy one coordinate, an authenticated earlier-attempt snapshot remains usable after a partial rerun, and retirement must start strictly after preparation."
+resolution: "Fixed by unbraind/pm-ops#368, merged as c95e8da."
+expected_result: "The fix for GitHub issue #367 lands with regressions that fail on revert, and exact-head CI passes."
+actual_result: unbraind/pm-ops#368 merged as c95e8da with exact-head CI green and the evidence recorded on this item; issue #367 is closed.
 comments[7]{created_at,author,text}:
   "2026-12-05T08:20:37.355Z",codex-sol,"Read issue #367 and found no existing imported tracker item. Plan: extend shared tag equivalence and both planner checks, recover the authenticated snapshot across rerun attempts, and make the cutoff replay discriminate strict comparison. Verify each fault independently within the named-test budget."
   "2026-12-05T08:23:53.522Z",codex-sol,"The snapshot inventory is run-scoped, but upload job proof and the cutoff are attempt-scoped. The adapter checks unique names newest first, authenticates the uploading attempt, and continues to an older valid snapshot if a newer one records a different head. The planner uses common spelling expansion for both coordinates and the observed tags."
@@ -38,4 +41,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope,note}:
   .github/workflows/daily-release.yml,project,Retirement artifact uploader contract
   CHANGELOG.md,project,Release changelog
+close_reason: Merged in unbraind/pm-ops#368 (c95e8da); GitHub issue #367 closed by that PR. github_url linked so the gated importer updates this item instead of creating a duplicate mirror.
+github_number: 367
+github_url: "https://github.com/unbraind/pm-ops/issues/367"
 body: ""
