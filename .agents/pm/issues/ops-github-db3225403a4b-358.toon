@@ -1,0 +1,24 @@
+id: ops-github-db3225403a4b-358
+title: An orphaned release candidate branch blocks every run after retirement with 'Unverified retired release branch'
+description: "GH issue #358: https://github.com/unbraind/pm-ops/issues/358 · author @unbraind · state reason completed · created 2026-12-02T10:25:04Z · updated 2026-12-05T05:53:44Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#358","github_author:unbraind"
+created_at: "2026-12-02T10:25:04Z"
+updated_at: "2026-12-05T09:13:41.725Z"
+closed_at: "2026-12-05T05:53:43Z"
+completed_at: "2026-12-05T05:53:43Z"
+author: pm-github
+close_reason: "Closed on GitHub as completed on 2026-12-05T05:53:43Z; closing PR https://github.com/unbraind/pm-ops/pull/366 (\"Archive orphaned Daily Release candidates after retirement\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T05:53:43Z; closing PR https://github.com/unbraind/pm-ops/pull/366 (\"Archive orphaned Daily Release candidates after retirement\")"
+github_closed_at: "2026-12-05T05:53:43Z"
+github_created_at: "2026-12-02T10:25:04Z"
+github_link_only: false
+github_number: 358
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T05:53:44Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/358"
+body: "## Observed (2026-12-02, pm-reduce)\n\nAfter an operator retirement (`retire-unpublished: true`, run 46852614885, green), the next full Daily Release run (46852670149) failed in `request` with `Error: Unverified retired release branch` (`scripts/release-continuation.ts`, mode `retired-branch`).\n\nThe remote branch `release/2026.11.24` pointed at `29788524` (\"Release pm-reduce v2026.11.24\", github-actions[bot], 2026-11-25). The only PR ever opened from that branch, #30, merged on 2026-11-24 with head `0c859169`. A later prepare force-pushed a new candidate onto the same branch name and no PR was opened for it, so `retired-branch` finds no closed, owned PR whose head is `29788524` and refuses for good. Every later run fails the same way until someone deletes the branch by hand (done on 2026-12-02 to unblock the release).\n\n## Expected\n\nA leftover candidate branch that is not the head of any open or merged owned PR, carries only a bot-authored release commit for a version that has no tag, and is older than the retirement must not block the next release. Either:\n\n1. `prepare` refuses to reuse a branch name whose earlier PR already merged (version the branch, for example `release/<version>-<run_id>`), or\n2. `retired-branch` accepts and archives an orphaned bot candidate branch (no PR at that head, bot-authored single release commit on top of a main ancestor), recording it in the receipt, and\n3. if it still refuses, the run ends with an alert that names the branch and the exact remedy, not only the generic error.\n\n## Acceptance\n\n- A regression where a merged candidate's branch is force-pushed with an unopened candidate: the next run after retirement prepares and requests a new candidate without manual branch deletion.\n- A foreign (non-bot) or non-release commit on that branch still fails closed.\n\n\n---\n\n### GitHub comments (2)\n\n> **@coderabbitai[bot]** (2026-12-02T10:25:42Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-ops#250 - Free release runners while protected PR checks run [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n> **@unbraind** (2026-12-02T10:38:07Z)\n>\n> Second instance on 2026-12-02: pm-linear `release/2026.11.27` at `75d805d7` (bot commit from 2026-11-29) while its PRs #245 and #247 merged with heads `4da2f522` and `411f8677`. Run 46852660002 failed the same way; the branch was deleted by hand and the release re-dispatched."

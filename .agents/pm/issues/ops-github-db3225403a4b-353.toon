@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-353
+title: Classify npm operands in the publish and global npm guards
+description: "GH issue #353: https://github.com/unbraind/pm-ops/issues/353 · author @unbraind · created 2026-12-01T06:25:17Z · updated 2026-12-01T06:25:17Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#353","github_author:unbraind"
+created_at: "2026-12-01T06:25:17Z"
+updated_at: "2026-12-05T09:13:40.763Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T06:25:17Z"
+github_link_only: false
+github_number: 353
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T06:25:17Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/353"
+body: "## Why\n\nTwo other pm-ops contracts still read npm arguments with their own option rules. Both can confuse a separate option value or a child argument with a command. The bootstrap contract work in #263 addresses only its own classifier.\n\n## Reproduction\n\n- Give the publish-attestation auditor a workflow step containing `npx --logs-dir semantic-release node --version` or `npm exec -C semantic-release node --version`. It reports a third-party publisher even though `semantic-release` is an npm option value. The shared shell scanner reports that value as the program.\n- Pass `npm run update -- --global` to `globalNpmInstalls` in `test/global-npm-guard.ts`. It reports a global npm update even though `update` is a script name and `--global` belongs to the script. It also reports `npm --logs-dir update view --global`, where `update` is an option value.\n\n## Acceptance\n\n- Distinguish npm option operands, npm subcommands and child argv in both contracts.\n- Keep the existing conservative refusals for genuinely ambiguous publishers and shared global npm writes.\n- Add a must-allow and must-refuse case for each affected parser. Revert the parser changes to prove the new tests catch the defect."
