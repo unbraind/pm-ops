@@ -1,0 +1,12 @@
+id: ops-cnyf
+title: Track the pm-brand Bun verification caller rollout
+description: "After pm-ops#304 wires the post-install verifier into Daily Release, upgrade the pm-brand caller and verify an exact published Brand version through the library smoke path. The current caller pins the affected reusable workflow."
+type: Task
+status: open
+priority: 2
+tags[2]: "area:release","gh:unbraind/pm-brand#81"
+created_at: "2026-12-01T05:06:46.367Z"
+updated_at: "2026-12-01T05:06:46.367Z"
+author: codex-agent
+github_url: "https://github.com/unbraind/pm-brand/issues/81"
+body: ""
