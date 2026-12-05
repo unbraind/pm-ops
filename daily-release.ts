@@ -1,6 +1,7 @@
 /** Pure release planning shared by the reusable workflow and its regression suite. */
 import { tokenize } from "./docstrings.ts";
-import { npmVersionToTag, releaseTagSpellings } from "./release-completeness.ts";
+import { npmVersionToTag } from "./release-completeness.ts";
+import { releaseTagSpellings } from "./release-continuation.ts";
 import { isRealCalendarDay, releaseCommitDay } from "./release-changelog-options.ts";
 
 /** GitHub CLI facts used to decide whether this workflow owns an open PR. */

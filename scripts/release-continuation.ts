@@ -4,14 +4,14 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertReleaseHookHeadingDate, releaseCommitDay, resolveChangelogHooks } from "../release-changelog-options.ts";
-import { releaseTagSpellings } from "../release-completeness.ts";
 import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
 import { assertPublicationWorkflow, resumeMergedRelease } from "./resume-merged-release.ts";
 import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./release-runtime.ts";
 import { originalPublicationSigner, publicationTagRef, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
 import { pathToFileURL } from "node:url";
 import {
-  cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, releaseConfigDigest, releaseDigest, validateReleaseCandidate, verifyReleaseHandoff,
+  cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, releaseConfigDigest, releaseDigest, releaseTagSpellings,
+  validateReleaseCandidate, verifyReleaseHandoff,
   type ContinuationEvidence, type ContinuationPr, type ReleaseCandidate, type RetirementEvidence,
 } from "../release-continuation.ts";
 

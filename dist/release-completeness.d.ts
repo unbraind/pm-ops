@@ -36,8 +36,6 @@ export declare function tagToNpmVersion(tag: string): string;
  * @returns The release tag name for that version.
  */
 export declare function npmVersionToTag(version: string): string;
-/** Enumerate the tag names that occupy one release coordinate. */
-export declare function releaseTagSpellings(coordinate: string): string[];
 /**
  * Extract the repository URL from a `package.json` `repository` field.
  *

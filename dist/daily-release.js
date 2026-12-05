@@ -1,6 +1,7 @@
 /** Pure release planning shared by the reusable workflow and its regression suite. */
 import { tokenize } from "./docstrings.js";
-import { npmVersionToTag, releaseTagSpellings } from "./release-completeness.js";
+import { npmVersionToTag } from "./release-completeness.js";
+import { releaseTagSpellings } from "./release-continuation.js";
 import { isRealCalendarDay, releaseCommitDay } from "./release-changelog-options.js";
 /** Normalize a release calendar day for daily comparisons, intentionally discarding any -N suffix. */
 export function releaseVersion(date) {

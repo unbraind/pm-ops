@@ -78,20 +78,6 @@ export function npmVersionToTag(version) {
     const parts = base.split(".").map((part) => part.padStart(2, "0"));
     return `v${parts.join(".")}${suffix}`;
 }
-/** Enumerate the tag names that occupy one release coordinate. */
-export function releaseTagSpellings(coordinate) {
-    const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(-\d+)?$/.exec(coordinate);
-    if (!parsed)
-        return [];
-    const [, year, month, day, suffix = ""] = parsed;
-    const spellings = new Set();
-    for (const prefix of ["v", ""])
-        for (const m of [String(Number(month)), month.padStart(2, "0")])
-            for (const d of [String(Number(day)), day.padStart(2, "0")]) {
-                spellings.add(`${prefix}${year}.${m}.${d}${suffix}`);
-            }
-    return [...spellings];
-}
 /**
  * Extract the repository URL from a `package.json` `repository` field.
  *
