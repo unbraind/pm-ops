@@ -239,6 +239,10 @@ jobs:
             echo "::error::Merged release could not be published. The active receipt was retained. Inspect the reconciliation diagnostic and retry from current main."
           fi
           exit 1
+      # The request job verifies this step on the original successful operator run.
+      - name: Record operator release retirement
+        if: inputs.retire-unpublished && steps.probe.outputs.pending == 'false'
+        run: 'true'
       - name: Approve currently waiting release CI once
         if: steps.probe.outputs.action == 'pending'
         shell: bash
@@ -934,6 +938,7 @@ jobs:
     if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       pull-requests: write
       id-token: write
@@ -1179,7 +1184,14 @@ jobs:
           pr_number="$RELEASE_PR_NUMBER"
           remote_branch_sha="$(git ls-remote --heads origin "refs/heads/${release_branch}" | cut -f1)"
           if [[ -z "$pr_number" && -n "$remote_branch_sha" ]]; then
-            RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" retired-branch
+            branch_decision="$(RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" retired-branch)"
+            if [[ "$branch_decision" == archive ]]; then
+              git push --force-with-lease="refs/heads/${release_branch}:${remote_branch_sha}" origin ":refs/heads/${release_branch}"
+              remote_branch_sha=
+            elif [[ "$branch_decision" != allow ]]; then
+              echo "::error::Missing decision for release branch ${release_branch}."
+              exit 1
+            fi
           fi
 
           if [[ -n "$pr_number" ]]; then

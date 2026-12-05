@@ -469,6 +469,8 @@ export interface ReceiptTransitionFacts {
 
 type ReceiptTransitionRequest =
   | { operation: "probe"; operator: boolean }
+  | { operation: "retired-branch"; branch: string; head: string; verifiedRetirement: boolean;
+      botReleaseCommits: boolean; mainAncestor: boolean; tagExists: boolean; beforeRetirement: boolean }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
   | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
   | { operation: "effect"; action: "arm-squash" | "close" | "resolve-threads" | "disable-auto" | "record-preparation" }
@@ -478,12 +480,25 @@ type ReceiptTransitionRequest =
 type ReceiptTransition =
   | { kind: "leader"; number: number }
   | { kind: "allow" }
+  | { kind: "archive"; branch: string; head: string }
   | { kind: "retire"; targets: { number: number; reason: string; expiredLease: boolean }[] }
   | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push"; freshPreparation?: boolean }
   | { kind: "refuse"; reason: string };
 
 /** Apply the receipt transition matrix without remote reads or mutations. */
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition {
+  if (request.operation === "retired-branch") {
+    const atHead = receipts.filter(receipt => receipt.head === request.head);
+    if (!atHead.some(receipt => receipt.state === "open")) {
+      if (request.verifiedRetirement) return { kind: "allow" };
+      if (!atHead.some(receipt => receipt.state === "merged") && request.botReleaseCommits && request.mainAncestor
+        && !request.tagExists && request.beforeRetirement) {
+        return { kind: "archive", branch: request.branch, head: request.head };
+      }
+    }
+    return { kind: "refuse", reason: "Unverified retired release branch" };
+  }
+
   if (request.operation === "effect") {
     const [receipt] = receipts;
     if (receipts.length !== 1 || receipt.receiptHead !== receipt.head) {
@@ -677,6 +692,145 @@ async function retiredBranchBody(pr: RestPr, repository: string, api: ReleaseApi
   const comment = (await workflowComments(pr, repository, api)).reverse().find(body => matches(body) && retirementMatchesState(body, pr));
   if (comment) return comment;
   if (pr.body && matches(pr.body)) return pr.body;
+}
+
+/** Read the full state of each owned PR for this branch, including merged PRs. */
+async function releaseBranchPrs(repository: string, branch: string, api: ReleaseApi): Promise<RestPr[]> {
+  const summaries = await pages<RestPr>(api, `repos/${repository}/pulls?state=all&base=main&head=${repository.split("/")[0]}:${branch}`);
+  const prs: RestPr[] = [];
+  for (const summary of summaries) {
+    if (!ownsContinuationPr(identity(summary), repository, "main") || summary.head.ref !== branch) continue;
+    const live = await api(`repos/${repository}/pulls/${releasePrNumber(summary.number)}`) as RestPr;
+    if (!ownsContinuationPr(identity(live), repository, "main") || live.head.ref !== branch || live.head.sha !== summary.head.sha
+      || (live.state !== "open" && live.state !== "closed") || typeof live.merged !== "boolean") {
+      throw new Error("Retired release branch identity changed");
+    }
+    prs.push(live);
+  }
+  return prs;
+}
+
+/** Preserve exact-head reuse for existing retired receipts. */
+async function retiredReuseVerified(prs: readonly RestPr[], head: string, repository: string, api: ReleaseApi): Promise<boolean> {
+  const matches: RestPr[] = [];
+  for (const pr of prs) {
+    if (pr.head.sha !== head || pr.state !== "closed") continue;
+    const body = await retiredBranchBody(pr, repository, api);
+    if (!body) continue;
+    const receipt = parseCandidateReceipt(body, true)!;
+    const cancelled = [unpublishedRetirementReason(receipt.candidate, true), unpublishedRetirementReason(receipt.candidate, false),
+      expiredRefreshRetirementReason(receipt.candidate)].some(reason => body === retiredCandidateBody(receipt, reason));
+    if (!pr.merged && !cancelled) throw new Error("Retired release branch identity changed");
+    const live = await checkCandidateState(pr, repository, api);
+    if (await retiredBranchBody(live, repository, api) !== body) throw new Error("Retired release branch receipt changed");
+    matches.push(pr);
+  }
+  if (matches.length > 1) throw new Error("Multiple retired release branch receipts");
+  return matches.length === 1;
+}
+
+/** Read commit history in order from its main merge base through the exact release head. */
+async function releaseBranchHistory(repo: string, main: string, head: string, tag: string, api: ReleaseApi) {
+  type Identity = { name: string; email: string; date: string };
+  type Commit = { sha: string; parents: { sha: string }[]; author: { login: string } | null; committer: { login: string } | null;
+    commit: { author: Identity; committer: Identity; message: string } };
+  const comparison = await api(`${repo}/compare/${main}...${head}?per_page=100&page=1`) as {
+    status: string; merge_base_commit?: { sha: string }; total_commits: number; commits: Commit[];
+  } | null;
+  const base = comparison?.merge_base_commit?.sha ?? "";
+  const mainAncestor = /^(ahead|diverged)$/.test(comparison?.status ?? "") && /^[a-f0-9]{40}$/.test(base);
+  const commits = comparison?.commits;
+  const bot = "github-actions[bot]";
+  const email = "41898282+github-actions[bot]@users.noreply.github.com";
+  const botReleaseCommits = Array.isArray(commits) && commits.length > 0 && commits.length === comparison?.total_commits
+    && commits.at(-1)?.sha === head && commits.every((entry, index) =>
+      /^[a-f0-9]{40}$/.test(entry.sha) && entry.parents.length === 1 && entry.parents[0].sha === (index === 0 ? base : commits[index - 1].sha)
+      && entry.author?.login === bot && entry.committer?.login === bot
+      && [entry.commit.author, entry.commit.committer].every(identity => identity?.name === bot && identity.email === email)
+      && entry.commit.message === `Release ${repo.split("/").at(-1)} ${tag}`);
+  const newestCommit = botReleaseCommits ? Math.max(...commits.flatMap(entry =>
+    [Date.parse(entry.commit.author.date), Date.parse(entry.commit.committer.date)])) : NaN;
+  return { botReleaseCommits, mainAncestor, newestCommit };
+}
+
+/** Prove an explicit retirement even when reconciliation had no active PR to retire. */
+async function hasLaterOperatorRetirement(repository: string, workflow: string, cutoff: number, api: ReleaseApi): Promise<boolean> {
+  type RetirementRun = { id: number; run_attempt: number; conclusion: string; event: string; head_branch: string; head_sha: string;
+    path: string; run_started_at: string; referenced_workflows?: { path: string; sha: string }[] };
+  type RetirementJob = { name: string; conclusion: string; steps?: { name: string; conclusion: string }[] };
+  const since = encodeURIComponent(new Date(cutoff).toISOString());
+  const repo = `repos/${repository}`;
+  const workflowFile = encodeURIComponent(workflow.split("/").at(-1)!);
+  const runs = await pages<RetirementRun>(async path => (await api(path) as { workflow_runs?: RetirementRun[] } | null)?.workflow_runs,
+    `${repo}/actions/workflows/${workflowFile}/runs?branch=main&event=workflow_dispatch&status=success&created=%3E${since}`);
+  for (const run of runs) {
+    if (run.conclusion !== "success" || run.event !== "workflow_dispatch" || run.head_branch !== "main"
+      || normalizeWorkflowPath(run.path, repository, "main", run.head_sha) !== workflow
+      || !(Date.parse(run.run_started_at) > cutoff)
+      || !run.referenced_workflows?.some(ref => ref.path.startsWith("unbraind/pm-ops/.github/workflows/daily-release.yml@")
+        && /^[a-f0-9]{40}$/.test(ref.sha))) continue;
+    const jobs = await pages<RetirementJob>(async path => (await api(path) as { jobs?: RetirementJob[] } | null)?.jobs,
+      `${repo}/actions/runs/${releasePrNumber(run.id)}/attempts/${releasePrNumber(run.run_attempt)}/jobs`);
+    if (jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
+      && job.steps?.some(step => step.name === "Record operator release retirement" && step.conclusion === "success"))) return true;
+  }
+  return false;
+}
+
+/** Check branch-specific retirement comments before searching explicit operator runs. */
+async function hasLaterBranchRetirement(prs: readonly RestPr[], repository: string, workflow: string, version: string, cutoff: number,
+  api: ReleaseApi): Promise<boolean> {
+  if (!Number.isFinite(cutoff)) return false;
+  for (const pr of prs) {
+    if (pr.state !== "closed") continue;
+    for (const { body, created_at } of await workflowCommentRecords(pr, repository, api)) {
+      if (!(Date.parse(created_at ?? "") > cutoff) || !body.startsWith(`Retired unpublished release v${version}`)
+        || !retirementMatchesState(body, pr)) continue;
+      const { candidate } = parseCandidateReceipt(body, true) ?? {};
+      if (candidate?.repository === repository && candidate.version === version && candidate.workflow === workflow
+        && candidate.headSha === pr.head.sha) return true;
+    }
+  }
+  return hasLaterOperatorRetirement(repository, workflow, cutoff, api);
+}
+
+/** Archive a proven orphan before the request job removes the source with a Git lease. */
+async function admitRetiredBranch(repository: string, workflow: string, branch: string, head: string, main: string, api: ReleaseApi): Promise<"allow" | "archive"> {
+  const version = /^release\/(\d{4}\.\d{1,2}\.\d{1,2}(-\d+)?)$/.exec(branch)?.[1];
+  if (!version || !/^[a-f0-9]{40}$/.test(head) || !/^[a-f0-9]{40}$/.test(main)) throw new Error("Invalid release branch coordinate");
+  const ref = `refs/heads/${branch}`;
+  const remedy = `git push --force-with-lease=${ref}:${head} origin :${ref}`;
+  try {
+    const repo = `repos/${repository}`, tag = `v${version}`;
+    const prs = await releaseBranchPrs(repository, branch, api);
+    const request = { operation: "retired-branch" as const, branch, head, verifiedRetirement: await retiredReuseVerified(prs, head, repository, api),
+      botReleaseCommits: false, mainAncestor: false, tagExists: false, beforeRetirement: false };
+    const initial = decideReceiptTransition(prs.map(receiptTransitionFacts), request);
+    if (initial.kind === "allow") return initial.kind;
+    const tagExists = async () => (await api(`${repo}/git/ref/tags/${tag}`)) !== null || (await api(`${repo}/git/ref/tags/${version}`)) !== null;
+    const history = await releaseBranchHistory(repo, main, head, tag, api);
+    const beforeRetirement = await hasLaterBranchRetirement(prs, repository, workflow, version, history.newestCommit, api);
+    const evidence = { ...request, ...history, tagExists: await tagExists(), beforeRetirement };
+    const decision = decideReceiptTransition(prs.map(receiptTransitionFacts), evidence);
+    if (decision.kind !== "archive") throw new Error("Release branch archive was not admitted");
+
+    const archive = `refs/heads/archive/${decision.branch}/${decision.head}`;
+    const readRef = async (target: string) => (await api(`${repo}/git/ref/${target.slice("refs/".length)}`) as { object?: { sha: string } } | null);
+    if ((await readRef(ref))?.object?.sha !== head) throw new Error("Release branch moved before archiving");
+    if (await readRef(archive) === null) await api(`${repo}/git/refs`, "POST", { ref: archive, sha: decision.head });
+    if ((await readRef(archive))?.object?.sha !== decision.head) throw new Error("Release branch archive receipt was not confirmed");
+    const live = await releaseBranchPrs(repository, branch, api);
+    if (decideReceiptTransition(live.map(receiptTransitionFacts), { ...evidence, tagExists: await tagExists() }).kind !== "archive"
+      || (await readRef(ref))?.object?.sha !== head || (await readRef("refs/heads/main"))?.object?.sha !== main) {
+      throw new Error("Release branch, main or publication evidence changed before removal");
+    }
+    appendFileSync(required("GITHUB_STEP_SUMMARY"), `Release branch archive receipt: \`${JSON.stringify({ branch, head, archive })}\`\n`);
+    return decision.kind;
+  } catch (cause) {
+    const message = `Unverified retired release branch ${branch} at ${head}. After reviewing and preserving the head, run \`${remedy}\` from the caller checkout, then rerun Daily Release. ${String(cause)}`;
+    process.stderr.write(`::error::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}\n`);
+    throw new Error(message, { cause });
+  }
 }
 
 /** Re-read the retired head before closing and verify the outcome before admitting new work. */
@@ -1259,28 +1413,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     return;
   }
   if (mode === "retired-branch") {
-    const branch = required("RELEASE_BRANCH"), head = required("REMOTE_BRANCH_SHA");
-    const prs = await pages<RestPr>(githubApi, "repos/" + repository + "/pulls?state=closed&base=main&head=" + repository.split("/")[0] + ":" + branch);
-    const matching: { pr: RestPr; body: string }[] = [];
-    for (const summary of prs) {
-      if (!ownsContinuationPr(identity(summary), repository, "main") || summary.head.ref !== branch || summary.head.sha !== head) continue;
-      const pr = await githubApi(`repos/${repository}/pulls/${summary.number}`) as RestPr;
-      if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || pr.head.ref !== branch || pr.head.sha !== head) {
-        throw new Error("Retired release branch identity changed");
-      }
-      const body = await retiredBranchBody(pr, repository);
-      if (body) matching.push({ pr, body });
-    }
-    if (matching.length !== 1) throw new Error("Unverified retired release branch");
-    const [observed] = matching;
-    const pr = await githubApi("repos/" + repository + "/pulls/" + observed.pr.number) as RestPr;
-    const body = await retiredBranchBody(pr, repository);
-    const receipt = parseCandidateReceipt(body ?? "", true);
-    const cancelled = receipt !== null && [unpublishedRetirementReason(receipt.candidate, true), unpublishedRetirementReason(receipt.candidate, false),
-      expiredRefreshRetirementReason(receipt.candidate)].some(reason => body === retiredCandidateBody(receipt, reason));
-    if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || (!pr.merged && !cancelled) || pr.head.ref !== branch || pr.head.sha !== head
-      || pr.merged !== observed.pr.merged || (pr.merged && pr.merge_commit_sha !== observed.pr.merge_commit_sha)
-      || body !== observed.body || !receipt || receipt.candidate.repository !== repository || receipt.candidate.headSha !== head) throw new Error("Retired release branch identity changed");
+    console.log(await admitRetiredBranch(repository, workflow, required("RELEASE_BRANCH"), required("REMOTE_BRANCH_SHA"),
+      required("RELEASE_BASE_SHA"), githubApi));
     return;
   }
   if (mode === "request" || mode === "record-request" || mode === "finish-refresh" || mode === "stage-refresh") {

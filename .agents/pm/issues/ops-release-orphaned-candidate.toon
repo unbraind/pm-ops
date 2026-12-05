@@ -1,0 +1,30 @@
+id: ops-release-orphaned-candidate
+title: Archive orphaned Daily Release candidates after retirement
+description: "Daily Release was blocked in pm-reduce and pm-linear on 2026-12-02 until an operator deleted the orphaned release branch. https://github.com/unbraind/pm-ops/issues/358"
+type: Issue
+status: open
+priority: 1
+tags[2]: "area:release","gh:unbraind/pm-ops#358"
+created_at: "2026-12-05T01:28:26.328Z"
+updated_at: "2026-12-05T01:41:37.966Z"
+author: codex-sol
+severity: high
+repro_steps: "Retire unpublished intent, then request the same release version while the branch still points to a bot candidate with no current PR."
+expected_result: Archive the exact verified orphan with a receipt and continue. Refuse unverifiable heads with an exact operator command.
+comments[4]{created_at,author,text}:
+  "2026-12-05T01:28:29.675Z",codex-sol,"Read issue #358 and both comments. Extend decideReceiptTransition and its generated matrix. Verify bot release history, exact branch head, missing version tag and trusted retirement time before recording and removing a candidate."
+  "2026-12-05T01:35:33.420Z",codex-sol,"Public metadata confirms both old PR retirements predated the orphan commits. A successful explicit retirement now records a dedicated step even if no active PR remains. Request checks its exact workflow and attempt, snapshots PR and tag state, preserves the head under an archive ref, then removes the original with an exact-head Git lease. The incident fixtures project the new retirement step onto the historical run metadata."
+  "2026-12-05T01:40:18.829Z",codex-sol,"Behavioral revert proofs passed. Each isolated mutation made the named continuation suite fail: archive admission, open and merged ownership at head, bot-only history, main ancestry, tag absence, retirement age, human-author and non-release transport history, successful retirement step, exact remedy annotation, archive receipt confirmation, fresh main evidence, retirement workflow step scope, source deletion lease and empty replacement lease. Restored source and workflow after every mutation."
+  "2026-12-05T01:41:35.523Z",codex-sol,"Linked continuation command passed 223 tests with zero failures and skips. The generated orphan matrix contains 96 combinations: four archive rows and 92 refusals, plus the no-PR inventory row. Typecheck, test compilation, lint, docstrings, duplication and diff checks passed. The tracker remains open for verification and exact-head CI."
+files[5]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  CHANGELOG.md,project
+  scripts/release-continuation.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation-fixture.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/release-continuation.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-05T01:35:30.819Z",local_mutation,fix/archive-orphaned-release-candidate
+docs[2]{path,scope}:
+  docs/release-migration.md,project
+  docs/reusable-release.md,project
+body: ""
