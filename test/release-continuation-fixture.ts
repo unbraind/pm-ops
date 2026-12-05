@@ -22,6 +22,7 @@ export const orphanedBranchReplays = [
   {
     repository: "unbraind/pm-reduce", version: "2026.11.24", head: "29788524a1a9a88d445ada699b52355dc5bf3616",
     parent: "1620259f27e54022cda15a72e998fb4275712741", committedAt: "2026-11-25T16:09:11Z",
+    preparationRun: 45650204716, preparedAt: "2026-11-25T16:09:12Z",
     main: "210b617cd73152528470bc4a94056582d3788e5c", retiredAt: "2026-12-02T09:35:59Z", retirementRun: 46852614885,
     toolsSha: "6fa60e56331d0fd831421f2221d46d038d4a2360",
     prs: [{ number: 30, head: "0c8591698b37b59dd9c31d789cc68b7718b6f2a5", retiredAt: "2026-11-24T19:04:55Z" }],
@@ -29,6 +30,7 @@ export const orphanedBranchReplays = [
   {
     repository: "unbraind/pm-linear", version: "2026.11.27", head: "75d805d7766b055deed75865f7eb42a70c4e1df8",
     parent: "794cf409cbc846d982f1b7d8b582ef4d235547a0", committedAt: "2026-11-29T13:09:59Z",
+    preparationRun: 46260318648, preparedAt: "2026-11-29T13:10:01Z",
     main: "b6fed495f47818814f22b9e0a73e135662b23d2b", retiredAt: "2026-12-02T09:35:56Z", retirementRun: 46852605232,
     toolsSha: "c46a2419c63af3b348e6b559b0733ab0d9942cc7",
     prs: [

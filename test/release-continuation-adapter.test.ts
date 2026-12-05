@@ -103,7 +103,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     PREPARED_NPM_LIFECYCLE: "unknown", PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
   const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "SUPERSEDED_PR_HEADS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH",
-    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "RETIRE_UNPUBLISHED", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
+    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
   delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
   Object.assign(process.env, values);
   process.env.GITHUB_REF = "refs/heads/main";
@@ -351,7 +351,9 @@ test("operator closes open unpublished intent and retires manually closed intent
 /** Replay the public incidents through the actual retired-branch workflow entry point. */
 async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number], defect?: string): Promise<void> {
   await withAdapter(async f => {
-    const { repository, version, head, parent, committedAt, main, retiredAt, retirementRun, toolsSha } = data;
+    const { repository, head, parent, committedAt, preparationRun, preparedAt, main, retiredAt, retirementRun, toolsSha } = data;
+    const padded = defect === "padded branch";
+    const version = padded ? "2026.11.06" : data.version;
     const branch = `release/${version}`, ref = `refs/heads/${branch}`, archive = `refs/heads/archive/${branch}/${head}`;
     const workflow = ".github/workflows/release.yml";
     Object.assign(process.env, { GITHUB_REPOSITORY: repository, CALLER_WORKFLOW: `${repository}/${workflow}@refs/heads/main`,
@@ -369,10 +371,19 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
     }));
     const merged = { ...prs[0], head: { ...prs[0].head, sha: head } };
     const writes: unknown[] = [];
-    const hasLateReceipt = defect === "later PR retirement";
+    const hasLateReceipt = defect === "later PR retirement" || padded;
     const multipleCommits = defect === "multiple release commits";
     const intermediate = "f".repeat(40);
     if (defect === "older open PR") Object.assign(prs[0], { state: "open", merged: false });
+    const snapshot = [{ branch: defect === "other retired branch" ? "release/2026.11.29" : branch, head: defect === "other retired head" ? main : head }];
+    writeFileSync(join(f.root, "operator-snapshot.json"), JSON.stringify(snapshot));
+    writeFileSync(join(f.root, "gh"), `#!/bin/sh
+[ "$1 $2" = 'run download' ] && [ "$3" = '${retirementRun}' ] && [ "$7" = pm-ops-release-retirement-v1-1 ] || exit 9
+cp "$RELEASE_FIXTURE/operator-snapshot.json" "$9/pm-ops-release-retirement.json"
+`);
+    const referenced_workflows = [{ path: `unbraind/pm-ops/.github/workflows/daily-release.yml@${toolsSha}`, sha: toolsSha }];
+    const preparationArtifact = `verified-daily-release-${head}`;
+    const retirementArtifact = "pm-ops-release-retirement-v1-1";
     globalThis.fetch = async (input, init) => {
       const path = String(input).replace(`https://api.github.com/repos/${repository}/`, "");
       let payload: unknown;
@@ -387,7 +398,8 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
         payload = [{ user: { login: bot }, created_at: pr.retiredAt, body: `Retired unpublished release v${version}` }];
         if (hasLateReceipt) {
           const reason = `Retired unpublished release v${version} at the operator's explicit request.`;
-          const receipt = { ...f.receipt, candidate: { ...f.c, repository, version, tag: `v${version}`, workflow, headSha: pr.head } };
+          const receipt = { ...f.receipt, candidate: { ...f.c, repository, version: padded ? "2026.11.6" : version,
+            tag: `v${version}`, workflow, headSha: pr.head } };
           const exact = retiredCandidateBody(receipt, reason) + `\n<!-- pm-ops-retired-merge-v1\n${prs[0].merge_commit_sha}\n-->`;
           payload = [
             { user: { login: bot }, body: exact },
@@ -408,15 +420,36 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
         };
       } else if (path.startsWith("git/ref/tags/")) {
         payload = defect === "tag exists" || (defect === "tag appeared" && writes.length) ? { object: { sha: main } } : null;
+      } else if (path === `contents/.github/pm-release-candidate.json?ref=${head}`) {
+        const stamp = { schema: 1, repository, baseSha: defect === "changed preparation base" ? main : parent, runId: preparationRun, runAttempt: 1 };
+        payload = defect === "missing preparation stamp" ? null : { encoding: "base64", content: Buffer.from(JSON.stringify(stamp)).toString("base64") };
+      } else if (path === `actions/runs/${preparationRun}/attempts/1`) {
+        payload = defect === "missing preparation run" ? null : { id: preparationRun, run_attempt: 1, path: workflow, head_branch: "main", head_sha: parent,
+          event: defect === "wrong preparation event" ? "pull_request" : "schedule",
+          referenced_workflows: defect === "untrusted preparation workflow" ? [] : referenced_workflows };
+      } else if (path.startsWith(`actions/runs/${preparationRun}/attempts/1/jobs?`)) {
+        const uploadTime = defect === "preparation after retirement" ? retiredAt : preparedAt;
+        payload = { total_count: 1, jobs: [{ name: "release / prepare", status: "completed", conclusion: "success",
+          run_id: preparationRun, head_sha: parent, steps: [{ name: "Upload verified release",
+            conclusion: defect === "upload failed" ? "failure" : "success", started_at: uploadTime, completed_at: uploadTime }] }] };
+      } else if (path.startsWith(`actions/runs/${preparationRun}/artifacts?name=${preparationArtifact}&`)) {
+        payload = { total_count: defect === "unproven bot identity" ? 0 : 1,
+          artifacts: defect === "unproven bot identity" ? [] : [{ name: preparationArtifact, expired: false,
+          created_at: defect === "artifact outside upload step" ? committedAt : defect === "preparation after retirement" ? retiredAt : preparedAt,
+          workflow_run: { id: preparationRun, head_sha: parent } }] };
       } else if (path.startsWith("actions/workflows/release.yml/runs?")) {
         assert.equal(hasLateReceipt, false, "an authenticated PR receipt supplies the retirement boundary");
         payload = { workflow_runs: [{ id: retirementRun, run_attempt: 1, path: workflow, head_branch: "main", head_sha: main,
           run_started_at: defect === "same age as retirement" ? committedAt : retiredAt, conclusion: "success", event: "workflow_dispatch",
-          referenced_workflows: [{ path: `unbraind/pm-ops/.github/workflows/daily-release.yml@${toolsSha}`, sha: toolsSha }] }] };
+          referenced_workflows }] };
       } else if (path.startsWith(`actions/runs/${retirementRun}/attempts/1/jobs?`)) {
-        // The successful historical reconcile job is replayed with the new trusted retirement step.
+        // The historical successful retirement is projected through the new scoped evidence.
         payload = { jobs: [{ name: "release / reconcile", conclusion: "success",
-          steps: [{ name: "Record operator release retirement", conclusion: defect === "ordinary dispatch" ? "skipped" : "success" }] }] };
+          steps: [{ name: "Upload operator release retirement", conclusion: defect === "ordinary dispatch" ? "skipped" : "success" }] }] };
+      } else if (path.startsWith(`actions/runs/${retirementRun}/artifacts?name=${retirementArtifact}&`)) {
+        payload = { total_count: defect === "missing retirement snapshot" ? 0 : 1,
+          artifacts: defect === "missing retirement snapshot" ? [] : [{ name: retirementArtifact, expired: false,
+          created_at: retiredAt, workflow_run: { id: retirementRun, head_sha: main } }] };
       } else if (path === `git/ref/${archive.slice(5)}`) {
         payload = writes.length && defect !== "missing receipt" ? { object: { sha: head } } : null;
       } else if (path === `git/ref/${ref.slice(5)}`) {
@@ -468,10 +501,38 @@ test("orphaned candidate replay refuses incomplete evidence and changed state be
   }
 });
 
-test("orphaned candidate replay accepts an exact later PR receipt and a complete linear bot history", async () => {
-  for (const caseName of ["later PR retirement", "multiple release commits", "older open PR"]) {
+test("orphaned candidate replay accepts a padded release tag and a complete linear bot history", async () => {
+  for (const caseName of ["later PR retirement", "padded branch", "multiple release commits", "older open PR"]) {
     await replayOrphanedBranch(orphanedBranchReplays[0], caseName);
   }
+});
+
+test("orphaned candidate replay requires exact preparation and retirement artifacts", async () => {
+  for (const defect of ["missing preparation stamp", "changed preparation base", "missing preparation run", "unproven bot identity",
+    "wrong preparation event", "untrusted preparation workflow", "upload failed", "artifact outside upload step",
+    "preparation after retirement", "missing retirement snapshot", "other retired branch", "other retired head"]) {
+    await replayOrphanedBranch(orphanedBranchReplays[0], defect);
+  }
+});
+
+test("operator retirement snapshots only the exact observable release branch heads in scope", async () => {
+  await withAdapter(async f => {
+    const first = { branch: "release/2026.11.06", head: f.c.headSha }, second = { branch: "release/2026.11.07", head: f.c.baseSha };
+    globalThis.fetch = async (input) => {
+      assert.equal(String(input), `https://api.github.com/repos/${f.c.repository}/git/matching-refs/heads/release/`);
+      return Response.json([...[first, second].map(item => ({ ref: `refs/heads/${item.branch}`, object: { sha: item.head } })),
+        { ref: "refs/heads/release/invalid", object: { sha: f.c.headSha } }]);
+    };
+    delete process.env.RETIRED_TAG;
+    await runReleaseContinuation("retirement-snapshot");
+    const snapshot = join(f.root, "pm-ops-release-retirement.json");
+    assert.deepEqual(JSON.parse(readFileSync(snapshot, "utf8")), [first, second]);
+    process.env.RETIRED_TAG = "v2026.11.06";
+    await runReleaseContinuation("retirement-snapshot");
+    assert.deepEqual(JSON.parse(readFileSync(snapshot, "utf8")), [first]);
+    globalThis.fetch = async () => Response.json({});
+    await assert.rejects(runReleaseContinuation("retirement-snapshot"), /Unreadable release branch inventory/);
+  });
 });
 
 test("retired branch reuse refuses malformed coordinates, duplicate receipts and a changed retirement journal", async () => {
@@ -779,7 +840,8 @@ test("actual protected-PR request shell exits while CI is pending and never read
       jobs: { reconcile: { steps: { name: string; if?: string; run: string }[] }; request?: { steps: { name: string; run: string }[] }; release: { steps: { name: string; run: string }[] } };
     };
     const retirement = shared.jobs.reconcile.steps.find(step => step.name === "Record operator release retirement");
-    assert.equal(retirement?.if, "inputs.retire-unpublished && steps.probe.outputs.pending == 'false'");
+    assert.equal(retirement?.if, "inputs.retire-unpublished && steps.probe.outputs.pending == 'false' && (steps.probe.outputs.action == '' || steps.probe.outputs.retired == 'true')");
+    assert.match(retirement?.run ?? "", /retirement-snapshot/);
     const steps = (shared.jobs.request ?? shared.jobs.release).steps;
     const request = steps.find(step => step.name === "Merge release metadata through protected PR")!.run;
     const submit = steps.find(step => step.name === "Request protected squash for verified candidate")!.run;

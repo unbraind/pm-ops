@@ -239,10 +239,21 @@ jobs:
             echo "::error::Merged release could not be published. The active receipt was retained. Inspect the reconciliation diagnostic and retry from current main."
           fi
           exit 1
-      # The request job verifies this step on the original successful operator run.
+      # Bind a successful operator retirement to the release heads seen by reconciliation.
       - name: Record operator release retirement
-        if: inputs.retire-unpublished && steps.probe.outputs.pending == 'false'
-        run: 'true'
+        id: retirement_snapshot
+        if: inputs.retire-unpublished && steps.probe.outputs.pending == 'false' && (steps.probe.outputs.action == '' || steps.probe.outputs.retired == 'true')
+        env:
+          RETIRED_TAG: ${{ steps.probe.outputs.tag }}
+        run: node "$CONTINUATION_SCRIPT" retirement-snapshot
+      - name: Upload operator release retirement
+        if: steps.retirement_snapshot.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pm-ops-release-retirement-v1-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pm-ops-release-retirement.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Approve currently waiting release CI once
         if: steps.probe.outputs.action == 'pending'
         shell: bash
@@ -1183,7 +1194,14 @@ jobs:
           release_branch="$RELEASE_BRANCH"
           pr_number="$RELEASE_PR_NUMBER"
           remote_branch_sha="$(git ls-remote --heads origin "refs/heads/${release_branch}" | cut -f1)"
-          if [[ -z "$pr_number" && -n "$remote_branch_sha" ]]; then
+          if [[ -n "$pr_number" ]]; then
+            RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" ownership
+            auto_merge="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.auto_merge != null')"
+            if [[ "$auto_merge" == true ]]; then
+              gh pr merge "$pr_number" --repo "$GITHUB_REPOSITORY" --disable-auto
+            fi
+            RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh
+          elif [[ -n "$remote_branch_sha" ]]; then
             branch_decision="$(RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" retired-branch)"
             if [[ "$branch_decision" == archive ]]; then
               git push --force-with-lease="refs/heads/${release_branch}:${remote_branch_sha}" origin ":refs/heads/${release_branch}"
@@ -1194,14 +1212,6 @@ jobs:
             fi
           fi
 
-          if [[ -n "$pr_number" ]]; then
-            RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" ownership
-            auto_merge="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.auto_merge != null')"
-            if [[ "$auto_merge" == true ]]; then
-              gh pr merge "$pr_number" --repo "$GITHUB_REPOSITORY" --disable-auto
-            fi
-            RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh
-          fi
           git push \
             --force-with-lease="refs/heads/${release_branch}:${remote_branch_sha}" \
             origin "HEAD:refs/heads/${release_branch}"

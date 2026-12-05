@@ -6,16 +6,18 @@ status: open
 priority: 1
 tags[2]: "area:release","gh:unbraind/pm-ops#358"
 created_at: "2026-12-05T01:28:26.328Z"
-updated_at: "2026-12-05T01:41:37.966Z"
+updated_at: "2026-12-05T01:54:41.926Z"
 author: codex-sol
 severity: high
 repro_steps: "Retire unpublished intent, then request the same release version while the branch still points to a bot candidate with no current PR."
 expected_result: Archive the exact verified orphan with a receipt and continue. Refuse unverifiable heads with an exact operator command.
-comments[4]{created_at,author,text}:
+comments[6]{created_at,author,text}:
   "2026-12-05T01:28:29.675Z",codex-sol,"Read issue #358 and both comments. Extend decideReceiptTransition and its generated matrix. Verify bot release history, exact branch head, missing version tag and trusted retirement time before recording and removing a candidate."
   "2026-12-05T01:35:33.420Z",codex-sol,"Public metadata confirms both old PR retirements predated the orphan commits. A successful explicit retirement now records a dedicated step even if no active PR remains. Request checks its exact workflow and attempt, snapshots PR and tag state, preserves the head under an archive ref, then removes the original with an exact-head Git lease. The incident fixtures project the new retirement step onto the historical run metadata."
   "2026-12-05T01:40:18.829Z",codex-sol,"Behavioral revert proofs passed. Each isolated mutation made the named continuation suite fail: archive admission, open and merged ownership at head, bot-only history, main ancestry, tag absence, retirement age, human-author and non-release transport history, successful retirement step, exact remedy annotation, archive receipt confirmation, fresh main evidence, retirement workflow step scope, source deletion lease and empty replacement lease. Restored source and workflow after every mutation."
   "2026-12-05T01:41:35.523Z",codex-sol,"Linked continuation command passed 223 tests with zero failures and skips. The generated orphan matrix contains 96 combinations: four archive rows and 92 refusals, plus the no-PR inventory row. Typecheck, test compilation, lint, docstrings, duplication and diff checks passed. The tracker remains open for verification and exact-head CI."
+  "2026-12-05T01:48:27.411Z",codex-sol,Exact-head review identified padded tag comparison and independently authenticated preparation and retirement scope gaps. Bind orphan admission to the original successful prepare artifact and scope explicit retirement evidence to the exact observed branch head. Add focused regressions before pushing the review fix.
+  "2026-12-05T01:54:39.548Z",codex-sol,"Review follow-up passed the two named continuation files with 225 tests and zero failures or skips. Seven additional behavioral reverts failed their targeted tests: padded tag binding, authenticated preparation artifact, upload timing, retirement artifact presence, snapshot branch, snapshot head and version-scoped capture. The first CI head exposed source assertions for refresh order and the discovery page-size anchor. Restored both contracts. Daily Release serializes its own PR writes with archival; the Git lease guards the ref, while GitHub PR checks remain separate API reads."
 files[5]{path,scope}:
   .github/workflows/daily-release.yml,project
   CHANGELOG.md,project

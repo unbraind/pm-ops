@@ -1,7 +1,7 @@
 /** Trusted workflow adapter. An empty probe uses only Node built-ins and performs no installation. */
 import { execFileSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertReleaseHookHeadingDate, releaseCommitDay, resolveChangelogHooks } from "../release-changelog-options.ts";
 import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
@@ -734,7 +734,8 @@ async function releaseBranchHistory(repo: string, main: string, head: string, ta
   type Identity = { name: string; email: string; date: string };
   type Commit = { sha: string; parents: { sha: string }[]; author: { login: string } | null; committer: { login: string } | null;
     commit: { author: Identity; committer: Identity; message: string } };
-  const comparison = await api(`${repo}/compare/${main}...${head}?per_page=100&page=1`) as {
+  const commitPageSize = 100;
+  const comparison = await api(`${repo}/compare/${main}...${head}?per_page=${commitPageSize}&page=1`) as {
     status: string; merge_base_commit?: { sha: string }; total_commits: number; commits: Commit[];
   } | null;
   const base = comparison?.merge_base_commit?.sha ?? "";
@@ -750,53 +751,110 @@ async function releaseBranchHistory(repo: string, main: string, head: string, ta
       && entry.commit.message === `Release ${repo.split("/").at(-1)} ${tag}`);
   const newestCommit = botReleaseCommits ? Math.max(...commits.flatMap(entry =>
     [Date.parse(entry.commit.author.date), Date.parse(entry.commit.committer.date)])) : NaN;
-  return { botReleaseCommits, mainAncestor, newestCommit };
+  return { botReleaseCommits, mainAncestor, newestCommit, base };
 }
 
-/** Prove an explicit retirement even when reconciliation had no active PR to retire. */
-async function hasLaterOperatorRetirement(repository: string, workflow: string, cutoff: number, api: ReleaseApi): Promise<boolean> {
-  type RetirementRun = { id: number; run_attempt: number; conclusion: string; event: string; head_branch: string; head_sha: string;
-    path: string; run_started_at: string; referenced_workflows?: { path: string; sha: string }[] };
+type ReleaseRunIdentity = { id: number; run_attempt: number; conclusion: string; event: string; head_branch: string; head_sha: string;
+  path: string; run_started_at: string; referenced_workflows?: { path: string; sha: string }[] };
+type RunArtifact = { name: string; expired: boolean; created_at: string; workflow_run?: { id: number; head_sha: string } };
+type ReleaseBranchHead = { branch: string; head: string };
+const releaseBranchPattern = /^release\/(\d{4}\.\d{1,2}\.\d{1,2}(-\d+)?)$/;
+const retirementSnapshotFile = "pm-ops-release-retirement.json";
+
+/** Match run metadata against the trusted reusable workflow in this caller. */
+function isCallerReleaseRun(run: ReleaseRunIdentity, repository: string, workflow: string): boolean {
+  return run.head_branch === "main" && normalizeWorkflowPath(run.path, repository, "main", run.head_sha) === workflow
+    && !!run.referenced_workflows?.some(ref => ref.path.startsWith("unbraind/pm-ops/.github/workflows/daily-release.yml@")
+      && /^[a-f0-9]{40}$/.test(ref.sha));
+}
+
+/** Verify a unique run artifact by its exact name and GitHub-recorded source. */
+async function namedRunArtifact(repo: string, run: ReleaseRunIdentity, name: string, api: ReleaseApi): Promise<RunArtifact | undefined> {
+  const result = await api(`${repo}/actions/runs/${run.id}/artifacts?name=${name}&per_page=2`) as { total_count: number; artifacts: RunArtifact[] } | null;
+  const artifact = result?.artifacts?.[0];
+  return result?.total_count === 1 && result.artifacts.length === 1 && artifact?.name === name && artifact.expired === false
+    && artifact.workflow_run?.id === run.id && artifact.workflow_run.head_sha === run.head_sha ? artifact : undefined;
+}
+
+/** Authenticate the branch HEAD and its history with the original immutable preparation artifact. */
+async function preparedOrphanTime(repository: string, workflow: string, head: string, base: string, api: ReleaseApi): Promise<number> {
+  const repo = `repos/${repository}`;
+  const stamp = await api(`${repo}/contents/.github/pm-release-candidate.json?ref=${head}`) as { content?: string; encoding?: string } | null;
+  if (stamp?.encoding !== "base64" || typeof stamp.content !== "string") return NaN;
+  const candidate = JSON.parse(Buffer.from(stamp.content, "base64").toString("utf8")) as Pick<ReleaseCandidate, "schema" | "repository" | "baseSha" | "runId" | "runAttempt">;
+  if (candidate.schema !== 1 || candidate.repository !== repository || candidate.baseSha !== base) return NaN;
+  const run = await api(`${repo}/actions/runs/${releasePrNumber(candidate.runId)}/attempts/${releasePrNumber(candidate.runAttempt)}`) as ReleaseRunIdentity | null;
+  if (!run || run.id !== candidate.runId || run.run_attempt !== candidate.runAttempt || run.head_sha !== base
+    || !["schedule", "workflow_dispatch"].includes(run.event) || !isCallerReleaseRun(run, repository, workflow)) return NaN;
+  const prepare = await preparationJob(api, repository, candidate);
+  const upload = prepare.steps?.find(step => step.name === "Upload verified release" && step.conclusion === "success");
+  if (prepare.status !== "completed" || prepare.conclusion !== "success" || !upload) return NaN;
+  const artifact = await namedRunArtifact(repo, run, `verified-daily-release-${head}`, api);
+  const uploadedAt = Date.parse(artifact?.created_at ?? "");
+  return uploadedAt >= Date.parse(upload.started_at) && uploadedAt <= Date.parse(upload.completed_at) ? uploadedAt : NaN;
+}
+
+/** Keep an exact snapshot of branch heads observed by a successful operator retirement. */
+async function recordRetirementSnapshot(repository: string): Promise<void> {
+  const tag = process.env.RETIRED_TAG;
+  const refs = await githubApi(`repos/${repository}/git/matching-refs/heads/release/`) as { ref: string; object: { sha: string } }[];
+  if (!Array.isArray(refs)) throw new Error("Unreadable release branch inventory for retirement");
+  const heads = refs.map(ref => ({ branch: ref.ref.slice("refs/heads/".length), head: ref.object.sha }))
+    .filter(({ branch, head }) => releaseBranchPattern.test(branch) && /^[a-f0-9]{40}$/.test(head) && (!tag || branch === `release/${tag.slice(1)}`));
+  writeFileSync(join(required("RUNNER_TEMP"), retirementSnapshotFile), JSON.stringify(heads));
+}
+
+/** Require the independent operator snapshot to contain this exact branch head. */
+function retirementSnapshotIncludes(repository: string, runId: number, name: string, target: ReleaseBranchHead): boolean {
+  const directory = mkdtempSync(join(required("RUNNER_TEMP"), "release-retirement-"));
+  try {
+    execFileSync("gh", ["run", "download", String(runId), "--repo", repository, "--name", name, "--dir", directory], { stdio: "pipe" });
+    const heads = JSON.parse(readFileSync(join(directory, retirementSnapshotFile), "utf8")) as ReleaseBranchHead[];
+    return heads.some(entry => entry.branch === target.branch && entry.head === target.head);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+/** Prove an explicit retirement of the observed head even if there was no active PR. */
+async function hasLaterOperatorRetirement(repository: string, workflow: string, target: ReleaseBranchHead, cutoff: number, api: ReleaseApi): Promise<boolean> {
   type RetirementJob = { name: string; conclusion: string; steps?: { name: string; conclusion: string }[] };
   const since = encodeURIComponent(new Date(cutoff).toISOString());
   const repo = `repos/${repository}`;
   const workflowFile = encodeURIComponent(workflow.split("/").at(-1)!);
-  const runs = await pages<RetirementRun>(async path => (await api(path) as { workflow_runs?: RetirementRun[] } | null)?.workflow_runs,
+  const runs = await pages<ReleaseRunIdentity>(async path => (await api(path) as { workflow_runs?: ReleaseRunIdentity[] } | null)?.workflow_runs,
     `${repo}/actions/workflows/${workflowFile}/runs?branch=main&event=workflow_dispatch&status=success&created=%3E${since}`);
   for (const run of runs) {
-    if (run.conclusion !== "success" || run.event !== "workflow_dispatch" || run.head_branch !== "main"
-      || normalizeWorkflowPath(run.path, repository, "main", run.head_sha) !== workflow
-      || !(Date.parse(run.run_started_at) > cutoff)
-      || !run.referenced_workflows?.some(ref => ref.path.startsWith("unbraind/pm-ops/.github/workflows/daily-release.yml@")
-        && /^[a-f0-9]{40}$/.test(ref.sha))) continue;
+    if (run.conclusion !== "success" || run.event !== "workflow_dispatch"
+      || !(Date.parse(run.run_started_at) > cutoff) || !isCallerReleaseRun(run, repository, workflow)) continue;
     const jobs = await pages<RetirementJob>(async path => (await api(path) as { jobs?: RetirementJob[] } | null)?.jobs,
       `${repo}/actions/runs/${releasePrNumber(run.id)}/attempts/${releasePrNumber(run.run_attempt)}/jobs`);
-    if (jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
-      && job.steps?.some(step => step.name === "Record operator release retirement" && step.conclusion === "success"))) return true;
+    if (!jobs.some(job => job.name.endsWith(" / reconcile") && job.conclusion === "success"
+      && job.steps?.some(step => step.name === "Upload operator release retirement" && step.conclusion === "success"))) continue;
+    const name = `pm-ops-release-retirement-v1-${run.run_attempt}`;
+    if (await namedRunArtifact(repo, run, name, api) && retirementSnapshotIncludes(repository, run.id, name, target)) return true;
   }
   return false;
 }
 
 /** Check branch-specific retirement comments before searching explicit operator runs. */
-async function hasLaterBranchRetirement(prs: readonly RestPr[], repository: string, workflow: string, version: string, cutoff: number,
+async function hasLaterBranchRetirement(prs: readonly RestPr[], repository: string, workflow: string, tag: string, target: ReleaseBranchHead, cutoff: number,
   api: ReleaseApi): Promise<boolean> {
   if (!Number.isFinite(cutoff)) return false;
   for (const pr of prs) {
     if (pr.state !== "closed") continue;
     for (const { body, created_at } of await workflowCommentRecords(pr, repository, api)) {
-      if (!(Date.parse(created_at ?? "") > cutoff) || !body.startsWith(`Retired unpublished release v${version}`)
+      if (!(Date.parse(created_at ?? "") > cutoff) || !body.startsWith(`Retired unpublished release ${tag}`)
         || !retirementMatchesState(body, pr)) continue;
       const { candidate } = parseCandidateReceipt(body, true) ?? {};
-      if (candidate?.repository === repository && candidate.version === version && candidate.workflow === workflow
+      if (candidate?.repository === repository && candidate.tag === tag && candidate.workflow === workflow
         && candidate.headSha === pr.head.sha) return true;
     }
   }
-  return hasLaterOperatorRetirement(repository, workflow, cutoff, api);
+  return hasLaterOperatorRetirement(repository, workflow, target, cutoff, api);
 }
 
 /** Archive a proven orphan before the request job removes the source with a Git lease. */
 async function admitRetiredBranch(repository: string, workflow: string, branch: string, head: string, main: string, api: ReleaseApi): Promise<"allow" | "archive"> {
-  const version = /^release\/(\d{4}\.\d{1,2}\.\d{1,2}(-\d+)?)$/.exec(branch)?.[1];
+  const version = releaseBranchPattern.exec(branch)?.[1];
   if (!version || !/^[a-f0-9]{40}$/.test(head) || !/^[a-f0-9]{40}$/.test(main)) throw new Error("Invalid release branch coordinate");
   const ref = `refs/heads/${branch}`;
   const remedy = `git push --force-with-lease=${ref}:${head} origin :${ref}`;
@@ -809,8 +867,10 @@ async function admitRetiredBranch(repository: string, workflow: string, branch: 
     if (initial.kind === "allow") return initial.kind;
     const tagExists = async () => (await api(`${repo}/git/ref/tags/${tag}`)) !== null || (await api(`${repo}/git/ref/tags/${version}`)) !== null;
     const history = await releaseBranchHistory(repo, main, head, tag, api);
-    const beforeRetirement = await hasLaterBranchRetirement(prs, repository, workflow, version, history.newestCommit, api);
-    const evidence = { ...request, ...history, tagExists: await tagExists(), beforeRetirement };
+    const preparedAt = history.botReleaseCommits ? await preparedOrphanTime(repository, workflow, head, history.base, api) : NaN;
+    const beforeRetirement = await hasLaterBranchRetirement(prs, repository, workflow, tag, { branch, head }, Math.max(history.newestCommit, preparedAt), api);
+    const evidence = { ...request, botReleaseCommits: history.botReleaseCommits && Number.isFinite(preparedAt),
+      mainAncestor: history.mainAncestor, tagExists: await tagExists(), beforeRetirement };
     const decision = decideReceiptTransition(prs.map(receiptTransitionFacts), evidence);
     if (decision.kind !== "archive") throw new Error("Release branch archive was not admitted");
 
@@ -922,10 +982,12 @@ export function normalizeWorkflowPath(path: string, repository: string, branch: 
   return local;
 }
 
-/** Bind verification to one successful prepare job in the recorded attempt, not later cleanup. */
-async function preparationConclusion(api: ReleaseApi, repository: string, c: ReleaseCandidate): Promise<string> {
+/** Bind preparation evidence to its unique job in the recorded attempt. */
+async function preparationJob(api: ReleaseApi, repository: string, c: Pick<ReleaseCandidate, "runId" | "runAttempt" | "baseSha">) {
+  type PrepareJob = { name: string; status: string; conclusion: string | null; run_id: number; head_sha: string;
+    steps?: { name: string; conclusion: string; started_at: string; completed_at: string }[] };
   let expected: number | null = null;
-  const jobs = await pages<{ name: string; status: string; conclusion: string | null; run_id: number; head_sha: string }>(async path => {
+  const jobs = await pages<PrepareJob>(async path => {
     const data = await api(path) as { total_count: number; jobs: unknown[] } | null;
     if (!data || !Number.isSafeInteger(data.total_count) || data.total_count < 0 || (expected !== null && data.total_count !== expected)) throw new Error("Unreadable preparation job count");
     expected = data.total_count;
@@ -934,7 +996,13 @@ async function preparationConclusion(api: ReleaseApi, repository: string, c: Rel
   const prepare = jobs.filter(job => job.name === "prepare" || job.name.endsWith(" / prepare"));
   if (jobs.length !== expected || prepare.length !== 1) throw new Error("Missing, truncated or ambiguous preparation job proof");
   if (prepare[0].run_id !== c.runId || prepare[0].head_sha !== c.baseSha) throw new Error("Preparation job identity changed");
-  return prepare[0].status === "completed" ? prepare[0].conclusion ?? "" : "";
+  return prepare[0];
+}
+
+/** Use the prepare conclusion independently of later job and run outcomes. */
+async function preparationConclusion(api: ReleaseApi, repository: string, c: ReleaseCandidate): Promise<string> {
+  const prepare = await preparationJob(api, repository, c);
+  return prepare.status === "completed" ? prepare.conclusion ?? "" : "";
 }
 
 /** Bind the signer to GitHub's executing reusable job ref, independently of preparation tools. */
@@ -1344,6 +1412,10 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     return;
   }
   const repository = required("GITHUB_REPOSITORY");
+  if (mode === "retirement-snapshot") {
+    await recordRetirementSnapshot(repository);
+    return;
+  }
   if (mode === "resume-merged") {
     try {
       const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
