@@ -1,7 +1,7 @@
 /** Dependency-free decisions for durable release intents and runner-free reconciliation. */
 import { createHash } from "node:crypto";
 export { assertReleaseHeadingDate } from "./release-changelog-options.js";
-/** Enumerate the supplied, unpadded and two-digit tag spellings for one release coordinate. */
+/** Enumerate common and supplied spellings, with the canonical unpadded v-tag first. */
 export function releaseTagSpellings(coordinate) {
     const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?$/.exec(coordinate);
     if (!parsed)
@@ -18,6 +18,11 @@ export function releaseTagSpellings(coordinate) {
                     spellings.add(`${prefix}${year}.${m}.${d}${ending}`);
             }
     return [...spellings];
+}
+/** Match observed release tags without imposing a maximum suffix padding width. */
+export function sameReleaseTagCoordinate(coordinate, observed) {
+    const [canonical] = releaseTagSpellings(coordinate);
+    return canonical !== undefined && canonical === releaseTagSpellings(observed)[0];
 }
 /** Hash exact bytes for the artifact, notes, candidate and caller-configuration bindings. */
 export function releaseDigest(value) {

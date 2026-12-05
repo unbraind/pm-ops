@@ -1,6 +1,8 @@
 export { assertReleaseHeadingDate } from "./release-changelog-options.ts";
-/** Enumerate the supplied, unpadded and two-digit tag spellings for one release coordinate. */
+/** Enumerate common and supplied spellings, with the canonical unpadded v-tag first. */
 export declare function releaseTagSpellings(coordinate: string): string[];
+/** Match observed release tags without imposing a maximum suffix padding width. */
+export declare function sameReleaseTagCoordinate(coordinate: string, observed: string): boolean;
 /** Immutable candidate prepared by a trusted default-branch workflow. */
 export interface ReleaseCandidate {
     schema: 1;

@@ -6,16 +6,19 @@ status: open
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#367"
 created_at: "2026-12-05T08:20:34.209Z"
-updated_at: "2026-12-05T08:29:05.794Z"
+updated_at: "2026-12-05T08:43:12.305Z"
 author: codex-sol
 repro_steps: "Plan against v2026.11.06-02, replay a partial rerun with a retirement snapshot from attempt 1, and replay a retirement starting at preparation upload time."
-resolution: "Normalize numeric suffix aliases, verify run-scoped retirement artifacts against their uploading attempts, and cover exact cutoff equality without weakening strict comparison."
+resolution: "Normalize numeric tag coordinates including arbitrary observed padding, authenticate each retirement snapshot against its successful uploading attempt even after a later failed attempt, and preserve strict cutoff equality."
 expected_result: "Equivalent suffix tags occupy one coordinate, an authenticated earlier-attempt snapshot remains usable after a partial rerun, and retirement must start strictly after preparation."
-comments[4]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-05T08:20:37.355Z",codex-sol,"Read issue #367 and found no existing imported tracker item. Plan: extend shared tag equivalence and both planner checks, recover the authenticated snapshot across rerun attempts, and make the cutoff replay discriminate strict comparison. Verify each fault independently within the named-test budget."
   "2026-12-05T08:23:53.522Z",codex-sol,"The snapshot inventory is run-scoped, but upload job proof and the cutoff are attempt-scoped. The adapter checks unique names newest first, authenticates the uploading attempt, and continues to an older valid snapshot if a newer one records a different head. The planner uses common spelling expansion for both coordinates and the observed tags."
   "2026-12-05T08:25:24.913Z",codex-sol,"Revert proofs on Node 26: restoring the original tag-spelling function failed the generated equivalence table and planner regression (two failures). Restoring the original current-attempt retirement lookup refused to archive the attempt-1 snapshot in the partial-rerun replay. Mutating the cutoff from > to >= failed with Missing expected rejection at exact preparation upload time. Restoring all fixes passed all 13 focused cases, including the later-retirement control."
   "2026-12-05T08:29:04.158Z",codex-sol,"Node 26: the PM-linked four-file run passed 527 tests with zero failures or skips. Targeted c8 reported zero uncovered statements, lines, branches or functions in the planner, tag spelling and operator retirement functions. The named-suite file report omits unchanged code covered by the full CI gate. Build, test compilation, lint, docstrings, duplication, lifecycle policy, publish attestation and clean-environment strict PM health passed. Standalone PM validation still reports pre-adoption backlog already tracked by ops-utza."
+  "2026-12-05T08:34:14.544Z",codex-sol,"Exact-head findings on PR #368: Greptile 4810038261 and Sourcery 4810038575 show exact probes miss longer suffix padding. Sourcery 4810038582 shows the latest successful-run filter hides a valid snapshot when a later attempt fails. Reproduce both in the named adapter suite before repairing them."
+  "2026-12-05T08:38:37.188Z",codex-sol,"On the first PR head, the new replay failed for all eight -002 archive edges and when the latest rerun failed; 13 assertions or parent tests failed in total. The fix compares complete paginated observed tag names and verifies the successful uploader rather than the latest run. Exact-head test (26) also exposed two branches the prior artifact lookup used to cover. Added direct preparation-artifact refusals for a different head and unknown expiration status. The updated > to >= mutation still fails exact cutoff equality."
+  "2026-12-05T08:43:10.336Z",codex-sol,"Review follow-up passed the PM-linked four-file suite with 540 tests and no skips or failures. Targeted coverage confirms both previously missed artifact branches and every changed function; a final focused replay covers both unexpected latest-run metadata guards. Build, type checks, lint, docstrings, zero duplication, lifecycle policy and publish attestation passed."
 files[13]{path,scope}:
   daily-release.ts,project
   dist/daily-release.js,project

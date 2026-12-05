@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 export { assertReleaseHeadingDate } from "./release-changelog-options.ts";
 
-/** Enumerate the supplied, unpadded and two-digit tag spellings for one release coordinate. */
+/** Enumerate common and supplied spellings, with the canonical unpadded v-tag first. */
 export function releaseTagSpellings(coordinate: string): string[] {
   const parsed = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?$/.exec(coordinate);
   if (!parsed) return [];
@@ -17,6 +17,12 @@ export function releaseTagSpellings(coordinate: string): string[] {
       for (const ending of suffixes) spellings.add(`${prefix}${year}.${m}.${d}${ending}`);
     }
   return [...spellings];
+}
+
+/** Match observed release tags without imposing a maximum suffix padding width. */
+export function sameReleaseTagCoordinate(coordinate: string, observed: string): boolean {
+  const [canonical] = releaseTagSpellings(coordinate);
+  return canonical !== undefined && canonical === releaseTagSpellings(observed)[0];
 }
 
 /** Immutable candidate prepared by a trusted default-branch workflow. */

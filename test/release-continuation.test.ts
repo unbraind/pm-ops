@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, releaseTagSpellings, validateReleaseCandidate,
+import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, releaseTagSpellings, sameReleaseTagCoordinate, validateReleaseCandidate,
   verifyReleaseHandoff, type ReleaseCandidate, type ContinuationEvidence } from "../release-continuation.ts";
 
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
@@ -15,6 +15,14 @@ test("release tag equivalence covers independent month, day and numeric suffix p
     for (const tag of expected) assert.deepEqual(new Set(releaseTagSpellings(tag)), expected);
   }
   assert.deepEqual(releaseTagSpellings("nightly"), []);
+});
+
+test("observed suffix coordinates match arbitrary padding without losing numeric precision", () => {
+  assert.equal(sameReleaseTagCoordinate("2026.11.6-2", "v2026.11.06-00002"), true);
+  assert.equal(sameReleaseTagCoordinate("v2026.11.06-00002", "2026.11.6-2"), true);
+  assert.equal(sameReleaseTagCoordinate("2026.11.6-9007199254740993", "v2026.11.06-9007199254740992"), false);
+  assert.equal(sameReleaseTagCoordinate("2026.11.6", "v2026.11.06-0"), false);
+  assert.equal(sameReleaseTagCoordinate("nightly", "nightly"), false);
 });
 
 test("Cargo version discovery stays inside the package table and accepts indentation", () => {
