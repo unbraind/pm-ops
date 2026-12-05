@@ -3,10 +3,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, validateReleaseCandidate,
+import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, releaseTagSpellings, validateReleaseCandidate,
   verifyReleaseHandoff, type ReleaseCandidate, type ContinuationEvidence } from "../release-continuation.ts";
 
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
+
+test("release tag equivalence covers independent month and day padding and keeps the suffix", () => {
+  const expected = new Set(["2026.1.6-2", "2026.01.6-2", "2026.1.06-2", "2026.01.06-2",
+    "v2026.1.6-2", "v2026.01.6-2", "v2026.1.06-2", "v2026.01.06-2"]);
+  for (const tag of expected) assert.deepEqual(new Set(releaseTagSpellings(tag)), expected);
+  assert.deepEqual(releaseTagSpellings("nightly"), []);
+});
 
 test("Cargo version discovery stays inside the package table and accepts indentation", () => {
   assert.equal(cargoPackageVersion('[package]\n  version = "2026.11.6"\n[dependencies]\nversion="9"'), "2026.11.6");

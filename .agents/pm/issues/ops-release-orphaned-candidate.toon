@@ -1,0 +1,58 @@
+id: ops-release-orphaned-candidate
+title: Archive orphaned Daily Release candidates after retirement
+description: "Daily Release was blocked in pm-reduce and pm-linear on 2026-12-02 until an operator deleted the orphaned release branch. https://github.com/unbraind/pm-ops/issues/358"
+type: Issue
+status: open
+priority: 1
+tags[2]: "area:release","gh:unbraind/pm-ops#358"
+created_at: "2026-12-05T01:28:26.328Z"
+updated_at: "2026-12-05T04:58:17.133Z"
+author: codex-sol
+severity: high
+repro_steps: "Retire unpublished intent, then request the same release version while the branch still points to a bot candidate with no current PR."
+expected_result: Archive the exact verified orphan with a receipt and continue. Refuse unverifiable heads with an exact operator command.
+comments[19]{created_at,author,text}:
+  "2026-12-05T01:28:29.675Z",codex-sol,"Read issue #358 and both comments. Extend decideReceiptTransition and its generated matrix. Verify bot release history, exact branch head, missing version tag and trusted retirement time before recording and removing a candidate."
+  "2026-12-05T01:35:33.420Z",codex-sol,"Public metadata confirms both old PR retirements predated the orphan commits. A successful explicit retirement now records a dedicated step even if no active PR remains. Request checks its exact workflow and attempt, snapshots PR and tag state, preserves the head under an archive ref, then removes the original with an exact-head Git lease. The incident fixtures project the new retirement step onto the historical run metadata."
+  "2026-12-05T01:40:18.829Z",codex-sol,"Behavioral revert proofs passed. Each isolated mutation made the named continuation suite fail: archive admission, open and merged ownership at head, bot-only history, main ancestry, tag absence, retirement age, human-author and non-release transport history, successful retirement step, exact remedy annotation, archive receipt confirmation, fresh main evidence, retirement workflow step scope, source deletion lease and empty replacement lease. Restored source and workflow after every mutation."
+  "2026-12-05T01:41:35.523Z",codex-sol,"Linked continuation command passed 223 tests with zero failures and skips. The generated orphan matrix contains 96 combinations: four archive rows and 92 refusals, plus the no-PR inventory row. Typecheck, test compilation, lint, docstrings, duplication and diff checks passed. The tracker remains open for verification and exact-head CI."
+  "2026-12-05T01:48:27.411Z",codex-sol,Exact-head review identified padded tag comparison and independently authenticated preparation and retirement scope gaps. Bind orphan admission to the original successful prepare artifact and scope explicit retirement evidence to the exact observed branch head. Add focused regressions before pushing the review fix.
+  "2026-12-05T01:54:39.548Z",codex-sol,"Review follow-up passed the two named continuation files with 225 tests and zero failures or skips. Seven additional behavioral reverts failed their targeted tests: padded tag binding, authenticated preparation artifact, upload timing, retirement artifact presence, snapshot branch, snapshot head and version-scoped capture. The first CI head exposed source assertions for refresh order and the discovery page-size anchor. Restored both contracts. Daily Release serializes its own PR writes with archival; the Git lease guards the ref, while GitHub PR checks remain separate API reads."
+  "2026-12-05T02:56:36.589Z",codex-sol,"Continuing PR #366 from 4f16ffb on the existing branch. Addressing preservation before deletion, one release commit, equivalent tags, alternative retirement evidence, and shared caller identification. Verification is limited to the named continuation and workflow contract tests."
+  "2026-12-05T03:11:10.522Z",codex-sol,"The request fetches and pushes the exact old SHA to a create-only archive branch, then verifies it and performs fresh tag, ref, and PR checks before adopting the original deletion lease. The repository push workflows are limited to main. Both linked tests passed with no skips: 369 continuation and adapter tests and 57 workflow contract tests. The generated orphan matrices exercise 480 transition rows and 120 adapter rows, plus late-tag and preservation-failure cases."
+  "2026-12-05T03:13:15.530Z",codex-sol,"Class A revert proof for PRRT_kwDOTOTl1M6__moq and PRRT_kwDOTOTl1M6__mo8. Removing the preservation push or ignoring its failure each failed the workflow request shell test with exit 1. Removing the final owned-PR guard let the simulated newly opened PR through and failed the adapter test with Missing expected rejection: PR appeared. The preserved ref retains the old SHA even if metadata is forged or a PR appears after the final check."
+  "2026-12-05T03:13:16.949Z",codex-sol,Class B revert proof for PRRT_kwDOTOTl1M6__mpC. Removing the one-commit predicate made the generated transition matrix archive a two-commit head and fail with exit 1.
+  "2026-12-05T03:13:18.352Z",codex-sol,Class C revert proof for PRRT_kwDOTOTl1M7AALlz. Switching to the literal spelling and its bare form failed four unpadded alias cases across admission and the post-preserve check. Restricting preparation to reachable tags failed the off-main inventory fixture. Bypassing the alternate check in reconciliation and operator retirement failed the equivalent-tag fixture. Each isolated revert exited 1.
+  "2026-12-05T03:13:19.578Z",codex-sol,"Class D revert proofs. PRRT_kwDOTOTl1M7AALlq: restoring the dispatch creation filter failed queued before preparation. PRRT_kwDOTOTl1M7AALls: reverting the confirmed-disappearance retry failed disappearing artifact and expired artifact despite a later usable snapshot. PRRT_kwDOTOTl1M7AALlw: dropping the dated comment and matching legacy description failed legacy PR retirement and legacy config retirement. Dropping journal receipt proof separately failed later PR retirement and padded branch. Each isolated revert exited 1."
+  "2026-12-05T03:13:21.001Z",codex-sol,Class E revert proof for PRRT_kwDOTOTl1M7AALlo. Removing the local caller fallback from shared tools-commit selection failed the local caller replay with exit 1. The incorrect local workflow reference also remains a refusal.
+  "2026-12-05T03:14:46.511Z",codex-sol,"Final pre-push verification on Node 26: the named continuation and adapter suites passed 373 tests and the daily workflow contract passed 57, with zero failures or skips. Typecheck, test compilation, lint, docstrings, duplication, lifecycle policy, changelog date and release publish attestation passed. All twelve isolated mutations failed their intended tests. The item is open for orchestrator verification of PR #366."
+  "2026-12-05T03:22:56.697Z",codex-sol,Exact-head CI on 3dbaeaf found the install-free native probe importing a source file outside its dependency set. Both Windows jobs reproduced ERR_MODULE_NOT_FOUND for release-completeness.ts. Moving the shared tag helper into the dependency-free continuation module already shipped with the probe preserves the source-only entry point.
+  "2026-12-05T03:23:49.530Z",codex-sol,"The tag equivalence helper now lives in release-continuation.ts, which the install-free native probe already ships. The 14 focused tests on the three named suites passed after the move. All 12 isolated reverts were repeated on the corrected source and failed their intended tests. The original Windows CI failure supplies the negative control for the source dependency regression."
+  "2026-12-05T04:53:23.143Z",codex-sol,"Continuing PR #366 at 9ec73cb. The retirement collector must only accept a legacy comment/description pair on a currently closed, unmerged PR. Keeping the exact merge-SHA journal rule and adding matrix and merge-between-write-and-readback replay coverage."
+  "2026-12-05T04:56:09.567Z",codex-sol,"PRRT_kwDOTOTl1M7ABJuF revert proof: the named adapter matrix and merge-between-description-write-and-readback replay were red against the unchanged collector. Exit 1, with Missing expected rejection in four untagged single-commit merged-legacy rows and the interrupted-write replay. With only the legacy merged-state guard added, all 162 focused tests passed. Closed-unmerged legacy pairs and exact merge-SHA journal records remain valid controls."
+  "2026-12-05T04:58:15.615Z",codex-sol,"Repeated the isolated one-predicate revert and restored the source. It failed with exit 1 in the same four matrix rows and the merge replay. Both linked commands passed on Node 26: 414 continuation and adapter tests and 57 workflow tests, with zero failures or skips. Typecheck, test compilation, lint, docstrings, duplication, lifecycle policy and release publish attestation passed. Leaving this item open for exact-head verification on PR #366."
+files[17]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  CHANGELOG.md,project
+  daily-release.ts,project
+  dist/daily-release.d.ts,project
+  dist/daily-release.d.ts.map,project
+  dist/daily-release.js,project
+  dist/daily-release.js.map,project
+  dist/release-continuation.d.ts,project
+  dist/release-continuation.d.ts.map,project
+  dist/release-continuation.js,project
+  dist/release-continuation.js.map,project
+  release-continuation.ts,project
+  scripts/release-continuation.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation-fixture.ts,project
+  test/release-continuation.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/release-continuation.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-05T01:35:30.819Z",local_mutation,fix/archive-orphaned-release-candidate
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/daily-release-workflow.test.ts,project,codex-sol,"2026-12-05T03:06:20.709Z",local_mutation,fix/archive-orphaned-release-candidate
+docs[2]{path,scope}:
+  docs/release-migration.md,project
+  docs/reusable-release.md,project
+body: ""

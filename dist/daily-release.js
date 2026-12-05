@@ -1,6 +1,7 @@
 /** Pure release planning shared by the reusable workflow and its regression suite. */
 import { tokenize } from "./docstrings.js";
 import { npmVersionToTag } from "./release-completeness.js";
+import { releaseTagSpellings } from "./release-continuation.js";
 import { isRealCalendarDay, releaseCommitDay } from "./release-changelog-options.js";
 /** Normalize a release calendar day for daily comparisons, intentionally discarding any -N suffix. */
 export function releaseVersion(date) {
@@ -41,9 +42,11 @@ export function decideDailyRelease(input) {
     const candidates = selectReleasePullRequests(input.existingPrs);
     const existingPr = candidates[0];
     const current = input.currentPackageVersion;
+    const tags = new Set(input.releaseTags);
+    const tagExists = (version) => releaseTagSpellings(version).some(tag => tags.has(tag));
     const pending = current && /^\d{4}\.\d{1,2}\.\d{1,2}(-\d+)?$/.test(current)
         && !input.registryHasCurrentVersion
-        && !input.releaseTags.some(tag => releaseCoordinate(tag) === releaseCoordinate(current)) ? current : undefined;
+        && !tagExists(current) ? current : undefined;
     const version = input.packageVersion ?? pending ?? releaseVersion(input.today);
     const tag = npmVersionToTag(version);
     const versionDay = calendarDay(version);
@@ -52,7 +55,7 @@ export function decideDailyRelease(input) {
     const commitDay = input.expectedCommitTimestamp === undefined ? "" : releaseCommitDay(input.expectedCommitTimestamp);
     const headingDate = versionDay && todayDay && isoDay(versionDay) !== commitDay ? commitDay : "";
     const releasedToday = input.publishedToday === true || input.releaseTags.some(tag => releaseVersion(tag) === releaseVersion(input.today));
-    const versionExists = input.releaseTags.some(tag => releaseCoordinate(tag) === releaseCoordinate(version));
+    const versionExists = tagExists(version);
     const shouldRelease = !releasedToday && !versionExists && input.hasChanges && input.lastRelease?.sha !== input.mainSha;
     return {
         should_release: shouldRelease,

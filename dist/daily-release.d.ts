@@ -28,7 +28,7 @@ export interface DailyReleaseInput {
     expectedCommitTimestamp?: string;
     /** Tree comparison catches an empty or reverted commit since the tag. */
     hasChanges: boolean;
-    /** Every release tag reachable from main, including older spelling variants. */
+    /** Every release tag on the remote, including tags outside main. */
     releaseTags: readonly string[];
     /** Optional reviewed package version; existing tags block re-publication until it changes. */
     packageVersion?: string;
