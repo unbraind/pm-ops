@@ -1035,6 +1035,96 @@ test("stranded receipt retirement keeps reconciliation short and branch reuse be
   for (const current of workflow.jobs.reconcile.steps) assertNoNpmInstalls(current.run ?? "");
 });
 
+test("request pushes the exact archive before deletion and stops when preservation fails", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-archive-request-"));
+  const branch = "release/2026.11.06", ref = `refs/heads/${branch}`;
+  const old = "a".repeat(40), base = "b".repeat(40), replacement = "c".repeat(40);
+  const archive = `refs/heads/archive/${branch}/${old}`;
+  try {
+    const scripts = {
+      git: `#!/bin/bash
+case "$1" in
+  fetch) exit 0 ;;
+  rev-parse) if [[ "$2" == HEAD ]]; then echo '${replacement}'; else echo '${base}'; fi ;;
+  ls-remote) printf '%s\\t%s\\n' '${old}' '${ref}' ;;
+  push)
+    printf '%s\\n' "$*" >> "$ARCHIVE_TRACE"
+    if [[ "$4" == '${old}:${archive}' ]]; then exit "$PRESERVE_STATUS"; fi
+    ;;
+  *) exit 99 ;;
+esac
+`,
+      node: `#!/bin/bash
+case "$2" in
+  retired-branch) echo 'archive ${archive}' ;;
+  confirm-archived-branch) echo confirmed >> "$ARCHIVE_TRACE"; exit "$CONFIRM_STATUS" ;;
+  record-request) exit 0 ;;
+  *) exit 99 ;;
+esac
+`,
+      gh: "#!/bin/sh\necho https://example.invalid/pull/42\n",
+    };
+    for (const [command, code] of Object.entries(scripts)) writeFileSync(join(root, command), code, { mode: 0o755 });
+    const trace = join(root, "trace");
+    const preserve = `push --force-with-lease=${archive}: origin ${old}:${archive}`;
+    const remove = `push --force-with-lease=${ref}:${old} origin :${ref}`;
+    const replace = `push --force-with-lease=${ref}: origin HEAD:${ref}`;
+    for (const scenario of [
+      { preserveStatus: 0, confirmStatus: 0, status: 0, trace: [preserve, "confirmed", remove, replace] },
+      { preserveStatus: 9, confirmStatus: 0, status: 9, trace: [preserve] },
+      { preserveStatus: 0, confirmStatus: 8, status: 8, trace: [preserve, "confirmed"] },
+    ]) {
+      writeFileSync(trace, "");
+      const result = runBashFixture(step("Merge release metadata through protected PR").run, { encoding: "utf8", env: {
+        ...process.env, PATH: `${root}:${process.env.PATH}`, RELEASE_BASE_SHA: base, RELEASE_BRANCH: branch, RELEASE_PR_NUMBER: "",
+        CONTINUATION_SCRIPT: "continuation.ts", RELEASE_TAG: "v2026.11.06", REPO_NAME: "package", GITHUB_REPOSITORY: "example/package",
+        GITHUB_OUTPUT: join(root, "output"), ARCHIVE_TRACE: trace, PRESERVE_STATUS: String(scenario.preserveStatus), CONFIRM_STATUS: String(scenario.confirmStatus),
+      } });
+      assert.equal(result.status, scenario.status, result.stdout + result.stderr);
+      assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), scenario.trace);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("prepare treats equivalent remote tags outside main as occupied without making them the baseline", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-tag-inventory-"));
+  const remote = join(root, "remote");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", env: gitFixtureEnv(process.env) }).trim();
+  try {
+    git("init", "--quiet", "--initial-branch=main");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "main");
+    git("tag", "v2026.11.05");
+    git("init", "--quiet", "--bare", remote);
+    git("remote", "add", "origin", remote);
+    git("switch", "--quiet", "-c", "other");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "outside main");
+    const offMain = git("rev-parse", "HEAD");
+    git("switch", "--quiet", "main");
+    writeFileSync(join(root, "source.txt"), "new release content");
+    git("add", "source.txt");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "main advances");
+    git("push", "--quiet", "origin", "main", "refs/tags/v2026.11.05");
+    const bin = join(root, "bin"); mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\nif [ "$1" = pr ]; then echo "[]"; fi\n', { mode: 0o755 });
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\necho \'"2026.11.6"\'\n', { mode: 0o755 });
+    writeFileSync(join(bin, "date"), '#!/bin/sh\nif [ "$1" = -u ]; then echo 2026-11-07T01:02:03Z; else echo 2026.11.07; fi\n', { mode: 0o755 });
+    const plan = step("Decide release").run;
+    for (const tag of [null, "v2026.11.06", "v2026.11.6", "2026.11.06", "2026.11.6"]) {
+      if (tag) git("push", "--quiet", "origin", `${offMain}:refs/tags/${tag}`);
+      const out = join(root, "output"); writeFileSync(out, "");
+      const result = runBashFixture(plan + '\nprintf "%s\\n" "$latest_tag"', { cwd: root, encoding: "utf8", env: {
+        ...process.env, PATH: `${bin}:${process.env.PATH}`, PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)),
+        RUNNER_TEMP: root, RELEASE_TIMEZONE: "UTC", NPM_PROJECT_PATH: root, NPM_PUBLISH: "false",
+        GITHUB_REPOSITORY: "example/package", GITHUB_OUTPUT: out, IS_RUST: "false", VERSION_POLICY: "package",
+      } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), "v2026.11.05");
+      assert.match(readFileSync(out, "utf8"), tag ? /^should_release=false$/m : /^should_release=true$/m, tag ?? "absent");
+      if (tag) git("push", "--quiet", "origin", `:refs/tags/${tag}`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("all tool bootstraps use trusted source, and publication replays the recorded workflow SHA", () => {
   for (const name of ["prepare", "release", "recover"]) {
     const job = workflow.jobs[name], locate = job.steps.findIndex(s => s.name === "Locate trusted continuation tools"), install = job.steps.findIndex(s => s.name === "Install pinned release tools");

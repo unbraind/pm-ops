@@ -348,11 +348,23 @@ test("operator closes open unpublished intent and retires manually closed intent
   });
 });
 
+/** Independent inputs in the generated adapter matrix. */
+interface OrphanReplayOptions {
+  tag?: { spelling: string; afterPreserve: boolean };
+  retirement?: "journal" | "legacy" | "operator";
+  missingArtifact?: boolean;
+  localCaller?: boolean;
+  commitCount?: 1 | 2;
+}
+
 /** Replay the public incidents through the actual retired-branch workflow entry point. */
-async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number], defect?: string): Promise<void> {
+async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number], defect?: string, options: OrphanReplayOptions = {}): Promise<void> {
   await withAdapter(async f => {
-    const { repository, head, parent, committedAt, preparationRun, preparedAt, main, retiredAt, retirementRun, toolsSha } = data;
-    const padded = defect === "padded branch";
+    const { tag } = options;
+    const { head, parent, committedAt, preparationRun, preparedAt, main, retiredAt, retirementRun, toolsSha } = data;
+    const local = options.localCaller || defect === "local caller" || defect === "wrong local reference";
+    const repository = local ? "unbraind/pm-ops" : data.repository;
+    const padded = defect === "padded branch" || !!tag;
     const version = padded ? "2026.11.06" : data.version;
     const branch = `release/${version}`, ref = `refs/heads/${branch}`, archive = `refs/heads/archive/${branch}/${head}`;
     const workflow = ".github/workflows/release.yml";
@@ -366,42 +378,56 @@ async function replayOrphanedBranch(data: (typeof orphanedBranchReplays)[number]
     const commit = { sha: head, parents: [{ sha: parent }], author: { login: name }, committer: { login: bot },
       commit: { author, committer, message } };
     const prs = data.prs.map(pr => ({
-      ...f.pr, number: pr.number, body: null, head: { ref: branch, sha: pr.head, repo: { full_name: repository } },
+      ...f.pr, number: pr.number, body: null as string | null, head: { ref: branch, sha: pr.head, repo: { full_name: repository } },
       base: { ref: "main", repo: { full_name: repository } },
     }));
     const merged = { ...prs[0], head: { ...prs[0].head, sha: head } };
-    const writes: unknown[] = [];
-    const hasLateReceipt = defect === "later PR retirement" || padded;
-    const multipleCommits = defect === "multiple release commits";
+    let preserved = false, missingArtifactReads = 0;
+    const observedPrs = () => defect === "merged at head" ? [merged]
+      : defect === "PR appeared" && preserved ? [{ ...merged, state: "open", merged: false }] : prs;
+    const validLegacy = options.retirement === "legacy" || defect === "legacy PR retirement" || defect === "legacy config retirement";
+    const legacy = validLegacy || defect === "legacy description mismatch" || defect === "legacy reason only";
+    const hasLateReceipt = options.retirement === "journal" || defect === "later PR retirement" || defect === "padded branch";
+    const missingDownload = options.missingArtifact || ["disappearing artifact", "expired artifact", "only artifact disappeared", "unrelated download failure"].includes(defect ?? "");
+    const missingRun = retirementRun + 1;
+    const multipleCommits = options.commitCount === 2 || defect === "multiple release commits";
     const intermediate = "f".repeat(40);
     if (defect === "older open PR") Object.assign(prs[0], { state: "open", merged: false });
+    const reason = defect === "legacy config retirement"
+      ? `Retired unpublished release v${version}: caller configuration changed. Fresh preparation is required and uses the previous published tag.`
+      : `Retired unpublished release v${version} at the operator's explicit request.`;
+    const receiptFor = (prHead: string) => ({ ...f.receipt, candidate: { ...f.c, repository, version: padded ? "2026.11.6" : version,
+      tag: `v${version}`, workflow, headSha: prHead } });
+    if (legacy && defect !== "legacy reason only") {
+      prs[0].body = retiredCandidateBody(receiptFor(defect === "legacy description mismatch" ? main : prs[0].head.sha), reason);
+    }
     const snapshot = [{ branch: defect === "other retired branch" ? "release/2026.11.29" : branch, head: defect === "other retired head" ? main : head }];
     writeFileSync(join(f.root, "operator-snapshot.json"), JSON.stringify(snapshot));
     writeFileSync(join(f.root, "gh"), `#!/bin/sh
 [ "$1 $2" = 'run download' ] && [ "$3" = '${retirementRun}' ] && [ "$7" = pm-ops-release-retirement-v1-1 ] || exit 9
 cp "$RELEASE_FIXTURE/operator-snapshot.json" "$9/pm-ops-release-retirement.json"
 `);
-    const referenced_workflows = [{ path: `unbraind/pm-ops/.github/workflows/daily-release.yml@${toolsSha}`, sha: toolsSha }];
+    const referenced_workflows = local && defect !== "wrong local reference" ? undefined
+      : [{ path: `unbraind/pm-ops/.github/workflows/${local ? "other" : "daily-release"}.yml@${toolsSha}`, sha: toolsSha }];
     const preparationArtifact = `verified-daily-release-${head}`;
     const retirementArtifact = "pm-ops-release-retirement-v1-1";
     globalThis.fetch = async (input, init) => {
       const path = String(input).replace(`https://api.github.com/repos/${repository}/`, "");
       let payload: unknown;
-      if (path.startsWith("pulls?state=all&")) payload = defect === "merged at head" || (defect === "PR appeared" && writes.length) ? [merged] : prs;
+      if (path.startsWith("pulls?state=all&")) payload = observedPrs();
       else if (path.startsWith("pulls/")) {
-        const pr = (defect === "merged at head" || (defect === "PR appeared" && writes.length) ? [merged] : prs)
-          .find(pr => pr.number === Number(path.split("/").at(-1)));
+        const pr = observedPrs().find(pr => pr.number === Number(path.split("/").at(-1)));
         payload = defect === "PR snapshot changed" ? { ...pr, head: { ...pr?.head, sha: main } } : pr;
       }
       else if (path.includes("/comments?")) {
         const pr = data.prs.find(pr => pr.number === Number(path.split("/")[1]))!;
         payload = [{ user: { login: bot }, created_at: pr.retiredAt, body: `Retired unpublished release v${version}` }];
-        if (hasLateReceipt) {
-          const reason = `Retired unpublished release v${version} at the operator's explicit request.`;
-          const receipt = { ...f.receipt, candidate: { ...f.c, repository, version: padded ? "2026.11.6" : version,
-            tag: `v${version}`, workflow, headSha: pr.head } };
+        if (legacy) payload = [{ user: { login: bot }, created_at: retiredAt, body: reason }];
+        else if (hasLateReceipt) {
+          const receipt = receiptFor(pr.head);
           const exact = retiredCandidateBody(receipt, reason) + `\n<!-- pm-ops-retired-merge-v1\n${prs[0].merge_commit_sha}\n-->`;
           payload = [
+            { user: { login: bot }, created_at: retiredAt, body: reason + "\n<!-- pm-ops-retired-candidate-v1\n{" },
             { user: { login: bot }, body: exact },
             { user: { login: bot }, created_at: retiredAt, body: "Unrelated workflow comment" },
             { user: { login: bot }, created_at: retiredAt, body: reason },
@@ -419,7 +445,8 @@ cp "$RELEASE_FIXTURE/operator-snapshot.json" "$9/pm-ops-release-retirement.json"
           commits: multipleCommits ? [{ ...commit, sha: intermediate }, { ...commit, parents: [{ sha: intermediate }] }] : [commit],
         };
       } else if (path.startsWith("git/ref/tags/")) {
-        payload = defect === "tag exists" || (defect === "tag appeared" && writes.length) ? { object: { sha: main } } : null;
+        const found = tag && path === `git/ref/tags/${tag.spelling}` && (!tag.afterPreserve || preserved);
+        payload = found || defect === "tag exists" || (defect === "tag appeared" && preserved) ? { object: { sha: main } } : null;
       } else if (path === `contents/.github/pm-release-candidate.json?ref=${head}`) {
         const stamp = { schema: 1, repository, baseSha: defect === "changed preparation base" ? main : parent, runId: preparationRun, runAttempt: 1 };
         payload = defect === "missing preparation stamp" ? null : { encoding: "base64", content: Buffer.from(JSON.stringify(stamp)).toString("base64") };
@@ -438,51 +465,66 @@ cp "$RELEASE_FIXTURE/operator-snapshot.json" "$9/pm-ops-release-retirement.json"
           created_at: defect === "artifact outside upload step" ? committedAt : defect === "preparation after retirement" ? retiredAt : preparedAt,
           workflow_run: { id: preparationRun, head_sha: parent } }] };
       } else if (path.startsWith("actions/workflows/release.yml/runs?")) {
-        assert.equal(hasLateReceipt, false, "an authenticated PR receipt supplies the retirement boundary");
-        payload = { workflow_runs: [{ id: retirementRun, run_attempt: 1, path: workflow, head_branch: "main", head_sha: main,
+        assert.ok(!hasLateReceipt && !validLegacy, "an authenticated PR receipt supplies the retirement boundary");
+        const run = { id: retirementRun, run_attempt: 1, path: workflow, head_branch: "main", head_sha: main,
+          created_at: defect === "queued before preparation" ? committedAt : retiredAt,
           run_started_at: defect === "same age as retirement" ? committedAt : retiredAt, conclusion: "success", event: "workflow_dispatch",
-          referenced_workflows }] };
-      } else if (path.startsWith(`actions/runs/${retirementRun}/attempts/1/jobs?`)) {
+          referenced_workflows };
+        const queuedRunFiltered = new URLSearchParams(path.split("?")[1]).has("created") && run.created_at < preparedAt;
+        const validRuns = queuedRunFiltered || legacy || defect === "only artifact disappeared" ? [] : [run];
+        payload = { workflow_runs: missingDownload ? [{ ...run, id: missingRun }, ...validRuns] : validRuns };
+      } else if ([retirementRun, missingRun].some(id => path.startsWith(`actions/runs/${id}/attempts/1/jobs?`))) {
         // The historical successful retirement is projected through the new scoped evidence.
         payload = { jobs: [{ name: "release / reconcile", conclusion: "success",
           steps: [{ name: "Upload operator release retirement", conclusion: defect === "ordinary dispatch" ? "skipped" : "success" }] }] };
-      } else if (path.startsWith(`actions/runs/${retirementRun}/artifacts?name=${retirementArtifact}&`)) {
-        payload = { total_count: defect === "missing retirement snapshot" ? 0 : 1,
-          artifacts: defect === "missing retirement snapshot" ? [] : [{ name: retirementArtifact, expired: false,
-          created_at: retiredAt, workflow_run: { id: retirementRun, head_sha: main } }] };
+      } else if ([retirementRun, missingRun].some(id => path.startsWith(`actions/runs/${id}/artifacts?name=${retirementArtifact}&`))) {
+        const id = Number(path.split("/")[2]);
+        const afterDownload = id === missingRun && ++missingArtifactReads > 1;
+        const missing = defect === "missing retirement snapshot" || (afterDownload && !["expired artifact", "unrelated download failure"].includes(defect ?? ""));
+        payload = { total_count: missing ? 0 : 1, artifacts: missing ? [] : [{ name: retirementArtifact,
+          expired: defect === "unknown artifact status" ? undefined : afterDownload && defect === "expired artifact",
+          created_at: retiredAt, workflow_run: { id, head_sha: defect === "artifact from different head" ? parent : main } }] };
       } else if (path === `git/ref/${archive.slice(5)}`) {
-        payload = writes.length && defect !== "missing receipt" ? { object: { sha: head } } : null;
+        payload = preserved && defect !== "missing receipt" ? { object: { sha: head } } : null;
       } else if (path === `git/ref/${ref.slice(5)}`) {
-        payload = { object: { sha: defect === "head moved before archive" || (defect === "head moved" && writes.length) ? main : head } };
+        payload = { object: { sha: defect === "head moved" ? main : head } };
       } else if (path === "git/ref/heads/main") {
         payload = { object: { sha: defect === "main moved" ? parent : main } };
-      } else if (path === "git/refs" && init?.method === "POST") {
-        writes.push(JSON.parse(String(init.body)));
-        payload = {};
       } else throw new Error(`Unexpected replay request ${path}`);
+      assert.equal(init?.method, "GET", "the adapter only observes refs");
       return new Response(JSON.stringify(payload), { status: payload === null ? 404 : 200 });
     };
-    if (defect && !hasLateReceipt && !multipleCommits && defect !== "older open PR") {
+    const confirmRefuses = tag?.afterPreserve || ["tag appeared", "PR appeared", "head moved", "main moved", "missing receipt"].includes(defect ?? "");
+    const admits = confirmRefuses || (!tag && !multipleCommits
+      && (!defect || hasLateReceipt || validLegacy || ["older open PR", "queued before preparation", "disappearing artifact", "expired artifact", "local caller"].includes(defect)));
+    const run = async () => {
+      if (admits) {
+        const log = mock.method(console, "log", () => {});
+        try {
+          await runReleaseContinuation("retired-branch");
+          assert.deepEqual(log.mock.calls.map(call => call.arguments), [[`archive ${archive}`]]);
+        } finally { log.mock.restore(); }
+        preserved = true;
+      }
+      await runReleaseContinuation(admits ? "confirm-archived-branch" : "retired-branch");
+    };
+    if (!admits || confirmRefuses) {
       const stderr = mock.method(process.stderr, "write", () => true);
       const remedy = `git push --force-with-lease=${ref}:${head} origin :${ref}`;
       try {
-        await assert.rejects(runReleaseContinuation("retired-branch"), (error: Error) =>
+        await assert.rejects(run, (error: Error) =>
           error.message.includes(`Unverified retired release branch ${branch} at ${head}`) && error.message.includes(remedy), defect);
         assert.ok(stderr.mock.calls.some(call => String(call.arguments[0]).startsWith(`::error::Unverified retired release branch ${branch}`)
-          && String(call.arguments[0]).includes(remedy)), defect);
+          && String(call.arguments[0]).includes(remedy)), defect ?? JSON.stringify(options));
       } finally { stderr.mock.restore(); }
       assert.equal(existsSync(join(f.root, "summary")), false);
-      assert.equal(writes.length, ["tag appeared", "PR appeared", "head moved", "main moved", "missing receipt"].includes(defect) ? 1 : 0, defect);
       return;
     }
-    const log = mock.method(console, "log", () => {});
-    try {
-      await runReleaseContinuation("retired-branch");
-      await runReleaseContinuation("retired-branch");
-      assert.deepEqual(log.mock.calls.map(call => call.arguments), [["archive"], ["archive"]]);
-    } finally { log.mock.restore(); }
-    assert.deepEqual(writes, [{ ref: archive, sha: head }], "the archive is durable and idempotent");
-    assert.match(readFileSync(join(f.root, "summary"), "utf8"), new RegExp(`"branch":"${branch}","head":"${head}","archive":"${archive}"`));
+    await run();
+    const receipt = JSON.stringify({ branch, head, archive });
+    assert.ok(readFileSync(join(f.root, "summary"), "utf8").includes(receipt));
+    assert.ok(readFileSync(join(f.root, "output"), "utf8").includes(`archive_receipt=${receipt}\n`));
+    if (defect === "disappearing artifact" || defect === "expired artifact") assert.equal(missingArtifactReads, 2);
   });
 }
 
@@ -495,16 +537,48 @@ test("orphaned candidate replay refuses a human-authored commit with the exact o
 
 test("orphaned candidate replay refuses incomplete evidence and changed state before removal", async () => {
   for (const defect of ["non-release commit", "missing main ancestor", "unavailable comparison", "incomplete history", "tag exists",
-    "same age as retirement", "ordinary dispatch", "merged at head", "PR snapshot changed", "head moved before archive",
+    "same age as retirement", "ordinary dispatch", "merged at head", "PR snapshot changed", "multiple release commits",
     "tag appeared", "PR appeared", "head moved", "main moved", "missing receipt"]) {
     await replayOrphanedBranch(orphanedBranchReplays[0], defect);
   }
 });
 
-test("orphaned candidate replay accepts a padded release tag and a complete linear bot history", async () => {
-  for (const caseName of ["later PR retirement", "padded branch", "multiple release commits", "older open PR"]) {
-    await replayOrphanedBranch(orphanedBranchReplays[0], caseName);
+const tagSpellings = ["v2026.11.06", "v2026.11.6", "2026.11.06", "2026.11.6"];
+
+test("orphaned candidate replay checks every tag spelling at admission and after preservation", async t => {
+  for (const spelling of tagSpellings) for (const afterPreserve of [false, true]) {
+    await t.test(`${spelling} ${afterPreserve ? "after preservation" : "at admission"}`,
+      () => replayOrphanedBranch(orphanedBranchReplays[0], undefined, { tag: { spelling, afterPreserve } }));
   }
+});
+
+test("reconciliation and operator retirement refuse an equivalent existing publication tag", async () => {
+  for (const alternate of tagSpellings.filter(tag => tag !== candidateFixture().tag)) {
+    const f = remoteFixture();
+    const api: ReleaseApi = (path, method, body) => path.endsWith(`/git/ref/tags/${alternate}`)
+      ? Promise.resolve({ object: { type: "commit", sha: f.e.pr.mergedSha } }) : f.api(path, method, body);
+    for (const operator of [false, true]) {
+      await assert.rejects(inspectCandidate(f.receipt, { ...f.options, retireUnpublished: operator }, api, f.registry,
+        () => ({ states: ["SUCCESS"], review: "APPROVED" })), /An equivalent Git tag already exists/);
+    }
+  }
+});
+
+test("orphaned candidate replay searches independent retirement records and binds the caller", async t => {
+  for (const scenario of ["later PR retirement", "padded branch", "older open PR", "legacy PR retirement", "legacy config retirement", "legacy description mismatch",
+    "legacy reason only", "queued before preparation", "disappearing artifact", "expired artifact", "only artifact disappeared", "unrelated download failure",
+    "unknown artifact status", "artifact from different head",
+    "local caller", "wrong local reference"]) {
+    await t.test(scenario, () => replayOrphanedBranch(orphanedBranchReplays[0], scenario));
+  }
+});
+
+test("orphaned candidate replay crosses tag, retirement record, artifact, caller and commit count", async t => {
+  for (const spelling of [null, ...tagSpellings]) for (const retirement of ["journal", "legacy", "operator"] as const)
+    for (const missingArtifact of [false, true]) for (const localCaller of [false, true]) for (const commitCount of [1, 2] as const) {
+      const options = { tag: spelling ? { spelling, afterPreserve: false } : undefined, retirement, missingArtifact, localCaller, commitCount };
+      await t.test(JSON.stringify(options), () => replayOrphanedBranch(orphanedBranchReplays[0], undefined, options));
+    }
 });
 
 test("orphaned candidate replay requires exact preparation and retirement artifacts", async () => {
@@ -868,14 +942,16 @@ test("actual protected-PR request shell exits while CI is pending and never read
       assert.match(readFileSync(join(root, "transitions"), "utf8"), /retired-branch/);
     }
     const ref = "refs/heads/release/2026.11.06";
+    const archive = `refs/heads/archive/release/2026.11.06/${c.headSha}`;
+    const preserve = `push --force-with-lease=${archive}: origin ${c.headSha}:${archive}\n`;
     const deletion = `push --force-with-lease=${ref}:${c.headSha} origin :${ref}\n`;
     for (const deleteStatus of [0, 9]) {
       writeFileSync(join(root, "push-args"), "");
       const retry = spawnSync("bash", ["--noprofile", "--norc", requestFile], { encoding: "utf8", timeout: 2000, env: {
-        ...requestEnv, REMOTE_BRANCH_HEAD: c.headSha, RETIRED_BRANCH_VALID: "true", RETIRED_BRANCH_DECISION: "archive", DELETE_STATUS: String(deleteStatus),
+        ...requestEnv, REMOTE_BRANCH_HEAD: c.headSha, RETIRED_BRANCH_VALID: "true", RETIRED_BRANCH_DECISION: `archive ${archive}`, DELETE_STATUS: String(deleteStatus),
       } });
       assert.equal(retry.status, deleteStatus, retry.stdout + retry.stderr);
-      assert.equal(readFileSync(join(root, "push-args"), "utf8"), deletion +
+      assert.equal(readFileSync(join(root, "push-args"), "utf8"), preserve + deletion +
         (deleteStatus ? "" : `push --force-with-lease=${ref}: origin HEAD:${ref}\n`));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -2051,26 +2127,26 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
 });
 
 test("receipt transition matrix enumerates orphaned candidate archive and refusal", () => {
-  const head = "b".repeat(40), branch = "release/2026.11.24";
+  const head = "b".repeat(40), branch = "release/2026.11.06";
   const values = [false, true];
   const states = ["open", "merged", "closed-unmerged"] as const;
   const eligible = new Set(["open:false", "merged:false", "closed-unmerged:false", "closed-unmerged:true"]);
   let archives = 0, refusals = 0;
   for (const atHead of values) for (const state of states) for (const botReleaseCommits of values) for (const mainAncestor of values)
-    for (const tagExists of values) for (const beforeRetirement of values) {
+    for (const spelling of [null, ...tagSpellings]) for (const beforeRetirement of values) for (const commitCount of [1, 2]) {
       const fact = { number: 30, state, head: atHead ? head : "a".repeat(40), mergeSha: null };
       const request = { operation: "retired-branch" as const, branch, head, verifiedRetirement: false,
-        botReleaseCommits, mainAncestor, tagExists, beforeRetirement };
-      const archive = eligible.has(`${state}:${atHead}`) && botReleaseCommits && mainAncestor && !tagExists && beforeRetirement;
+        botReleaseCommits, commitCount, mainAncestor, tagExists: spelling !== null, beforeRetirement };
+      const archive = eligible.has(`${state}:${atHead}`) && botReleaseCommits && mainAncestor && spelling === null && beforeRetirement && commitCount === 1;
       assert.deepEqual(decideReceiptTransition([fact], request), archive
         ? { kind: "archive", branch, head }
         : { kind: "refuse", reason: "Unverified retired release branch" }, JSON.stringify({ fact, request }));
       if (archive) archives++;
       else refusals++;
     }
-  assert.deepEqual({ archives, refusals }, { archives: 4, refusals: 92 });
+  assert.deepEqual({ archives, refusals }, { archives: 4, refusals: 476 });
   assert.deepEqual(decideReceiptTransition([], { operation: "retired-branch", branch, head, verifiedRetirement: false,
-    botReleaseCommits: true, mainAncestor: true, tagExists: false, beforeRetirement: true }), { kind: "archive", branch, head });
+    botReleaseCommits: true, commitCount: 1, mainAncestor: true, tagExists: false, beforeRetirement: true }), { kind: "archive", branch, head });
 });
 
 test("resume_refresh cannot arm H with an available artifact while a leased push to J can land", async t => {

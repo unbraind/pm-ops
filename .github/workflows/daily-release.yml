@@ -600,16 +600,17 @@ jobs:
           set -euo pipefail
           git fetch origin main --force --tags
           tags_file="$(mktemp "${RUNNER_TEMP}/release-tags.XXXXXX")"
-          all_tags_file="$(mktemp "$RUNNER_TEMP/all-release-tags.XXXXXX")"
-          git tag --merged HEAD --sort=-version:refname > "$all_tags_file"
-          grep -E '^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(-[0-9]+)?$' "$all_tags_file" > "$tags_file" || [[ "$?" == 1 ]]
-          rm -f -- "$all_tags_file"
+          reachable_tags_file="$(mktemp "$RUNNER_TEMP/reachable-release-tags.XXXXXX")"
+          git tag --merged HEAD --sort=-version:refname > "$reachable_tags_file"
           latest_tag="$(node --input-type=module -e '
             import {readFileSync} from "node:fs";
             import {createRequire} from "node:module";
             const {latestReleaseTag}=createRequire(import.meta.url)(process.env.PM_OPS_MODULE);
-            process.stdout.write(latestReleaseTag(readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean)));
-          ' "$tags_file")"
+            const tags = readFileSync(process.argv[1], "utf8").split("\n").filter(tag => /^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(-[0-9]+)?$/.test(tag));
+            process.stdout.write(latestReleaseTag(tags));
+          ' "$reachable_tags_file")"
+          rm -f -- "$reachable_tags_file"
+          git ls-remote --refs --tags origin | cut -f2 | sed -nE 's#^refs/tags/(v?[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(-[0-9]+)?)$#\1#p' > "$tags_file"
           # GitHub creates squash commits with UTC committer timestamps. Sample
           # once so the scheduling day and expected commit day use one instant.
           RELEASE_COMMIT_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -1203,10 +1204,14 @@ jobs:
             RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh
           elif [[ -n "$remote_branch_sha" ]]; then
             branch_decision="$(RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" retired-branch)"
-            if [[ "$branch_decision" == archive ]]; then
+            read -r branch_action archive_ref <<< "$branch_decision"
+            if [[ "$branch_action" == archive ]]; then
+              git fetch --no-tags origin "refs/heads/${release_branch}"
+              git push --force-with-lease="${archive_ref}:" origin "${remote_branch_sha}:${archive_ref}"
+              RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" confirm-archived-branch
               git push --force-with-lease="refs/heads/${release_branch}:${remote_branch_sha}" origin ":refs/heads/${release_branch}"
               remote_branch_sha=
-            elif [[ "$branch_decision" != allow ]]; then
+            elif [[ "$branch_action" != allow ]]; then
               echo "::error::Missing decision for release branch ${release_branch}."
               exit 1
             fi
