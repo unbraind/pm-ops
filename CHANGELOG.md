@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump taiki-e/install-action from 2.90.6 to 2.90.12
+
 ## 2026.12.6 - 2026-12-06
 
 No tracked changes.

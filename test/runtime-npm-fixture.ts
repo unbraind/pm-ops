@@ -1,5 +1,5 @@
 /** Intercept both PATH-based npm and the CLI adjacent to the selected Node executable. */
-import { chmodSync, cpSync, linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, linkSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 /** Install one synthetic npm for every platform route; restore process state after the scenario. */
@@ -22,14 +22,9 @@ export function interceptRuntimeNpm(root: string, script: string): () => void {
   writeFileSync(join(bin, "npm"), command);
   chmodSync(join(bin, "npm"), 0o755);
   const node = join(bin, process.platform === "win32" ? "node.exe" : "node");
-  // Windows file symlinks need Developer Mode or elevation, which runners and
-  // ordinary users do not have; a hard link needs no privilege and a real copy
-  // covers a temporary directory on another volume.
-  if (process.platform === "win32") {
-    try { linkSync(process.execPath, node); } catch { cpSync(process.execPath, node); chmodSync(node, 0o755); }
-  } else {
-    symlinkSync(process.execPath, node, "file");
-  }
+  // Node canonicalizes file symlinks in process.execPath. Use a hard link or
+  // copy so launching the PATH executable reports a different path.
+  try { linkSync(process.execPath, node); } catch { cpSync(process.execPath, node); chmodSync(node, 0o755); }
   process.env.PATH = bin + delimiter + (savedPath ?? "");
   Object.defineProperty(process, "execPath", { ...executable, value: node });
   return () => {
