@@ -1090,6 +1090,104 @@ test("actual protected-PR request shell exits while CI is pending and never read
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("initial PR creation resumes only the exact owned head after an interrupted push", async () => {
+  for (const defect of ["", "older closed PR", "foreign head", "missing stamp", "foreign committer", "existing PR", "ref moved", "ref missing", "published tag"]) await withAdapter(async f => {
+    const { c, root } = f;
+    const priorPrs = defect === "existing PR" ? [f.pr] : defect === "older closed PR" ? [{ ...f.pr, head: { ...f.pr.head, sha: "d".repeat(40) } }] : [];
+    await runReleaseContinuation("stamp");
+    const branch = f.pr.head.ref, ref = "refs/heads/" + branch;
+    const shared = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8"));
+    const request = shared.jobs.request.steps.find((step: { id?: string }) => step.id === "release_pr").run;
+    const transport = join(root, "transport.mjs");
+    const stamp = readFileSync(join(root, ".github/pm-release-candidate.json")).toString("base64");
+    const bot = "github-actions[bot]";
+    const identity = { name: bot, email: "41898282+github-actions[bot]@users.noreply.github.com", date: "2026-11-06T03:00:00Z" };
+    const comparison = { status: "ahead", merge_base_commit: { sha: c.baseSha }, total_commits: 1, commits: [{
+      sha: c.headSha, parents: [{ sha: c.baseSha }], author: { login: bot }, committer: { login: defect === "foreign committer" ? "human" : bot },
+      commit: { author: identity, committer: identity, message: `Release package ${c.tag}` },
+    }] };
+    const responses = {
+      [`compare/${c.baseSha}...${c.headSha}?per_page=100&page=1`]: comparison,
+      [`compare/${c.baseSha}...${"d".repeat(40)}?per_page=100&page=1`]: null,
+      [`contents/.github/pm-release-candidate.json?ref=${c.headSha}`]: defect === "missing stamp" ? null : { encoding: "base64", content: stamp },
+      [`git/ref/heads/${branch}`]: defect === "ref missing" ? null : { object: { sha: defect === "ref moved" ? "d".repeat(40) : c.headSha } },
+      "git/ref/heads/main": { object: { sha: c.baseSha } },
+      [`actions/runs/${c.runId}/attempts/${c.runAttempt}`]: { ...f.run, id: c.runId },
+      [`actions/runs/${c.runId}/attempts/${c.runAttempt}/jobs?per_page=100&page=1`]: { total_count: 1, jobs: [{
+        name: "prepare", status: "completed", conclusion: "success", run_id: c.runId, head_sha: c.baseSha, steps: [{
+          name: "Upload verified release", conclusion: "success", started_at: "2026-11-06T03:01:00Z", completed_at: "2026-11-06T03:02:00Z",
+        }],
+      }] },
+      [`actions/runs/${c.runId}/artifacts?name=verified-daily-release-${c.headSha}&per_page=2`]: { total_count: 1, artifacts: [{
+        ...f.artifact, created_at: "2026-11-06T03:01:30Z", workflow_run: { id: c.runId, head_sha: c.baseSha },
+      }] },
+      [`git/ref/tags/${c.tag}`]: defect === "published tag" ? { object: { sha: c.headSha } } : null,
+    };
+    writeFileSync(transport, `const responses = ${JSON.stringify(responses)};
+      globalThis.fetch = async (input, init) => {
+        if (init.method !== "GET") throw new Error("Unexpected synthetic write");
+        const path = String(input).replace("https://api.github.com/repos/${c.repository}/", "");
+        const data = path.startsWith("pulls?") ? ${JSON.stringify(priorPrs)}
+          : path.startsWith("actions/workflows/") ? { workflow_runs: [] }
+          : path.startsWith("git/ref/tags/") ? responses[path] ?? null : responses[path];
+        if (data === undefined) throw new Error("Unexpected synthetic read: " + path);
+        return new Response(JSON.stringify(data), { status: data === null ? 404 : 200 });
+      };`);
+    const scripts = {
+      git: `#!/bin/sh
+case "$1" in
+  fetch) [ "$2" = origin ] && [ "$3" = main ] ;;
+  rev-parse) if [ "$2" = HEAD ]; then echo '${c.headSha}'; else echo '${c.baseSha}'; fi ;;
+  ls-remote) if [ -f "$RELEASE_FIXTURE/head" ]; then printf '%s\\t${ref}\\n' "$(cat "$RELEASE_FIXTURE/head")"; fi ;;
+  push) previous=$(cat "$RELEASE_FIXTURE/head" 2>/dev/null || :)
+    [ "$2" = "--force-with-lease=${ref}:$previous" ] && [ "$3" = origin ] && [ "$4" = "HEAD:${ref}" ] || exit 9
+    echo "$*" >> "$RELEASE_FIXTURE/pushes"
+    echo '${c.headSha}' > "$RELEASE_FIXTURE/head" ;;
+  *) exit 9 ;;
+esac
+`,
+      gh: `#!/bin/sh
+[ "$1 $2" = "pr create" ] || exit 9
+[ "$(cat "$RELEASE_FIXTURE/head")" = '${c.headSha}' ] || exit 9
+echo "$*" >> "$RELEASE_FIXTURE/creates"
+if [ ! -f "$RELEASE_FIXTURE/allow-create" ]; then echo "Synthetic PR creation interruption" >&2; exit 7; fi
+echo https://example.invalid/pull/42
+`,
+      node: `#!/bin/sh
+if [ "$2" = record-request ]; then [ "$RELEASE_PR_NUMBER" = 42 ]; exit; fi
+exec "$FIXTURE_NODE" --import "$RELEASE_FIXTURE/transport.mjs" "$@"
+`,
+    };
+    for (const [name, source] of Object.entries(scripts)) {
+      writeFileSync(join(root, name), source, { mode: 0o755 });
+    }
+    const run = () => spawnSync("bash", ["--noprofile", "--norc"], { input: request, encoding: "utf8", timeout: 5000,
+      env: { ...process.env, RELEASE_PR_NUMBER: "", REPO_NAME: "package", CONTINUATION_SCRIPT: new URL("../scripts/release-continuation.ts", import.meta.url).pathname, FIXTURE_NODE: process.execPath },
+    });
+    const first = run();
+    assert.equal(first.status, 7, first.stderr);
+    assert.match(first.stderr, /Synthetic PR creation interruption/);
+    assert.equal(readFileSync(join(root, "head"), "utf8").trim(), c.headSha);
+    assert.equal(readFileSync(join(root, "output"), "utf8"), "");
+
+    if (defect === "foreign head") writeFileSync(join(root, "head"), "d".repeat(40) + "\n");
+    writeFileSync(join(root, "allow-create"), "");
+    process.env.GITHUB_RUN_ATTEMPT = "2";
+    const second = run();
+    if (defect && defect !== "older closed PR") {
+      assert.notEqual(second.status, 0, defect);
+      assert.match(second.stderr, /Unverified retired release branch/, defect);
+      assert.equal(readFileSync(join(root, "pushes"), "utf8").trim().split("\n").length, 1, defect);
+      assert.equal(readFileSync(join(root, "creates"), "utf8").trim().split("\n").length, 1, defect);
+      assert.equal(readFileSync(join(root, "output"), "utf8"), "", defect);
+    } else {
+      assert.equal(second.status, 0, second.stderr);
+      assert.match(readFileSync(join(root, "output"), "utf8"), /pr_number=42\ntransition=request/);
+      assert.equal(readFileSync(join(root, "creates"), "utf8").trim().split("\n").length, 2);
+    }
+  });
+});
+
 test("publication CLI refuses stale candidate, notes and changed ignored shipped bytes before any remote action", () => {
   const root = mkdtempSync(join(tmpdir(), "release-bytes-"));
   const handoff = join(root, "release-artifact"); mkdirSync(handoff);
@@ -2264,6 +2362,23 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
     rows++;
   }
   assert.equal(rows, 271449 + 4 * first.length);
+});
+
+test("receipt transition matrix enumerates exact initial PR resumption", () => {
+  const head = "b".repeat(40), base = "a".repeat(40), foreign = "d".repeat(40), values = [false, true];
+  let admitted = 0;
+  for (const expectedHead of [head, foreign]) for (const liveHead of [head, foreign, undefined])
+    for (const liveBase of [base, foreign, undefined]) for (const preparationMatches of values)
+      for (const hasPullRequest of values) for (const tagExists of values) for (const beforeRetirement of values) {
+        const request = { operation: "initial-branch" as const, head, expectedHead, liveHead, preparedBase: base, liveBase,
+          preparationMatches, hasPullRequest, tagExists, beforeRetirement };
+        const eligible = [expectedHead, liveHead, liveBase, preparationMatches, hasPullRequest, tagExists, beforeRetirement];
+        const expected = JSON.stringify(eligible) === JSON.stringify([head, head, base, true, false, false, false]);
+        const decision = decideReceiptTransition([], request);
+        assert.equal(decision.kind, expected ? "allow" : "refuse", JSON.stringify(request));
+        if (decision.kind === "allow") admitted++;
+      }
+  assert.equal(admitted, 1);
 });
 
 test("receipt transition matrix enumerates orphaned candidate archive and refusal", () => {

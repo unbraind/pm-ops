@@ -475,6 +475,9 @@ type ReceiptTransitionRequest =
   | { operation: "probe"; operator: boolean }
   | { operation: "retired-branch"; branch: string; head: string; verifiedRetirement: boolean;
       botReleaseCommits: boolean; commitCount: number; mainAncestor: boolean; tagExists: boolean; beforeRetirement: boolean }
+  | { operation: "initial-branch"; head: string; expectedHead: string; liveHead: string | undefined;
+      preparedBase: string; liveBase: string | undefined; preparationMatches: boolean; hasPullRequest: boolean;
+      tagExists: boolean; beforeRetirement: boolean }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
   | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
   | { operation: "effect"; action: "arm-squash" | "resolve-threads" | "disable-auto" | "record-preparation" }
@@ -497,6 +500,12 @@ function hasActiveReceiptAtHead(receipts: readonly ReceiptTransitionFacts[], hea
 
 /** Apply the receipt transition matrix without remote reads or mutations. */
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition {
+  if (request.operation === "initial-branch") {
+    return request.head === request.expectedHead && request.liveHead === request.head && request.liveBase === request.preparedBase
+      && request.preparationMatches && !request.hasPullRequest && !request.tagExists && !request.beforeRetirement
+      ? { kind: "allow" } : { kind: "refuse", reason: "Initial release branch does not match an unretired preparation without a PR" };
+  }
+
   if (request.operation === "retired-branch") {
     const atHead = receipts.filter(receipt => receipt.head === request.head);
     if (!atHead.some(receipt => receipt.state === "open")) {
@@ -925,8 +934,39 @@ async function releaseTagExists(repository: string, coordinate: string, api: Rel
   return false;
 }
 
+/** Authenticate an already pushed branch against this request's original verified preparation. */
+async function admitInitialBranch(repository: string, workflow: string, branch: string, head: string, main: string,
+  configDigest: string, expectedHead: string, handoff: string, api: ReleaseApi): Promise<string> {
+  const candidate = JSON.parse(readFileSync(join(handoff, "candidate.json"), "utf8")) as ReleaseCandidate;
+  const receipt = checkedReceipt({ candidate, artifactId: Number(required("ARTIFACT_ID")) });
+  verifyDownloadedReceipt(handoff, receipt);
+  const repo = `repos/${repository}`;
+  const history = await releaseBranchHistory(repo, main, head, candidate.tag, api);
+  const markerFile = await api(`${repo}/contents/.github/pm-release-candidate.json?ref=${head}`) as { encoding?: string; content?: string } | null;
+  const stamp = markerFile?.encoding === "base64" && typeof markerFile.content === "string"
+    ? JSON.parse(Buffer.from(markerFile.content, "base64").toString("utf8")) : null;
+  const preparationMatches = candidate.repository === repository && candidate.workflow === workflow && candidate.configDigest === configDigest
+    && candidate.baseSha === main && candidate.headSha === expectedHead && candidate.version === required("NPM_VERSION")
+    && candidate.tag === required("RELEASE_TAG") && branch === "release/" + candidate.tag.slice(1)
+    && candidate.runId === Number(required("GITHUB_RUN_ID")) && candidate.runAttempt === Number(required("PREPARE_ATTEMPT"))
+    && history.botReleaseCommits && history.commitCount === 1 && history.mainAncestor && history.base === main
+    && stamp?.schema === 1 && stamp.repository === repository && stamp.baseSha === main && stamp.version === candidate.version
+    && stamp.runId === candidate.runId && stamp.runAttempt === candidate.runAttempt && stamp.configDigest === configDigest;
+  // Include all authors and bases. An open PR on this ref or a historical PR at this head is not an initial request.
+  const prs = await pages<RestPr>(api, `${repo}/pulls?state=all&head=${repository.split("/")[0]}:${branch}`);
+  const hasPullRequest = prs.some(pr => pr.state !== "closed" || pr.head?.sha === head || typeof pr.head?.sha !== "string");
+  const tagExists = await releaseTagExists(repository, candidate.tag, api);
+  const beforeRetirement = preparationMatches && !hasPullRequest && !tagExists
+    && await hasLaterBranchRetirement([], repository, workflow, candidate.tag, { branch, head }, history.newestCommit, api);
+  const liveRef = async (ref: string) => (await api(`${repo}/git/ref/heads/${ref}`) as { object?: { sha: string } } | null)?.object?.sha;
+  const decision = decideReceiptTransition([], { operation: "initial-branch", head, expectedHead, preparedBase: main,
+    liveHead: await liveRef(branch), liveBase: await liveRef("main"), preparationMatches, hasPullRequest, tagExists, beforeRetirement });
+  if (decision.kind !== "allow") throw new Error("Initial release branch resumption was not admitted");
+  return decision.kind;
+}
+
 /** Admit a verified orphan and recheck live evidence after the workflow preserves its head. */
-async function admitRetiredBranch(repository: string, workflow: string, branch: string, head: string, main: string, confirmArchive: boolean, api: ReleaseApi): Promise<string> {
+async function admitRetiredBranch(repository: string, workflow: string, branch: string, head: string, main: string, confirmArchive: boolean, api: ReleaseApi, preparation?: { head: string; configDigest: string; handoff: string }): Promise<string> {
   const version = releaseBranchPattern.exec(branch)?.[1];
   if (!version || !/^[a-f0-9]{40}$/.test(head) || !/^[a-f0-9]{40}$/.test(main)) throw new Error("Invalid release branch coordinate");
   const ref = `refs/heads/${branch}`;
@@ -951,6 +991,7 @@ async function admitRetiredBranch(repository: string, workflow: string, branch: 
       return "";
     }
 
+    if (preparation?.head === head) return await admitInitialBranch(repository, workflow, branch, head, main, preparation.configDigest, preparation.head, preparation.handoff, api);
     const prs = await releaseBranchPrs(repository, branch, api);
     const request = { operation: "retired-branch" as const, branch, head, verifiedRetirement: await retiredReuseVerified(prs, head, repository, api),
       botReleaseCommits: false, commitCount: 0, mainAncestor: false, tagExists: false, beforeRetirement: false };
@@ -1578,7 +1619,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   }
   if (mode === "retired-branch" || mode === "confirm-archived-branch") {
     const decision = await admitRetiredBranch(repository, workflow, required("RELEASE_BRANCH"), required("REMOTE_BRANCH_SHA"),
-      required("RELEASE_BASE_SHA"), mode === "confirm-archived-branch", githubApi);
+      required("RELEASE_BASE_SHA"), mode === "confirm-archived-branch", githubApi,
+      process.env.INITIAL_CANDIDATE_HEAD ? { head: process.env.INITIAL_CANDIDATE_HEAD, configDigest, handoff } : undefined);
     if (decision) console.log(decision);
     return;
   }

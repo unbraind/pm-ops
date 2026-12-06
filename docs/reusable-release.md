@@ -483,7 +483,11 @@ If an in-flight lease holds retirement and `main` has advanced, an open PR
 can still admit fresh preparation under the exact head lease. A manually
 closed or merged PR stays on hold until the lease check passes. Publication
 and resumption require the original preparation artifact. Fresh preparation
-can reuse a retired branch only under its exact head lease.
+can reuse a retired branch only under its exact head lease. If the initial
+push succeeded but creating the PR failed, rerun the failed request job against
+the same prepared artifact. The branch must still point to the exact prepared
+head, with its matching preparation stamp and release commit, and no open PR
+on the ref or historical PR at that head.
 
 | Release action | Required evidence |
 | --- | --- |
