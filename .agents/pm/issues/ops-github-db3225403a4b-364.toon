@@ -1,0 +1,41 @@
+id: ops-github-db3225403a4b-364
+title: "Harden release continuation checks: null thread entries, legacy retirement body on close, fixture URL and repository binding"
+description: "GH issue #364: https://github.com/unbraind/pm-ops/issues/364 · author @unbraind · created 2026-12-03T18:52:46Z · updated 2026-12-03T18:52:46Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#364","github_author:unbraind"
+created_at: "2026-12-03T18:52:46Z"
+updated_at: "2026-12-06T11:01:35.450Z"
+author: pm-github
+comments[5]{created_at,author,text}:
+  "2026-12-06T10:38:12.556Z",codex-sol,"Reused the exact URL-matched item and history from the pending gated import. Add isolated regressions for malformed review pages, the last retirement close decision, and the two exact fixture coordinates."
+  "2026-12-06T10:41:54.039Z",codex-sol,"Four red controls: the prior page selector silently accepted a null thread; the prior close decision sent a PATCH before detecting the replaced retirement body on readback; the old cleanup fixture accepted a REST read for PR 43; the old merge fixture applied squash from a foreign repository. Each regressed its named targeted fixture with exit 1."
+  "2026-12-06T10:49:56.495Z",codex-sol,"Linked verification passed: 557 tests in the four named release files with zero failures and skips, plus source build, lint, source typecheck, and test typecheck. Both cleanup jobs retried a malformed page at the same cursor and failed closed on repeated malformed replies. The close transition now requires confirmed retirement evidence in the matrix."
+  "2026-12-06T10:57:10.493Z",codex-sol,Exact-head CI reported a duplicate fixture fragment between the existing head-change test and the new body-change test. Share the fixture and retain independent head and body interleavings before pushing a new head.
+  "2026-12-06T11:01:23.592Z",codex-sol,"Shared the supersession race fixture while retaining both head-change and body-change refusals. The rerun passed all 435 adapter tests with zero skips, lint, source typecheck, and test typecheck."
+files[5]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  scripts/release-continuation.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-review.test.ts,project
+tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/release-review.test.ts,project,codex-sol,"2026-12-06T10:42:01.041Z",local_mutation,fix/release-continuation-364-1206
+  npm run lint,project,codex-sol,"2026-12-06T10:42:08.860Z",local_mutation,fix/release-continuation-364-1206
+  npm run typecheck,project,codex-sol,"2026-12-06T10:42:16.902Z",local_mutation,fix/release-continuation-364-1206
+  "npm run build:test",project,codex-sol,"2026-12-06T10:42:25.198Z",local_mutation,fix/release-continuation-364-1206
+  node --test test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-06T10:57:23.226Z",local_mutation,fix/release-continuation-364-1206
+docs[1]{path,scope,note}:
+  docs/reusable-release.md,project,Release continuation and review cleanup contract
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-03T18:52:46Z"
+github_link_only: false
+github_number: 364
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-03T18:52:46Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/364"
+body: "Four remaining hardening items for the Daily Release continuation and its tests, from CodeRabbit's last review of the candidate-refresh change. None of them affects a normal release run. They tighten defensive checks and test fixtures.\n\n1. **Null review-thread entries** (CodeRabbit thread PRRT_kwDOTOTl1M6_UrGE, `.github/workflows/daily-release.yml` thread filter): the filter checks that `nodes` is an array, but not each entry. A `null` entry yields no output and is dropped silently. Treat a null or unreadable entry as an unreadable response, so it gets the retry and then a clear failure.\n2. **Legacy retirement body before close** (PRRT_kwDOTOTl1M6_UrGV, `scripts/release-continuation.ts` `retireReceipt`): if a maintainer replaces the PR description after the legacy retirement body was written, the final read can still show the expected head and open state, and the close PATCH proceeds. Re-check the retirement body on the final read before closing.\n3. **Cleanup fixture URL binding** (PRRT_kwDOTOTl1M6_UrGd, `test/daily-release-workflow.test.ts`): the stub returns PR 42's data for any non-GraphQL command. Assert the REST pull-request URL, so a read of `/pulls/43` cannot pass.\n4. **Merge fixture repository binding** (PRRT_kwDOTOTl1M6_UrGh, `test/release-continuation-adapter.test.ts`): the simulated `gh pr merge` effect must apply only when `--repo` names the expected repository.\n\nEach item needs a regression that fails on revert."
