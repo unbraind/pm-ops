@@ -2886,31 +2886,40 @@ test("supersession verifies the successor at the close boundary and after the wr
   }
 });
 
-test("supersession refuses to close a head moved during successor revalidation", async () => {
-  const f = remoteFixture(), target = supersededPr(f.pr);
-  setMergeState(f, false);
-  const movedHead = "7".repeat(40);
-  let retired = false, closeWrites = 0;
-  const api: ReleaseApi = async (path, method, body) => {
-    if (path.endsWith("/pulls/42")) {
-      if (retired) target.head.sha = movedHead;
-      return structuredClone(f.pr);
-    }
-    if (method === "PATCH") {
-      const patch = body as { state?: string; body?: string };
-      if (patch.state === "closed") closeWrites++;
-      Object.assign(target, patch);
-    } else if (path.endsWith("/pulls/41") && parseCandidateReceipt(target.body ?? "", true)) {
-      retired = true;
-    }
-    return structuredClone(target);
-  };
-  await assert.rejects(closeSuperseded([41], 42, f.c.repository, api), (error: unknown) =>
-    error instanceof Error && error.cause instanceof Error && error.cause.message === "Release head changed before retirement closure");
-  assert.equal(target.head.sha, movedHead);
-  assert.equal(target.state, "open");
-  assert.equal(closeWrites, 0);
-});
+for (const change of ["head", "body"] as const) {
+  const scenario = change === "head" ? "a head moved during successor revalidation" : "a replaced legacy retirement body";
+  test("supersession refuses to close after " + scenario, async () => {
+    const f = remoteFixture(), target = supersededPr(f.pr);
+    setMergeState(f, false);
+    const movedHead = "7".repeat(40), edited = "Maintainer edited the description";
+    let confirmed = false, closeWrites = 0;
+    const api: ReleaseApi = async (path, method, body) => {
+      if (path.endsWith("/pulls/42")) {
+        if (confirmed && change === "head") target.head.sha = movedHead;
+        return structuredClone(f.pr);
+      }
+      if (method === "POST") return {};
+      assert.ok(path.endsWith("/pulls/41"), path);
+      if (method === "PATCH") {
+        const patch = body as { state?: string; body?: string };
+        if (patch.state === "closed") closeWrites++;
+        Object.assign(target, patch);
+      } else if (parseCandidateReceipt(target.body ?? "", true)) {
+        if (confirmed && change === "body") target.body = edited;
+        confirmed = true;
+      }
+      return structuredClone(target);
+    };
+    const refusal = change === "head" ? "Release head changed before retirement closure" : "Release receipt retirement was not confirmed before closure";
+    await assert.rejects(closeSuperseded([41], 42, f.c.repository, api),
+      (error: unknown) => error instanceof Error && error.cause instanceof Error && error.cause.message === refusal);
+    assert.equal(confirmed, true);
+    if (change === "head") assert.equal(target.head.sha, movedHead);
+    else assert.equal(target.body, edited);
+    assert.equal(target.state, "open");
+    assert.equal(closeWrites, 0);
+  });
+}
 
 test("a supersession retry closes only the exact retirement it recorded", async () => {
   await withAdapter(async f => {
@@ -3374,33 +3383,6 @@ test("a merged retirement requires the same exact merge before and after the jou
     process.env.RETIRE_UNPUBLISHED = "false";
     assert.match(await probeOutput(f), /action=publish/);
   });
-});
-
-test("legacy supersession refuses to close after its confirmed retirement body is replaced", async () => {
-  const f = remoteFixture(), target = supersededPr(f.pr);
-  let patchedBody = false, readsAfterWrite = 0, closeWrites = 0;
-  const edited = "Maintainer edited the description";
-  const api: ReleaseApi = async (path, method, body) => {
-    if (path.endsWith("/pulls/42")) return structuredClone(f.pr);
-    if (method === "POST") return {};
-    assert.ok(path.endsWith("/pulls/41"), path);
-    if (method === "PATCH") {
-      const patch = body as { state?: string; body?: string };
-      if (patch.body !== undefined) patchedBody = true;
-      if (patch.state === "closed") closeWrites++;
-      Object.assign(target, patch);
-    } else if (patchedBody && ++readsAfterWrite === 2) {
-      target.body = edited;
-    }
-    return structuredClone(target);
-  };
-  await assert.rejects(closeSuperseded([41], 42, f.c.repository, api),
-    (error: unknown) => error instanceof Error && error.cause instanceof Error
-      && error.cause.message === "Release receipt retirement was not confirmed before closure");
-  assert.equal(readsAfterWrite, 2);
-  assert.equal(closeWrites, 0);
-  assert.equal(target.state, "open");
-  assert.equal(target.body, edited);
 });
 
 test("legacy supersession retry retains its retired receipt and rejects a different successor", async () => {

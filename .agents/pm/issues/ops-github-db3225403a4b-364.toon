@@ -6,23 +6,26 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#364","github_author:unbraind"
 created_at: "2026-12-03T18:52:46Z"
-updated_at: "2026-12-06T10:50:03.337Z"
+updated_at: "2026-12-06T11:01:35.450Z"
 author: pm-github
-comments[3]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-06T10:38:12.556Z",codex-sol,"Reused the exact URL-matched item and history from the pending gated import. Add isolated regressions for malformed review pages, the last retirement close decision, and the two exact fixture coordinates."
   "2026-12-06T10:41:54.039Z",codex-sol,"Four red controls: the prior page selector silently accepted a null thread; the prior close decision sent a PATCH before detecting the replaced retirement body on readback; the old cleanup fixture accepted a REST read for PR 43; the old merge fixture applied squash from a foreign repository. Each regressed its named targeted fixture with exit 1."
   "2026-12-06T10:49:56.495Z",codex-sol,"Linked verification passed: 557 tests in the four named release files with zero failures and skips, plus source build, lint, source typecheck, and test typecheck. Both cleanup jobs retried a malformed page at the same cursor and failed closed on repeated malformed replies. The close transition now requires confirmed retirement evidence in the matrix."
+  "2026-12-06T10:57:10.493Z",codex-sol,Exact-head CI reported a duplicate fixture fragment between the existing head-change test and the new body-change test. Share the fixture and retain independent head and body interleavings before pushing a new head.
+  "2026-12-06T11:01:23.592Z",codex-sol,"Shared the supersession race fixture while retaining both head-change and body-change refusals. The rerun passed all 435 adapter tests with zero skips, lint, source typecheck, and test typecheck."
 files[5]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
   test/daily-release-workflow.test.ts,project
   test/release-continuation-adapter.test.ts,project
   test/release-review.test.ts,project
-tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   npm run build && node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/release-review.test.ts,project,codex-sol,"2026-12-06T10:42:01.041Z",local_mutation,fix/release-continuation-364-1206
   npm run lint,project,codex-sol,"2026-12-06T10:42:08.860Z",local_mutation,fix/release-continuation-364-1206
   npm run typecheck,project,codex-sol,"2026-12-06T10:42:16.902Z",local_mutation,fix/release-continuation-364-1206
   "npm run build:test",project,codex-sol,"2026-12-06T10:42:25.198Z",local_mutation,fix/release-continuation-364-1206
+  node --test test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-06T10:57:23.226Z",local_mutation,fix/release-continuation-364-1206
 docs[1]{path,scope,note}:
   docs/reusable-release.md,project,Release continuation and review cleanup contract
 github_close_reason: ""
