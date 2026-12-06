@@ -144,8 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
-      # The probe cancels an armed retirement by closing the PR via REST.
+      contents: write # GraphQL disablePullRequestAutoMerge for an armed retirement
       pull-requests: write
       actions: write
       checks: read

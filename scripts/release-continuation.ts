@@ -968,13 +968,13 @@ async function admitRetiredBranch(repository: string, workflow: string, branch: 
   }
 }
 
-/** After retirement and lease admission, cancel an armed candidate using only pull-requests: write. */
-async function closeArmedRetirement(pr: RestPr, repository: string, receiptHead: string, api: ReleaseApi): Promise<RestPr> {
+/** Disarm an exact live PR and confirm the same open, unmerged head before writing retirement. */
+async function disableRetirementAutoMerge(pr: RestPr, repository: string, receiptHead: string, api: ReleaseApi): Promise<RestPr> {
   const live = await checkCandidateState(pr, repository, api);
   const facts = [{ ...receiptTransitionFacts(live), receiptHead }];
   if (decideReceiptTransition(facts, { operation: "effect", action: "disable-auto" }).kind !== "allow") return live;
-  await api(`repos/${repository}/pulls/${live.number}`, "PATCH", { state: "closed" });
-  return checkCandidateState({ ...live, state: "closed" }, repository, api, true);
+  execFileSync("gh", ["pr", "merge", String(releasePrNumber(live.number)), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+  return checkCandidateState(live, repository, api, true);
 }
 
 /** Re-read the retired head before closing and verify the outcome before admitting new work. */
@@ -1724,8 +1724,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       }
       if (decision.kind === "retire") {
         const [target] = decision.targets;
-        const leaseCheck = { checkedAt, requireExpiredLease: target.expiredLease, requireDisabled: !live.merged };
-        const current = live.state === "open" ? await closeArmedRetirement(live, repository, receipt.candidate.headSha, githubApi) : live;
+        const leaseCheck = { checkedAt, requireExpiredLease: target.expiredLease, requireDisabled: live.state === "open" };
+        const current = live.state === "open" ? await disableRetirementAutoMerge(live, repository, receipt.candidate.headSha, githubApi) : live;
         const retirement = await retireReceipt(current, repository, target.reason, githubApi, receipt, result.journal, leaseCheck);
         if (current.state === "open") await closeRetiredCandidate(current, repository, retirement, githubApi, result.journal, undefined, leaseCheck);
         if (target.expiredLease && process.env.GITHUB_STEP_SUMMARY) {
