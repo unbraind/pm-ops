@@ -4,6 +4,7 @@
 
 ### Dependencies
 
+- Bump taiki-e/install-action from 2.90.6 to 2.90.12 ([#375](https://github.com/unbraind/pm-ops/pull/375))
 - Bump the pm-github-workflows group with 2 updates
 
 ## 2026.12.6 - 2026-12-06
