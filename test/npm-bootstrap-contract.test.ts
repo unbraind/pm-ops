@@ -1,0 +1,349 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { parse } from "yaml";
+import { assertNoNpmInstalls, assertPinnedNpmBootstrap, npmInstalls } from "./npm-bootstrap-contract.ts";
+
+test("npm config options consume operands in long, inline and short forms", () => {
+  for (const flag of [
+    "--prefix fixture", "--prefix=fixture", "-C fixture", "-C=fixture", "-gC fixture",
+    "--cache fixture", "--cache=fixture", "--logs-dir fixture", "--logs-dir=fixture",
+    "--script-shell fixture", "--pack-destination fixture", "--cafile fixture",
+    "--registry fixture", "-reg fixture", "-w fixture", "-L fixture", "--node-options fixture",
+    "--ignore-scripts true", "-dd", "--offline", "-p",
+  ]) {
+    assert.equal(npmInstalls(`npm ${flag} ci`).length, 1, flag);
+  }
+  for (const flag of ["-C", "--logs-dir", "--cache", "--script-shell", "--pack-destination"]) {
+    assertNoNpmInstalls(`npm ${flag} update view pkg`);
+  }
+});
+
+test("npm update and its aliases count as installation commands", () => {
+  for (const verb of ["update", "up", "u", "upgrade", "udpate"]) {
+    assert.equal(npmInstalls(`npm --logs-dir fixture ${verb} pkg`).length, 1, verb);
+    assertNoNpmInstalls(`npm run ${verb} -- --global`);
+  }
+});
+
+test("npm config options with optional values keep their command boundary", () => {
+  for (const flag of [
+    "--browser fixture", "--browser=fixture", "--browser --offline", "--color always", "--color",
+    "--workspaces null", "--expect-results null",
+  ]) {
+    assert.equal(npmInstalls(`npm ${flag} install pkg`).length, 1, flag);
+  }
+  assertNoNpmInstalls("npm --browser install view pkg");
+});
+
+test("npm exec, npm x and npx can acquire explicit packages and delimited targets", () => {
+  for (const runner of ["npm exec", "npm x", "npm --cache=fixture exec", "env FIXTURE=1 npm.cmd x", "npx", "command npx.cmd"]) {
+    for (const args of [
+      "-- fixture", "-- fixture@1.2.3", "-- @example/fixture", "--cache cache -- fixture", "--logs-dir logs -- fixture",
+      "--package fixture", "--package=fixture -- node", "--package fixture -c 'node --version'",
+    ]) {
+      const script = `${runner} ${args}`;
+      assert.equal(npmInstalls(script).length, 1, script);
+      assert.throws(() => assertNoNpmInstalls(script), /must not install/);
+    }
+  }
+  for (const option of ["-p fixture", "-p=fixture", "-yp fixture"]) {
+    assert.equal(npmInstalls(`npx ${option}`).length, 1, option);
+  }
+  for (const args of ["fixture", "fixture@1.2.3", "--cache cache fixture", "fixture --no-install"]) {
+    assert.equal(npmInstalls(`npx ${args}`).length, 1, args);
+  }
+  assert.equal(npmInstalls("npm --package fixture exec").length, 1);
+  assert.equal(npmInstalls("npm exec -- fixture --no-yes").length, 1);
+});
+
+test("exec runners without acquisition still detect a child npm install", () => {
+  for (const script of [
+    "npx --no-install npm ci",
+    "npx --no-install npx --no-install npm ci",
+    "npx --no-install env CI=1 npm ci",
+    "npx --no-install timeout 30 npm ci",
+    "npm exec --no-yes -- npx --no-install npm ci",
+  ]) {
+    assert.deepEqual(npmInstalls(script), [["npm", "ci"]], script);
+  }
+  assertNoNpmInstalls("npx --no-install npx --no-install echo npm ci");
+});
+
+test("npm exec parses options through the delimiter while npx stops at its target", () => {
+  const allowed = [
+    "npm exec -c 'node --package fixture --version' --",
+    "npm exec --call 'node --version' --cache --package",
+    "npm x --call='node --version' --logs-dir=--package",
+    "npm exec --no-yes -- node --package fixture",
+    "npm x --yes false node -p fixture",
+    "npx --no-install -- node --package fixture",
+    "npx --no-install node -p fixture",
+    "npx --cache fixture --no-install pm health --strict-exit --json",
+    "npx --no-install pm list --toon",
+    "bunx --bun --no-install pm health --strict-exit --json",
+    "bunx --bun --no-install pm list --toon",
+    "npm run print -- --package fixture",
+    "echo npx --package fixture",
+  ];
+  assertNoNpmInstalls(allowed.join("\n"));
+  // npm exec and npm x still read npm-owned options after the target, so a
+  // post-target --package requests the package, while the disabled prompt
+  // gate refuses that request exactly like a positional target.
+  assert.throws(() => assertNoNpmInstalls("npm exec node --package=fixture"), /must not install/);
+  assertNoNpmInstalls("npm --no-yes exec node --package=fixture");
+  assertNoNpmInstalls("npm --no-yes exec -- node --package=fixture");
+  for (const verb of ["exec", "x"]) for (const option of ["--package fixture", "--package=fixture"]) {
+    const tail = `node arg ${option}`;
+    assert.throws(() => assertNoNpmInstalls(`npm ${verb} ${tail}`), /must not install/, tail);
+    assertNoNpmInstalls(`npm --no-yes ${verb} ${tail}`);
+    assertNoNpmInstalls(`npm --no-yes ${verb} -- ${tail}`);
+    assertNoNpmInstalls(`npx --no-install ${tail}`);
+  }
+  assert.deepEqual(npmInstalls("npm exec --no-yes npm --cache fixture ci -- --ignore-scripts"), [["npm", "ci", "--ignore-scripts"]]);
+});
+
+test("positional package acquisition does not require the exec delimiter", () => {
+  for (const runner of ["npm exec", "npm x", "npm -C fixture exec", "npx"]) {
+    for (const target of ["semver", "semver@7.8.6", "@example/fixture", "./fixture.tgz", "update"]) {
+      for (const options of ["", "--yes ", "--cache fixture "]) {
+        const script = `${runner} ${options}${target}`;
+        assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+      }
+      assertNoNpmInstalls(`${runner} ${runner === "npx" ? "--no-install" : "--no-yes"} ${target}`);
+    }
+  }
+  for (const verb of ["exec", "x"]) {
+    assertNoNpmInstalls(`npm ${verb} ci`);
+    for (const args of ["--yes ci", "ci --yes", "ci@latest", "-- ci", "ci arbitrary"]) {
+      assert.throws(() => assertNoNpmInstalls(`npm ${verb} ${args}`), /must not install/, args);
+    }
+  }
+});
+
+test("npx inserts its child boundary before separate optional values", () => {
+  for (const option of ["--browser", "--color", "--workspaces", "--expect-results", "--optional", "--production", "--ws", "--yes=false"]) {
+    const script = `npx --no-install ${option} npm ci`;
+    assert.deepEqual(npmInstalls(script), [["npm", "ci"]], script);
+  }
+  for (const [option, target] of [
+    ["--browser", "fixture"], ["--color", "always"], ["--workspaces", "null"], ["--expect-results", "null"],
+    ["--optional", "null"], ["--production", "null"], ["--ws", "null"], ["--global", "false"],
+  ]) {
+    // The following npm argv belongs to the first child, so it only appears
+    // to be an install if the classifier mistakenly consumes that target.
+    const script = `npx --no-install ${option} ${target} npm ci`;
+    assert.deepEqual(npmInstalls(script), [], script);
+  }
+  for (const option of ["--no-install", "--no-install=false", "--no-install=true"]) {
+    assertNoNpmInstalls(`npx ${option} fixture`);
+    assert.deepEqual(npmInstalls(`npx ${option} npm ci`), [["npm", "ci"]]);
+  }
+});
+
+test("npm optional negated values match the pinned CLI", () => {
+  for (const [option, operand] of [
+    ["--no-browser", "ci"], ["--no-color", "always"], ["--no-workspaces", "null"],
+    ["--no-expect-results", "null"], ["--no-optional", "null"], ["--no-production", "null"],
+  ]) {
+    assertNoNpmInstalls(`npm ${option} ${operand} view fixture`);
+    assert.equal(npmInstalls(`npm ${option} ${operand} ci`).length, 1, option);
+    assert.equal(npmInstalls(`npm ${option}=${operand} ci`).length, 1, option);
+    assert.equal(npmInstalls(`npm ${option} -- ci`).length, 1, option);
+  }
+  assertNoNpmInstalls("npm --no-browser ci");
+  assertNoNpmInstalls("npx --no-install --no-browser npm ci");
+});
+
+test("npm config operands left positional are still classified", () => {
+  for (const option of ["--global", "--color", "--parseable", "-p", "-dd"]) {
+    assert.equal(npmInstalls(`npm ${option}=ci`).length, 1, option);
+    for (const verb of ["exec", "x"]) {
+      assert.equal(npmInstalls(`npm ${verb} ${option}=fixture`).length, 1, `${verb} ${option}`);
+      assertNoNpmInstalls(`npm ${verb} ${option}=fixture --no-yes`);
+    }
+  }
+  assert.deepEqual(npmInstalls("npm exec --no-yes --global=npm ci"), [["npm", "ci"]]);
+  assertNoNpmInstalls("npm --color=always view fixture");
+  assertNoNpmInstalls("npm exec -p=true");
+});
+
+test("shell assignments and wrapper options keep their role before npm runners", () => {
+  for (const suffix of ["npm", "npx", "npm.cmd", "npx.cmd", "timeout"]) {
+    for (const prefix of [`CACHE=./cache/${suffix}`, `env CACHE="./cache/${suffix}"`, `CACHE+="./cache/${suffix}"`]) {
+      assert.deepEqual(npmInstalls(`${prefix} npm ci`), [["npm", "ci"]], prefix);
+      assertNoNpmInstalls(`${prefix} echo npm ci`);
+    }
+    assert.deepEqual(npmInstalls(`env --chdir=./cache/${suffix} npm ci`), [["npm", "ci"]], suffix);
+    for (const operator of [">", "2>", "<", ">> "]) {
+      assert.deepEqual(npmInstalls(`${operator}./cache/${suffix} npm ci`), [["npm", "ci"]], operator);
+      assertNoNpmInstalls(`${operator}./cache/${suffix} echo npm ci`);
+    }
+  }
+});
+
+test("Windows runner paths use the same shell positions as slash paths", () => {
+  for (const root of [".", "C:\\Program Files\\nodejs", "\\\\server\\tools"]) {
+    const npmPath = `${root}\\npm.cmd`;
+    const npm = `'${npmPath}'`;
+    const npx = `'${root}\\npx.cmd'`;
+    const timeout = `'${root}\\timeout'`;
+    assert.deepEqual(npmInstalls(`& ${npm} ci`), [["npm", "ci"]]);
+    assert.deepEqual(npmInstalls(`& ${npx} --no-install npm ci`), [["npm", "ci"]]);
+    // An explicit path can be a directory spec even if its name ends in .cmd.
+    assert.deepEqual(npmInstalls(`& ${npx} --no-install ${npm} ci`), [["npx", "--no-install", npmPath, "ci"]]);
+    assert.deepEqual(npmInstalls(`& ${timeout} 1 ${npm} ci`), [["npm", "ci"]]);
+    assert.deepEqual(npmInstalls(`CACHE="${root}\\npm.cmd" npm ci`), [["npm", "ci"]]);
+    assertNoNpmInstalls(`echo ${npm} ci`);
+  }
+});
+
+test("npm string operands leave following switches available to the parser", () => {
+  for (const runner of ["npm exec", "npm x", "npx"]) {
+    for (const option of ["--tag", "--scope", "--user-agent", "--call", "-c"]) {
+      for (const join of [" ", "="]) {
+        const script = `${runner} ${option}${join}--package=semver`;
+        assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+      }
+    }
+  }
+  assert.equal(npmInstalls("npm --tag --prefix fixture ci").length, 1);
+  assertNoNpmInstalls("npm exec --cache --package");
+  assertNoNpmInstalls("npm exec --tag ci");
+});
+
+test("npm abbreviates unique option names and preserves ambiguous operands", () => {
+  for (const option of ["--prefi", "-prefi", "--pack-destinatio", "--script-shel", "--cache-ma"]) {
+    assert.equal(npmInstalls(`npm ${option} 0 ci`).length, 1, option);
+    assertNoNpmInstalls(`npm ${option} ci view fixture`);
+  }
+  assert.equal(npmInstalls("npm --pre ci view fixture").length, 1);
+  assertNoNpmInstalls("npm exec --packag=semver");
+});
+
+test("negated switches preserve attached operands outside their boolean type", () => {
+  for (const option of ["--no-audit", "--no-no-audit", "--no-unknown", "--foreground-scripts", "--foreground-scrip"]) {
+    assert.equal(npmInstalls(`npm ${option}=ci`).length, 1, option);
+    assertNoNpmInstalls(`npm ${option}=false view fixture`);
+  }
+  assertNoNpmInstalls("npm --unknown=ci");
+  assert.throws(() => assertNoNpmInstalls("npm exec --no-package=semver"), /must not install/);
+  // A negated String option still consumes its operand, but the consumed
+  // request is a package like any other: prompts disabled means no install.
+  assertNoNpmInstalls("npm exec --no-package semver --no-yes");
+  assertNoNpmInstalls("npm exec --no-package=semver --no-yes");
+});
+
+test("explicit package requests respect the disabled prompt gate", () => {
+  // npm's exec gate refuses every missing spec, explicitly requested or
+  // positional, once prompts are disabled; only directory targets stay
+  // acquired because the exec cache links local directories unconditionally.
+  for (const runner of ["npm exec", "npm x", "npm --cache=fixture exec"]) {
+    for (const option of ["--package fixture", "--package=fixture"]) {
+      assertNoNpmInstalls(`${runner} ${option} --no-yes -- node --version`);
+      assertNoNpmInstalls(`${runner} ${option} --yes=false -- node --version`);
+      assert.equal(npmInstalls(`${runner} ${option} -- node --version`).length, 1, `${runner} ${option}`);
+    }
+  }
+  for (const option of ["--package fixture", "--package=fixture", "-p fixture", "-p=fixture"]) {
+    assertNoNpmInstalls(`npx --no-install ${option} node --version`);
+    assertNoNpmInstalls(`npx --no-install ${option}`);
+  }
+  // The gate refuses the request without ever running the child, so an
+  // explicit request wrapping a real install still fails the child scan.
+  assert.deepEqual(npmInstalls("npm exec --package fixture --no-yes -- npm ci"), [["npm", "ci"]]);
+  assertNoNpmInstalls("npm exec --package fixture --no-yes -- node --package fixture");
+});
+
+test("disabling prompts still permits acquisition of npm directory specs", () => {
+  for (const runner of ["npm exec --no-yes --", "npm x --yes=false", "npx --no-install", "npx --no-install=false --"]) {
+    for (const target of [".", "..", "./fixture", "../fixture", "fixture/", "nested/path/fixture", "file:fixture", "fixture@./local", "@scope/pkg@file:local"]) {
+      const script = `${runner} ${target}`;
+      assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+    }
+    for (const target of ["node", "@scope/pkg", "semver@7.8.6", "./fixture.tgz", "file:fixture.tar.gz", "owner/repo"]) {
+      assertNoNpmInstalls(`${runner} ${target}`);
+    }
+  }
+});
+
+test("npm exec call operands are inspected as child shell commands", () => {
+  for (const runner of ["npm exec", "npm x", "npx --no-install"]) {
+    for (const option of ["--call=", "--call ", "-c=", "-c "]) {
+      const script = `${runner} ${option}'npm ci && npm update'`;
+      assert.deepEqual(npmInstalls(script), [["npm", "ci"], ["npm", "update"]], script);
+    }
+    assertNoNpmInstalls(`${runner} --call='echo npm ci'`);
+    assertNoNpmInstalls(`${runner} --call='npm ci' --call='echo npm ci'`);
+  }
+  assert.deepEqual(npmInstalls(`npm exec --call='npx --no-install -c "npm ci"'`), [["npm", "ci"]]);
+  // npm groups c, a and l before considering config abbreviations.
+  assert.deepEqual(npmInstalls("npm exec --cal='npm ci'"), [["npm", "exec", "--cal=npm ci"]]);
+  assert.throws(() => assertNoNpmInstalls('npm exec --call="$BOOTSTRAP_CHILD"'), /must not install/);
+  let nested = "npm ci";
+  for (let depth = 0; depth < 10; depth++) nested = "npm exec --call=" + JSON.stringify(nested);
+  assert.throws(() => assertNoNpmInstalls(nested), /must not install/);
+  assertNoNpmInstalls("npx --no-install node --call='npm ci'");
+  assertNoNpmInstalls("npm exec --no-yes -- node --call='npm ci'");
+  assertNoNpmInstalls("npm run print --call='npm ci'");
+});
+
+test("unknown former npm config spellings leave the next command positional", () => {
+  for (const name of ["archive", "from", "max-sockets"]) for (const dash of ["-", "--"]) {
+    assert.deepEqual(npmInstalls(`npm ${dash}${name} ci`), [["npm", `${dash}${name}`, "ci"]]);
+    assertNoNpmInstalls(`npm ${dash}${name}=ci view fixture`);
+  }
+});
+
+test("npx removes obsolete options before finding its child", () => {
+  for (const option of ["--node-arg", "--npm", "-n"]) {
+    for (const operand of [" unused", "=unused"]) {
+      assert.deepEqual(npmInstalls(`npx --no-install ${option}${operand} npm ci`), [["npm", "ci"]]);
+      assertNoNpmInstalls(`npx --no-install ${option}${operand} echo npm ci`);
+    }
+  }
+  for (const option of ["--always-spawn", "--ignore-existing", "--shell-auto-fallback"]) {
+    assert.deepEqual(npmInstalls(`npx --no-install ${option} npm ci`), [["npm", "ci"]]);
+  }
+  assertNoNpmInstalls("npm -n exec fixture");
+  assertNoNpmInstalls("npx --no-install echo --node-arg unused npm ci");
+});
+
+test("npm groups shorthands regardless of dash count", () => {
+  for (const dash of ["-", "--", "---"]) for (const group of ["lC", "gC", "fw"]) {
+    for (const separator of [" ", "="]) {
+      assert.equal(npmInstalls(`npm ${dash}${group}${separator}fixture ci`).length, 1, group);
+      assertNoNpmInstalls(`npm ${dash}${group}${separator}ci view fixture`);
+    }
+  }
+});
+
+test("empty unresolved call values are refused while literal empty values are inert", () => {
+  for (const runner of ["npm exec", "npm x", "npx --no-install"]) {
+    for (const flag of ["--call=", "--call ", "-c="]) {
+      const script = runner + " " + flag + '"$(printf \'%s\' \'npm ci\')"';
+      assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);
+      assertNoNpmInstalls(runner + " " + flag + '""');
+    }
+  }
+  assert.deepEqual(npmInstalls('npm exec --no-yes --call="" npm ci'), [["npm", "ci"]]);
+});
+
+test("the release and CI setup steps still allow exactly the pinned npm bootstrap", () => {
+  for (const [file, name] of [
+    ["daily-release.yml", "Use an npm that supports trusted publishing"],
+    ["ci.yml", "Install npm 11.21.0"],
+    ["ci-deep.yml", "Install npm 11.21.0"],
+  ]) {
+    const source = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
+    const workflow: { jobs: Record<string, { steps?: Array<{ name?: string; run?: string }> }> } = parse(source);
+    const pinnedSteps = Object.values(workflow.jobs).flatMap(job => job.steps ?? []).filter(step => step.name === name);
+    assert.ok(pinnedSteps.length > 0, file);
+    for (const step of pinnedSteps) {
+      assert.ok(step.run, file);
+      assertPinnedNpmBootstrap(step.run);
+      assertPinnedNpmBootstrap(step.run + "\nnpx --no-install node --package child");
+      assert.throws(() => assertPinnedNpmBootstrap(step.run + "\nnpm -C fixture update"), /only the pinned npm/);
+    }
+  }
+});
