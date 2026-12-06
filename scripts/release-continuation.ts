@@ -462,11 +462,14 @@ export interface ReceiptTransitionFacts {
   head: string;
   receiptHead?: string;
   mergeSha: string | null;
+  autoMerge?: boolean;
   landedFrom?: readonly string[];
   supersededHeads?: Readonly<Record<string, string>>;
   lease?: PushLease;
   artifact?: "available" | "missing";
 }
+
+const retirementNotConfirmed = "Release receipt retirement was not confirmed before closure";
 
 type ReceiptTransitionRequest =
   | { operation: "probe"; operator: boolean }
@@ -474,7 +477,8 @@ type ReceiptTransitionRequest =
       botReleaseCommits: boolean; commitCount: number; mainAncestor: boolean; tagExists: boolean; beforeRetirement: boolean }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
   | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
-  | { operation: "effect"; action: "arm-squash" | "close" | "resolve-threads" | "disable-auto" | "record-preparation" }
+  | { operation: "effect"; action: "arm-squash" | "resolve-threads" | "disable-auto" | "record-preparation" }
+  | { operation: "effect"; action: "close"; retirementConfirmed: boolean }
   | { operation: "effect"; action: "publish" | "reconcile-publication" | "complete"; continuation: ContinuationAction }
   | { operation: "effect"; action: "dispatch"; commit: string };
 
@@ -515,10 +519,13 @@ export function decideReceiptTransition(receipts: readonly ReceiptTransitionFact
       case "arm-squash":
       case "close":
         if (receipt.lease !== "none" && receipt.lease !== "expired-verified") return { kind: "hold", reason: "staged-push" };
+        if (request.action === "close" && !request.retirementConfirmed) return { kind: "refuse", reason: retirementNotConfirmed };
         allowed = receipt.state === "open" && (request.action === "close" || receipt.artifact === "available");
         break;
-      case "resolve-threads":
       case "disable-auto":
+        allowed = receipt.state === "open" && receipt.autoMerge === true;
+        break;
+      case "resolve-threads":
       case "record-preparation":
         allowed = receipt.state === "open";
         break;
@@ -577,7 +584,7 @@ export function decideReceiptTransition(receipts: readonly ReceiptTransitionFact
 
 /** Normalize live PR identity for the matrix. */
 function receiptTransitionFacts(pr: RestPr): ReceiptTransitionFacts {
-  return { number: pr.number, head: pr.head.sha, mergeSha: pr.merge_commit_sha,
+  return { number: pr.number, head: pr.head.sha, mergeSha: pr.merge_commit_sha, autoMerge: Boolean(pr.auto_merge),
     state: pr.merged ? "merged" : pr.state === "open" ? "open" : "closed-unmerged" };
 }
 
@@ -640,7 +647,7 @@ async function recordTerminalJournal(pr: RestPr, repository: string, body: strin
     await api(endpoint, "POST", { body });
   }
   if (!(await workflowComments(pr, repository, api)).includes(body)) throw new Error("Release receipt retirement or completion was not confirmed");
-  await checkCandidateState(pr, repository, api);
+  await checkCandidateState(pr, repository, api, retirement?.requireDisabled);
 }
 
 /** Identify a verified unpublished retirement so its closed unmerged branch can receive fresh preparation. */
@@ -965,6 +972,15 @@ async function admitRetiredBranch(repository: string, workflow: string, branch: 
   }
 }
 
+/** Disarm an exact live PR and confirm the same open, unmerged head before writing retirement. */
+async function disableRetirementAutoMerge(pr: RestPr, repository: string, receiptHead: string, api: ReleaseApi): Promise<RestPr> {
+  const live = await checkCandidateState(pr, repository, api);
+  const facts = [{ ...receiptTransitionFacts(live), receiptHead }];
+  if (decideReceiptTransition(facts, { operation: "effect", action: "disable-auto" }).kind !== "allow") return live;
+  execFileSync("gh", ["pr", "merge", String(releasePrNumber(live.number)), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
+  return checkCandidateState(live, repository, api, true);
+}
+
 /** Re-read the retired head before closing and verify the outcome before admitting new work. */
 async function closeRetiredCandidate(pr: RestPr, repository: string, retirement: string, api: ReleaseApi, journal: string | null | undefined,
   assertSuccessor?: () => Promise<void>, retirementCheck?: RetirementCheck): Promise<void> {
@@ -972,16 +988,18 @@ async function closeRetiredCandidate(pr: RestPr, repository: string, retirement:
   const sameHead = (live: RestPr) => ownsContinuationPr(identity(live), repository, "main")
     && live.head.ref === pr.head.ref && live.head.sha === pr.head.sha && !live.merged;
   if (assertSuccessor) await assertSuccessor();
-  let lease: PushLease = "none";
+  let lease: PushLease = "none", journalConfirmed = false;
   if (journal || retirementCheck) {
     const comments = await workflowCommentRecords(pr, repository, api);
     if (retirementCheck) lease = await assertRetirementLease(pr, repository, comments, retirementCheck.checkedAt, api, retirement, retirementCheck.requireExpiredLease);
-    if (journal && !comments.some(comment => comment.body === retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
+    if (journal) journalConfirmed = comments.some(comment => comment.body === retirement);
   }
   const live = await api(path) as RestPr;
-  if (!sameHead(live) || (retirementCheck?.requireDisabled && live.auto_merge !== null)
-    || decideReceiptTransition([{ ...receiptTransitionFacts(live), receiptHead: pr.head.sha, lease }], { operation: "effect", action: "close" }).kind !== "allow") {
-    throw new Error("Release head changed before retirement closure");
+  const decision = decideReceiptTransition([{ ...receiptTransitionFacts(live), receiptHead: pr.head.sha, lease }],
+    { operation: "effect", action: "close", retirementConfirmed: journal ? journalConfirmed : live.body === retirement });
+  if (!sameHead(live) || (retirementCheck?.requireDisabled && live.auto_merge !== null) || decision.kind !== "allow") {
+    throw new Error(decision.kind === "refuse" && decision.reason === retirementNotConfirmed
+      ? decision.reason : "Release head changed before retirement closure");
   }
   await api(path, "PATCH", { state: "closed" });
   const closed = await api(path) as RestPr;
@@ -1688,9 +1706,6 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   let retired = false;
   if ((result.action === "stranded" || result.action === "retire" || result.action === "occupied") && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
-      if (decideReceiptTransition(facts, { operation: "effect", action: "disable-auto" }).kind === "allow") {
-        execFileSync("gh", ["pr", "merge", String(releasePrNumber(result.pr.number)), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
-      }
       const checkedAt = Date.parse(options.now);
       const comments = await workflowCommentRecords(live, repository, githubApi);
       const lease = await readPushLease(live, repository, comments, checkedAt, githubApi);
@@ -1716,8 +1731,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       if (decision.kind === "retire") {
         const [target] = decision.targets;
         const leaseCheck = { checkedAt, requireExpiredLease: target.expiredLease, requireDisabled: live.state === "open" };
-        const retirement = await retireReceipt(live, repository, target.reason, githubApi, receipt, result.journal, leaseCheck);
-        if (live.state === "open") await closeRetiredCandidate(live, repository, retirement, githubApi, result.journal, undefined, leaseCheck);
+        const current = live.state === "open" ? await disableRetirementAutoMerge(live, repository, receipt.candidate.headSha, githubApi) : live;
+        const retirement = await retireReceipt(current, repository, target.reason, githubApi, receipt, result.journal, leaseCheck);
+        if (current.state === "open") await closeRetiredCandidate(current, repository, retirement, githubApi, result.journal, undefined, leaseCheck);
         if (target.expiredLease && process.env.GITHUB_STEP_SUMMARY) {
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Release PR #${live.number}: ${target.reason}\n`);
         }
@@ -1799,10 +1815,9 @@ async function requestVerifiedMerge(repository: string, number: number, receipt:
   if (expectedJournal !== undefined && expectedJournal !== journal) throw new Error("Candidate refresh journal changed before auto-merge");
   let pr = await checkCandidateState(initial, repository, githubApi);
   if (pr.merged) return selected;
-  if (decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha }], { operation: "effect", action: "disable-auto" }).kind !== "allow") {
-    throw new Error("Release PR closed before auto-merge");
-  }
-  if (pr.auto_merge && pr.auto_merge.merge_method !== "squash") {
+  if (pr.state !== "open") throw new Error("Release PR closed before auto-merge");
+  if (pr.auto_merge?.merge_method !== "squash"
+    && decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha }], { operation: "effect", action: "disable-auto" }).kind === "allow") {
     execFileSync("gh", ["pr", "merge", String(number), "--repo", repository, "--disable-auto"], { stdio: "inherit" });
     pr = await checkCandidateState(pr, repository, githubApi);
     if (pr.auto_merge !== null) throw new Error("Previous auto-merge request was not disabled on the open release PR");

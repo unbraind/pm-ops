@@ -201,6 +201,13 @@ test("the shared release selector resolves only complete threads from explicitly
     const result = spawnSync("jq", ["-r", filter], { input, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split("\n"), [...trusted, "trusted-mixed"], file);
+
+    const malformed = JSON.parse(input);
+    malformed.data.repository.pullRequest.reviewThreads.nodes.push(null);
+    const unreadable = spawnSync("jq", ["-r", filter], { input: JSON.stringify(malformed), encoding: "utf8" });
+    assert.notEqual(unreadable.status, 0, "A null entry must invalidate the entire page");
+    assert.match(unreadable.stderr, /Unreadable review thread entry/);
+    assert.equal(unreadable.stdout, "", "An invalid page must not emit usable thread IDs");
   }
 });
 
