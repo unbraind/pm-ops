@@ -488,7 +488,8 @@ can reuse a retired branch only under its exact head lease.
 | Release action | Required evidence |
 | --- | --- |
 | Arm protected squash | Owned open PR at the verified receipt head, current prepared base, and the downloaded artifact. Every outgoing lease from that head has settled. The final GitHub snapshot includes the journal timestamps and the branch target. |
-| Retire or close | Exact retirement evidence and a settled outgoing lease. Closing also requires an open PR and confirmation that retirement was recorded. |
+| Disable auto-merge | An owned open PR at the exact receipt head with a live auto-merge request. When retiring, close the PR and confirm the same head is closed, unmerged, and no longer armed before recording retirement. |
+| Retire or close | Exact retirement evidence and a settled outgoing lease. If the open PR is already unarmed, record retirement before closing it. |
 | Resolve review threads | Fresh open PR ownership and the expected head, plus a complete recheck of the bot-only thread before the mutation. |
 | Publish or reconcile publication | An exact merged receipt and the corresponding publication decision from fresh evidence. |
 | Dispatch exact-commit publication | An owned merged receipt that matches the exact dispatch commit, with caller workflow, ancestry and tag checks. |

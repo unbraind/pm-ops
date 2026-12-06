@@ -145,6 +145,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      # The probe cancels an armed retirement by closing the PR via REST.
       pull-requests: write
       actions: write
       checks: read

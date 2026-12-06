@@ -154,7 +154,10 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
       data = await f.api(path, init?.method, body);
       if (init?.method === "POST" && path.endsWith("/comments") && body?.body && !control.ignoreComment) f.state.comments.push({ user: { login: "github-actions[bot]" }, body: body.body, created_at: new Date().toISOString() });
       if (init?.method === "PATCH" && body?.body !== undefined && !control.ignorePersistence) Object.assign(f.pr, { body: body.body || null });
-      if (init?.method === "PATCH" && body?.state && !control.ignorePersistence) Object.assign(f.pr, { state: body.state });
+      if (init?.method === "PATCH" && body?.state && !control.ignorePersistence) {
+        Object.assign(f.pr, { state: body.state });
+        if (body.state === "closed") f.pr.auto_merge = null;
+      }
     } else if (url.startsWith("https://registry.npmjs.org/")) data = await f.registry(url.slice("https://registry.npmjs.org/".length));
     else throw new Error("Unexpected fixture host");
     return new Response(JSON.stringify(data), { status: data === null ? 404 : 200 });
@@ -1017,6 +1020,17 @@ test("a durable bot publication attempt refuses an absent registry result until 
   assert.equal((await f.inspect()).action, "recover");
 });
 
+test("release workflow structure grants the reconcile probe PR write without contents write", () => {
+  const { jobs } = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8"));
+  const reconcile = jobs.reconcile;
+  const probe = reconcile.steps.find((step: { id?: string }) => step.id === "probe");
+  assert.match(probe?.run ?? "", /node "\$CONTINUATION_SCRIPT" probe\b/);
+  assert.equal(reconcile.env.GH_TOKEN, "${{ github.token }}");
+  // REST Update a pull request requires pull-requests: write, including state: closed.
+  assert.equal(reconcile.permissions["pull-requests"], "write");
+  assert.equal(reconcile.permissions.contents, "read");
+});
+
 test("actual protected-PR request shell exits while CI is pending and never reads or sleeps on checks", () => {
   const root = mkdtempSync(join(tmpdir(), "release-request-"));
   try {
@@ -1235,7 +1249,7 @@ for (const retire of [false, true]) test(`interrupted candidate refresh resumes 
       assert.equal(f.pr.body, description);
       assert.doesNotMatch(output, /resume_refresh=true/);
       assert.equal(f.pr.state, "closed");
-      assert.doesNotMatch(readFileSync(join(f.root, "merge-args"), "utf8"), / --auto /);
+      assert.equal(existsSync(join(f.root, "merge-args")), false);
     } else {
       assert.equal(f.pr.body, description);
       assert.match(output, /resume_refresh=true/);
@@ -2220,7 +2234,6 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
       [{ action: "arm-squash" }, open && settled && receipt.artifact === "available"],
       [{ action: "close" }, open && settled],
       [{ action: "resolve-threads" }, open],
-      [{ action: "disable-auto" }, open],
       [{ action: "record-preparation" }, open],
       [{ action: "dispatch", commit: mergeSha }, merged],
       [{ action: "dispatch", commit: "a different commit" }, false],
@@ -2228,6 +2241,13 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
     for (const [request, expected] of actions) {
       const decision = decideReceiptTransition(facts, { operation: "effect", ...request });
       assert.equal(decision.kind === "allow", exact && expected, JSON.stringify({ facts, request }));
+      rows++;
+    }
+    for (const autoMerge of [undefined, false, true]) {
+      const request = { operation: "effect", action: "disable-auto" } as const;
+      const live = [{ ...facts[0], autoMerge }];
+      assert.equal(decideReceiptTransition(live, request).kind === "allow", exact && open && autoMerge === true,
+        JSON.stringify({ live, request }));
       rows++;
     }
     for (const continuation of continuations) for (const action of ["publish", "reconcile-publication", "complete"] as const) {
@@ -2241,7 +2261,7 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
     assert.equal(decideReceiptTransition(facts, { operation: "effect", action: "arm-squash" }).kind, "refuse");
     rows++;
   }
-  assert.equal(rows, 270873);
+  assert.equal(rows, 271449);
 });
 
 test("receipt transition matrix enumerates orphaned candidate archive and refusal", () => {
@@ -2618,6 +2638,60 @@ test("operator retirement discovers the comment-backed candidate after a manual 
     assert.equal(await probeOutput(f), "pending=false\n");
     await assertJournalRetirement(f, description);
     assert.equal(f.calls.some(call => call.method === "PATCH"), false);
+  });
+});
+
+test("operator retirement with auto-merge off records the receipt before closing", async () => {
+  await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    assert.equal(f.pr.auto_merge, null);
+    const start = f.calls.length;
+    await assertJournalRetirement(f, f.pr.body!);
+    assert.equal(existsSync(join(f.root, "merge-args")), false, "no GraphQL auto-merge mutation");
+    assert.deepEqual(f.calls.slice(start).flatMap(call => call.method === "GET" ? [] : [call.method]), ["POST", "PATCH"]);
+  });
+});
+
+test("operator retirement with auto-merge on confirms cancellation before writing the receipt", async () => {
+  for (const outcome of ["cancelled", "still-armed", "merged", "retry"]) await withAdapter(async f => {
+    await promoteRefreshFixture(f);
+    f.pr.auto_merge = { merge_method: "squash" };
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    let readCancellation = false, closeWrites = 0;
+    globalThis.fetch = async (input, init) => {
+      const pr = String(input).endsWith("/pulls/42");
+      if (pr && init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") closeWrites++;
+      if (init?.method === "POST") {
+        assert.ok(readCancellation, "retirement receipt must follow an independent closed, unarmed PR read");
+        if (outcome === "retry" && closeWrites === 1 && f.control.failWriteAt === 0) {
+          f.control.failWriteAt = f.control.writes + 1;
+        }
+      }
+      const response = await transport(input, init);
+      if (pr && closeWrites > 0 && init?.method === "GET") {
+        if (outcome === "still-armed") f.pr.auto_merge = { merge_method: "squash" };
+        if (outcome === "merged") f.pr.merged = true;
+        readCancellation = f.pr.state === "closed" && !f.pr.merged && f.pr.auto_merge === null;
+        return Response.json(f.pr);
+      }
+      return response;
+    };
+    if (outcome === "still-armed" || outcome === "merged") {
+      await assert.rejects(runReleaseContinuation("probe"), /persistence was not confirmed/);
+      if (outcome === "still-armed") await assert.rejects(runReleaseContinuation("probe"), /persistence was not confirmed/);
+      assert.equal(f.state.comments.length, 1, "no retirement receipt is written on an unconfirmed close");
+    } else {
+      if (outcome === "retry") {
+        await assert.rejects(runReleaseContinuation("probe"), /GitHub API refused POST/);
+        assert.equal(f.pr.state, "closed");
+        assert.equal(f.state.comments.length, 1);
+      }
+      await assertJournalRetirement(f, f.pr.body!);
+      assert.equal(f.pr.auto_merge, null);
+    }
+    assert.equal(closeWrites, 1);
+    assert.equal(existsSync(join(f.root, "merge-args")), false, "no GraphQL auto-merge mutation");
   });
 });
 
@@ -3876,6 +3950,7 @@ test("registry proof separates the authenticated reusable signer from signed cal
 test("changed caller config retires open or merged unpublished intent even when the project path changes", async () => {
   for (const merged of [false, true]) await withAdapter(async f => {
     setMergeState(f, merged);
+    if (!merged) f.pr.auto_merge = { merge_method: "squash" };
     process.env.RELEASE_CONFIG = '{"node-version":"26","npm-project-dir":"new-project"}';
     process.env.NPM_PROJECT_DIR = "new-project";
     await runReleaseContinuation("probe");
@@ -3884,7 +3959,8 @@ test("changed caller config retires open or merged unpublished intent even when 
     assert.equal(parseCandidateReceipt(f.pr.body), null);
     assert.ok(!f.calls.some(call => call.path.includes("contents/new-project")));
     if (!merged) {
-      assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), /--disable-auto/);
+      assert.deepEqual(f.calls.find(call => call.method !== "GET")?.body, { state: "closed" });
+      assert.equal(f.pr.auto_merge, null);
       assert.equal(f.pr.state, "closed");
       await runReleaseContinuation("retired-branch");
     }
@@ -3912,12 +3988,15 @@ test("config-change recovery retains attempted, published or unavailable intent 
   });
 });
 
-test("open config retirement refuses a failed auto-merge disable before changing durable intent", async () => {
+test("open config retirement refuses a failed auto-merge cancellation before changing durable intent", async () => {
   await withAdapter(async f => {
     setMergeState(f, false);
+    f.pr.auto_merge = { merge_method: "squash" };
     process.env.RELEASE_CONFIG = '{"node-version":"26"}';
-    writeFileSync(join(f.root, "gh"), "#!/bin/sh\nexit 7\n");
-    await assert.rejects(runReleaseContinuation("probe"));
+    f.control.failWriteAt = 1;
+    await assert.rejects(runReleaseContinuation("probe"), /GitHub API refused PATCH/);
+    assert.equal(f.pr.state, "open");
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
     assertIntentRetained(f);
   });
 });
