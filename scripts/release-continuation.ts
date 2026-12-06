@@ -580,7 +580,7 @@ export function decideReceiptTransition(receipts: readonly ReceiptTransitionFact
 
 /** Normalize live PR identity for the matrix. */
 function receiptTransitionFacts(pr: RestPr): ReceiptTransitionFacts {
-  return { number: pr.number, head: pr.head.sha, mergeSha: pr.merge_commit_sha, autoMerge: pr.auto_merge != null,
+  return { number: pr.number, head: pr.head.sha, mergeSha: pr.merge_commit_sha, autoMerge: Boolean(pr.auto_merge),
     state: pr.merged ? "merged" : pr.state === "open" ? "open" : "closed-unmerged" };
 }
 

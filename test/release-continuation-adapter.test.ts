@@ -2655,24 +2655,24 @@ test("operator retirement with auto-merge off records the receipt before closing
 test("operator retirement with auto-merge on confirms cancellation before writing the receipt", async () => {
   for (const outcome of ["cancelled", "still-armed", "merged", "retry"]) await withAdapter(async f => {
     await promoteRefreshFixture(f);
-    f.pr.auto_merge = { merge_method: "squash" };
+    Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
     process.env.RETIRE_UNPUBLISHED = "true";
     const transport = globalThis.fetch;
-    let readCancellation = false, closeWrites = 0;
+    const observed = { cancelled: false, closeWrites: 0 };
     globalThis.fetch = async (input, init) => {
       const pr = String(input).endsWith("/pulls/42");
-      if (pr && init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") closeWrites++;
+      if (pr && init?.method === "PATCH" && JSON.parse(String(init.body)).state === "closed") observed.closeWrites++;
       if (init?.method === "POST") {
-        assert.ok(readCancellation, "retirement receipt must follow an independent closed, unarmed PR read");
-        if (outcome === "retry" && closeWrites === 1 && f.control.failWriteAt === 0) {
+        assert.ok(observed.cancelled, "retirement receipt must follow an independent closed, unarmed PR read");
+        if (outcome === "retry" && observed.closeWrites === 1 && f.control.failWriteAt === 0) {
           f.control.failWriteAt = f.control.writes + 1;
         }
       }
       const response = await transport(input, init);
-      if (pr && closeWrites > 0 && init?.method === "GET") {
-        if (outcome === "still-armed") f.pr.auto_merge = { merge_method: "squash" };
-        if (outcome === "merged") f.pr.merged = true;
-        readCancellation = f.pr.state === "closed" && !f.pr.merged && f.pr.auto_merge === null;
+      if (pr && observed.closeWrites > 0 && init?.method === "GET") {
+        if (outcome === "still-armed") Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+        if (outcome === "merged") Object.assign(f.pr, { merged: true });
+        Object.assign(observed, { cancelled: f.pr.state === "closed" && !f.pr.merged && f.pr.auto_merge === null });
         return Response.json(f.pr);
       }
       return response;
@@ -2690,7 +2690,7 @@ test("operator retirement with auto-merge on confirms cancellation before writin
       await assertJournalRetirement(f, f.pr.body!);
       assert.equal(f.pr.auto_merge, null);
     }
-    assert.equal(closeWrites, 1);
+    assert.equal(observed.closeWrites, 1);
     assert.equal(existsSync(join(f.root, "merge-args")), false, "no GraphQL auto-merge mutation");
   });
 });

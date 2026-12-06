@@ -6,17 +6,19 @@ status: open
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#373"
 created_at: "2026-12-06T07:12:26.014Z"
-updated_at: "2026-12-06T07:20:28.862Z"
+updated_at: "2026-12-06T07:23:39.027Z"
 author: codex-sol
 repro_steps: Run retire-unpublished for a stale open release pull request with auto-merge on or off.
 resolution: "Gate cancellation on live auto-merge and close armed candidates through the existing PR-write scope, confirming cancellation before the retirement receipt."
 expected_result: Retirement uses an admitted transition and the workflow token can perform the required mutation.
-comments[5]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-06T07:12:28.828Z",codex-sol,"Issue 373 reproduced in caller runs 47607971668, 47608097350 and 47612891742. Plan: gate disable-auto on fresh PR state, preserve exact-head and lease checks, and replay both auto-merge states under the documented job permissions."
   "2026-12-06T07:15:44.176Z",codex-sol,"Permission decision: keep reconcile at contents: read and pull-requests: write. GitHub documents pull-requests write for REST Update a pull request, including state: closed (https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request). Armed PRs close after retirement and lease admission, and the same closed, unmerged head must read back unarmed before the receipt write. Unarmed PRs keep receipt-before-close. No caller permission or input changes."
   "2026-12-06T07:16:12.888Z",codex-sol,"Independent revert proofs: with the original adapter, the unarmed replay fails on an unwanted GraphQL mutation, the armed replay fails because the receipt precedes a closed unarmed read-back, and the generated matrix rejects the permissive open-only guard. Independently changing reconcile to pull-requests: read or contents: write makes the workflow structure test fail on the corresponding scope. Restored all production code and permissions."
   "2026-12-06T07:18:44.840Z",codex-sol,"Updated three existing integration replays that expected the former GraphQL command: interrupted refresh, configuration drift, and a refused close. All three independently fail with the original adapter and restored workflow."
   "2026-12-06T07:20:26.811Z",codex-sol,"Linked test commands passed through pm test --run --progress: release continuation 457/457 and workflow structure and permissions 60/60, with zero skipped. The matrix covers 271449 generated rows. Live permission evidence: all three caller logs show Contents read and PullRequests write before the refused GraphQL mutation. No caller contract change. Ready for exact-head PR CI."
+  "2026-12-06T07:23:05.063Z",codex-sol,Initial PR head 8001d0c reached the Node 26 lint gate. CI refused loose inequality in live fact normalization and flagged fixture assignments across await. Replaced the normalization with Boolean and kept fixture observations in explicit objects. Rerunning the linked continuation suites.
+  "2026-12-06T07:23:36.907Z",codex-sol,Targeted lint passed for the two changed TypeScript files. The linked release continuation suites passed again (457/457 with no skips). The existing workflow-shape and least-privilege assertions are unchanged.
 files[3]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
