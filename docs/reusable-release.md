@@ -31,6 +31,28 @@ Before this fix, release defaults used Node 22.18.0 (bundled npm 10.9.3); caller
 
 `release.yml` delegates to the shared workflow and has no install commands of its own. There are no other npm install commands in the workflow/script corpus. Consumer acceptance subprocesses inherit CI's pinned npm; explicit old-npm refusal controls remain deliberate negative tests. Bun installs continue using Bun.
 
+### Not supported (refused by design)
+
+The pinned fleet contains 142 release hooks and 144 reachable script bodies across 39 manifests. Package hooks use direct generators, Node scripts, npm forwarding, and Just recipes, with literal option positions and quoted, inline, and separate operands. The Git bookkeeping posthook uses grouped conditionals, stdout and descriptor redirections, and `&&` and `||`. Pinned workflow bodies also use loops with `break` and `continue`, `case` arms, top-level here-documents, here-strings, pipelines, `exit`, scalar assignments, command substitutions, and quoted `GITHUB_ENV` writes and reads.
+
+| Construct | Diagnostic | What to do instead |
+| --- | --- | --- |
+| Command-position `time` anywhere in a release hook or participating release or publish step | `release_hook_unsupported_construct` names the step or hook | Remove the prefix or measure the step from the workflow. Argument text such as `echo time` is supported. |
+| `npm run env` without an explicit nonempty script, or an absent `--if-present` target as the only notes renderer | `release_hook_unsupported_construct` names the hook | Declare a renderer in the manifest. Put unrelated diagnostics in their own workflow step. |
+| Any `printf` or `cat` command in a package release hook, including literal logging and here-documents | `release_hook_unsupported_construct` names the command and hook | Move logging or input handling into a committed script. |
+| A dynamic word in a custom renderer's option position | `release_hook_unsupported_construct` names the hook | Use literal option names and pass dynamic data as a known option's value. |
+| A separate custom renderer `--title` value that shell expansion can split or remove | `release_hook_unsupported_construct` names the operand and hook | Quote the operand, for example `--title "$TITLE"`. |
+| Redirect-only command with an unresolved destination in a package release hook | `release_hook_unsupported_construct` names the redirect and hook | Use a literal filename or move the redirection into a committed script. |
+| A here-document opener inside a double-quoted command substitution in a participating release or publish body | `release_hook_unsupported_construct` names the construct and hook | Use a top-level here-document or move the substitution into a committed script. |
+| Conditional directory changes that make the generator's project context ambiguous | `context change cd` (or the corresponding directory-changing command) | Leave directory changes outside the package hook or use a committed script. |
+| `case` directly in a `while` or `until` condition in a workflow changelog hook | The date audit reports `Shell grouping or substitution` | Use an ordinary loop condition and move the `case` into the body or a script. |
+| `bash -c` with a trailing positional word interpreted by the audit as a `time` prefix | `release_hook_unsupported_construct` names the timing prefix | Pass only the command string, or use a committed script when positional arguments are needed. |
+| Date flags passed as `--pm-arg` data | Preparation reports a missing date policy on the unversioned shape. The PM CLI reports `unknown_option` when given that operand. | Pass release date flags to the generator and reserve `--pm-arg` for supported PM CLI arguments. |
+| Changing npm's `script-shell` between changelog and notes hooks when notes require `pipefail` | The incompatible shell exits nonzero and generation stops | Keep the configured npm script shell stable through the release, or move shell-specific setup into a committed script. |
+| `pipefail` in a hook run as an implicit npm workspace member when the shell probe reports `ENOWORKSPACES` | `release_hook_unsupported_construct` names `pipefail` and the hook | Use a standalone npm project for the hook, or move the shell option into a committed script. |
+| A PATH-selected Node wrapper with behavior that depends on its symlink invocation path | The lifecycle probe reports `unknown` if the wrapper cannot run through its real path | Use the Node installation selected by the reusable workflow. |
+| Changelog, manifest, or receipt destination with a symlink component, multiple hard links, a non-file target, or colliding receipt names | The error names the path and reason | Choose distinct filenames below existing real directories. An absent file or regular file with one link is supported. |
+
 ## Diagnose an npm OIDC exchange 404
 
 The `request` and `release` jobs fail when the authenticated npm OIDC token exchange returns HTTP 404. Each checks public package metadata separately with an unauthenticated GET. HTTP 200 confirms the registry returned a document. The document must identify the requested package and show a currently published version before the jobs advise checking trusted publishing.
@@ -100,18 +122,19 @@ The inventory main snapshot predates #152; the implementation uses its audited P
 
 1. The `prepare` job has `contents: read` and `pull-requests: read`. It refreshes current main, resolves the workflow's own version, installs dependencies, and reads PR candidates through a file. Only same-repository PRs authored by `app/github-actions` with a complete `release/YYYY.M.D` branch name (optionally suffixed `-N`) are eligible. Numeric coordinate and PR number order decide selection. The 1,000-candidate guard fails closed if the CLI result might be truncated. No payload is exported through the environment.
 2. `decideDailyRelease` blocks an existing daily tag and unchanged trees/heads. It also checks actual GitHub Release publication dates in the configured timezone, so resuming an older version still counts toward today's cap. Reviewed-package mode refuses an already tagged package version. It refreshes a stale eligible PR from current main, never from that PR's old snapshot. It never generates a same-day `-N` release. Daily npm callers resume an untagged version already on main, including its existing suffix, across calendar-day rollover; padded and unpadded tags count as the same complete coordinate.
+   For resumed releases, the verified merge commit’s committer day supersedes the `RELEASE_TIMEZONE` heading wording in issue #292. The release timezone governs scheduling, the version coordinate and the daily publication cap. Preparation uses the UTC day expected on GitHub's squash commit for the changelog heading. It writes a `--date-fallback` pin when that day differs from the version day. Before publishing new artifacts or creating a continuation tag, continuation checks the date policy in the configured `package.json` hooks against the literal date prefix of the verified merge commit's `%cI`, the same value the tagged generator uses. The changelog check and notes generation run during preparation. If the candidate merges on a different committer day, retire the unpublished intent. For a versioned `--all-release-tags` hook with a fixed cutoff, remove `--until` or update it to the new planned heading day in `package.json` before preparing again.
    Both first-run and resumed coordinates use the existing `npmVersionToTag` formatter: `2026.8.9-2` produces `v2026.08.09-2` and a new `release/2026.08.09-2` branch. PR titles, release commits and GitHub Releases consume that same planned tag. Refreshes retain the verified existing PR branch name, including legacy unpadded names.
 3. Version stamping uses the existing TypeScript lexer for extension descriptors, not a regex matching the first arbitrary `version` property. npm projects update package/lock/manifest metadata, run the optional prepare hook, rebuild dist cleanly, generate/check CHANGELOG.md with package-owned pm-changelog scripts, and generate notes with the notes script. Rust updates Cargo and the committed justfile date, then uses the package's pinned just recipes. This preserves its changelog SDK pairing and locked parity oracle.
 4. npm and Bun run the configured verification gate before preparation is accepted. A fixed-argv TypeScript adapter validates the Bun script name and propagates real execution failures; the canonical attestation auditor remains unchanged. Rust runs `just release-check`. A read-only job stamps `.github/pm-release-candidate.json` with version, base SHA, run/attempt and configuration digest before verification, then commits the verified local metadata and packs the verified npm artifact with lifecycle scripts disabled. When `npm-publish` and `bun-verify` are both enabled, the caller's `@unbrained/pm-cli` devDependency (or the release tools' fallback) must be an exact `YYYY.M.D` version with an optional numeric `-N` suffix before packing, matching the later Bun installation check; in that configuration ranges and tags stop preparation before publication. GitHub-only (`npm-publish: false`) and Bun-disabled callers skip this check and need no exact pin. A Git bundle, tree/commit identities, SHA-256 of the package, and notes cross the artifact boundary.
-5. The `request` job verifies that handoff, checks npm OIDC identity before mutating a branch when `npm-publish: true`, verifies the base has not moved, and leases all branch writes. An existing unverified branch is refused. A retired merged bot branch may be reused only after its exact head and retired receipt are freshly revalidated; the push still uses the prepared lease. It persists the exact candidate receipt, then requests protected squash auto-merge with `--match-head-commit` and exits. There is no runner-held PR-check wait or timeout diagnosis. Once per request, the workflow may resolve an unresolved review thread only when its complete, nonempty comment set is authored by Bot accounts whose GraphQL logins are explicitly allowlisted: `sourcery-ai`, `cubic-dev-ai`, and `coderabbitai`. Human replies, unknown bots, missing authors and truncated comment sets remain blocking; GitHub still enforces branch protection. Superseded receipt retirement is persisted and confirmed before close, and every retirement/close failure fails visibly. Cosmetic metadata edits are best-effort; durable candidate persistence is mandatory before auto-merge. Merged branch deletion retains its prepared-head lease.
-6. The caller runs an hourly reconciliation-only schedule and catches up before daily preparation. The `reconcile` job, whose continuation code uses only Node built-ins, loads tools at `job.workflow_sha`, reads the durable PR receipt and live GitHub/npm evidence, and exits without installing project dependencies when no candidate is pending; no npm bootstrap runs. Open PRs stay pending; a changed base permits fresh preparation. If main moves before prepare admission or before request writes its branch, a dedicated `restart_prepare` job redispatches the same caller on main without inputs. It permits at most two bot dispatches per caller workflow and release calendar day, counting `triggering_actor.login` (falling back to `actor.login`) equal to `github-actions[bot]` in the caller's main-branch `workflow_dispatch` run history since the start of that day. Owner dispatches do not count. It reads live GitHub publication dates in the release timezone before dispatch and stops if `publishedToday` is true. Unreadable or incomplete history or publication evidence fails closed with a clear error. Exhaustion retains the existing main-advanced refusal. Every dispatched run repeats version stamping, build, changelog, verification and immutable candidate creation at its own exact trigger SHA; no existing artifact is retargeted. The rejected run remains failed and logs old head, new head and restart count in the restart job summary. Reconciliation-only and explicit retirement never dispatch a preparation restart. An operator may explicitly retire open, manually closed or merged unpublished intent, including when preparation evidence has expired or been deleted. Cancellation still requires exact ownership/head and live absence of publication evidence; open intent is durably retired and its closure confirmed. Fresh preparation can reuse only that exact retired branch under the existing head lease. Later cleanup or audit failure does not invalidate a successful preparation job; missing, skipped, failed, ambiguous or truncated job proof is refused. A merged candidate enters `release` only after exact head/tree/run/artifact/configuration/protection checks. Preparation workflow paths normalize the [REST API’s documented `path@main` form](https://docs.github.com/en/rest/actions/workflow-runs), with same-repository and main-ref checks. New npm publication requires workflow trigger SHA = merged default-branch SHA, preserving provenance source identity. A current-main probe retires a provably unpublished stranded candidate under an auditable retired receipt and admits fresh daily preparation. Old deliveries cannot retire it. Already attested npm publication may repair its exact tag/Release after main advances. A caller-configuration change can retire only untouched unpublished intent, including an open PR after disabling its auto-merge; publication evidence or a mismatched attempt journal requires operator reconciliation. The reconcile job needs pull-request write permission for retirement while contents stay read-only. No push or PR-closed notification is needed. The same `daily-release` concurrency group serializes schedules and manual retries; do not add a caller group with the same name. See [the migration and recovery contract](release-migration.md).
-7. npm trusted publishing uses OIDC and `--provenance --ignore-scripts`. No stored npm token is accepted. The packed artifact is published; package scripts do not run in the privileged job by default. If a coordinate already exists, registry-served SLSA provenance must bind its SHA-512 artifact digest and source commit before it can be reconciled. The verifier authenticates its Sigstore signature, Fulcio executing-workflow identity and transparency evidence, independently checks the certificate source repository/commit/ref, and binds the signed repository, workflow path and default-branch ref as well as the source commit and artifact digest. Before the first publish request, a bot comment records the attempt identity. A later absent registry coordinate with an existing attempt is an explicit ambiguous-outcome refusal, never permission to republish. The publisher retains its bounded provenance visibility readback. A successful npm response alone does not bypass the provenance readback.
-8. Extra publish hooks run before tagging. The remote tag must name the verified commit. A separate read-only job verifies Bun installation and bunx activation in a disposable tracker. Every Bun install attempt binds a fresh cache under runner temp and clears the configured cache before querying the registry. Bun failure stays visible; the GitHub Release is already created after publication and tagging. Post-release hooks can upload self-host bundles. Their bot journal records attempt and completion, and the candidate receipt survives until completion. Recovery after GitHub Release creation runs a never-started hook; a completed hook is skipped. An interrupted attempt requires operator verification and is never blindly replayed. Set `audit-script` for package-owned completeness checks: its separate job runs after release, recovery and Bun verification, including days with no new release, and passes `GH_TOKEN` for explicit repair opt-in. Its failures feed the isolated alert job. Hooks are npm script names, passed through environment values, never interpolated shell source.
+5. The `request` job verifies that handoff, checks npm OIDC identity before mutating a branch when `npm-publish: true`, verifies the base has not moved, and leases all branch writes. An existing unverified branch is refused. A retired merged bot branch may be reused only after its exact head and retired receipt are freshly revalidated; the push still uses the prepared lease. It persists the exact candidate receipt, then requests protected squash auto-merge with `--match-head-commit` and exits. There is no runner-held PR-check wait or timeout diagnosis. The initial request and refresh recovery run the same review cleanup before requesting a merge. It checks the bot-owned PR at the prepared head and resolves an open thread only when the paginated thread list reached its terminal page and the thread’s complete, nonempty comment set comes from `sourcery-ai`, `cubic-dev-ai`, or `coderabbitai` Bot accounts. Human replies, unknown bots, missing authors and truncated comment sets remain subject to GitHub branch protection. Superseded receipt retirement is persisted and confirmed before close, and every retirement/close failure fails visibly. Cosmetic metadata edits are best-effort; durable candidate persistence is mandatory before auto-merge. Merged branch deletion retains its prepared-head lease.
+6. The caller runs an hourly reconciliation-only schedule and catches up before daily preparation. The `reconcile` job, whose continuation code uses only Node built-ins, loads tools at `job.workflow_sha`, reads the durable PR receipt and live GitHub/npm evidence, and exits without installing project dependencies when no candidate is pending; no npm bootstrap runs. Open PRs stay pending; a changed base permits fresh preparation. If main moves before prepare admission or before request writes its branch, a dedicated `restart_prepare` job redispatches the same caller on main without inputs. It permits at most two bot dispatches per caller workflow and release calendar day, counting `triggering_actor.login` (falling back to `actor.login`) equal to `github-actions[bot]` in the caller's main-branch `workflow_dispatch` run history since the start of that day. Owner dispatches do not count. It reads live GitHub publication dates in the release timezone before dispatch and stops if `publishedToday` is true. Unreadable or incomplete history or publication evidence fails closed with a clear error. Exhaustion retains the existing main-advanced refusal. Every dispatched run repeats version stamping, build, changelog, verification and immutable candidate creation at its own exact trigger SHA; no existing artifact is retargeted. The rejected run remains failed and logs old head, new head and restart count in the restart job summary. Reconciliation-only and explicit retirement never dispatch a preparation restart. An operator may explicitly retire open, manually closed or merged unpublished intent, including when preparation evidence has expired or been deleted. Cancellation still requires exact ownership/head and live absence of publication evidence; open intent is durably retired and its closure confirmed. Fresh preparation can reuse the exact retired head under its existing lease. If the branch points to an orphaned candidate, the request job follows the archive procedure in the migration guide. Later cleanup or audit failure does not invalidate a successful preparation job; missing, skipped, failed, ambiguous or truncated job proof is refused. A merged candidate enters `release` only after exact head/tree/run/artifact/configuration/protection checks. Preparation workflow paths normalize the [REST API’s documented `path@main` form](https://docs.github.com/en/rest/actions/workflow-runs), with same-repository and main-ref checks. New npm publication requires workflow trigger SHA = merged default-branch SHA, preserving provenance source identity. When main advances after the protected squash, reconciliation checks ancestry, creates the candidate tag at the merge commit and dispatches the caller on that tag. The child reads the active receipt, owned PR, live tag and event SHA before publishing the verified bytes. An automatic retirement of an unpublishable merged candidate records the reason and fails the run. Already attested npm publication may repair its exact tag/Release after main advances. A caller-configuration change can retire only untouched unpublished intent, including an open PR after disabling its auto-merge; publication evidence or a mismatched attempt journal requires operator reconciliation. The reconcile job uses `contents: write` to disable a live auto-merge request and `pull-requests: write` to record retirement and close the PR. If writing the receipt fails after cancellation, the open PR stays discoverable for the next reconciliation. No push or PR-closed notification is needed. The same `daily-release` concurrency group serializes schedules and manual retries; do not add a caller group with the same name. See [the migration and recovery contract](release-migration.md).
+7. npm trusted publishing uses OIDC and `--provenance --ignore-scripts`. No stored npm token is accepted. The packed artifact is published; package scripts do not run in the privileged job by default. If a coordinate already exists, registry-served SLSA provenance must bind its SHA-512 artifact digest and source commit before it can be reconciled. The verifier authenticates its Sigstore signature, Fulcio executing-workflow identity and transparency evidence, independently checks the certificate source repository/commit/ref, and binds the signed repository, workflow path, source commit, artifact digest and admitted source ref. For provenance, the admitted source ref is main or the exact candidate release tag. Before the first publish request, a bot comment records the attempt identity. A later absent registry coordinate with an existing attempt is an explicit ambiguous-outcome refusal, never permission to republish. The publisher retains its bounded provenance visibility readback. A successful npm response alone does not bypass the provenance readback.
+8. Extra publish hooks run before GitHub Release creation. A resumed npm release already has its dispatch tag. The remote tag must name the verified commit. A separate read-only job verifies Bun installation and bunx activation in a disposable tracker. Every Bun install attempt binds a fresh cache under runner temp and clears the configured cache before querying the registry. Bun failure stays visible; the GitHub Release is already created after publication and tagging. Post-release hooks can upload self-host bundles. Their bot journal records attempt and completion, and the candidate receipt survives until completion. Recovery after GitHub Release creation runs a never-started hook; a completed hook is skipped. An interrupted attempt requires operator verification and is never blindly replayed. Set `audit-script` for package-owned completeness checks: its separate job runs after release, recovery and Bun verification, including days with no new release, and passes `GH_TOKEN` for explicit repair opt-in. Its failures feed the isolated alert job. Hooks are npm script names, passed through environment values, never interpolated shell source.
 9. A tagged unchanged head may repair a missing GitHub Release using the read-only job's notes. The `recover` job has only `contents: write` and `actions: read` (to read the original publication run); it neither republishes npm nor changes a tag, and checks matching npm provenance first when npm publication is enabled. The optional `alert` job alone receives `issues: write`. It attempts the configured script even if npm bootstrap or dependency installation fails; a failed bootstrap skips locked installation. If the script fails, gh reports the failure without project dependencies, deduplicating against any issue that references the failed workflow run's ID, so an alert issue with any title that names the run suppresses the fallback. Callers should reference the workflow run (its ID is available as `GITHUB_RUN_ID`) in their alert issues for that deduplication. Failed issue lookup or creation remains visible.
 
 The audit job uses an explicit `!cancelled()` status check so skipped or failed release/recovery dependencies do not impose the default success guard. GitHub documents both the [dependency skip rule](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds) and the [recommended status-check expression](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions).
 
-The self-pilot and external callers load planner tools from the exact trusted workflow commit and install only its locked planner dependencies without lifecycle scripts; provenance verification uses a separate private lockfile with audited transitive overrides. The declared pm-ops version need not exist on npm. External callers still resolve the canonical reusable workflow release tag; the candidate records the selected tools commit and publication replays that source after checking the original run's referenced workflows. The new continuation code always comes from the immutable workflow commit and imports only Node built-ins. Protection enumeration uses contents-read REST branch data plus the exact-head GraphQL check/review rollup; no Administration token is required. The branch rules endpoint must confirm no unsupported active rulesets. All actions use full commit SHA pins. Workflow-wide permissions are empty. Privileged jobs require the caller's main ref and release approval. Input paths are constrained to the workspace, including symlink resolution. The reusable workflow requests no secrets. npm hooks are optional, explicit package code; when configured, their dependencies are installed with lifecycle scripts disabled.
+The self-pilot and external callers load planner tools from the exact trusted workflow commit and install only its locked planner dependencies without lifecycle scripts; provenance verification uses a separate private lockfile with audited transitive overrides. The declared pm-ops version need not exist on npm. External callers still resolve the canonical reusable workflow release tag; the candidate records the selected tools commit and publication replays that source after checking the original run's referenced workflows. The new continuation code always comes from the immutable workflow commit and imports only Node built-ins. Required-check enumeration on main uses contents-read REST branch data and the exact-head GraphQL check and review rollup. The main branch rules endpoint must confirm the absence of unsupported active rulesets. All actions use full commit SHA pins. Workflow-wide permissions are empty. Input paths are constrained to the workspace, including symlink resolution. npm hooks are optional, explicit package code; when configured, their dependencies are installed with lifecycle scripts disabled.
 
 GitHub documents that [`job.workflow_sha`](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) identifies the workflow defining the current job. The resolver matches that commit against public release tags, peels annotated tags, normalizes padded versions, rejects ambiguity and refuses an untagged commit. Caller context remains the calling repository. Caller permission checks require `checks: read` for new pins; only the explicitly audited legacy workflow SHAs in `release-metadata.json` may omit it. Metadata refresh preserves this legacy allowlist and never admits new SHAs automatically. GitHub also documents that [reusable workflow permissions can only be maintained or reduced](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations).
 
@@ -123,15 +146,32 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 
 | Job | Permission requests | Purpose |
 | --- | --- | --- |
-| `reconcile` | `contents: read`, `pull-requests: write`, `actions: write`, `checks: read`, `issues: read` | Discover intent, inspect protection, retire owned intent and approve waiting CI. |
+| `reconcile` | `contents: write`, `pull-requests: write`, `actions: write`, `checks: read`, `issues: read` | Discover intent, inspect protection, retire owned intent and approve waiting CI. |
+| `check_resume_heading` | `contents: read` | Check the prepared npm hooks at the verified merge before tag creation. |
+| `resume_merged` | `contents: write`, `actions: write`, `pull-requests: read` | Recheck the owned merge, create or reuse its tag and dispatch its caller. |
 | `prepare` | `contents: read`, `pull-requests: read` | Read source and candidate PRs; prepare verified artifacts. |
 | `restart_prepare` | `contents: read`, `actions: write` | Redispatch only a rejected preparation, after checking the daily cap and two-restart bound. |
-| `request` | `contents: write`, `pull-requests: write`, `id-token: write` | Persist intent and request protected auto-merge after the npm OIDC preflight. |
+| `resume_refresh` | `actions: read`, `contents: write`, `pull-requests: write` | Read the recorded artifact and request protected auto-merge for an interrupted refresh. |
+| `request` | `actions: read`, `contents: write`, `pull-requests: write`, `id-token: write` | Read retirement run evidence, archive verified orphaned heads and request protected auto-merge after the npm OIDC preflight. |
 | `release` | `contents: write`, `pull-requests: write`, `actions: read`, `checks: read`, `issues: read`, `id-token: write` | Revalidate run, artifact and protection evidence; publish verified bytes and complete journals. |
 | `audit` | `contents: write` | Run package-owned completeness repair. |
 | `alert` | `contents: read`, `issues: write` | Read the alert hook and report release failures. |
 | `recover` | `contents: write`, `actions: read` | Read the original publication run, verify provenance and repair the GitHub Release. |
 | `verify_bun` | `contents: read` | Check the published package in a disposable Bun tracker. |
+
+## Caller refs and credentials
+
+Publication requires `release-enabled`. On a bot tag dispatch with approval disabled, reconciliation fails immediately and the configured alert reports the refusal.
+
+| Caller ref | Jobs |
+| --- | --- |
+| Main only | `check_resume_heading`, `prepare`, `recover`, `request`, `restart_prepare`, `resume_merged`, `resume_refresh` |
+| Main or exact bot dispatch | `alert`, `reconcile`, `release`, `verify_bun` |
+| Main or successful release | `audit` |
+
+Main is `refs/heads/main`. An exact dispatch must be a `workflow_dispatch` by `github-actions[bot]` on `refs/tags/v<version>`, with the supplied `publication-commit` and the live tag target equal to the owned PR merge and `github.sha` and `retire-unpublished` disabled. An audit triggered off main requires a successful `release` job. The audit and alert jobs check out main to run their configured scripts.
+
+The `resume_merged` job uses `GITHUB_TOKEN` to read the owned PR, create the release tag once, read its target back and request a tag dispatch. The release job uses npm OIDC. [GitHub dispatch event and SHA](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ## Inputs
 
@@ -140,6 +180,7 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `reconcile-only` | boolean | `false` | Hourly recovery without admitting a fresh release |
 | `release-enabled` | boolean | `true` | Approval gate; pass the existing repository variable comparison for unapproved packages |
 | `npm-project-dir` | string | `.` | Relative npm project directory; Rust uses the crate root |
+| `npm-script-shell` | string | `(empty)` | Overrides npm's script shell in the prepare, pre-dispatch heading check and release jobs. Hooks that use `pipefail` must use a supported shell from this input or a literal `script-shell` in the npm project's committed `.npmrc`. |
 | `node-version` | string | `22.18.0` | Node runtime for release tools; npm is pinned separately to 11.21.0; semver selectors must admit a supported stable runtime |
 | `retire-unpublished` | boolean | `false` | Explicit operator cancellation with reconcile-only enabled. Supports owned open, manually closed or merged intent, including failed npm attempts after the visibility window. See [operator retirement](#operator-retirement). |
 | `release-timezone` | string | `Europe/Vienna` | Calendar timezone for the single daily release |
@@ -148,11 +189,11 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `rust-nightly` | string | `nightly-2026-08-06` | Rust coverage toolchain including llvm-tools-preview |
 | `prepare-script` | string | `(empty)` | Optional npm script after version stamping, before the build |
 | `build-script` | string | `build` | npm build script; empty skips the build |
-| `verify-script` | string | `release:check` | Required npm gate, run before commit and at merged main |
+| `verify-script` | string | `release:check` | Required npm gate for release preparation |
 | `changelog-script` | string | `changelog:full` | pm-changelog generation npm script |
 | `changelog-check-script` | string | `changelog:check` | pm-changelog verification npm script |
 | `notes-script` | string | `release:notes` | pm-changelog release notes npm script |
-| `publish-script` | string | `(empty)` | Optional npm hook for extra publish targets, after npm and before tagging |
+| `publish-script` | string | `(empty)` | Optional npm hook for extra publish targets, after npm and before GitHub Release creation |
 | `post-release-script` | string | `(empty)` | Optional npm hook after GitHub Release creation, e.g. upload self-host bundle |
 | `audit-script` | string | `(empty)` | Optional completeness audit after release/recovery, including no-change days; grants contents write for package-owned explicit repair |
 | `release-files` | string | `(empty)` | Additional newline-separated repository-relative files to commit (no globs) |
@@ -163,9 +204,11 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `alert-script` | string | `(empty)` | Optional npm script for failure reporting in a separate issues-write job |
 | `version-policy` | string | `daily` | daily bumps the date automatically; package preserves a maintainer-reviewed package.json version |
 
-Independent repair of a missing GitHub Release first accepts valid older direct-workflow provenance. For reusable publications it uses the signed statement's invocation only as a lookup hint, then reads the original Actions run with actions-read permission. Repository, main branch, exact published commit, caller workflow and attempt must match before the original canonical reusable signer is selected. The same cryptographic verifier then authenticates the complete bundle and certificate source identity; decoded claims or run metadata alone never authorize repair. Missing or ambiguous original-run evidence is refused. A later caller-pin update does not replace the original signer's identity.
+The reusable workflow's `recover` job can repair a missing GitHub Release using valid older direct-workflow provenance from main. For release-tag publications, it always reads the original bot dispatch and requires its canonical reusable signer, including when a signer was supplied explicitly. It uses the signed statement's invocation only as a lookup hint, then reads the original Actions run with actions-read permission. Repository, main or the exact candidate tag, published commit, caller workflow and attempt must match before the original canonical reusable signer is selected. The same cryptographic verifier then authenticates the complete bundle and certificate source identity; decoded claims or run metadata alone never authorize repair. Missing or ambiguous original-run evidence is refused. A later caller-pin update does not replace the original signer's identity. The standalone `release:audit --repair` parser still accepts only main-source provenance. Repair after a resumed release clears its receipt is tracked separately. [Historical repair #341](https://github.com/unbraind/pm-ops/issues/341)
 
 For `release-files`, use exact repository-relative filenames, one per line. Modified tracked metadata, extension sources and committed dist in the selected project are included automatically; additional outputs need explicit paths. Keep generated binary/cache files ignored; a bundle upload hook should produce local artifacts and attach them to the existing GitHub Release, rather than commit them.
+
+Preparation refuses hooks that require `pipefail` when npm selects a shell that differs from the durable release configuration. Values written to `GITHUB_ENV` apply only within their job.
 
 The `prepare-script` hook covers pm-todos' `release:update-version` and other package metadata. `verify-script` retains pm-vcs' existing self-host acceptance; `post-release-script` can build/upload its bundle. pm-ops carries its completeness command through `audit-script`, preserving the existing explicit repair arguments and its unconditional daily schedule. pm-web sets `postgres: true`. A package whose changelog CLI is self-hosted keeps its scripts and uses `changelog-script`, `changelog-check-script`, and `notes-script`. Set `build-script: ''` only for a package without a dist build. Explicit approval-variable expressions must be carried into `release-enabled`; do not replace them with literal true during migration.
 
@@ -197,9 +240,27 @@ Run `npx pm ops policy --policy release-policy.json --repos . --strict`. It is o
 
 **The pm-ops self-pilot calls the local workflow at the same trusted commit; other repositories remain unchanged.** The zero SHA in the template and examples is an explicit substitution marker and is rejected by the check. Resolve a real release SHA containing the continuation implementation after it is reviewed, merged and released by the orchestrator. Do not pin today's old release, the feature branch, or a nonexistent guessed future release.
 
-First merge the automated Dependabot upgrade of the package's pm-ops dependency to the release introducing caller-delegation recognition (or newer). This is a one-time migration prerequisite for existing attestation shims; older versions correctly reject a caller with no local publisher. Do not hand-bump consumer dependencies in this PR. Future workflow fixes require only the GitHub Actions SHA update, not a second pm-ops version input. Preparation restarts require no new caller inputs or template changes: dispatch sends only `ref: main`, so `retire-unpublished` keeps its default `false` and the run performs full preparation. Caller configuration and its durable candidate digest are unchanged by a restart.
+First merge the automated Dependabot upgrade of the package's pm-ops dependency to the release introducing caller-delegation recognition (or newer). This is a one-time migration prerequisite for existing attestation shims; older versions correctly reject a caller with no local publisher. Do not hand-bump consumer dependencies in this PR. Once the caller contract is configured, routine workflow upgrades update the GitHub Actions SHA and canonical tag comment together. Preparation restarts require no new caller inputs or template changes: dispatch sends only `ref: main`, so `retire-unpublished` keeps its default `false` and the run performs full preparation. Caller configuration and its durable candidate digest are unchanged by a restart.
 
 The wave script must resolve the first approved release tag containing this workflow, substitute that peeled SHA and exact canonical tag comment, including its `v` prefix, zero padding and any `-N` suffix, and verify that the workflow exists at that commit. Enable Dependabot's `github-actions` ecosystem for the repository. For `npm-publish: true`, configure npm trusted publishing for the caller repository and its actual workflow filename (`release.yml` in these examples), with the npm publish action enabled; [npm documents that reusable workflow validation uses the caller workflow identity](https://github.com/npm/documentation/blob/main/content/packages-and-modules/securing-your-code/trusted-publishers.mdx); the live OIDC preflight must still pass before enabling an npm-publishing pilot. GitHub-only callers need no npm trusted publisher and skip that preflight. No NPM_TOKEN is passed. Test the resulting caller with the check before committing it.
+
+For a continuation workflow pin, declare `publication-commit` as an optional string dispatch input. The parent supplies the verified SHA. The reusable workflow admits main and bot release-tag dispatches. Audited legacy pins may omit the declaration. Keep job-level secrets absent.
+
+Automated tag dispatch supplies only `publication-commit`. Other dispatch inputs must be optional or have a default. For npm callers, use context-free literals for receipt-bound inputs such as `npm-publish: true`, `node-version: "22.18.0"` and script names. The same configuration digest must hold on main and the release tag. The approval expressions below also preserve that digest.
+
+`reconcile-only` and `retire-unpublished` stay outside the digest and must evaluate to `false` on automated tag dispatch. Omit them, set them to YAML `false`, or use the shipped caller expressions below. Those expressions require the boolean dispatch input `retire-unpublished` with `default: false`. Use the caller's hourly cron in the `github.event.schedule` comparison.
+
+GitHub-only callers with literal `npm-publish: false` can retain a main-only approval gate. Non-legacy pins still declare `publication-commit`.
+
+#### `release-enabled` grammar for npm tag dispatch
+
+The shipped caller and self-pilot omit `release-enabled`, which uses the reusable workflow's default of `true`. Explicit YAML `true` is also accepted. To preserve caller approval checks, put one or more of these operands inside `${{ ... }}` and join them with `&&`. Each operand can appear at most once, in any order.
+
+- `github.repository == 'OWNER/REPO'`, with the literal caller repository.
+- `vars.PM_RELEASE_APPROVED == 'true'`, with the string value `'true'`.
+- `(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))`, including the parentheses. This is the only supported ref check and the only place to use `||`.
+
+The caller validator and the handoff check the same input forms and dispatch declarations. Their diagnostics identify the unsupported value and the accepted forms. The handoff checks the caller YAML at the merge before creating the tag. An unsupported input leaves the receipt eligible for explicit retirement and fresh preparation after adoption. [Fleet rollout #341](https://github.com/unbraind/pm-ops/issues/341)
 
 Exact pm-csv caller after those two mechanical pin substitutions:
 
@@ -211,6 +272,10 @@ on:
     - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
+      publication-commit:
+        description: Protected merge SHA supplied by automated tag continuation
+        type: string
+        required: false
       retire-unpublished:
         description: Retire only owned untouched unpublished intent
         type: boolean
@@ -241,7 +306,7 @@ node --input-type=module -e "import {readFileSync} from 'node:fs'; import {inspe
 
 Apply the same one-time conversion wherever consumer tests assert a private workflow's step names, including Rust workflow guards. Do not delete those checks without replacing them with caller assertions. The publisher implementation's regressions live in pm-ops and do not get copied back into consumers.
 
-Preserve its current alert by adding the npm script `"release:alert": "bash scripts/alert-on-release-failure.sh"` in the same migration PR. The package's current `changelog:full`, `changelog:check` and `release:notes` scripts remain the pm-changelog contract. The other npm packages use `templates/release-caller.yml`, adding only their documented inputs and any existing approval expression.
+Preserve its current alert by adding the npm script `"release:alert": "bash scripts/alert-on-release-failure.sh"` in the same migration PR. The package's current `changelog:full`, `changelog:check` and `release:notes` scripts remain the pm-changelog contract. For other npm packages, use the same dispatch input when adopting `templates/release-caller.yml`, together with the documented inputs and any existing approval expression.
 
 Exact pm-rust caller after the same pin substitutions:
 
@@ -253,6 +318,10 @@ on:
     - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
+      publication-commit:
+        description: Protected merge SHA supplied by automated tag continuation
+        type: string
+        required: false
       retire-unpublished:
         description: Retire only owned untouched unpublished intent
         type: boolean
@@ -281,7 +350,7 @@ jobs:
       bun-verify: false
 ```
 
-Rust keeps its justfile recipes and existing approval guard. It publishes a GitHub Release only; no npm package or new crate registry target is invented. The caller permissions are the ceiling for the shared workflow; the GitHub-only path does not perform an npm OIDC exchange. Because a called workflow can keep or reduce the caller's permissions, the caller template grants `issues: write` up front to meet that ceiling for the nested `alert` job, even for callers whose alert hook stays empty.
+Rust keeps its justfile recipes and repository approval guard. The GitHub-only path publishes a verified ancestor directly. The example declares `publication-commit` to satisfy the continuation caller contract. The caller template grants `issues: write` for the nested `alert` job, including for callers whose alert hook stays empty.
 
 After pm-csv and pm-rust pass their own unchanged gates and a controlled daily-release run, migrate the remaining approved packages in waves. Keep unapproved packages disabled. Verify actual npm/GitHub publication, exact tag/provenance commit, Bun acceptance, alerts and retry behavior separately from local tests. Local gates do not establish live trusted-publisher acceptance.
 
@@ -312,6 +381,118 @@ coordinate predates that attempt. It never publishes, tags or deletes that
 version. Missing, invalid or newer publication timestamps retain the existing
 refusal: they cannot distinguish an unrelated artifact from delayed provenance
 for this release.
+
+### Interrupted candidate refresh
+
+Before refreshing an open PR, the request job disables auto-merge and appends a
+workflow-authored comment with the previous receipt, both branch heads, the
+preparation run, the immutable artifact ID and the prepared heads of any
+superseded PRs. It verifies the journal and
+checks again that auto-merge is disabled before the leased push. The probe
+selects the previous receipt if the push never happened. It selects the
+journaled replacement when the lease lands and refuses an unrelated open head
+even if someone removed the description markers.
+
+The request and scheduled recovery check that live main still matches the
+prepared base. They read live main, the PR and all journal pages together
+before requesting exact-head squash. They verify the downloaded
+manifest, release notes and packed package against the selected receipt. The
+request confirms the initial receipt before reading review threads, so recovery
+can select the PR if cleanup fails. Both paths require a complete review-thread
+read before resolving eligible bot-only threads. Both jobs retry each resolution
+up to three times and require GitHub to confirm it before proceeding to squash. Each attempt rechecks the thread
+and confirms the PR is still open, unmerged, and at the prepared head before
+resolving it. A human reply skips resolution. A failed thread or PR read uses
+the same retry budget.
+GitHub handles the read and resolution as separate requests. Scheduled recovery
+repeats the request if squash auto-merge is still disabled. The journal stays
+available through merge.
+Reconciliation and operator retirement use the authenticated receipt for the
+merged head even when the description names the previous candidate. Staging,
+receipt selection and squash confirmation leave the description available for
+maintainer notes. Journaled publication and retirement append their final status
+to the same PR conversation. A retirement recorded while a PR is open applies
+when the PR closes unmerged.
+If the PR merges first, reconciliation checks the merge for publication. An
+explicit retirement of a verified unpublished merge records its exact merge SHA.
+Rerunning only the request uses the attempt from the successful preparation outputs.
+
+For an active-intent inventory, include workflow-authored comments alongside
+legacy receipts in PR descriptions. A description-only count is a lower bound.
+Check the recorded repository, PR, branch, candidate head and exact merge when
+classifying each receipt. Exclude an archived candidate only with exact-head
+terminal proof. For large histories, the workflow batches archived PRs and their
+comment pages. It re-reads each live candidate before acting. Unreadable or incomplete pages block the inventory.
+A terminal receipt stays terminal after a caller workflow rename. Active candidates
+still require the current caller identity.
+
+### Receipt transition matrix
+
+The probe uses workflow-authenticated receipts from the same repository,
+caller and release branch. The following tables apply to each observed
+receipt and to the set of receipts found on a run.
+
+| Fact | States |
+| --- | --- |
+| PR | Open, merged with an exact merge SHA, or closed without merge |
+| Head | Prepared head H, or a staged target J authenticated by a journal from H. A head outside the receipt and journal is refused. |
+| Outgoing push from the current head | None, in flight, expired with the exact ref verified, or expired without that proof |
+| Supersession | No record, legacy PR number only, exact predecessor head, recorded source of a landed target, or a different head |
+| Preparation artifact | Available for verification, missing or expired, or unread for inventory and explicit retirement |
+
+| Inventory | Decision |
+| --- | --- |
+| Empty | No pending release. A tag dispatch requires an active receipt. |
+| One active receipt | Select it and verify its current source and publication evidence. |
+| Multiple receipts | Only a unique open or merged successor can lead. It must record each other active PR at its current head or at a journaled source of that head. A merged predecessor always requires independent reconciliation. |
+| No unique successor | Refuse ambiguous intent. A legacy number-only plan never identifies a leader among competing receipts. |
+
+The ordinary probe excludes closed-unmerged receipts. The operator probe
+also sees them and can retire a manually closed PR. An open successor can lead
+ordinary recovery after a predecessor's staged H-to-J push lands. With
+competing receipts, operator retirement requires a merged successor. A merged
+successor can lead either probe after that same advance. Supersession cleanup still requires the predecessor to be open at the
+exact head recorded by a successor with confirmed squash auto-merge or a
+merge. A predecessor that moved to J stays untouched by that cleanup. Each
+write rechecks the successor and predecessor.
+
+| Outgoing lease from the current head | Retirement for open, merged, and closed-unmerged PRs |
+| --- | --- |
+| None, including at a landed target with no further push staged | Eligible for exact-head retirement |
+| In flight | Hold retirement |
+| Expired, remote ref missing or different | Hold retirement |
+| Expired, remote ref still at the current head | Eligible for exact-head retirement |
+
+A merged retirement also requires the exact merge SHA. All retirements require
+the applicable publication checks. An interrupted retirement of an open PR is
+recorded before closing it. The close rechecks the head, lease and retirement
+record. A push from the current head can expire more than 24 hours after
+GitHub recorded its journal entry. This covers the hosted request job's
+maximum token lifetime and time for an interrupted receive to settle. A new
+request-job attempt renews an unused lease.
+
+| Ordinary probe at an open head with a staged push | Decision |
+| --- | --- |
+| Available artifact, current `main` equals the prepared base | Pending. Skip fresh preparation. Resume squash only after the push lands or its lease expires and the exact ref is verified. |
+| Available artifact, current `main` has advanced | Fresh preparation can refresh the PR under the exact head lease. |
+| Missing artifact, trigger behind current `main` or lease still unverified | Hold. |
+| Missing artifact, trigger at current `main` and expired lease verified | Verify that the exact candidate has no live publication, retire it, and admit fresh preparation. |
+
+Explicit retirement can proceed without the original preparation artifact.
+If an in-flight lease holds retirement and `main` has advanced, an open PR
+can still admit fresh preparation under the exact head lease. A manually
+closed or merged PR stays on hold until the lease check passes. Publication
+and resumption require the original preparation artifact. Fresh preparation
+can reuse a retired branch only under its exact head lease.
+
+| Release action | Required evidence |
+| --- | --- |
+| Arm protected squash | Owned open PR at the verified receipt head, current prepared base, and the downloaded artifact. Every outgoing lease from that head has settled. The final GitHub snapshot includes the journal timestamps and the branch target. |
+| Disable auto-merge | An owned open PR at the exact receipt head with a live auto-merge request. Confirm the same PR remains open, unmerged, and unarmed before writing retirement. |
+| Retire or close | Exact retirement evidence and a settled outgoing lease. Closing also requires an open PR and confirmation that retirement was recorded. |
+| Resolve review threads | Fresh open PR ownership and the expected head, plus a complete recheck of the bot-only thread before the mutation. |
+| Publish or reconcile publication | An exact merged receipt and the corresponding publication decision from fresh evidence. |
+| Dispatch exact-commit publication | An owned merged receipt that matches the exact dispatch commit, with caller workflow, ancestry and tag checks. |
 
 ### Operator retirement
 

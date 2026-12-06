@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026.12.6 - 2026-12-06
+
+No tracked changes.
+
+## 2026.12.5 - 2026-12-05
+
+### Fixed
+
+- Release archiving follow-ups: padded suffix tags, retirement artifacts across rerun attempts, cutoff equality test ([ops-release-archiving-367](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-archiving-367.toon))
+- Archive orphaned Daily Release candidates after retirement ([ops-release-orphaned-candidate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-orphaned-candidate.toon))
+
+## 2026.12.4 - 2026-12-04
+
+No tracked changes.
+
+## 2026.12.3 - 2026-12-03
+
+### Fixed
+
+- Verify the clean trusted release-tool build before daily release planning ([ops-b2bs](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-b2bs.toon))
+
+### Dependencies
+
+- Bump cross-spawn from 7.0.6 to 7.1.2 ([#360](https://github.com/unbraind/pm-ops/pull/360))
+
 ## 2026.11.27 - 2026-11-27
 
 ### Fixed

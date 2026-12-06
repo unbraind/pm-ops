@@ -3,10 +3,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, validateReleaseCandidate,
+import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, releaseTagSpellings, sameReleaseTagCoordinate, validateReleaseCandidate,
   verifyReleaseHandoff, type ReleaseCandidate, type ContinuationEvidence } from "../release-continuation.ts";
 
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
+
+test("release tag equivalence covers independent month, day and numeric suffix padding", () => {
+  for (const suffixes of [[""], ["-2", "-02"], ["-0", "-00"], ["-12"]]) {
+    const expected = new Set(["", "v"].flatMap(prefix => ["1", "01"].flatMap(month => ["6", "06"].flatMap(day =>
+      suffixes.map(suffix => `${prefix}2026.${month}.${day}${suffix}`)))));
+    for (const tag of expected) assert.deepEqual(new Set(releaseTagSpellings(tag)), expected);
+  }
+  assert.deepEqual(releaseTagSpellings("nightly"), []);
+});
+
+test("observed suffix coordinates match arbitrary padding without losing numeric precision", () => {
+  assert.equal(sameReleaseTagCoordinate("2026.11.6-2", "v2026.11.06-00002"), true);
+  assert.equal(sameReleaseTagCoordinate("v2026.11.06-00002", "2026.11.6-2"), true);
+  assert.equal(sameReleaseTagCoordinate("2026.11.6-9007199254740993", "v2026.11.06-9007199254740992"), false);
+  assert.equal(sameReleaseTagCoordinate("2026.11.6", "v2026.11.06-0"), false);
+  assert.equal(sameReleaseTagCoordinate("nightly", "nightly"), false);
+});
 
 test("Cargo version discovery stays inside the package table and accepts indentation", () => {
   assert.equal(cargoPackageVersion('[package]\n  version = "2026.11.6"\n[dependencies]\nversion="9"'), "2026.11.6");
@@ -185,15 +202,21 @@ test("candidate validation refuses malformed persisted intent before effects and
 });
 
 
-test("advanced main strands unpublished bytes but permits already-attested repair without republishing", () => {
+test("advanced main admits only the merge trigger for new npm publication and permits attested repair", () => {
   const c = candidateFixture(), e = evidenceFixture();
-  for (const change of [(e: ContinuationEvidence) => { e.mainSha = "9".repeat(40); }, (e: ContinuationEvidence) => { e.triggerSha = "9".repeat(40); }]) {
-    change(e); assert.equal(decideReleaseContinuation(c, e), "stranded");
-  }
+  e.mainSha = "9".repeat(40);
+  assert.throws(() => decideReleaseContinuation(c, e), /Cannot prove.*ancestry/);
+  e.mergeIsAncestorOfMain = true;
+  assert.equal(decideReleaseContinuation(c, e), "publish");
+  e.triggerSha = e.mainSha;
+  assert.equal(decideReleaseContinuation(c, e), "resume");
+  assert.equal(decideReleaseContinuation({ ...c, npmPublish: false }, e), "publish");
   e.registry = "verified"; assert.equal(decideReleaseContinuation(c, e), "recover");
   e.registry = "absent"; e.tagSha = e.pr.mergedSha;
+  assert.equal(decideReleaseContinuation(c, e), "resume");
+  e.releaseSha = e.tagSha;
   assert.throws(() => decideReleaseContinuation(c, e), /operator reconciliation/);
-  e.tagSha = null; e.attempted = true;
+  e.releaseSha = null; e.tagSha = null; e.attempted = true;
   assert.throws(() => decideReleaseContinuation(c, e), /ambiguous/);
 });
 
@@ -206,6 +229,13 @@ test("behind-base squash merges retire only untouched unpublished receipts, incl
       assert.throws(() => decideReleaseContinuation(candidateFixture(), { ...e, ...evidence }), /operator reconciliation|identity disagrees/);
     }
   }
+  for (const npmLifecycle of [true, false, "unknown"] as const) validateReleaseCandidate({ ...candidateFixture(), npmLifecycle });
+  assert.throws(() => validateReleaseCandidate({ ...candidateFixture(), npmLifecycle: "disabled" } as unknown as ReleaseCandidate), /Malformed/);
+  for (const npmLifecycleConfigured of [true, false, "unknown"] as const) {
+    validateReleaseCandidate({ ...candidateFixture(), npmLifecycle: false, npmLifecycleConfigured });
+  }
+  assert.throws(() => validateReleaseCandidate({ ...candidateFixture(), npmLifecycleConfigured: false } as ReleaseCandidate), /Malformed/);
+  assert.throws(() => validateReleaseCandidate({ ...candidateFixture(), npmLifecycle: false, npmLifecycleConfigured: "disabled" } as unknown as ReleaseCandidate), /Malformed/);
   const legacy = candidateFixture(); delete legacy.toolsSha; validateReleaseCandidate(legacy);
 });
 
@@ -214,6 +244,8 @@ test("schema-one caller digests preserve English receipts and agree across proce
   const inputs = { "npm-publish": true, "node-version": "22", "npm-project-dir": ".", "release-files": "package.json", postgres: false, "post-release-script": "" };
   const legacy = releaseDigest(JSON.stringify(Object.entries(inputs).sort(([a], [b]) => a.localeCompare(b, "en"))));
   assert.equal(releaseConfigDigest(inputs), legacy);
+  assert.equal(releaseConfigDigest({ ...inputs, "npm-script-shell": "" }), legacy);
+  assert.notEqual(releaseConfigDigest({ ...inputs, "npm-script-shell": "/bin/bash" }), legacy);
   for (const locale of ["en_US.UTF-8", "th_TH.UTF-8", "sv_SE.UTF-8"]) {
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", 'import{releaseConfigDigest}from"./release-continuation.ts";process.stdout.write(releaseConfigDigest(JSON.parse(process.argv[1])));', JSON.stringify(inputs)], {
       cwd: new URL("..", import.meta.url), encoding: "utf8", env: { PATH: process.env.PATH, LANG: locale, LC_ALL: locale },

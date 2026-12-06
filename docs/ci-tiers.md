@@ -12,6 +12,7 @@ Superseded PR runs cancel across all jobs. Extra platform jobs keep their names.
 | Typecheck, lint, duplication, docstrings | — | yes | — | full gate |
 | Coverage: 100% statements/lines/branches/functions | — | quick | — | full |
 | Production and release-tool audits | — | yes | — | full gate |
+| [Root dev dependency audit](dependency-contract.md#development-audit-in-pr-ci) | — | yes | Node 26 | — |
 | Pack file list / dry-run | — | yes | both | full gate |
 | Changelog, sections, date, publish attestation | — | yes | both | full gate |
 | Lifecycle policy / tracker schema | — | yes | both | full gate |

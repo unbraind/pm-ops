@@ -1,0 +1,13 @@
+id: ops-release-hook-minor-followup
+title: Harden release-hook audit edge cases and test controls
+description: Track eight Minor findings in shell and npm release-hook auditing and its test controls.
+type: Issue
+status: open
+priority: 3
+tags[2]: "area:release","gh:unbraind/pm-ops#359"
+created_at: "2026-12-02T11:55:55.370Z"
+updated_at: "2026-12-02T11:55:55.370Z"
+author: codex-agent
+repro_steps: "Use the shell and npm fixture inputs linked from the GitHub issue. Exercise the audit, hook preparation, and diagnostic assertions."
+expected_result: "Audits preserve the release context and shell argument boundaries, and fixtures prove the intended execution path under a stable locale."
+body: ""
