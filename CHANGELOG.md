@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the codeql-actions group across 1 directory with 2 updates
+
 ## 2026.12.6 - 2026-12-06
 
 No tracked changes.
