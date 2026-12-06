@@ -1,0 +1,38 @@
+id: ops-retire-unpublished-auto-merge
+title: Retire unpublished release candidates with or without auto-merge
+description: ""
+type: Issue
+status: open
+priority: 2
+tags[2]: "area:release","gh:unbraind/pm-ops#373"
+created_at: "2026-12-06T07:12:26.014Z"
+updated_at: "2026-12-06T07:31:17.643Z"
+author: codex-sol
+repro_steps: Run retire-unpublished for a stale open release pull request with auto-merge on or off.
+resolution: "Gate cancellation on live auto-merge and grant contents write only to reconcile for the GraphQL mutation. Confirm disarm, write the receipt while the PR is discoverable, and close."
+expected_result: Retirement uses an admitted transition and the workflow token can perform the required mutation.
+comments[10]{created_at,author,text}:
+  "2026-12-06T07:12:28.828Z",codex-sol,"Issue 373 reproduced in caller runs 47607971668, 47608097350 and 47612891742. Plan: gate disable-auto on fresh PR state, preserve exact-head and lease checks, and replay both auto-merge states under the documented job permissions."
+  "2026-12-06T07:15:44.176Z",codex-sol,"Permission decision: keep reconcile at contents: read and pull-requests: write. GitHub documents pull-requests write for REST Update a pull request, including state: closed (https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request). Armed PRs close after retirement and lease admission, and the same closed, unmerged head must read back unarmed before the receipt write. Unarmed PRs keep receipt-before-close. No caller permission or input changes."
+  "2026-12-06T07:16:12.888Z",codex-sol,"Independent revert proofs: with the original adapter, the unarmed replay fails on an unwanted GraphQL mutation, the armed replay fails because the receipt precedes a closed unarmed read-back, and the generated matrix rejects the permissive open-only guard. Independently changing reconcile to pull-requests: read or contents: write makes the workflow structure test fail on the corresponding scope. Restored all production code and permissions."
+  "2026-12-06T07:18:44.840Z",codex-sol,"Updated three existing integration replays that expected the former GraphQL command: interrupted refresh, configuration drift, and a refused close. All three independently fail with the original adapter and restored workflow."
+  "2026-12-06T07:20:26.811Z",codex-sol,"Linked test commands passed through pm test --run --progress: release continuation 457/457 and workflow structure and permissions 60/60, with zero skipped. The matrix covers 271449 generated rows. Live permission evidence: all three caller logs show Contents read and PullRequests write before the refused GraphQL mutation. No caller contract change. Ready for exact-head PR CI."
+  "2026-12-06T07:23:05.063Z",codex-sol,Initial PR head 8001d0c reached the Node 26 lint gate. CI refused loose inequality in live fact normalization and flagged fixture assignments across await. Replaced the normalization with Boolean and kept fixture observations in explicit objects. Rerunning the linked continuation suites.
+  "2026-12-06T07:23:36.907Z",codex-sol,Targeted lint passed for the two changed TypeScript files. The linked release continuation suites passed again (457/457 with no skips). The existing workflow-shape and least-privilege assertions are unchanged.
+  "2026-12-06T07:29:29.884Z",codex-sol,"Review on de48de9 found a valid scheduled-retry gap: close-first loses active discovery if the receipt write fails. Use the other permitted solution: add contents write only to reconcile for GitHub GraphQL disablePullRequestAutoMerge, then read back the same open, unmerged, disabled head, write the receipt, and close. All three original read-scope logs failed; a public job using the same gh mutation with GITHUB_TOKEN, Contents write and PullRequests write succeeded at https://github.com/Avunu/frappe-nix/actions/runs/47437478386/job/145406237767. The caller already grants contents write, so its contract is unchanged."
+  "2026-12-06T07:29:30.859Z",codex-sol,"Additional revert proofs: original reconcile contents read fails the updated structural assertion. Reinstating close-first fails the armed read-before-receipt replay and leaves the PR closed on an injected receipt POST failure, failing the scheduled discovery regression. The original matrix and unarmed revert proofs still apply."
+  "2026-12-06T07:31:15.278Z",codex-sol,"After resolving the scheduled-retry finding, release continuation passed 458/458 and workflow structure and permissions passed 60/60 through the linked pm tests, with no skips. Targeted lint passed. The added scheduled replay verifies one disarm, a failed receipt write with the PR left open, then automatic retirement and close without repeating the mutation."
+files[4]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  scripts/release-continuation.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-reporter=tap test/release-continuation.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-06T07:15:45.263Z",local_mutation,fix/retire-unpublished-auto-merge
+  node --test --test-reporter=tap test/daily-release-workflow.test.ts test/release-permissions-docs.test.ts,project,codex-sol,"2026-12-06T07:15:45.263Z",local_mutation,fix/retire-unpublished-auto-merge
+docs[2]{path,scope}:
+  docs/release-migration.md,project
+  docs/reusable-release.md,project
+github_number: 373
+github_url: "https://github.com/unbraind/pm-ops/issues/373"
+body: ""
