@@ -469,13 +469,16 @@ export interface ReceiptTransitionFacts {
   artifact?: "available" | "missing";
 }
 
+const retirementNotConfirmed = "Release receipt retirement was not confirmed before closure";
+
 type ReceiptTransitionRequest =
   | { operation: "probe"; operator: boolean }
   | { operation: "retired-branch"; branch: string; head: string; verifiedRetirement: boolean;
       botReleaseCommits: boolean; commitCount: number; mainAncestor: boolean; tagExists: boolean; beforeRetirement: boolean }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
   | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
-  | { operation: "effect"; action: "arm-squash" | "close" | "resolve-threads" | "disable-auto" | "record-preparation" }
+  | { operation: "effect"; action: "arm-squash" | "resolve-threads" | "disable-auto" | "record-preparation" }
+  | { operation: "effect"; action: "close"; retirementConfirmed: boolean }
   | { operation: "effect"; action: "publish" | "reconcile-publication" | "complete"; continuation: ContinuationAction }
   | { operation: "effect"; action: "dispatch"; commit: string };
 
@@ -516,6 +519,7 @@ export function decideReceiptTransition(receipts: readonly ReceiptTransitionFact
       case "arm-squash":
       case "close":
         if (receipt.lease !== "none" && receipt.lease !== "expired-verified") return { kind: "hold", reason: "staged-push" };
+        if (request.action === "close" && !request.retirementConfirmed) return { kind: "refuse", reason: retirementNotConfirmed };
         allowed = receipt.state === "open" && (request.action === "close" || receipt.artifact === "available");
         break;
       case "disable-auto":
@@ -984,16 +988,18 @@ async function closeRetiredCandidate(pr: RestPr, repository: string, retirement:
   const sameHead = (live: RestPr) => ownsContinuationPr(identity(live), repository, "main")
     && live.head.ref === pr.head.ref && live.head.sha === pr.head.sha && !live.merged;
   if (assertSuccessor) await assertSuccessor();
-  let lease: PushLease = "none";
+  let lease: PushLease = "none", journalConfirmed = false;
   if (journal || retirementCheck) {
     const comments = await workflowCommentRecords(pr, repository, api);
     if (retirementCheck) lease = await assertRetirementLease(pr, repository, comments, retirementCheck.checkedAt, api, retirement, retirementCheck.requireExpiredLease);
-    if (journal && !comments.some(comment => comment.body === retirement)) throw new Error("Release receipt retirement was not confirmed before closure");
+    if (journal) journalConfirmed = comments.some(comment => comment.body === retirement);
   }
   const live = await api(path) as RestPr;
-  if (!sameHead(live) || (retirementCheck?.requireDisabled && live.auto_merge !== null)
-    || decideReceiptTransition([{ ...receiptTransitionFacts(live), receiptHead: pr.head.sha, lease }], { operation: "effect", action: "close" }).kind !== "allow") {
-    throw new Error("Release head changed before retirement closure");
+  const decision = decideReceiptTransition([{ ...receiptTransitionFacts(live), receiptHead: pr.head.sha, lease }],
+    { operation: "effect", action: "close", retirementConfirmed: journal ? journalConfirmed : live.body === retirement });
+  if (!sameHead(live) || (retirementCheck?.requireDisabled && live.auto_merge !== null) || decision.kind !== "allow") {
+    throw new Error(decision.kind === "refuse" && decision.reason === retirementNotConfirmed
+      ? decision.reason : "Release head changed before retirement closure");
   }
   await api(path, "PATCH", { state: "closed" });
   const closed = await api(path) as RestPr;

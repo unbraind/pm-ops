@@ -1270,19 +1270,36 @@ jobs:
           for ((page_number = 1; page_number <= 50; page_number++)); do
             args=(-f query="$query" -F o="$owner" -F r="$repo" -F n="$pr_number")
             if [[ -n "$cursor" ]]; then args+=(-f endCursor="$cursor"); fi
-            page="$(gh api graphql "${args[@]}" \
-              --jq '.data.repository.pullRequest.reviewThreads
-                | if (.nodes | type) != "array" then error("Incomplete review threads") else . end
-                | (.pageInfo // empty | @json),
-                  (.nodes[]
-                  | select(.isResolved==false)
-                  | select(.comments.totalCount ==
-                           ([.comments.nodes[]?] | length))
-                  | select(.comments.nodes | length > 0)
-                  | select(all(.comments.nodes[];
-                      .author.__typename == "Bot" and
-                      (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-                  | .id)')"
+            page_read=false
+            for attempt in 1 2 3; do
+              if page="$(gh api graphql "${args[@]}" \
+                --jq '.data.repository.pullRequest.reviewThreads
+                  | if (.nodes | type) != "array" then error("Incomplete review threads") else . end
+                  | if any(.nodes[]; type != "object"
+                      or (.id | type != "string" or length == 0)
+                      or (.isResolved | type != "boolean")
+                      or (.comments.totalCount | type != "number")
+                      or (.comments.nodes | type != "array"))
+                    then error("Unreadable review thread entry") else . end
+                  | (.pageInfo // empty | @json),
+                    (.nodes[]
+                    | select(.isResolved==false)
+                    | select(.comments.totalCount ==
+                             ([.comments.nodes[]?] | length))
+                    | select(.comments.nodes | length > 0)
+                    | select(all(.comments.nodes[];
+                        .author.__typename == "Bot" and
+                        (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+                    | .id)')"; then
+                page_read=true
+                break
+              fi
+              if [[ "$attempt" -lt 3 ]]; then sleep "$attempt"; fi
+            done
+            if [[ "$page_read" != true ]]; then
+              echo "::error::Could not read review-thread page $page_number for release PR #$pr_number" >&2
+              exit 1
+            fi
             # The first line is pagination metadata. Thread IDs are used only
             # after the final page has been confirmed.
             page_info="${page%%$'\n'*}"
@@ -1431,19 +1448,36 @@ jobs:
           for ((page_number = 1; page_number <= 50; page_number++)); do
             args=(-f query="$query" -F o="$owner" -F r="$repo" -F n="$pr_number")
             if [[ -n "$cursor" ]]; then args+=(-f endCursor="$cursor"); fi
-            page="$(gh api graphql "${args[@]}" \
-              --jq '.data.repository.pullRequest.reviewThreads
-                | if (.nodes | type) != "array" then error("Incomplete review threads") else . end
-                | (.pageInfo // empty | @json),
-                  (.nodes[]
-                  | select(.isResolved==false)
-                  | select(.comments.totalCount ==
-                           ([.comments.nodes[]?] | length))
-                  | select(.comments.nodes | length > 0)
-                  | select(all(.comments.nodes[];
-                      .author.__typename == "Bot" and
-                      (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
-                  | .id)')"
+            page_read=false
+            for attempt in 1 2 3; do
+              if page="$(gh api graphql "${args[@]}" \
+                --jq '.data.repository.pullRequest.reviewThreads
+                  | if (.nodes | type) != "array" then error("Incomplete review threads") else . end
+                  | if any(.nodes[]; type != "object"
+                      or (.id | type != "string" or length == 0)
+                      or (.isResolved | type != "boolean")
+                      or (.comments.totalCount | type != "number")
+                      or (.comments.nodes | type != "array"))
+                    then error("Unreadable review thread entry") else . end
+                  | (.pageInfo // empty | @json),
+                    (.nodes[]
+                    | select(.isResolved==false)
+                    | select(.comments.totalCount ==
+                             ([.comments.nodes[]?] | length))
+                    | select(.comments.nodes | length > 0)
+                    | select(all(.comments.nodes[];
+                        .author.__typename == "Bot" and
+                        (.author.login | IN("sourcery-ai", "cubic-dev-ai", "coderabbitai"))))
+                    | .id)')"; then
+                page_read=true
+                break
+              fi
+              if [[ "$attempt" -lt 3 ]]; then sleep "$attempt"; fi
+            done
+            if [[ "$page_read" != true ]]; then
+              echo "::error::Could not read review-thread page $page_number for release PR #$pr_number" >&2
+              exit 1
+            fi
             # The first line is pagination metadata. Thread IDs are used only
             # after the final page has been confirmed.
             page_info="${page%%$'\n'*}"

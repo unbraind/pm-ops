@@ -134,7 +134,8 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
       if (args !== lastMergeArgs) {
         lastMergeArgs = args;
         const last = args.split("\n").at(-1)!.split(" ");
-        if (last[2] === String(f.pr.number)) {
+        const repoIndex = last.indexOf("--repo");
+        if (last[2] === String(f.pr.number) && repoIndex >= 0 && last[repoIndex + 1] === f.c.repository) {
           if (last.includes("--disable-auto") && !control.ignoreDisable) f.pr.auto_merge = null;
           const headIndex = last.indexOf("--match-head-commit");
           if (last.includes("--auto") && last.includes("--squash") && headIndex >= 0
@@ -163,21 +164,25 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
   finally { Object.assign(globalThis, { fetch: originalFetch }); for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true, force: true }); }
 }
 
-test("the merge fixture changes only the named PR at the requested squash head", async () => {
+test("the merge fixture changes only the named repository and PR at the requested squash head", async () => {
   await withAdapter(async f => {
     const squash = "--auto --squash --match-head-commit ";
     const wrongHead = "3".repeat(40);
-    for (const [number, args, expected] of [
-      [43, squash + f.pr.head.sha, null],
-      [42, squash + wrongHead, null],
-      [42, "--auto --squash --match-head-commit", null],
-      [42, squash + f.pr.head.sha, "squash"],
-      [43, "--disable-auto", "squash"],
-      [42, "--disable-auto", null],
+    for (const [number, repository, args, expected] of [
+      [43, f.c.repository, squash + f.pr.head.sha, null],
+      [42, f.c.repository, squash + wrongHead, null],
+      [42, f.c.repository, "--auto --squash --match-head-commit", null],
+      [42, "foreign/package", squash + f.pr.head.sha, null],
+      [42, "", squash + f.pr.head.sha, null],
+      [42, f.c.repository, squash + f.pr.head.sha, "squash"],
+      [43, f.c.repository, "--disable-auto", "squash"],
+      [42, "foreign/package", "--disable-auto", "squash"],
+      [42, f.c.repository, "--disable-auto", null],
     ] as const) {
-      appendFileSync(join(f.root, "merge-args"), `pr merge ${number} --repo ${f.c.repository} ${args}\n`);
+      const flags = repository ? "--repo " + repository + " " : "";
+      appendFileSync(join(f.root, "merge-args"), `pr merge ${number} ${flags}${args}\n`);
       await githubApi(`repos/${f.c.repository}/pulls/${f.pr.number}`);
-      assert.equal(f.pr.auto_merge?.merge_method ?? null, expected, `PR ${number} ${args}`);
+      assert.equal(f.pr.auto_merge?.merge_method ?? null, expected, `PR ${number} ${repository} ${args}`);
     }
   });
 });
@@ -2228,7 +2233,8 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
     const settled = receipt.lease === "none" || receipt.lease === "expired-verified";
     const actions = [
       [{ action: "arm-squash" }, open && settled && receipt.artifact === "available"],
-      [{ action: "close" }, open && settled],
+      [{ action: "close", retirementConfirmed: true }, open && settled],
+      [{ action: "close", retirementConfirmed: false }, false],
       [{ action: "resolve-threads" }, open],
       [{ action: "record-preparation" }, open],
       [{ action: "dispatch", commit: mergeSha }, merged],
@@ -2257,7 +2263,7 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
     assert.equal(decideReceiptTransition(facts, { operation: "effect", action: "arm-squash" }).kind, "refuse");
     rows++;
   }
-  assert.equal(rows, 271449);
+  assert.equal(rows, 271449 + 4 * first.length);
 });
 
 test("receipt transition matrix enumerates orphaned candidate archive and refusal", () => {
@@ -3368,6 +3374,33 @@ test("a merged retirement requires the same exact merge before and after the jou
     process.env.RETIRE_UNPUBLISHED = "false";
     assert.match(await probeOutput(f), /action=publish/);
   });
+});
+
+test("legacy supersession refuses to close after its confirmed retirement body is replaced", async () => {
+  const f = remoteFixture(), target = supersededPr(f.pr);
+  let patchedBody = false, readsAfterWrite = 0, closeWrites = 0;
+  const edited = "Maintainer edited the description";
+  const api: ReleaseApi = async (path, method, body) => {
+    if (path.endsWith("/pulls/42")) return structuredClone(f.pr);
+    if (method === "POST") return {};
+    assert.ok(path.endsWith("/pulls/41"), path);
+    if (method === "PATCH") {
+      const patch = body as { state?: string; body?: string };
+      if (patch.body !== undefined) patchedBody = true;
+      if (patch.state === "closed") closeWrites++;
+      Object.assign(target, patch);
+    } else if (patchedBody && ++readsAfterWrite === 2) {
+      target.body = edited;
+    }
+    return structuredClone(target);
+  };
+  await assert.rejects(closeSuperseded([41], 42, f.c.repository, api),
+    (error: unknown) => error instanceof Error && error.cause instanceof Error
+      && error.cause.message === "Release receipt retirement was not confirmed before closure");
+  assert.equal(readsAfterWrite, 2);
+  assert.equal(closeWrites, 0);
+  assert.equal(target.state, "open");
+  assert.equal(target.body, edited);
 });
 
 test("legacy supersession retry retains its retired receipt and rejects a different successor", async () => {
