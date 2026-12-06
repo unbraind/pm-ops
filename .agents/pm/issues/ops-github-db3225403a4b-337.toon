@@ -1,0 +1,37 @@
+id: ops-github-db3225403a4b-337
+title: Release reconciliation reports a CLEAN PR as settling after a forbidden squash request
+description: "GH issue #337: https://github.com/unbraind/pm-ops/issues/337 · author @unbraind · created 2026-11-29T13:36:04Z · updated 2026-11-29T13:36:25Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#337","github_author:unbraind"
+created_at: "2026-11-29T13:36:04Z"
+updated_at: "2026-12-06T23:13:29.780Z"
+author: pm-github
+repro_steps: "Replay an owned CLEAN candidate with green required checks and a persisted receipt. Reject protected squash, then run hourly reconciliation with squash disabled."
+expected_result: Report the disabled squash merge setting and preserve the receipt.
+actual_result: The probe reports CLEAN as still settling and can emit another squash retry.
+comments[2]{created_at,author,text}:
+  "2026-12-06T23:09:23.095Z",codex-sol,"Reused the imported record from the pending gated issue sync. Revert proof: restoring the main adapter leaves the synthetic protected squash rejected and its journal intact, but the next CLEAN probe returns still settling instead of failing. Restoring the fix reports the disabled squash setting, leaves the receipt unchanged and resumes eligibility after the setting is re-enabled."
+  "2026-12-06T23:13:18.567Z",codex-sol,"Pinned pm ran the named adapter file: 438 passed, zero failed or skipped. The generated matrix preserves wait and failure diagnoses. Lint, typecheck and test TypeScript checks passed. The changelog check is a final pre-push gate."
+files[2]{path,scope}:
+  scripts/release-continuation.ts,project
+  test/release-continuation-adapter.test.ts,project
+tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-06T23:09:53.236Z",local_mutation,fix/release-diagnose-disabled-squash-337
+  npm run lint,project,codex-sol,"2026-12-06T23:10:06.888Z",local_mutation,fix/release-diagnose-disabled-squash-337
+  npm run typecheck,project,codex-sol,"2026-12-06T23:10:20.156Z",local_mutation,fix/release-diagnose-disabled-squash-337
+  "npm run changelog:check",project,codex-sol,"2026-12-06T23:10:31.665Z",local_mutation,fix/release-diagnose-disabled-squash-337
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-29T13:36:04Z"
+github_link_only: false
+github_number: 337
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-29T13:36:25Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/337"
+body: "An hourly Daily Release reconciliation can report a clean PR as waiting for checks after GitHub has already rejected its protected squash request. This affects repositories where squash is disabled.\n\nReproduced with synthetic GitHub responses on v2026.11.22 and on main at `e5c9fd92c1877e70a66f8c61eee467f825cce475`. The sequence uses the production release adapter.\n\n1. Supply an open, owned, exact-head release PR with green required checks, an approved review and squash disabled.\n2. During `request`, accept and read back the candidate receipt. Have the GitHub CLI return the deterministic squash-method refusal. The request fails promptly after one attempt. The receipt persists on the PR and GitHub has no auto-merge request.\n3. With the same PR still open and CLEAN, call the reconciliation diagnosis with successful checks and zero waiting runs. It returns `still settling (merge state: CLEAN): inspect required checks and review decisions.` The diagnostic never reads the repository's allowed methods.\n\nReconciliation should identify the disabled merge method from current authoritative evidence. Pending and failing required checks still need their own diagnoses. Keep the receipt, protection and candidate verification intact. This reproduces the subsequent diagnosis in the shared adapter. The historical 30-minute retry loop was in the former package workflow.\n\n[Shared request and receipt readback](https://github.com/unbraind/pm-ops/blob/e5c9fd92c1877e70a66f8c61eee467f825cce475/scripts/release-continuation.ts#L525-L538) · [Wait diagnosis](https://github.com/unbraind/pm-ops/blob/e5c9fd92c1877e70a66f8c61eee467f825cce475/scripts/release-continuation.ts#L198-L215) · [Related pm-swarm issue](https://github.com/unbraind/pm-swarm/issues/51)\n\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-11-29T13:36:25Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-ops#250 - Free release runners while protected PR checks run [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"
