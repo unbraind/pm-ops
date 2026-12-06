@@ -186,6 +186,7 @@ test("request and refresh recovery execute the same guarded bot thread cleanup b
   try {
     writeFileSync(join(root, "gh"), `#!/bin/sh
 if [ "$2" != graphql ]; then
+  [ "$1" = api ] && [ "$#" = 2 ] && [ "$2" = "repos/$GITHUB_REPOSITORY/pulls/$RELEASE_PR_NUMBER" ] || exit 9
   case "$REVIEW_PREFLIGHT" in
     fail) exit 7 ;;
     incomplete) jq 'del(.merged)' "$REVIEW_FIXTURE/pull.json"; exit ;;
@@ -238,15 +239,24 @@ case "$4" in
   *) exit 9 ;;
 esac
 request=$(wc -l < "$REVIEW_FIXTURE/pages-read")
-if [ "$request" -gt 0 ]; then
-  expected=$(jq -r --argjson previous "$((request - 1))" '.[$previous].data.repository.pullRequest.reviewThreads.pageInfo.endCursor' "$REVIEW_FIXTURE/threads.json")
+page_index=$(wc -l < "$REVIEW_FIXTURE/pages-accepted")
+if [ "$page_index" -gt 0 ]; then
+  expected=$(jq -r --argjson previous "$((page_index - 1))" '.[$previous].data.repository.pullRequest.reviewThreads.pageInfo.endCursor' "$REVIEW_FIXTURE/threads.json")
   [ "\${12}" = "endCursor=$expected" ] || exit 9
 fi
 printf '%s\\n' "$request" >> "$REVIEW_FIXTURE/pages-read"
-payload=$(jq -ec --argjson request "$request" '.[$request]' "$REVIEW_FIXTURE/threads.json") || exit
+if [ "$REVIEW_PAGE" = "retry" ] && [ "$request" -eq 1 ]; then
+  payload=$(cat "$REVIEW_FIXTURE/invalid-page.json")
+else
+  payload=$(jq -ec --argjson index "$page_index" '.[$index]' "$REVIEW_FIXTURE/threads.json") || exit
+fi
 while [ "$#" -gt 1 ]; do
   if [ "$1" = "--jq" ]; then
-    printf '%s\\n' "$payload" | jq -r "$2"
+    if printf '%s\\n' "$payload" | jq -r "$2"; then
+      printf '%s\\n' "$page_index" >> "$REVIEW_FIXTURE/pages-accepted"
+    else
+      exit $?
+    fi
     exit
   fi
   shift
@@ -265,7 +275,7 @@ exit 9
     for (const [file, node] of [["live-thread", earlier], ["human-thread", excluded[0]], ["incomplete-thread", excluded[1]]] as const) {
       writeFileSync(join(root, file + ".json"), JSON.stringify({ data: { node: { ...node, id: earlier.id } } }));
     }
-    const page = (nodes: typeof excluded, hasNextPage: boolean, endCursor = "first-page") => ({
+    const page = (nodes: unknown[], hasNextPage: boolean, endCursor = "first-page") => ({
       data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } },
     });
     const first = page(Array.from({ length: 100 }, (_, index) => ({ ...excluded[index % excluded.length], id: `excluded-${index}` })), true);
@@ -292,10 +302,11 @@ exit 9
       assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
       const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
         CONTINUATION_SCRIPT: fileURLToPath(new URL("../scripts/release-continuation.ts", import.meta.url)),
-        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "", REVIEW_LIVE_PR: "" } };
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PAGE: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "", REVIEW_LIVE_PR: "" } };
       const script = jobSteps[cleanup].run!;
       const runCleanup = (command: string, runOptions = options) => {
         writeFileSync(join(root, "pages-read"), "");
+        writeFileSync(join(root, "pages-accepted"), "");
         writeFileSync(join(root, "rechecked"), "");
         return runBashFixture(command, runOptions);
       };
@@ -352,6 +363,16 @@ exit 9
         assert.notEqual(runCleanup(broken, options).status, 0, `${job} must refuse changed GraphQL input ${replacement}`);
         assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
       }
+      const pullUrl = '"repos/$GITHUB_REPOSITORY/pulls/$pr_number"';
+      const preflightUrl = script.indexOf(pullUrl), liveUrl = script.lastIndexOf(pullUrl);
+      assert.ok(preflightUrl >= 0 && liveUrl > preflightUrl);
+      for (const position of [preflightUrl, liveUrl]) {
+        const broken = script.slice(0, position) + '"repos/$GITHUB_REPOSITORY/pulls/43"' + script.slice(position + pullUrl.length);
+        writeFileSync(join(root, "attempted"), "");
+        const wrongPull = runCleanup(broken);
+        assert.equal(wrongPull.status, 1, `${job} must refuse REST reads of a different PR`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "");
+      }
       writeFileSync(join(root, "resolved"), "");
       writeFileSync(join(root, "attempted"), "");
       for (const [mode, error] of [["fail", /Could not read review cleanup preflight/], ["incomplete", /Incomplete release PR/]] as const) {
@@ -361,11 +382,35 @@ exit 9
         assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "");
       }
 
+      const eligibleFirst = page([earlier], true);
+      const invalid = page([null], false);
+      writeFileSync(join(root, "invalid-page.json"), JSON.stringify(invalid));
+      writeFileSync(join(root, "threads.json"), JSON.stringify([eligibleFirst, page([], false)]));
+      writeFileSync(join(root, "sleeps"), "");
+      const retryPage = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PAGE: "retry" } });
+      assert.equal(retryPage.status, 0, retryPage.stderr);
+      assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "0\n1\n2\n");
+      assert.equal(readFileSync(join(root, "pages-accepted"), "utf8"), "0\n1\n");
+      assert.equal(readFileSync(join(root, "sleeps"), "utf8"), "1\n");
+      assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n");
+      writeFileSync(join(root, "attempted"), "");
+      for (const badNode of [null, { ...earlier, id: "" }, { ...earlier, comments: null }]) {
+        writeFileSync(join(root, "threads.json"), JSON.stringify([eligibleFirst, page([badNode], false)]));
+        writeFileSync(join(root, "sleeps"), "");
+        const badPage = runCleanup(script);
+        assert.equal(badPage.status, 1, "An unreadable thread must fail the page");
+        assert.match(badPage.stderr, /Could not read review-thread page 2 for release PR #42/);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "0\n1\n2\n3\n");
+        assert.equal(readFileSync(join(root, "pages-accepted"), "utf8"), "0\n");
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), "1\n2\n");
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "");
+      }
+
       for (const [label, pages, reads] of [
         ["empty cursor", [page([earlier], true, "")], 1],
         ["cycling cursor", [page([earlier], true), page([], true, "second-page"), page([], true)], 3],
         ["invalid page info", [{ data: { repository: { pullRequest: { reviewThreads: { nodes: [earlier] } } } } }], 1],
-        ["missing terminal page", [page([earlier], true)], 2],
+        ["missing terminal page", [page([earlier], true)], 4],
         ["page limit", Array.from({ length: 51 }, (_, index) => page(index === 0 ? [earlier] : [], true, String(index))), 50],
       ] as const) {
         writeFileSync(join(root, "threads.json"), JSON.stringify(pages));
@@ -1027,7 +1072,7 @@ test("migration gap tracker never marks an inventoried package as unreadable", (
 
 
 test("stranded receipt retirement keeps reconciliation short and branch reuse behind a fresh ownership check", () => {
-  assert.deepEqual(workflow.jobs.reconcile.permissions, { contents: "read", "pull-requests": "write", actions: "write", checks: "read", issues: "read" });
+  assert.deepEqual(workflow.jobs.reconcile.permissions, { contents: "write", "pull-requests": "write", actions: "write", checks: "read", issues: "read" });
   assert.match(workflow.jobs.prepare.if, /needs.reconcile.outputs.pending == 'false'/);
   const request = step("Merge release metadata through protected PR").run!;
   assert.match(request, /node "\$CONTINUATION_SCRIPT" retired-branch/);
