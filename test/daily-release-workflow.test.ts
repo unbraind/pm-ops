@@ -1,5 +1,6 @@
 /** Parse the executable workflow and assert its privilege and publication wiring. */
 import { runBashFixture } from "./bash-fixture.ts";
+import { gitFixtureEnv } from "./git-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
@@ -33,12 +34,13 @@ interface Step {
 
 const source = readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8");
 const workflow = parse(source) as {
-  on: { workflow_call: { inputs: Record<string, { type: string; default: unknown }> } };
+  on: { workflow_call: { inputs: Record<string, { type: string; default: unknown }>; secrets?: Record<string, { required?: boolean }> } };
   permissions: Record<string, string>;
   concurrency: { group: string; "cancel-in-progress": boolean; queue: string };
-  jobs: Record<string, { if: string; needs: string[]; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
+  jobs: Record<string, { if: string; needs: string | string[]; environment?: { name: string; deployment?: boolean }; env: Record<string, string>; permissions: Record<string, string>; steps: Step[] }>;
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
+const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_refresh", "resume_merged"];
 const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
 
 /** Read a required executable step, failing if it was removed or renamed. */
@@ -60,7 +62,7 @@ test("shared workflow grants permissions per job, pins actions, and gates every 
   assert.deepEqual(workflow.jobs.release.permissions, { contents: "write", "pull-requests": "write", actions: "read", checks: "read", issues: "read", "id-token": "write" });
   assert.deepEqual(workflow.jobs.prepare.permissions, { contents: "read", "pull-requests": "read" });
   assert.deepEqual(workflow.jobs.alert.permissions, { contents: "read", issues: "write" });
-  assert.match(workflow.jobs.release.if, /inputs.release-enabled && github.ref == 'refs\/heads\/main'/);
+  assert.match(workflow.jobs.release.if, /inputs.release-enabled && \(github.ref == 'refs\/heads\/main' \|\| \(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions\[bot\]'/);
   assert.equal(workflow.concurrency.group, "daily-release");
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
   assert.equal(workflow.concurrency.queue, "max");
@@ -147,6 +149,303 @@ test("unchanged callers need no restart input and retain retirement defaults", (
   assert.doesNotMatch(docs, /fresh preparation on the next daily run/);
 });
 
+test("the reusable request journals before pushing and resumes the same preparation without caller changes", () => {
+  const request = step("Merge release metadata through protected PR").run;
+  const disable = request.indexOf("--disable-auto");
+  const stage = request.indexOf('VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh');
+  const push = request.indexOf("--force-with-lease=");
+  const finish = request.indexOf("transition=finish-refresh");
+  assert.ok(0 < disable && disable < stage && stage < push && push < finish);
+  assert.equal(workflow.jobs.prepare.needs, "reconcile");
+  assert.equal(workflow.jobs.request.needs, "prepare");
+  assert.match(request.slice(finish), /transition=%s/);
+  const submit = step("Request protected squash for verified candidate");
+  assert.equal(submit.env?.RELEASE_TRANSITION, "${{ steps.release_pr.outputs.transition }}");
+  assert.ok(submit.run.includes('node "$CONTINUATION_SCRIPT" "$RELEASE_TRANSITION"'));
+  assert.doesNotMatch(request.slice(finish), /--body/);
+  const job = workflow.jobs.resume_refresh;
+  assert.equal(job.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.resume_refresh == 'true'");
+  assert.equal(job.needs, "reconcile");
+  assert.ok(workflow.jobs.alert.needs.includes("resume_refresh"));
+  const guard = job.steps.findIndex(s => s.run === "node dist/continuation-runtime.js");
+  assert.ok(guard > 0 && guard < job.steps.findIndex(s => s.run?.endsWith("resume-refresh")));
+  const download = job.steps.find(s => s.uses?.startsWith("actions/download-artifact@")) as Step & { with: Record<string, unknown> };
+  assert.equal(download.with["run-id"], "${{ needs.reconcile.outputs.runId }}");
+  assert.equal(download.with["artifact-ids"], "${{ needs.reconcile.outputs.artifact_id }}");
+  assert.equal(download.with["merge-multiple"], true);
+  const resume = step("Resume protected merge for the verified refresh");
+  assert.equal(resume.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
+  assert.equal(resume.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
+  assert.equal(resume.run, "node scripts/release-continuation.ts resume-refresh");
+  assert.equal(workflow.jobs.release.env.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
+});
+
+test("request and refresh recovery execute the same guarded bot thread cleanup before submitting a merge", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-bot-cleanup-"));
+  const head = "b".repeat(40), repository = "example/package";
+  try {
+    writeFileSync(join(root, "gh"), `#!/bin/sh
+if [ "$2" != graphql ]; then
+  [ "$1" = api ] && [ "$#" = 2 ] && [ "$2" = "repos/$GITHUB_REPOSITORY/pulls/$RELEASE_PR_NUMBER" ] || exit 9
+  case "$REVIEW_PREFLIGHT" in
+    fail) exit 7 ;;
+    incomplete) jq 'del(.merged)' "$REVIEW_FIXTURE/pull.json"; exit ;;
+  esac
+  if [ -s "$REVIEW_FIXTURE/rechecked" ]; then
+    case "$REVIEW_LIVE_PR" in
+      moved|closed|merged|retargeted|foreign-head|deleted-author) cat "$REVIEW_FIXTURE/$REVIEW_LIVE_PR.json"; exit ;;
+      unreadable) exit 7 ;;
+      incomplete) printf '%s\\n' '{"state":"open"}'; exit ;;
+      retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
+      retry-moved)
+        if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/moved.json"; exit; fi ;;
+    esac
+  fi
+  cat "$REVIEW_FIXTURE/pull.json"
+  exit
+fi
+if [ "$3" = "-f" ] && [ "$5" = "-F" ] && [ "$#" = 6 ]; then
+  if [ "$4" = 'query=query($t:ID!){node(id:$t){... on PullRequestReviewThread{id isResolved comments(first:100){totalCount nodes{author{login __typename}}}}}}' ]; then
+    [ "$6" = 't=eligible' ] || exit 8
+    printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/rechecked"
+    case "$REVIEW_LIVE_THREAD" in
+      human) cat "$REVIEW_FIXTURE/human-thread.json"; exit ;;
+      retry-human)
+        if [ -s "$REVIEW_FIXTURE/attempted" ]; then cat "$REVIEW_FIXTURE/human-thread.json"; exit; fi ;;
+      incomplete) cat "$REVIEW_FIXTURE/incomplete-thread.json"; exit ;;
+      unreadable) exit 7 ;;
+      retry-read) if [ "$(wc -l < "$REVIEW_FIXTURE/rechecked")" -eq 1 ]; then exit 7; fi ;;
+    esac
+    cat "$REVIEW_FIXTURE/live-thread.json"
+    exit
+  fi
+  [ "$4" = 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' ] || exit 8
+  printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/attempted"
+  case "$REVIEW_MUTATION" in
+    fail) exit 7 ;;
+    retry) if [ "$(wc -l < "$REVIEW_FIXTURE/attempted")" -eq 1 ]; then exit 7; fi ;;
+    unconfirmed) printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":false}}}}'; exit ;;
+  esac
+  printf '%s\\n' "$6" >> "$REVIEW_FIXTURE/resolved"
+  printf '%s\\n' '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}'
+  exit
+fi
+[ "$3" = "-f" ] || exit 9
+[ "$5" = "-F" ] && [ "$6" = "o=\${GITHUB_REPOSITORY%/*}" ] &&
+  [ "$7" = "-F" ] && [ "$8" = "r=\${GITHUB_REPOSITORY#*/}" ] &&
+  [ "$9" = "-F" ] && [ "\${10}" = "n=$RELEASE_PR_NUMBER" ] || exit 9
+case "$4" in
+  *'after:$endCursor'*'pageInfo{hasNextPage endCursor}'*) ;;
+  *) exit 9 ;;
+esac
+request=$(wc -l < "$REVIEW_FIXTURE/pages-read")
+page_index=$(wc -l < "$REVIEW_FIXTURE/pages-accepted")
+if [ "$page_index" -gt 0 ]; then
+  expected=$(jq -r --argjson previous "$((page_index - 1))" '.[$previous].data.repository.pullRequest.reviewThreads.pageInfo.endCursor' "$REVIEW_FIXTURE/threads.json")
+  [ "\${12}" = "endCursor=$expected" ] || exit 9
+fi
+printf '%s\\n' "$request" >> "$REVIEW_FIXTURE/pages-read"
+if [ "$REVIEW_PAGE" = "retry" ] && [ "$request" -eq 1 ]; then
+  payload=$(cat "$REVIEW_FIXTURE/invalid-page.json")
+else
+  payload=$(jq -ec --argjson index "$page_index" '.[$index]' "$REVIEW_FIXTURE/threads.json") || exit
+fi
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--jq" ]; then
+    if printf '%s\\n' "$payload" | jq -r "$2"; then
+      printf '%s\\n' "$page_index" >> "$REVIEW_FIXTURE/pages-accepted"
+    else
+      exit $?
+    fi
+    exit
+  fi
+  shift
+done
+exit 9
+`, { mode: 0o755 });
+    writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$REVIEW_FIXTURE/sleeps"\n', { mode: 0o755 });
+    const bot = { author: { login: "coderabbitai", __typename: "Bot" } };
+    const earlier = { id: "eligible", isResolved: false, comments: { totalCount: 1, nodes: [bot] } };
+    const excluded = [
+      { ...earlier, id: "human-reply", comments: { totalCount: 2, nodes: [bot, { author: { login: "maintainer", __typename: "User" } }] } },
+      { ...earlier, id: "incomplete", comments: { totalCount: 2, nodes: [bot] } },
+      { ...earlier, id: "unknown-author", comments: { totalCount: 1, nodes: [{ author: null }] } },
+      { ...earlier, id: "other-bot", comments: { totalCount: 1, nodes: [{ author: { login: "other", __typename: "Bot" } }] } },
+    ];
+    for (const [file, node] of [["live-thread", earlier], ["human-thread", excluded[0]], ["incomplete-thread", excluded[1]]] as const) {
+      writeFileSync(join(root, file + ".json"), JSON.stringify({ data: { node: { ...node, id: earlier.id } } }));
+    }
+    const page = (nodes: unknown[], hasNextPage: boolean, endCursor = "first-page") => ({
+      data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } },
+    });
+    const first = page(Array.from({ length: 100 }, (_, index) => ({ ...excluded[index % excluded.length], id: `excluded-${index}` })), true);
+    const second = page([earlier], false);
+    const pr = { state: "open", merged: false, user: { login: "github-actions[bot]" }, base: { ref: "main", repo: { full_name: repository } },
+      head: { ref: "release/2026.11.06", sha: head, repo: { full_name: repository } } };
+    for (const [file, changed] of [["moved", { head: { ...pr.head, sha: "c".repeat(40) } }],
+      ["closed", { state: "closed" }], ["merged", { merged: true }],
+      ["retargeted", { base: { ...pr.base, ref: "maintenance" } }],
+      ["foreign-head", { head: { ...pr.head, repo: { full_name: "fork/package" } } }],
+      ["deleted-author", { user: null }]] as const) {
+      writeFileSync(join(root, file + ".json"), JSON.stringify({ ...pr, ...changed }));
+    }
+    const jobs = [
+      ["request", "Request protected squash for verified candidate", "${{ steps.release_pr.outputs.pr_number }}", "${{ needs.prepare.outputs.commit }}"],
+      ["resume_refresh", "Resume protected merge for the verified refresh", "${{ needs.reconcile.outputs.pr_number }}", "${{ needs.reconcile.outputs.headSha }}"],
+    ] as const;
+    for (const [job, submit, number, commit] of jobs) {
+      const jobSteps = workflow.jobs[job].steps;
+      const cleanup = jobSteps.findIndex(s => s.name === "Resolve eligible bot review threads");
+      assert.ok(cleanup >= 0 && cleanup < jobSteps.findIndex(s => s.name === submit), job);
+      assert.equal(jobSteps[cleanup].env?.RELEASE_PR_NUMBER, number);
+      assert.equal(jobSteps[cleanup].env?.RELEASE_COMMIT, commit);
+      assert.equal(jobSteps[cleanup].run, step("Resolve eligible bot review threads").run);
+      const options = { encoding: "utf8" as const, env: { ...process.env, PATH: root + ":" + process.env.PATH, REVIEW_FIXTURE: root,
+        CONTINUATION_SCRIPT: fileURLToPath(new URL("../scripts/release-continuation.ts", import.meta.url)),
+        GITHUB_REPOSITORY: repository, RELEASE_PR_NUMBER: "42", RELEASE_COMMIT: head, REVIEW_MUTATION: "", REVIEW_PAGE: "", REVIEW_PREFLIGHT: "", REVIEW_LIVE_THREAD: "", REVIEW_LIVE_PR: "" } };
+      const script = jobSteps[cleanup].run!;
+      const runCleanup = (command: string, runOptions = options) => {
+        writeFileSync(join(root, "pages-read"), "");
+        writeFileSync(join(root, "pages-accepted"), "");
+        writeFileSync(join(root, "rechecked"), "");
+        return runBashFixture(command, runOptions);
+      };
+      writeFileSync(join(root, "threads.json"), JSON.stringify([first, second]));
+      for (const eligible of [true, false]) {
+        const observedHead = eligible ? head : "c".repeat(40);
+        writeFileSync(join(root, "pull.json"), JSON.stringify({ ...pr, head: { ...pr.head, sha: observedHead } }));
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        const result = runCleanup(script, options);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), eligible ? "t=eligible\n" : "");
+      }
+      writeFileSync(join(root, "pull.json"), JSON.stringify(pr));
+      for (const [fixture, mode, reads, attempts, resolved, status] of [
+        ["REVIEW_LIVE_PR", "retry-read", 2, 1, true, 0],
+        ["REVIEW_LIVE_PR", "unreadable", 3, 0, false, 1],
+        ["REVIEW_LIVE_PR", "incomplete", 3, 0, false, 1],
+        ["REVIEW_LIVE_PR", "moved", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "closed", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "merged", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "retargeted", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "foreign-head", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "deleted-author", 1, 0, false, 0],
+        ["REVIEW_LIVE_PR", "retry-moved", 2, 1, false, 0],
+        ["REVIEW_LIVE_THREAD", "human", 1, 0, false, 0],
+        ["REVIEW_LIVE_THREAD", "retry-human", 2, 1, false, 0],
+        ["REVIEW_LIVE_THREAD", "incomplete", 1, 0, false, 0],
+        ["REVIEW_LIVE_THREAD", "retry-read", 2, 1, true, 0],
+        ["REVIEW_LIVE_THREAD", "unreadable", 3, 0, false, 1],
+        ["REVIEW_MUTATION", "retry", 2, 2, true, 0],
+        ["REVIEW_MUTATION", "fail", 3, 3, false, 1],
+        ["REVIEW_MUTATION", "unconfirmed", 3, 3, false, 1],
+      ] as const) {
+        writeFileSync(join(root, "resolved"), "");
+        writeFileSync(join(root, "attempted"), "");
+        writeFileSync(join(root, "sleeps"), "");
+        const label = `${job} ${fixture} ${mode}`;
+        const retryMutation = mode === "retry-human" || mode === "retry-moved" ? "retry" : "";
+        const result = runCleanup(script, { ...options, env: { ...options.env, REVIEW_MUTATION: retryMutation, [fixture]: mode } });
+        assert.equal(result.status, status, `${label}: ${result.stderr}`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n".repeat(attempts), label);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), resolved ? "t=eligible\n" : "", label);
+        assert.equal(readFileSync(join(root, "rechecked"), "utf8"), "t=eligible\n".repeat(reads), label);
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), ["", "1\n", "1\n2\n"][reads - 1], label);
+        if (status !== 0) assert.match(result.stderr, /Could not confirm resolution of bot review thread eligible for release PR #42/);
+      }
+      for (const [original, replacement] of [
+        ["resolveReviewThread", "unresolveReviewThread"], ["threadId:$t", 'threadId:"other"'],
+        ['o="$owner"', "o=foreign"], ['r="$repo"', "r=foreign"], ['n="$pr_number"', "n=43"],
+      ]) {
+        const broken = script.replace(original, replacement);
+        assert.notEqual(broken, script);
+        assert.notEqual(runCleanup(broken, options).status, 0, `${job} must refuse changed GraphQL input ${replacement}`);
+        assert.equal(readFileSync(join(root, "resolved"), "utf8"), "");
+      }
+      const pullUrl = '"repos/$GITHUB_REPOSITORY/pulls/$pr_number"';
+      const preflightUrl = script.indexOf(pullUrl), liveUrl = script.lastIndexOf(pullUrl);
+      assert.ok(preflightUrl >= 0 && liveUrl > preflightUrl);
+      for (const position of [preflightUrl, liveUrl]) {
+        const broken = script.slice(0, position) + '"repos/$GITHUB_REPOSITORY/pulls/43"' + script.slice(position + pullUrl.length);
+        writeFileSync(join(root, "attempted"), "");
+        const wrongPull = runCleanup(broken);
+        assert.equal(wrongPull.status, 1, `${job} must refuse REST reads of a different PR`);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "");
+      }
+      writeFileSync(join(root, "resolved"), "");
+      writeFileSync(join(root, "attempted"), "");
+      for (const [mode, error] of [["fail", /Could not read review cleanup preflight/], ["incomplete", /Incomplete release PR/]] as const) {
+        const preflight = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PREFLIGHT: mode } });
+        assert.equal(preflight.status, 1, `${job} must fail if the PR preflight is ${mode}`);
+        assert.match(preflight.stderr, error);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "");
+      }
+
+      const eligibleFirst = page([earlier], true);
+      const invalid = page([null], false);
+      writeFileSync(join(root, "invalid-page.json"), JSON.stringify(invalid));
+      writeFileSync(join(root, "threads.json"), JSON.stringify([eligibleFirst, page([], false)]));
+      writeFileSync(join(root, "sleeps"), "");
+      const retryPage = runCleanup(script, { ...options, env: { ...options.env, REVIEW_PAGE: "retry" } });
+      assert.equal(retryPage.status, 0, retryPage.stderr);
+      assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "0\n1\n2\n");
+      assert.equal(readFileSync(join(root, "pages-accepted"), "utf8"), "0\n1\n");
+      assert.equal(readFileSync(join(root, "sleeps"), "utf8"), "1\n");
+      assert.equal(readFileSync(join(root, "attempted"), "utf8"), "t=eligible\n");
+      writeFileSync(join(root, "attempted"), "");
+      for (const badNode of [null, { ...earlier, id: "" }, { ...earlier, comments: null }]) {
+        writeFileSync(join(root, "threads.json"), JSON.stringify([eligibleFirst, page([badNode], false)]));
+        writeFileSync(join(root, "sleeps"), "");
+        const badPage = runCleanup(script);
+        assert.equal(badPage.status, 1, "An unreadable thread must fail the page");
+        assert.match(badPage.stderr, /Could not read review-thread page 2 for release PR #42/);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8"), "0\n1\n2\n3\n");
+        assert.equal(readFileSync(join(root, "pages-accepted"), "utf8"), "0\n");
+        assert.equal(readFileSync(join(root, "sleeps"), "utf8"), "1\n2\n");
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "");
+      }
+
+      for (const [label, pages, reads] of [
+        ["empty cursor", [page([earlier], true, "")], 1],
+        ["cycling cursor", [page([earlier], true), page([], true, "second-page"), page([], true)], 3],
+        ["invalid page info", [{ data: { repository: { pullRequest: { reviewThreads: { nodes: [earlier] } } } } }], 1],
+        ["missing terminal page", [page([earlier], true)], 4],
+        ["page limit", Array.from({ length: 51 }, (_, index) => page(index === 0 ? [earlier] : [], true, String(index))), 50],
+      ] as const) {
+        writeFileSync(join(root, "threads.json"), JSON.stringify(pages));
+        const incomplete = runCleanup(script);
+        assert.notEqual(incomplete.status, 0, `${job} ${label}: ${incomplete.stderr}`);
+        assert.equal(readFileSync(join(root, "pages-read"), "utf8").trim().split("\n").length, reads, label);
+        assert.equal(readFileSync(join(root, "attempted"), "utf8"), "", label);
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the release guide requires a moved base for fresh preparation under an outstanding lease", () => {
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /\| Available artifact, current `main` equals the prepared base \| Pending\. Skip fresh preparation\. Resume squash only after the push lands or its lease expires and the exact ref is verified\. \|/);
+  assert.match(docs, /\| Available artifact, current `main` has advanced \| Fresh preparation can refresh the PR under the exact head lease\. \|/);
+  assert.match(docs, /\| Expired, remote ref missing or different \| Hold retirement \|/);
+});
+
+test("the in-scope release guide includes authenticated comments in active-intent inventory", () => {
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /active-intent inventory[\s\S]*workflow-authored comments[\s\S]*description-only count is a lower bound/);
+  assert.match(docs, /exact-head\s+terminal proof[\s\S]*incomplete pages block the inventory/);
+  assert.match(docs, /check that live main still matches the\s+prepared base/);
+});
+
+test("the refresh request binds the successful prepare attempt across a failed-job rerun", () => {
+  const prepare = workflow.jobs.prepare as typeof workflow.jobs.prepare & { outputs: Record<string, string> };
+  const manifest = step("Record immutable release candidate");
+  assert.equal(prepare.outputs.prepare_attempt, "${{ steps.preparation.outputs.attempt }}");
+  assert.equal(manifest.id, "preparation");
+  assert.match(manifest.run, /node "\$CONTINUATION_SCRIPT" manifest[\s\S]*"\$GITHUB_RUN_ATTEMPT" >> "\$GITHUB_OUTPUT"/);
+  assert.equal(step("Merge release metadata through protected PR").env?.PREPARE_ATTEMPT, "${{ needs.prepare.outputs.prepare_attempt }}");
+});
+
 test("planning calls the measured TypeScript module and keeps PR payloads in files", () => {
   const plan = step("Decide release");
   assert.match(plan.run, /--limit 1000/);
@@ -163,6 +462,96 @@ test("planning calls the measured TypeScript module and keeps PR payloads in fil
   assert.ok(merge.indexOf('release_commit="$(git rev-parse HEAD)"') < merge.indexOf('remote_branch_sha='));
 });
 
+test("the workflow binds superseded targets to the exact planning snapshot", () => {
+  const plan = step("Decide release").run;
+  assert.match(plan, /--json [^\n]*headRefOid/);
+  const program = /<<'NODE'[^\n]*\n([\s\S]*?)\nNODE/.exec(plan)?.[1];
+  assert.ok(program);
+  assert.equal(step("Merge release metadata through protected PR").env?.SUPERSEDED_PR_HEADS, "${{ needs.prepare.outputs.superseded_pr_heads }}");
+  assert.equal(step("Close superseded release PRs").env?.SUPERSEDED_PR_HEADS, "${{ needs.prepare.outputs.superseded_pr_heads }}");
+  assert.equal(step("Close superseded release PRs").env?.RELEASE_COMMIT, "${{ needs.prepare.outputs.commit }}");
+  const root = mkdtempSync(join(tmpdir(), "release-supersession-plan-"));
+  try {
+    const prs = join(root, "prs.json"), tags = join(root, "tags");
+    const older = { number: 41, headRefName: "release/2026.11.02", headRefOid: "a".repeat(40), isCrossRepository: false, author: { login: "app/github-actions" } };
+    const newer = { ...older, number: 42, headRefName: "release/2026.11.03", headRefOid: "b".repeat(40) };
+    writeFileSync(tags, "");
+    for (const head of [older.headRefOid, "missing-head"]) {
+      writeFileSync(prs, JSON.stringify([{ ...older, headRefOid: head }, newer]));
+      const result: { status: number | null; stdout: string; stderr: string } = spawnSync(process.execPath, ["--input-type=module", "-", prs, tags], { input: program, encoding: "utf8", env: { ...process.env,
+        PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)), RELEASE_TODAY: "2026.11.04", RELEASE_COMMIT_TIMESTAMP: "2026-11-04T00:00:00Z", RELEASE_HAS_CHANGES: "true", RELEASE_MAIN_SHA: "c".repeat(40) } });
+      if (head === older.headRefOid) {
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /^superseded_pr_numbers=41$/m);
+        const expected = "superseded_pr_heads=" + JSON.stringify({ 41: head });
+        const assertExactHeads = (output: string) => assert.deepEqual(output.split("\n").filter(line => line.startsWith("superseded_pr_heads=")), [expected]);
+        assertExactHeads(result.stdout);
+        assert.throws(() => assertExactHeads(result.stdout.replace(expected, expected + "extra")), assert.AssertionError);
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /Missing prepared head for superseded release PR #41/);
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("prepare rebuilds and checks the trusted planner before loading it", () => {
+  const prepare = workflow.jobs.prepare.steps;
+  const build = step("Verify trusted release tool build");
+  const guard = prepare.findIndex(step => step.name === "Enforce continuation runtime floor");
+  assert.ok(guard >= 0, "prepare must enforce the continuation runtime floor");
+  assert.ok(prepare.indexOf(build) > guard);
+  assert.ok(prepare.indexOf(build) < prepare.indexOf(step("Install pinned release tools")));
+  assert.ok(prepare.indexOf(step("Install pinned release tools")) < prepare.indexOf(step("Decide release")));
+  assert.equal(build.if, undefined);
+  assert.equal(build["continue-on-error"], undefined);
+  assert.match(build.run, /cd "\$\{CONTINUATION_SCRIPT%\/scripts\/\*\}"/);
+  assert.match(build.run, /npm ci .*--ignore-scripts/);
+  assert.match(build.run, /rm -rf -- dist\/\s+npm run build\s+git diff --exit-code -- dist\//);
+  assert.match(build.run, /git status --porcelain=v1 --untracked-files=all --ignored=matching -- dist\//);
+  const candidate = step("Update release version");
+  assert.match(candidate.run, /if \[\[ -n "\$BUILD_SCRIPT" \]\]; then\s+rm -rf -- dist\s+npm run "\$BUILD_SCRIPT"\s+fi/);
+});
+
+test("prepare rejects obsolete tracked tools and leaves the candidate checkout alone", t => {
+  const candidate = mkdtempSync(join(tmpdir(), "trusted-planner-"));
+  t.after(() => rmSync(candidate, { recursive: true, force: true }));
+  const trusted = join(candidate, "tools");
+  mkdirSync(join(trusted, "dist"), { recursive: true });
+  mkdirSync(join(candidate, "dist"));
+  writeFileSync(join(candidate, "dist/candidate.js"), "candidate");
+  writeFileSync(join(trusted, "package.json"), JSON.stringify({
+    name: "fixture", version: "1.0.0", scripts: { build: "node build.cjs" },
+  }));
+  writeFileSync(join(trusted, "package-lock.json"), JSON.stringify({
+    name: "fixture", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "fixture", version: "1.0.0" } },
+  }));
+  writeFileSync(join(trusted, "build.cjs"), 'const fs = require("node:fs"); fs.mkdirSync("dist", { recursive: true }); fs.writeFileSync("dist/tool.js", "current");');
+  writeFileSync(join(trusted, "dist/tool.js"), "current");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: trusted, env: gitFixtureEnv() });
+  git("init", "-q");
+  const excludes = join(candidate, "global-excludes");
+  writeFileSync(excludes, "dist/\n");
+  git("config", "core.excludesFile", excludes);
+  assert.equal(git("check-ignore", "dist/tool.js").toString().trim(), "dist/tool.js");
+  git("add", "--force", "--", "dist/tool.js");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "Reproducible output");
+  // npm exec exports its own project's allow-scripts setting. The Actions
+  // step installs a separate checkout, where npm rejects that inherited flag.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "npm_config_allow_scripts"));
+  const check = () => runBashFixture(step("Verify trusted release tool build").run, {
+    cwd: candidate, encoding: "utf8", env: { ...env, CONTINUATION_SCRIPT: join(trusted, "scripts/release-continuation.ts") },
+  });
+  const clean = check();
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  writeFileSync(join(trusted, "dist/obsolete.js"), "obsolete");
+  git("add", "--force", "--", "dist/obsolete.js");
+  const stale = check();
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stdout, /deleted file mode[\s\S]*obsolete/);
+  assert.equal(readFileSync(join(candidate, "dist/candidate.js"), "utf8"), "candidate");
+});
+
 test("caller template and migration examples cover the union of every nested job permission", () => {
   const template = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8");
   const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
@@ -176,6 +565,63 @@ test("caller template and migration examples cover the union of every nested job
         assert.ok(rank[granted[scope] ?? "none"] >= rank[level], `${name} requests ${scope}: ${level}`);
       }
     }
+  }
+});
+
+test("documented npm callers forward the tag handoff without credentials", () => {
+  assert.equal(workflow.on.workflow_call.secrets, undefined);
+  let npmCallers = 0, githubOnlyCallers = 0;
+  for (const file of ["reusable-release.md", "release-migration.md"]) {
+    const docs = readFileSync(new URL("../docs/" + file, import.meta.url), "utf8");
+    for (const [, example] of docs.matchAll(/```yaml\n([\s\S]*?)```/g)) {
+      const caller = parse(example) as { jobs: Record<string, { uses?: string; secrets?: unknown; with?: Record<string, unknown> }> };
+      for (const [job, config] of Object.entries(caller.jobs)) {
+        if (!config.uses?.includes(".github/workflows/daily-release.yml")) continue;
+        if (config.with?.["npm-publish"] === false) {
+          githubOnlyCallers++;
+          assert.equal(config.secrets, undefined, file + " GitHub-only job " + job);
+        } else {
+          npmCallers++;
+          assert.equal(config.secrets, undefined, file + " npm job " + job);
+          assert.equal(parse(example).on.workflow_dispatch.inputs["publication-commit"].type, "string");
+        }
+      }
+    }
+  }
+  assert.equal(npmCallers, 2);
+  assert.equal(githubOnlyCallers, 1);
+});
+
+test("release guides describe the executable caller refs and scoped credential", () => {
+  const guide = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../docs/release-migration.md", import.meta.url), "utf8");
+  const section = guide.split("## Caller refs and credentials\n")[1]?.split("\n## ")[0];
+  assert.ok(section, "document caller refs and credentials");
+  const expected: Record<string, string[]> = { "Main only": [], "Main or exact bot dispatch": [], "Main or successful release": [] };
+  for (const [id, job] of Object.entries(workflow.jobs)) {
+    assert.match(job.if, /inputs\.release-enabled/);
+    assert.ok(job.if.includes("github.ref == 'refs/heads/main'"));
+    if (job.if.includes("refs/tags/v")) expected["Main or exact bot dispatch"].push(id);
+    else if (job.if.includes("github.ref == 'refs/heads/main' || needs.release.result == 'success'")) expected["Main or successful release"].push(id);
+    else expected["Main only"].push(id);
+  }
+  const rows = [...section.matchAll(/^\| (Main[^|]+) \| ([^|]+) \|$/gm)];
+  assert.deepEqual(rows.map(([, label]) => label), Object.keys(expected));
+  for (const [, label, jobs] of rows) {
+    const documented = [...jobs.matchAll(/`([a-z_]+)`/g)].map(([, id]) => id).sort();
+    assert.deepEqual(documented, expected[label].sort(), label);
+  }
+  for (const term of ["workflow_dispatch", "github-actions[bot]", "refs/tags/v<version>", "github.sha", "retire-unpublished", "GITHUB_TOKEN", "publication-commit"]) {
+    assert.ok(section.includes("`" + term + "`"), "missing documented caller constraint or grant: " + term);
+  }
+  assert.equal(workflow.on.workflow_call.secrets, undefined);
+  assert.doesNotMatch(source, /secrets\.|pm-ops-publication-policy/);
+  const npmGateJobs = Object.entries(workflow.jobs).filter(([, job]) => job.steps.some(step => step.run?.includes('npm run "$VERIFY_SCRIPT"')));
+  assert.deepEqual(npmGateJobs.map(([id]) => id), ["prepare"]);
+  assert.match(guide, /`verify-script`[^\n]*Required npm gate for release preparation/);
+  assert.doesNotMatch(source, /run before commit and at merged main/);
+  for (const docs of [guide, migration]) {
+    assert.doesNotMatch(docs, /privileged jobs require the caller's main ref|workflow requests no secrets|no Administration token is required|workflow path and default-branch ref/i);
   }
 });
 
@@ -289,7 +735,7 @@ esac
 
 test("completeness audit follows release and recovery even on no-change days and exposes failures to alerting", () => {
   const audit = workflow.jobs.audit;
-  assert.deepEqual(audit.needs, ["prepare", "release", "recover", "verify_bun", "reconcile", "request"]);
+  assert.deepEqual(audit.needs, ["prepare", "release", "recover", "resume_refresh", "verify_bun", "reconcile", "request"]);
   assert.match(audit.if, /^!cancelled\(\)/);
   assert.doesNotMatch(audit.if, /should_release|success\(\)|outcome/);
   assert.ok(workflow.jobs.alert.needs.includes("audit"));
@@ -437,10 +883,10 @@ test("release staging commits first-time outputs, declared release files and del
       writeFileSync(join(project, "package.json"), '{"name":"example","version":"1.0.0"}\n');
       writeFileSync(join(project, "src/old.ts"), "export const old = true;\n");
       writeFileSync(join(root, ".gitignore"), "cache/\n");
-      execFileSync("git", ["init", "-q"], { cwd: root });
-      execFileSync("git", ["add", "--", "."], { cwd: root });
-      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root });
-      const initial = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+      execFileSync("git", ["init", "-q"], { cwd: root, env: gitFixtureEnv() });
+      execFileSync("git", ["add", "--", "."], { cwd: root, env: gitFixtureEnv() });
+      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root, env: gitFixtureEnv() });
+      const initial = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
       writeFileSync(join(project, "CHANGELOG.md"), "First changelog\n");
       writeFileSync(join(project, "src/generated output.ts"), "export const generated = true;\n");
       rmSync(join(project, "src/old.ts"));
@@ -454,26 +900,32 @@ test("release staging commits first-time outputs, declared release files and del
       const result = runBashFixture(transaction, { cwd: root, encoding: "utf8", env: stageEnv });
       assert.equal(result.status, 0, result.stdout + result.stderr);
       const prefix = directory === "." ? "" : directory + "/";
-      const changed = execFileSync("git", ["diff", "--name-only", "-z", initial, "HEAD"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean).sort();
+      const changed = execFileSync("git", ["diff", "--name-only", "-z", initial, "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).split("\0").filter(Boolean).sort();
       assert.deepEqual(changed, [".github/pm-release-candidate.json", prefix + "CHANGELOG.md", prefix + "src/generated output.ts", prefix + "src/old.ts", "release-manifest.json"].sort());
-      assert.equal(execFileSync("git", ["show", `HEAD:${prefix}CHANGELOG.md`], { cwd: root, encoding: "utf8" }), "First changelog\n");
-      assert.equal(execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, encoding: "utf8" }), "");
-      const previous = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+      assert.equal(execFileSync("git", ["show", `HEAD:${prefix}CHANGELOG.md`], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }), "First changelog\n");
+      assert.equal(execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }), "");
+      const previous = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
       const resumed = runBashFixture(transaction, { cwd: root, encoding: "utf8", env: { ...stageEnv, GITHUB_RUN_ID: "2", RELEASE_BASE_SHA: previous } });
       assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
-      assert.equal(execFileSync("git", ["diff", "--name-only", previous, "HEAD"], { cwd: root, encoding: "utf8" }).trim(), ".github/pm-release-candidate.json");
+      assert.equal(execFileSync("git", ["diff", "--name-only", previous, "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim(), ".github/pm-release-candidate.json");
 
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
 });
 
+/** Initialize a disposable repository with its package manifest committed. */
+function initializeWorkflowRepository(cwd: string, manifest: string): void {
+  const options = { cwd, env: gitFixtureEnv() };
+  execFileSync("git", ["init", "-q"], options);
+  execFileSync("git", ["add", manifest], options);
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], options);
+}
+
 test("pack guard refuses leftover untracked outputs anywhere in the package before creating a tarball", () => {
   const root = mkdtempSync(join(tmpdir(), "release-pack-guard-"));
   try {
-    execFileSync("git", ["init", "-q"], { cwd: root });
     writeFileSync(join(root, "package.json"), '{"name":"example"}\n');
-    execFileSync("git", ["add", "package.json"], { cwd: root });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root });
+    initializeWorkflowRepository(root, "package.json");
     const guard = step("Pack verified release").run.split('handoff=')[0];
     /** Run exactly the workflow pre-pack guards without any pack/publication effects. */
     const check = () => runBashFixture(guard, { cwd: root, encoding: "utf8", env: { ...process.env, NPM_PROJECT_PATH: root } });
@@ -522,9 +974,7 @@ test("pack validates CLI pins only when npm publication and Bun verification are
         writeFileSync(join(tools, "node_modules/pm-ops/package.json"), JSON.stringify({ devDependencies: { "@unbrained/pm-cli": fixture.fallback } }));
       }
       writeFileSync(join(runner, "RELEASE_NOTES.md"), "Synthetic release notes\n");
-      execFileSync("git", ["init", "-q"], { cwd: repo });
-      execFileSync("git", ["add", join(directory, "package.json")], { cwd: repo });
-      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: repo });
+      initializeWorkflowRepository(repo, join(directory, "package.json"));
       const output = join(root, "output");
       writeFileSync(output, "");
       const result = runBashFixture(step("Pack verified release").run, {
@@ -556,10 +1006,8 @@ test("recovery queries the exact npm coordinate while preserving the original Gi
     const bin = join(root, "bin");
     mkdirSync(bin);
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "recovery-fixture", version: "2026.10.18-1" }));
-    execFileSync("git", ["init", "-q"], { cwd: root });
-    execFileSync("git", ["add", "package.json"], { cwd: root });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial"], { cwd: root });
-    const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    initializeWorkflowRepository(root, "package.json");
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim();
     const statement = { subject: [{ digest: { sha512: "abcd" } }], predicate: { buildDefinition: { resolvedDependencies: [{ digest: { gitCommit: commit } }] } } };
     writeProvenance(root, "attestation.json", statement);
     writeFileSync(join(root, "provenance-boundary.ts"), "if(process.env.PROVENANCE_RECOVERY!=='true')process.exitCode=1;process.stdin.resume();\n");
@@ -624,12 +1072,102 @@ test("migration gap tracker never marks an inventoried package as unreadable", (
 
 
 test("stranded receipt retirement keeps reconciliation short and branch reuse behind a fresh ownership check", () => {
-  assert.deepEqual(workflow.jobs.reconcile.permissions, { contents: "read", "pull-requests": "write", actions: "write", checks: "read", issues: "read" });
+  assert.deepEqual(workflow.jobs.reconcile.permissions, { contents: "write", "pull-requests": "write", actions: "write", checks: "read", issues: "read" });
   assert.match(workflow.jobs.prepare.if, /needs.reconcile.outputs.pending == 'false'/);
   const request = step("Merge release metadata through protected PR").run!;
   assert.match(request, /node "\$CONTINUATION_SCRIPT" retired-branch/);
   assert.ok(request.indexOf('retired-branch') < request.indexOf('--force-with-lease='));
   for (const current of workflow.jobs.reconcile.steps) assertNoNpmInstalls(current.run ?? "");
+});
+
+test("request pushes the exact archive before deletion and stops when preservation fails", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-archive-request-"));
+  const branch = "release/2026.11.06", ref = `refs/heads/${branch}`;
+  const old = "a".repeat(40), base = "b".repeat(40), replacement = "c".repeat(40);
+  const archive = `refs/heads/archive/${branch}/${old}`;
+  try {
+    const scripts = {
+      git: `#!/bin/bash
+case "$1" in
+  fetch) exit 0 ;;
+  rev-parse) if [[ "$2" == HEAD ]]; then echo '${replacement}'; else echo '${base}'; fi ;;
+  ls-remote) printf '%s\\t%s\\n' '${old}' '${ref}' ;;
+  push)
+    printf '%s\\n' "$*" >> "$ARCHIVE_TRACE"
+    if [[ "$4" == '${old}:${archive}' ]]; then exit "$PRESERVE_STATUS"; fi
+    ;;
+  *) exit 99 ;;
+esac
+`,
+      node: `#!/bin/bash
+case "$2" in
+  retired-branch) echo 'archive ${archive}' ;;
+  confirm-archived-branch) echo confirmed >> "$ARCHIVE_TRACE"; exit "$CONFIRM_STATUS" ;;
+  record-request) exit 0 ;;
+  *) exit 99 ;;
+esac
+`,
+      gh: "#!/bin/sh\necho https://example.invalid/pull/42\n",
+    };
+    for (const [command, code] of Object.entries(scripts)) writeFileSync(join(root, command), code, { mode: 0o755 });
+    const trace = join(root, "trace");
+    const preserve = `push --force-with-lease=${archive}: origin ${old}:${archive}`;
+    const remove = `push --force-with-lease=${ref}:${old} origin :${ref}`;
+    const replace = `push --force-with-lease=${ref}: origin HEAD:${ref}`;
+    for (const scenario of [
+      { preserveStatus: 0, confirmStatus: 0, status: 0, trace: [preserve, "confirmed", remove, replace] },
+      { preserveStatus: 9, confirmStatus: 0, status: 9, trace: [preserve] },
+      { preserveStatus: 0, confirmStatus: 8, status: 8, trace: [preserve, "confirmed"] },
+    ]) {
+      writeFileSync(trace, "");
+      const result = runBashFixture(step("Merge release metadata through protected PR").run, { encoding: "utf8", env: {
+        ...process.env, PATH: `${root}:${process.env.PATH}`, RELEASE_BASE_SHA: base, RELEASE_BRANCH: branch, RELEASE_PR_NUMBER: "",
+        CONTINUATION_SCRIPT: "continuation.ts", RELEASE_TAG: "v2026.11.06", REPO_NAME: "package", GITHUB_REPOSITORY: "example/package",
+        GITHUB_OUTPUT: join(root, "output"), ARCHIVE_TRACE: trace, PRESERVE_STATUS: String(scenario.preserveStatus), CONFIRM_STATUS: String(scenario.confirmStatus),
+      } });
+      assert.equal(result.status, scenario.status, result.stdout + result.stderr);
+      assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), scenario.trace);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("prepare treats equivalent remote tags outside main as occupied without making them the baseline", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-tag-inventory-"));
+  const remote = join(root, "remote");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", env: gitFixtureEnv(process.env) }).trim();
+  try {
+    git("init", "--quiet", "--initial-branch=main");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "main");
+    git("tag", "v2026.11.05");
+    git("init", "--quiet", "--bare", remote);
+    git("remote", "add", "origin", remote);
+    git("switch", "--quiet", "-c", "other");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "outside main");
+    const offMain = git("rev-parse", "HEAD");
+    git("switch", "--quiet", "main");
+    writeFileSync(join(root, "source.txt"), "new release content");
+    git("add", "source.txt");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "main advances");
+    git("push", "--quiet", "origin", "main", "refs/tags/v2026.11.05");
+    const bin = join(root, "bin"); mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\nif [ "$1" = pr ]; then echo "[]"; fi\n', { mode: 0o755 });
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\necho \'"2026.11.6"\'\n', { mode: 0o755 });
+    writeFileSync(join(bin, "date"), '#!/bin/sh\nif [ "$1" = -u ]; then echo 2026-11-07T01:02:03Z; else echo 2026.11.07; fi\n', { mode: 0o755 });
+    const plan = step("Decide release").run;
+    for (const tag of [null, "v2026.11.06", "v2026.11.6", "2026.11.06", "2026.11.6"]) {
+      if (tag) git("push", "--quiet", "origin", `${offMain}:refs/tags/${tag}`);
+      const out = join(root, "output"); writeFileSync(out, "");
+      const result = runBashFixture(plan + '\nprintf "%s\\n" "$latest_tag"', { cwd: root, encoding: "utf8", env: {
+        ...process.env, PATH: `${bin}:${process.env.PATH}`, PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)),
+        RUNNER_TEMP: root, RELEASE_TIMEZONE: "UTC", NPM_PROJECT_PATH: root, NPM_PUBLISH: "false",
+        GITHUB_REPOSITORY: "example/package", GITHUB_OUTPUT: out, IS_RUST: "false", VERSION_POLICY: "package",
+      } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), "v2026.11.05");
+      assert.match(readFileSync(out, "utf8"), tag ? /^should_release=false$/m : /^should_release=true$/m, tag ?? "absent");
+      if (tag) git("push", "--quiet", "origin", `:refs/tags/${tag}`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("all tool bootstraps use trusted source, and publication replays the recorded workflow SHA", () => {
@@ -642,7 +1180,7 @@ test("all tool bootstraps use trusted source, and publication replays the record
   const recorded = workflow.jobs.release.steps.find(s => s.name === "Checkout recorded release tools") as Step & { with: Record<string, string> };
   assert.equal(recorded.with.repository, "unbraind/pm-ops");
   assert.equal(recorded.with.ref, "${{ needs.reconcile.outputs.tools_sha }}");
-  assert.equal(workflow.jobs.prepare.steps.find(s => s.run?.trim() === 'node "$CONTINUATION_SCRIPT" manifest')!.env?.WORKFLOW_TOOLS_SHA, "${{ job.workflow_sha }}");
+  assert.equal(workflow.jobs.prepare.steps.find(s => s.run?.includes('node "$CONTINUATION_SCRIPT" manifest'))!.env?.WORKFLOW_TOOLS_SHA, "${{ job.workflow_sha }}");
   assert.match(step("Publish npm package").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.match(step("Repair missing GitHub Release").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.doesNotMatch(source, /npm install .*pm-ops@/);
@@ -684,7 +1222,7 @@ test("every installing reusable job pins npm while reconciliation stays installa
     const selected = job.steps[node] as Step & { with: Record<string, unknown> };
     assert.equal(selected.with["node-version"], "${{ inputs.node-version }}");
     assert.equal(selected.with["package-manager-cache"], false);
-    if (["reconcile", "request", "restart_prepare"].includes(name)) {
+    if (installFreeJobs.includes(name)) {
       assert.equal(setup, -1);
       for (const current of job.steps) assertNoNpmInstalls(current.run ?? "");
       continue;
@@ -712,14 +1250,14 @@ test("every reusable and CI npm setup refuses failed installs and wrong active v
   try {
     const installCommands = ["npm ci", "npm install -g another-package", "npm -g i another-package", "npm add another-package", "npm it another-package", "npm install-test another-package", "npm installt another-package", "npm clean-install", "npm cit", "npm sit", "npm ic", "npm install-ci-test", "npm clean-install-test", "npm in another-package", "npm ins another-package", "npm inst another-package", "npm insta another-package", "npm instal another-package", "npm isnt another-package", "npm isnta another-package", "npm isntal another-package", "npm isntall another-package", "npm install-clean", "npm isntall-clean", "npm installTest another-package", "npm installCiTest another-package", "npm --install-strategy nested ci", "npm --cpu x64 ci", "npm --audit-level high install another-package", "npm --location global ci", "npm -L user ci", "npm exec --package another-package", "npm x --package another-package", "npm exec -p another-package", "npm exec --yes --package another-package"];
     const scenarios = installCommands.flatMap(command => [command, `if ${command}; then true; fi`, `for attempt in 1; do ${command}; done`, `NPM_CONFIG_CACHE=cache ${command}`, `env NPM_CONFIG_CACHE=cache ${command}`, `command ${command}`, command.replace(/^npm /, "npm.cmd ")]);
-    for (const name of ["reconcile", "request", "restart_prepare"]) for (const current of workflow.jobs[name].steps) for (const install of scenarios) {
+    for (const name of installFreeJobs) for (const current of workflow.jobs[name].steps) for (const install of scenarios) {
       assert.throws(() => assertNoNpmInstalls((current.run ?? "") + "\n" + install), /must not install/);
     }
     writeFileSync(join(root, "npm"), '#!/bin/sh\ncase "$1" in\ninstall) exit "$INSTALL_STATUS" ;;\n--version) echo "$ACTIVE_NPM" ;;\nesac\n', { mode: 0o755 });
     for (const [file, jobs] of [["reusable", workflow.jobs], ["CI", ci.jobs]] as const) for (const [name, job] of Object.entries(jobs)) {
       const setupName = file === "reusable" ? "Use an npm that supports trusted publishing" : "Install npm 11.21.0";
       const setups = job.steps.filter((s: Step) => s.name === setupName);
-      assert.equal(setups.length, file === "reusable" && ["reconcile", "request", "restart_prepare"].includes(name) ? 0 : 1, `${file}/${name}`);
+      assert.equal(setups.length, file === "reusable" && installFreeJobs.includes(name) ? 0 : 1, `${file}/${name}`);
       for (const setup of setups) {
         assertPinnedNpmBootstrap(setup.run!);
         for (const extra of scenarios.flatMap(command => ["\n", "; ", " && "].map(separator => separator + command))) {
@@ -925,4 +1463,230 @@ test("publication provenance expectation comes from the executing job independen
     // job context is available in step env, not in job-level env.
     assert.doesNotMatch(JSON.stringify(job.env), /job\.workflow_ref|signer_workflow/);
   }
+});
+
+test("decision checks the expected commit day even when the configured release calendar is a day ahead", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-heading-decision-"));
+  try {
+    const module = join(root, "decision.cjs"), output = join(root, "output");
+    writeFileSync(join(root, "prs.json"), "[]");
+    writeFileSync(join(root, "tags"), "");
+    const plan = step("Decide release").run;
+    const decision = plan.slice(plan.indexOf('node --input-type=module - "$release_prs_file"'));
+    for (const [version, heading, release, pass] of [
+      ["2026.10.23", undefined, true, false], ["2026.10.23", "", true, false],
+      ["2026.10.23", "2026-10-25", true, false], ["2026.10.23", "2026-10-24", true, true],
+      ["2026.10.24", undefined, true, true], ["2026.10.25", "2026-10-24", true, true],
+      ["2026.10.23", undefined, false, true],
+    ] as const) {
+      writeFileSync(module, "exports.decideDailyRelease = facts => { if (facts.expectedCommitTimestamp !== '2026-10-24T23:30:00Z') throw Error('missing committer timestamp'); return "
+        + JSON.stringify({ npm_version: version, heading_date: heading, should_release: release, superseded_pr_numbers: "" }) + "; };");
+      writeFileSync(output, "");
+      const result = runBashFixture('release_prs_file="$PR_FILE"\ntags_file="$TAG_FILE"\n' + decision, { cwd: root, encoding: "utf8", env: {
+        ...process.env, PM_OPS_MODULE: module, PR_FILE: join(root, "prs.json"), TAG_FILE: join(root, "tags"), GITHUB_OUTPUT: output,
+        RELEASE_TODAY: "2026.10.25", RELEASE_COMMIT_TIMESTAMP: "2026-10-24T23:30:00Z",
+      } });
+      assert.equal(result.status === 0, pass, result.stdout + result.stderr);
+      if (!pass) {
+        assert.match(result.stderr, /Release decision returned an incorrect heading_date/);
+        assert.equal(readFileSync(output, "utf8"), "", "no partial decision may escape");
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("continuation enforces the merge day before publish and still tags after midnight or during recovery", () => {
+  const steps = workflow.jobs.release.steps;
+  const preflight = workflow.jobs.check_resume_heading;
+  const dispatchCheck = step("Check prepared heading day before dispatch");
+  assert.deepEqual(workflow.jobs.resume_merged.needs, ["reconcile", "check_resume_heading"]);
+  assert.equal(preflight.if, workflow.jobs.resume_merged.if);
+  assert.deepEqual(preflight.permissions, { contents: "read" });
+  assert.ok(preflight.steps.includes(dispatchCheck));
+  assert.equal(dispatchCheck["continue-on-error"], undefined);
+  assert.equal(dispatchCheck.if, "${{ !inputs.rust }}");
+  assert.equal(dispatchCheck.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
+  assert.equal(dispatchCheck.env?.VERIFIED_TREE, "${{ needs.reconcile.outputs.tree }}");
+  assert.equal(dispatchCheck.env?.RELEASE_NPM_SCRIPT_SHELL, "${{ inputs.npm-script-shell }}");
+  assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycle) }}");
+  assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE_CONFIGURED, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleConfigured) }}");
+  const check = step("Check prepared heading day before publication");
+  assert.ok(steps.includes(check));
+  assert.equal(check["continue-on-error"], undefined);
+  assert.ok(steps.indexOf(check) < steps.indexOf(step("Publish npm package")));
+  assert.ok(steps.indexOf(check) < steps.indexOf(step("Push release tag")));
+  assert.equal(check.if, "steps.continue.outputs.action == 'publish' && !inputs.rust");
+  assert.equal(check.run, 'node "$CONTINUATION_SCRIPT" heading-date');
+  const tagStep = step("Push release tag");
+  const tag = tagStep.run;
+  for (const [action, mergeDay, pinDay, allowed, movesHead] of [
+    ["publish", "2026-10-24", "2026-10-24", true, false],
+    ["publish", "2026-10-24", "2026-10-24", true, true],
+    ["recover", "2026-10-25", "2026-10-24", true, false],
+    ["publish", "2026-10-25", "2026-10-24", false, false],
+    ["publish", "2026-10-23", null, true, false],
+    ["publish", "2026-10-24", null, false, false],
+  ] as const) {
+    const root = mkdtempSync(join(tmpdir(), "release-heading-tag-"));
+    try {
+      const remote = join(root, "origin.git"), project = join(root, "resume-project");
+      mkdirSync(project);
+      const scripts = join(root, "resume-tools", "scripts");
+      mkdirSync(scripts, { recursive: true });
+      const entry = new URL("../scripts/release-continuation.ts", import.meta.url).href;
+      writeFileSync(join(scripts, "release-continuation.ts"), `import { runReleaseContinuation } from ${JSON.stringify(entry)}; await runReleaseContinuation(process.argv[2]);`);
+      execFileSync("git", ["init", "--quiet", "--bare", remote], { cwd: root, env: gitFixtureEnv() });
+      execFileSync("git", ["init", "--quiet", project], { cwd: root, env: gitFixtureEnv() });
+      const globalConfig = join(root, "host-gitconfig");
+      writeFileSync(globalConfig, "[push]\ngpgSign = true\n[tag]\ngpgSign = true\n");
+      const env = {
+        ...gitFixtureEnv(), GIT_CONFIG_GLOBAL: globalConfig, IS_RUST: "false", RELEASE_TAG: "v2026.10.23-2",
+        CONTINUATION_SCRIPT: fileURLToPath(new URL("../scripts/release-continuation.ts", import.meta.url)), NPM_PROJECT_PATH: project,
+        CHANGELOG_SCRIPT: "changelog", CHANGELOG_CHECK_SCRIPT: "changelog", NOTES_SCRIPT: "changelog", RELEASE_TIMEZONE: "Europe/Vienna",
+        GIT_AUTHOR_DATE: "2026-10-22T12:00:00Z", GIT_COMMITTER_DATE: `${mergeDay}T00:30:00+02:00`,
+      };
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: project, env, encoding: "utf8" }).trim();
+      git("config", "--local", "tag.gpgSign", "false");
+      git("config", "--local", "push.gpgSign", "false");
+      const dateOption = pinDay ? `"--date-fallback" '${pinDay}'` : "--date-from-version";
+      writeFileSync(join(project, "package.json"), JSON.stringify({
+        version: "2026.10.23-2", scripts: { changelog: `pm-changelog --release-version-from-package ${dateOption}` },
+      }));
+      git("add", "package.json");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--quiet", "-m", "Verified merge");
+      const verified = git("rev-parse", "HEAD");
+      git("remote", "add", "origin", remote);
+      git("push", "--quiet", "origin", "HEAD:refs/heads/main");
+      // A normal publication must pass the check. Recovery bypasses it because
+      // npm already accepted the artifact. The wall clock is after both days.
+      assert.ok(Date.now() > Date.parse(`${mergeDay}T23:59:59+02:00`));
+      if (action === "publish") {
+        const predispatch = runBashFixture(dispatchCheck.run, { cwd: root, encoding: "utf8", env: {
+          ...env, GITHUB_WORKSPACE: root, NPM_PROJECT_DIR: ".", MERGED_SHA: verified, VERIFIED_TREE: git("rev-parse", "HEAD^{tree}"),
+        } });
+        assert.equal(predispatch.status === 0, allowed, predispatch.stdout + predispatch.stderr);
+        assert.equal(git("ls-remote", "--tags", "origin"), "");
+        if (!allowed) assert.match(predispatch.stderr, /Refusing to publish.*retire-unpublished/);
+        const before = runBashFixture(check.run, { cwd: project, encoding: "utf8", env });
+        assert.equal(before.status === 0, allowed, before.stdout + before.stderr);
+        if (!allowed) {
+          const preparedDay = pinDay ?? "2026-10-23";
+          assert.ok(before.stderr.includes(`Prepared release heading day ${preparedDay} differs from verified merge commit day ${mergeDay}. Refusing to publish. Manually dispatch the workflow with retire-unpublished`),
+            before.stderr);
+          assert.equal(git("ls-remote", "--tags", "origin"), "");
+          continue;
+        }
+      }
+      if (movesHead) {
+        // An extra publisher may move to a different commit with the same tree and date.
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Moved by publish hook");
+        assert.notEqual(git("rev-parse", "HEAD"), verified);
+        assert.equal(git("rev-parse", "HEAD^{tree}"), git("rev-parse", verified + "^{tree}"));
+      }
+      const result = runBashFixture(tag, { cwd: project, encoding: "utf8", env: { ...env, MERGED_SHA: verified } });
+      if (movesHead) {
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stdout, /HEAD.*verified merge commit/);
+        assert.equal(git("tag", "--list"), "");
+        assert.equal(git("ls-remote", "--tags", "origin"), "");
+        continue;
+      }
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(git("rev-list", "-n", "1", env.RELEASE_TAG), verified);
+      assert.match(git("ls-remote", "--tags", "origin"), new RegExp(`^${verified}\\s+refs/tags/${env.RELEASE_TAG}$`));
+      if (action === "recover") assert.match(result.stdout, /::warning::.*continuing to tag/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+  assert.equal(tagStep.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
+});
+
+test("both heading checks receive the active and configured lifecycle values recorded for the verified candidate", () => {
+  const generation = step("Generate changelog and release notes");
+  const manifest = step("Record immutable release candidate");
+  const policy = step("Prepare npm changelog hooks");
+  assert.equal(workflow.jobs.prepare.steps.indexOf(policy) + 1, workflow.jobs.prepare.steps.indexOf(generation));
+  assert.doesNotMatch(policy.run, /npm run/);
+  const checks = workflow.jobs.release.steps.filter(entry => entry.run?.includes('"$CONTINUATION_SCRIPT" heading-date'));
+  assert.equal(checks.length, 2);
+  const shellInput = "${{ inputs.npm-script-shell }}";
+  assert.equal(workflow.on.workflow_call.inputs["npm-script-shell"].default, "");
+  for (const job of [workflow.jobs.prepare, workflow.jobs.release]) assert.equal(job.env.npm_config_script_shell, shellInput);
+  for (const entry of [policy, ...checks]) assert.equal(entry.env?.RELEASE_NPM_SCRIPT_SHELL, shellInput);
+  assert.deepEqual([workflow.jobs.request.needs].flat(), ["prepare"]);
+  for (const [name, prepared, candidate] of [
+    ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle", "npmLifecycle"],
+    ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured", "npmLifecycleConfigured"],
+  ]) {
+    assert.equal(generation.env?.[name], "${{ steps." + policy.id + ".outputs." + prepared + " }}");
+    assert.equal(manifest.env?.[name], "${{ steps." + policy.id + ".outputs." + prepared + " }}");
+    for (const entry of checks) assert.equal(entry.env?.[name], "${{ steps.continue.outputs." + candidate + " }}");
+  }
+});
+
+test("Round GW env operands and shell assignments have different name syntax", () => {
+  for (const assignment of ["'cache-mode=fixture'", "'1cache=fixture'", "'cache.mode=fixture'"]) {
+    assert.throws(() => assertNoNpmInstalls("env " + assignment + " npm ci"), /must not install/);
+    assertNoNpmInstalls("env " + assignment + " echo npm ci");
+    assertNoNpmInstalls(assignment + " npm ci");
+  }
+});
+
+test("Round GW scanner keeps the command after a parenthesized esac pattern", () => {
+  const body = (command: string) => 'case "$MODE" in (esac) ' + command + ' ;; esac';
+  assert.throws(() => assertNoNpmInstalls(body("npm ci")), /must not install/);
+  assertNoNpmInstalls(body("echo npm ci"));
+  assertNoNpmInstalls('case "$MODE" in esac\necho npm ci');
+});
+
+test("moved-main handoff runs only for an admitted merge and automatic merged retirement fails the run with a remedy", () => {
+  const dispatch = workflow.jobs.resume_merged;
+  assert.equal(dispatch.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.action == 'resume'");
+  assert.deepEqual(dispatch.permissions, { contents: "write", actions: "write", "pull-requests": "read" });
+  assert.equal(dispatch.environment, undefined);
+  const handoff = step("Dispatch publication at the protected merge");
+  assert.equal(handoff.env?.CANDIDATE_RECEIPT, "${{ needs.reconcile.outputs.receipt }}");
+  assert.equal(handoff.env?.RELEASE_PR_NUMBER, "${{ needs.reconcile.outputs.pr_number }}");
+  assert.equal(handoff.env?.GH_TOKEN, "${{ github.token }}");
+  assert.doesNotMatch(source, /secrets\.PM_OPS_PUBLICATION_LOCK_TOKEN/);
+  assert.equal(handoff.run, "node scripts/release-continuation.ts resume-merged");
+  assert.equal(handoff.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
+  const child = "(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))";
+  const publishGate = "inputs.release-enabled && (github.ref == 'refs/heads/main' || " + child + ")";
+  const reportGate = "((inputs.release-enabled && github.ref == 'refs/heads/main') || " + child + ")";
+  for (const job of ["release", "verify_bun"]) assert.ok(workflow.jobs[job].if.includes(publishGate), job);
+  assert.equal(workflow.jobs.reconcile.if, reportGate);
+  assert.equal(workflow.jobs.alert.if, "failure() && inputs.alert-script != '' && " + reportGate);
+  assert.ok(workflow.jobs.alert.needs.includes("resume_merged"));
+  assert.match(workflow.jobs.audit.if, /needs.reconcile.outputs.action != 'resume'/);
+  const approval = step("Require caller approval for tag continuation");
+  assert.equal(approval.if, "${{ !inputs.release-enabled }}");
+  assert.equal(spawnSync("bash", ["-c", approval.run]).status, 1);
+  for (const job of ["prepare", "request", "restart_prepare", "recover"]) assert.ok(!workflow.jobs[job].if.includes("refs/tags/"), job);
+  for (const job of ["release", "reconcile"]) assert.equal(workflow.jobs[job].env.PUBLICATION_COMMIT, "${{ github.event.inputs.publication-commit }}");
+  assert.equal(step("Publish npm package").env?.EXPECTED_TAG, "${{ needs.reconcile.outputs.tag }}");
+  assert.equal(workflow.jobs.recover.env.EXPECTED_TAG, "${{ needs.prepare.outputs.recovery_tag }}");
+  const rejected = spawnSync("bash", ["-c", step("Reconcile durable release intent").run], { encoding: "utf8",
+    env: { PATH: process.env.PATH, CONTINUATION_SCRIPT: "missing-continuation-fixture.ts" } });
+  assert.equal(rejected.status, 1); assert.match(rejected.stdout, /receipt, preparation artifact.*retry reconciliation on main/);
+  assert.doesNotMatch(source, /Nothing (?:has been|was) bumped, committed or tagged/i);
+  const failure = step("Report unpublished merged retirement");
+  assert.equal(failure.if, `steps.probe.outputs.merged == 'true' && contains(fromJSON('["stranded","occupied"]'), steps.probe.outputs.action)`);
+  assert.equal(failure.env?.RECEIPT_RETIRED, "${{ steps.probe.outputs.retired }}");
+  for (const retired of ["true", "false", ""]) {
+    const result = spawnSync("bash", ["-c", failure.run], { encoding: "utf8", env: { ...process.env, RECEIPT_RETIRED: retired } });
+    assert.equal(result.status, 1);
+    if (retired === "true") assert.match(result.stdout, /Inspect the PR receipt.*retirement reason.*daily preparation on main/);
+    else {
+      assert.match(result.stdout, /active receipt was retained.*retry from current main/);
+      assert.doesNotMatch(result.stdout, /retirement reason|daily preparation/);
+    }
+  }
+});
+
+test("pinned recovery documents retirement, full preparation and publication from the replacement merge", () => {
+  const section = readFileSync(new URL("../docs/release-migration.md", import.meta.url), "utf8")
+    .split("## Recover an already stranded release on v2026.11.14")[1]?.split("\n## ")[0];
+  assert.ok(section);
+  for (const term of ["retire-unpublished: true", "any ambiguous attempt", "archives the receipt", "does not publish the retired artifact",
+    "retire-unpublished: false", "last release tag", "full daily preparation", "still the tip of main", "provenance for the new merge"]) assert.ok(section.includes(term), term);
 });

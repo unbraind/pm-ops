@@ -1,5 +1,6 @@
 /** Structural and canonical tag provenance checks for shared release workflow callers. */
 import { isScalar, parseDocument } from "yaml";
+import { publicationDispatchErrors } from "./release-continuation.js";
 import { assertContinuationSelection } from "./continuation-runtime.js";
 import { CaptureRefusal, execFileSync } from "./subprocess.js";
 import metadata from "./release-metadata.json" with { type: "json" };
@@ -74,6 +75,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
     const errors = [];
     let pin;
     let checksRead = false;
+    const trigger = mapping(workflow.on);
     if (jobs.length !== 1)
         errors.push("release.yml must contain exactly one reusable release job");
     for (const [id, value] of jobs) {
@@ -100,8 +102,13 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
             errors.push("caller must grant only the reusable workflow permissions at job level");
         }
         const inputs = mapping(job.with);
+        const dispatchInputs = mapping(mapping(trigger.workflow_dispatch).inputs);
+        const legacy = metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1]);
+        if (!legacy || "publication-commit" in dispatchInputs) {
+            errors.push(...publicationDispatchErrors(dispatchInputs, job.with));
+        }
         // Audited legacy tools predate native continuation; retain their existing caller contract.
-        if (!metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1])) {
+        if (!legacy) {
             try {
                 assertContinuationSelection(inputs["node-version"] ?? "22.18.0");
             }
@@ -115,7 +122,6 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
     if (workflow.permissions === null || typeof workflow.permissions !== "object" || Object.keys(workflow.permissions).length !== 0) {
         errors.push("caller workflow permissions must be empty; grants belong to the call job");
     }
-    const trigger = mapping(workflow.on);
     if (!("schedule" in trigger) || !("workflow_dispatch" in trigger))
         errors.push("caller must allow schedule and workflow_dispatch continuation");
     if (Object.keys(trigger).some(key => !["schedule", "workflow_dispatch"].includes(key)))

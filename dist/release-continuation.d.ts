@@ -1,3 +1,8 @@
+export { assertReleaseHeadingDate } from "./release-changelog-options.ts";
+/** Enumerate common and supplied spellings, with the canonical unpadded v-tag first. */
+export declare function releaseTagSpellings(coordinate: string): string[];
+/** Match observed release tags without imposing a maximum suffix padding width. */
+export declare function sameReleaseTagCoordinate(coordinate: string, observed: string): boolean;
 /** Immutable candidate prepared by a trusted default-branch workflow. */
 export interface ReleaseCandidate {
     schema: 1;
@@ -16,6 +21,10 @@ export interface ReleaseCandidate {
     opsVersion: string;
     /** Exact trusted tool commit; absent only on legacy receipts. */
     toolsSha?: string;
+    /** Effective npm lifecycle execution used to verify the prepared hooks. */
+    npmLifecycle?: boolean | "unknown";
+    /** Fallback lifecycle execution prepared for nested npm calls. */
+    npmLifecycleConfigured?: boolean | "unknown";
     runId: number;
     runAttempt: number;
     workflow: string;
@@ -41,6 +50,8 @@ export interface ContinuationEvidence {
     defaultBranch: string;
     mainSha: string;
     triggerSha: string;
+    /** A fresh comparison of the exact merge and main object IDs proves continued reachability. */
+    mergeIsAncestorOfMain?: boolean;
     workflow: string;
     configDigest: string;
     pr: ContinuationPr;
@@ -77,7 +88,7 @@ export interface ContinuationEvidence {
 }
 /** Hash exact bytes for the artifact, notes, candidate and caller-configuration bindings. */
 export declare function releaseDigest(value: string | Uint8Array): string;
-/** Bind every caller input except the scheduling-only mode; key order is immaterial. */
+/** Bind the caller configuration without depending on input key order. */
 export declare function releaseConfigDigest(inputs: Record<string, unknown>): string;
 /** Read an explicit Cargo package version without crossing into a dependency or workspace table. */
 export declare function cargoPackageVersion(text: string): string;
@@ -95,6 +106,12 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
 export declare const publicationSettleMs: number;
 /** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
 export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): "retire";
+/**
+ * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
+ * The approval operands have the same meaning on main and the release tag. The mode forms
+ * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
+ */
+export declare function publicationDispatchErrors(dispatchInputs: unknown, withBlock: unknown): string[];
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
-export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied";
+export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
 //# sourceMappingURL=release-continuation.d.ts.map

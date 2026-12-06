@@ -1,6 +1,6 @@
 /** Inspect every command in bootstrap steps rather than exempting the whole script. */
 import assert from "node:assert/strict";
-import { commandArguments, commandName, tokenizeCommands, type ShellCommand, type ShellToken } from "../shell-scan.ts";
+import { commandArguments, commandName, tokenizeCommands, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
 
 /** Operand behavior for npm 11 configuration names and shorthand expansions. */
 type NpmOption = "value" | "string" | "strings" | "call" | "flag" | "fixed" | "browser" | "color" | "nullable" |
@@ -294,7 +294,9 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
 /** Inspect top-level and exec shell payloads with the shell scanner's depth budget. */
 function scanNpmInstalls(script: string, depth: number): string[][] {
   const installs: string[][] = [];
-  for (const command of tokenizeCommands(script, depth)) {
+  for (const tokens of tokenizeCommands(script, depth)) {
+    // Redirection words are not npm arguments (`npm run x > notes.md`).
+    const command = withoutRedirections(tokens);
     // Keep npm and npx in command position instead of letting the shared
     // shell scanner consume their runner prefixes. Printed arguments stay inert.
     const originalWords = new Map<ShellToken, string>();

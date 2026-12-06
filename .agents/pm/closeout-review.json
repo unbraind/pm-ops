@@ -18,6 +18,22 @@
       ]
     },
     {
+      "item": "ops-github-db3225403a4b-350",
+      "action": "refuse",
+      "pr": 357,
+      "reason": "SDK close refused: workflow_policy_refused. Supply required fields: repro_steps.",
+      "candidates": [
+        357
+      ],
+      "missing_evidence": [
+        {
+          "pr": 357,
+          "code": "close_refused",
+          "reason": "SDK close refused: workflow_policy_refused. Supply required fields: repro_steps."
+        }
+      ]
+    },
+    {
       "item": "ops-tdot",
       "action": "refuse",
       "pr": 315,

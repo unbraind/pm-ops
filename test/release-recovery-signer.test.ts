@@ -3,7 +3,7 @@ import './provenance-trust-fixture.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { originalPublicationSigner, type ProvenanceIdentity, type verifySigstoreBundle } from '../release-provenance.ts';
+import { originalPublicationSigner, verifyRegistryProvenance, verifySigstoreBundle, type ProvenanceIdentity } from '../release-provenance.ts';
 import { readPublicationRun, runVerifyRegistryProvenance } from '../scripts/verify-registry-provenance.ts';
 
 const identity: ProvenanceIdentity = { repository: 'sigstore/sigstore-js', workflow: '.github/workflows/release.yml', ref: 'refs/heads/main',
@@ -30,7 +30,7 @@ function publicationRun(expected = identity) {
 /** Restore every workflow input after an in-process verifier fixture. */
 async function withIdentity(callback: () => Promise<void>): Promise<void> {
   const values = { GITHUB_REPOSITORY: identity.repository, CALLER_WORKFLOW: identity.repository + '/' + identity.workflow + '@refs/heads/main', EXPECTED_COMMIT: identity.commit,
-    EXPECTED_INTEGRITY: identity.integrity, PROVENANCE_RECOVERY: 'true' };
+    EXPECTED_INTEGRITY: identity.integrity, EXPECTED_TAG: 'v2026.11.06', PROVENANCE_RECOVERY: 'true' };
   const saved = new Map([...Object.keys(values), 'PROVENANCE_SIGNER_WORKFLOW', 'GH_TOKEN'].map(key => [key, process.env[key]]));
   Object.assign(process.env, values); delete process.env.PROVENANCE_SIGNER_WORKFLOW;
   try { await callback(); }
@@ -120,4 +120,71 @@ test('original publishing identity uses the recorded OIDC ref independently of i
   }
   run.referenced_workflows[0].ref = 'refs/heads/main'; run.referenced_workflows[0].path = canonical + 'refs/tags/v2026.11.06';
   await assert.rejects(originalPublicationSigner(fixture(), identity, async () => run), /Untrusted original reusable signer/);
+});
+
+/** Model the original Actions run and the expected source independently of signed claims. */
+function tagPublication() {
+  const tag = 'v2026.11.06', ref = 'refs/tags/' + tag;
+  const expected = { ...identity, tag, ref };
+  const run = { ...publicationRun(), head_branch: tag, actor: { login: 'github-actions[bot]' }, path: identity.workflow + '@' + ref };
+  return { ref, expected, envelope: fixture(expected), run };
+}
+
+test('release-tag publication binds the original dispatch, source ref, certificate and local reusable signer', async () => {
+  await withIdentity(async () => {
+    const { ref, expected, envelope, run } = tagPublication();
+    const verified: ProvenanceIdentity[] = [];
+    assert.equal(await runVerifyRegistryProvenance(envelope, async () => run, async (_bundle, source) => { verified.push(source); }), true);
+    assert.equal(verified.at(-1)?.ref, ref); assert.equal(verified.at(-1)?.commit, identity.commit);
+    for (const change of [{ event: 'schedule' }, { head_branch: 'main' }, { actor: undefined }, { actor: { login: 'maintainer' } }]) {
+      await assert.rejects(originalPublicationSigner(envelope, expected, async () => ({ ...run, ...change })), /Untrusted original/);
+    }
+    const foreign = { ...identity, ref: 'refs/heads/other' };
+    await assert.rejects(originalPublicationSigner(fixture(foreign), foreign, async () => run), /Untrusted original/);
+    const self = { ...expected, repository: 'unbraind/pm-ops' };
+    const local = { ...run, repository: { full_name: self.repository }, referenced_workflows: [{ path: canonical + identity.commit, sha: identity.commit, ref }] };
+    assert.equal(await originalPublicationSigner(fixture(self), self, async () => local), canonical + ref);
+    await assert.rejects(originalPublicationSigner(fixture(self), self, async () => ({ ...local, referenced_workflows: [{ path: canonical + sha, sha, ref }] })), /Untrusted original reusable/);
+    envelope.attestations.push(fixture().attestations.find(entry => entry.predicateType === 'https://slsa.dev/provenance/v1')!);
+    await assert.rejects(runVerifyRegistryProvenance(envelope, async () => run), /Ambiguous publication source ref/);
+  });
+});
+
+test('independent resumed repair never admits a direct or caller-supplied signer before original reusable-run proof', async () => {
+  await withIdentity(async () => {
+    const { ref, expected, envelope, run } = tagPublication();
+    const direct = identity.repository + '/' + identity.workflow + '@' + ref;
+    for (const requested of [undefined, direct, canonical + sha]) {
+      if (requested) process.env.PROVENANCE_SIGNER_WORKFLOW = requested;
+      else delete process.env.PROVENANCE_SIGNER_WORKFLOW;
+      for (const result of [null, { ...run, actor: { login: 'maintainer' } }, { ...run, referenced_workflows: [] }]) {
+        await assert.rejects(runVerifyRegistryProvenance(envelope, async () => result, async () => assert.fail('unproven signer reached verification')),
+          /Untrusted original|Missing or ambiguous original/);
+      }
+      let lookedUp = false;
+      const verify = async (_bundle: unknown, signer: ProvenanceIdentity) => {
+        assert.ok(lookedUp);
+        assert.equal(signer.signerWorkflow, canonical + sha);
+      };
+      const repair = runVerifyRegistryProvenance(envelope, async () => { lookedUp = true; return run; }, verify);
+      if (requested === direct) await assert.rejects(repair, /Configured signer disagrees/);
+      else assert.equal(await repair, true);
+    }
+    await assert.rejects(verifySigstoreBundle({}, expected), /canonical reusable signer/);
+    for (const signerWorkflow of [undefined, direct, canonical + 'refs/heads/main', canonical + ref]) {
+      await assert.rejects(verifyRegistryProvenance(envelope, { ...expected, signerWorkflow }, async () => assert.fail('direct signer reached verification')),
+        /canonical reusable signer/);
+    }
+    const mismatched = { ...expected, ref: 'refs/tags/v2026.11.07' };
+    await assert.rejects(verifyRegistryProvenance(fixture(mismatched), mismatched, async () => assert.fail('mismatched ref reached verification')),
+      /ref disagrees with its candidate tag/);
+    await assert.rejects(verifyRegistryProvenance(envelope, { ...expected, tag: undefined }, async () => assert.fail('missing tag reached verification')), /ref disagrees/);
+    const self = { ...expected, repository: 'unbraind/pm-ops' };
+    await assert.rejects(originalPublicationSigner(fixture(self), self, async () => ({ ...run, repository: { full_name: self.repository }, referenced_workflows: [] })), /Missing.*reusable signer/);
+    await assert.rejects(verifyRegistryProvenance(fixture(self), { ...self, signerWorkflow: canonical + sha },
+      async () => assert.fail('unrelated local signer reached verification')), /canonical reusable signer/);
+    for (const signerWorkflow of [canonical + self.ref, canonical + self.commit]) {
+      assert.equal(await verifyRegistryProvenance(fixture(self), { ...self, signerWorkflow }, async () => {}), true);
+    }
+  });
 });
