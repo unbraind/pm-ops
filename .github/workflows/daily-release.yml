@@ -1937,10 +1937,15 @@ jobs:
               npm publish ./release-artifact/package.tgz --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org
             )
           }
-          node "$CONTINUATION_SCRIPT" attempt
           attempt=0
           while (( attempt < max_attempts )); do
             attempt=$(( attempt + 1 ))
+            # A failed journal write aborts before npm. Only the first call can admit publication.
+            if (( attempt == 1 )); then
+              node "$CONTINUATION_SCRIPT" attempt
+            else
+              node "$CONTINUATION_SCRIPT" retry-attempt
+            fi
             if publish_with_provenance; then
               echo "Publish accepted on attempt ${attempt}; verifying registry provenance."
               break
@@ -2100,7 +2105,7 @@ jobs:
     # No receipt leaves action empty. The audit still runs on ordinary no-release days.
     if: >-
       !cancelled() && inputs.audit-script != ''
-      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied"]'), needs.reconcile.outputs.action)
+      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied","resume-close"]'), needs.reconcile.outputs.action)
       && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success')
       && (!inputs.reconcile-only || needs.release.result == 'success')
     runs-on: ubuntu-latest

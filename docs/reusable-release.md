@@ -511,10 +511,11 @@ approvals keep their own diagnostics.
 
 Run the release caller with `reconcile-only: true` and `retire-unpublished: true`
 to retire an owned unpublished candidate. This works even when the preparation
-run or artifact is unavailable. For an npm candidate with a publication journal,
-the live check for the exact version must start more than ten minutes after the
-latest recorded attempt (using the later of its recorded timestamp and GitHub
-comment time) and return 404. Candidates without an attempt have no waiting period.
+run or artifact is unavailable. Every `npm publish` call, including retries, has
+its own journal entry. The live npm check for the exact version must start more
+than ten minutes after the newest attempt (using the later of its recorded
+timestamp and GitHub comment time) and return 404. Candidates without an attempt
+have no waiting period.
 
 If the check starts too soon, wait out the window and rerun retirement. If npm is
 unavailable, retry when the exact version can be checked. If npm shows the
@@ -522,4 +523,8 @@ version, verify provenance and reconcile publication. If a tag, GitHub Release
 or post-release hook journal exists, verify and reconcile the existing evidence.
 If the attempt journal is unreadable or does not match the candidate, verify
 the journal and its timestamp before retrying. Successful retirement preserves the
-candidate receipt and allows fresh preparation on a later run.
+candidate receipt and allows fresh preparation on a later run. If GitHub did
+not close an open PR after saving the retired receipt, dispatch the same
+operator inputs again from current main. The retry rechecks live publication
+evidence and closes the exact PR without rewriting the receipt. A retired
+receipt is never eligible for publication.

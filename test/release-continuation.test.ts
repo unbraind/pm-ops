@@ -63,7 +63,7 @@ test("only explicit operator retirement can clear an attempted version absent af
   e.attempted = true;
   e.retirementTiming = { lastAttemptAt, registryCheckedAt: boundary + 1 };
   assert.throws(() => decideReleaseContinuation(c, e), /Publication outcome is ambiguous/);
-  assert.throws(() => decideUnpublishedRetirement(c, e), /explicitly set retire-unpublished=true/);
+  assert.match(JSON.stringify(decideUnpublishedRetirement(c, e)), /explicitly set retire-unpublished=true/);
   e.retireUnpublished = true;
   assert.equal(decideReleaseContinuation(c, e), "retire");
   for (const registryCheckedAt of [lastAttemptAt - 1, boundary]) {
@@ -71,6 +71,21 @@ test("only explicit operator retirement can clear an attempted version absent af
   }
   assert.throws(() => decideReleaseContinuation(c, { ...e, registry: "verified" }), /version exists on npm\. Verify provenance/);
   assert.throws(() => decideReleaseContinuation(c, { ...e, registry: "unverified" }), /registry evidence is unavailable\. Retry/);
+});
+
+test("the unpublished retirement table shares refusals across active and already-retired receipts", () => {
+  const c = candidateFixture(), e = evidenceFixture();
+  const base = { ...e, pr: { ...e.pr, state: "open", merged: false }, retireUnpublished: true };
+  for (const receiptState of ["active", "retired"] as const) {
+    const evidence = { ...base, receiptState };
+    for (const blocked of [
+      { registry: "present" as const }, { tagSha: c.headSha }, { releaseSha: c.headSha },
+      { attempted: true }, { pr: { ...base.pr, head: "9".repeat(40) } },
+      { attempted: true, retirementTiming: { lastAttemptAt: 1, registryCheckedAt: publicationSettleMs } },
+    ]) assert.equal(decideUnpublishedRetirement(c, { ...evidence, ...blocked }).kind, "refuse");
+    assert.deepEqual(decideUnpublishedRetirement(c, evidence), { kind: receiptState === "active" ? "retire" : "resume-close" });
+  }
+  assert.deepEqual(decideUnpublishedRetirement(c, { ...base, pr: e.pr, receiptState: "retired" }), { kind: "no-op" });
 });
 
 test("CI pending beyond 30 minutes releases preparation; suppressed bot push is recovered by a later hourly pass exactly once", () => {
