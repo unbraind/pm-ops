@@ -1,0 +1,29 @@
+id: ops-npm-argv-contract
+title: Model acquisition options from the pinned npm argv parser
+description: "Distinguish npx frontend rewrites from npm config parsing, including negation, grouped shorthands and nullable prompt settings."
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#379"
+created_at: "2026-12-07T01:27:57.750Z"
+updated_at: "2026-12-07T01:39:43.824Z"
+author: codex-sol
+repro_steps: "Run the bootstrap contract against npx --no-install=false fixture, npx --no-install -lp npm ci, and npm exec -n=null --package=fixture -- node."
+expected_result: Detect acquisition by the invocation or nested npm child as applicable.
+actual_result: The contract misses all three acquisition paths.
+comments[4]{created_at,author,text}:
+  "2026-12-07T01:28:06.527Z",codex-sol,"On origin/main 142bd924 the three reported commands all produce no installs. Use the config and nopt from pinned npm 11.21.0 plus a separate npx frontend model, and verify against generated argv cases."
+  "2026-12-07T01:33:18.062Z",codex-sol,"The pinned npx frontend drops the operand on no-install, even for false. The contract deliberately refuses to count an explicitly disabled opt-out as proof against acquisition. The generated differential corpus records this sole frontend policy difference and checks each other form against the shipped frontend and nopt."
+  "2026-12-07T01:39:31.098Z",codex-sol,"The pinned PM-linked command ran 106 tests with no failures or skips. The generated test enumerates canonical options, aliases and grouped short flags before and after the npx boundary and compares them with the shipped parser. Restoring only the origin/main classifier fails all three issue-specific regressions (disabled opt-out, grouped -lp child and nullable no-yes alias). Restoring the fix passes them. Lint and source and test typechecks pass."
+  "2026-12-07T01:39:33.633Z",codex-sol,"Verified the pinned exec directory distinction from libnpmexec: only positional directory commands force yes, while explicit directory packages still respect no-yes. The fixed source passes all four targeted issue regressions and the explicit package gate test."
+files[3]{path,scope}:
+  test/npm-argv.ts,project
+  test/npm-bootstrap-contract.test.ts,project
+  test/npm-bootstrap-contract.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/npm-bootstrap-contract.test.ts test/release-workflow.test.ts test/daily-release-workflow.test.ts,project,codex-sol,"2026-12-07T01:33:09.328Z",local_mutation,fix/npm-bootstrap-argv-1207
+docs[1]{path,scope}:
+  README.md,project
+github_number: 379
+github_url: "https://github.com/unbraind/pm-ops/issues/379"
+body: ""
