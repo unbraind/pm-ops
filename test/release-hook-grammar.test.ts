@@ -4586,6 +4586,7 @@ const releaseEffectCases = [
   ["replace", "quoted builtin and wrapper", 'builtin "exec" -- "env" MODE=1', false],
   ["replace", "escaped exec and partially quoted wrapper", String.raw`command -p \exec e"n"v MODE=1`, false],
   ["replace", "exec option with an attached operand", "exec -aalias env MODE=1", false],
+  ["replace", "attached name with one command word", "exec -aalias true", false],
   ["replace", "exec option with a separate operand", "exec -la alias env MODE=1", false],
   ["replace", "exec with an empty command name", 'exec ""', false],
   ["replace", "unresolved exec argv", "exec $EXEC_OPTIONS", false],
@@ -4645,6 +4646,23 @@ test("#391 same-shell evaluator cannot hide persistent exec effects", () => {
   }
 });
 
+test("#391 manifest and workflow audits reject same-shell exec effects in eval", () => {
+  const workflow = new Map([["notes", { label: "fixture workflow", lifecycle: false }]]);
+  for (const workflowSteps of [undefined, workflow]) {
+    for (const [snippet, reason] of [["exec >/dev/null", /persistent exec redirection/],
+      ["builtin exec env MODE=1", /exec replaces the shell/]] as const) {
+      const source = releaseEffectEvaluator("eval", snippet) + "; " + visibleGenerator;
+      const visits: Array<{ problem: string | undefined; visible: boolean | undefined }> = [];
+      visitChangelogScriptCommands(new Map([["notes", source]]), ({ contextProblem, stdoutVisible }) => {
+        visits.push({ problem: contextProblem, visible: stdoutVisible });
+      }, undefined, undefined, undefined, { lifecycle: false, unconditionalOutput: true, workflowSteps });
+      assert.equal(visits.length, 1);
+      assert.match(visits[0].problem ?? "", reason);
+      assert.equal(visits[0].visible, undefined);
+    }
+  }
+});
+
 test("#391 persistent exec accounts for skipped paths and shell boundaries", () => {
   for (const prefix of ["test -f marker && exec >/dev/null", "if test -f marker; then exec >/dev/null; fi",
     "exec >\"$DEST\"", "exec 1>&-"]) assertOptionalNotes(prefix + "; " + visibleGenerator, false);
@@ -4659,6 +4677,18 @@ test("#391 persistent exec accounts for skipped paths and shell boundaries", () 
   const group = "{ { exec 3>&1; }; } >/dev/null; " + visibleGenerator + " 1>&3; " + missingOptional;
   assert.throws(() => includeEmptyCustomHook(group, new Map(), true), error => error instanceof ReleaseShellSubsetError
     && error.kind === "redirect" && /persistent exec inside a redirected group/.test(error.message));
+});
+
+test("#391 saved descriptors distinguish pipe ends from the inherited streams", () => {
+  for (const prefix of [
+    "exec 3<&0; " + visibleGenerator + " | head 0<&3",
+    "exec 3<&0; if " + visibleGenerator + " | head 0<&3; then :; fi",
+    "exec 3>&1; " + visibleGenerator + " | head 1>&3 0<&-",
+  ]) assertOptionalNotes(prefix, false);
+  for (const prefix of [
+    "exec 3>&1; " + visibleGenerator + " 1>&3 | head >/dev/null",
+    "exec 3<&0; " + visibleGenerator + " | head 4<&0 0<&3 0<&4",
+  ]) assertOptionalNotes(prefix, true);
 });
 
 const subsetSpellings = {

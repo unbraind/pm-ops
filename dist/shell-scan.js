@@ -516,6 +516,19 @@ export function redirectShellDescriptors(words, inherited) {
     }
     return streams;
 }
+/** Check a standard descriptor against the streams initially inherited by a command. */
+function replacesShellDescriptor(words, fd) {
+    const descriptors = redirectShellDescriptors(words, new Map());
+    return !descriptors || shellStream(descriptors, fd) !== fd;
+}
+/** Whether the command no longer writes to inherited stdout. */
+export function redirectsShellStdout(words) {
+    return replacesShellDescriptor(words, 1);
+}
+/** Whether the command no longer reads from inherited stdin. */
+export function redirectsShellStdin(words) {
+    return replacesShellDescriptor(words, 0);
+}
 /** Keep only descriptor facts that agree on both paths of a conditional exec. */
 export function joinShellDescriptors(before, after) {
     const streams = new Map(before);

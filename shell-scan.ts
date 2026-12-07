@@ -529,7 +529,7 @@ export function shellWordMayExpandToMultiple(word: ShellToken): boolean {
 }
 
 /** Destination of a descriptor relative to the shell's original streams. */
-type ShellStream = number | "file" | "unavailable" | "unknown";
+type ShellStream = number | "file" | "unavailable" | "unknown" | "pipe-in" | "pipe-out";
 
 /** Descriptor edits relative to the streams inherited by the shell. */
 export type ShellDescriptors = ReadonlyMap<number, ShellStream>;
@@ -575,6 +575,22 @@ export function redirectShellDescriptors(words: ShellCommand, inherited: ShellDe
     }
   }
   return streams;
+}
+
+/** Check a standard descriptor against the streams initially inherited by a command. */
+function replacesShellDescriptor(words: ShellCommand, fd: 0 | 1): boolean {
+  const descriptors = redirectShellDescriptors(words, new Map());
+  return !descriptors || shellStream(descriptors, fd) !== fd;
+}
+
+/** Whether the command no longer writes to inherited stdout. */
+export function redirectsShellStdout(words: ShellCommand): boolean {
+  return replacesShellDescriptor(words, 1);
+}
+
+/** Whether the command no longer reads from inherited stdin. */
+export function redirectsShellStdin(words: ShellCommand): boolean {
+  return replacesShellDescriptor(words, 0);
 }
 
 /** Keep only descriptor facts that agree on both paths of a conditional exec. */

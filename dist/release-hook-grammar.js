@@ -51,9 +51,9 @@ function releaseDescriptorStates(commands, unconditional) {
         if (before && (incomingPipe || outgoingPipe)) {
             const stage = new Map(before);
             if (incomingPipe)
-                stage.set(0, 0);
+                stage.set(0, "pipe-in");
             if (outgoingPipe)
-                stage.set(1, 1);
+                stage.set(1, "pipe-out");
             before = stage;
         }
         const hasRedirect = words.some(shellRedirection);
@@ -78,8 +78,10 @@ export function releaseCommandsWithHiddenStdout(commands, unconditional) {
         const words = commands[index];
         const descriptors = states.get(words);
         const disconnectedPipe = followingReleaseOperator(words) === "pipe" && (hiddenPipeline || inputRedirected);
-        hiddenPipeline = !descriptors || shellStream(descriptors, 1) !== 1 || disconnectedPipe;
-        inputRedirected = !descriptors || shellStream(descriptors, 0) !== 0;
+        const stdout = descriptors && shellStream(descriptors, 1);
+        // A saved descriptor can point directly at inherited stdout and bypass the pipe.
+        hiddenPipeline = stdout !== 1 && (stdout !== "pipe-out" || disconnectedPipe);
+        inputRedirected = !descriptors || shellStream(descriptors, 0) !== "pipe-in";
         const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
             .map(word => word.value).reverse();
         if (hiddenPipeline || compounds.at(-1)?.hidden)
@@ -641,7 +643,7 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
                 return refuse("opaque", syntax, words, token);
         }
         const command = effective(words);
-        if (audit === "hook" && depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
+        if (depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
             const exec = releaseShellExec(command);
             if (exec === "replace")
                 return refuse("control", "exec replaces the shell", words);

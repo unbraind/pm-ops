@@ -61,7 +61,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly pipeline: {
         readonly syntax: "Ordinary pipeline stages and modeled output filters";
-        readonly policy: "Supported. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused.";
+        readonly policy: "Supported. Pipeline ends are distinct from inherited streams. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused.";
     };
     readonly redirect: {
         readonly syntax: "Simple file and descriptor redirects";
@@ -89,7 +89,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly evaluator: {
         readonly syntax: "Literal eval or shell -c bodies";
-        readonly policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. An eval body in the hook shell cannot replace that shell with exec or change its persistent descriptors. Unresolved or unsupported evaluator arguments are refused.";
+        readonly policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. A participating eval body cannot replace the audited shell with exec or change its persistent descriptors. Unresolved or unsupported evaluator arguments are refused.";
     };
     readonly braceExpansion: {
         readonly syntax: "Unquoted brace expansion, including nested groups or empty alternatives";

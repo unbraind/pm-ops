@@ -151,13 +151,17 @@ export declare function hasBraceExpansion(word: ShellToken): boolean;
 /** Whether the shell may expand one option operand into several argv entries. */
 export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
 /** Destination of a descriptor relative to the shell's original streams. */
-type ShellStream = number | "file" | "unavailable" | "unknown";
+type ShellStream = number | "file" | "unavailable" | "unknown" | "pipe-in" | "pipe-out";
 /** Descriptor edits relative to the streams inherited by the shell. */
 export type ShellDescriptors = ReadonlyMap<number, ShellStream>;
 /** Read a descriptor, assuming only the three standard streams begin open. */
 export declare function shellStream(descriptors: ShellDescriptors, fd: number): ShellStream;
 /** Apply redirections left to right, or return no state if a redirect may fail. */
 export declare function redirectShellDescriptors(words: ShellCommand, inherited: ShellDescriptors): ShellDescriptors | undefined;
+/** Whether the command no longer writes to inherited stdout. */
+export declare function redirectsShellStdout(words: ShellCommand): boolean;
+/** Whether the command no longer reads from inherited stdin. */
+export declare function redirectsShellStdin(words: ShellCommand): boolean;
 /** Keep only descriptor facts that agree on both paths of a conditional exec. */
 export declare function joinShellDescriptors(before: ShellDescriptors, after: ShellDescriptors): ShellDescriptors;
 /** Read the shell mode from an executable command, including shell builtin wrappers. */

@@ -63,8 +63,8 @@ function releaseDescriptorStates(commands: readonly ShellCommand[], unconditiona
     let before: ShellDescriptors | undefined = inherited;
     if (before && (incomingPipe || outgoingPipe)) {
       const stage: Map<number, ReturnType<typeof shellStream>> = new Map(before);
-      if (incomingPipe) stage.set(0, 0);
-      if (outgoingPipe) stage.set(1, 1);
+      if (incomingPipe) stage.set(0, "pipe-in");
+      if (outgoingPipe) stage.set(1, "pipe-out");
       before = stage;
     }
     const hasRedirect = words.some(shellRedirection);
@@ -90,8 +90,10 @@ export function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[
     const words = commands[index];
     const descriptors = states.get(words);
     const disconnectedPipe: boolean = followingReleaseOperator(words) === "pipe" && (hiddenPipeline || inputRedirected);
-    hiddenPipeline = !descriptors || shellStream(descriptors, 1) !== 1 || disconnectedPipe;
-    inputRedirected = !descriptors || shellStream(descriptors, 0) !== 0;
+    const stdout = descriptors && shellStream(descriptors, 1);
+    // A saved descriptor can point directly at inherited stdout and bypass the pipe.
+    hiddenPipeline = stdout !== 1 && (stdout !== "pipe-out" || disconnectedPipe);
+    inputRedirected = !descriptors || shellStream(descriptors, 0) !== "pipe-in";
     const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
       .map(word => word.value).reverse();
     if (hiddenPipeline || compounds.at(-1)?.hidden) hidden.add(words);
@@ -578,7 +580,7 @@ export function inspectReleaseHookSubset(
       if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }
     const command = effective(words);
-    if (audit === "hook" && depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
+    if (depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
       const exec = releaseShellExec(command);
       if (exec === "replace") return refuse("control", "exec replaces the shell", words);
       if (exec === "redirects" && command.some(shellRedirection)) return refuse("redirect", "persistent exec redirection", words);
