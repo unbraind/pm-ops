@@ -40,7 +40,7 @@ import {
 import { isMainInvocation } from "./main-invocation.ts";
 import { tallyFlaggedInvocations } from "../invocation-audit.ts";
 import { executableShellBodies } from "../attestation.ts";
-import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, visitChangelogScriptCommands, type WorkflowReleaseStep } from "../release-changelog-options.ts";
+import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "../release-changelog-options.ts";
 
 import { describeReleaseContextChange, parseReleaseHook, refuseHook } from "../release-hook-grammar.ts";
 import { releaseHookConstructProblem } from "../shell-scan.ts";
@@ -240,6 +240,7 @@ function invocationsAcross(sources: SourceFile[]): Invocation[] {
           lifecycle: {
             active: npmLifecycle(projectConfig, environment),
             configured: npmLifecycle(projectConfig, { ...environment, npm_config_ignore_scripts: "" }),
+            withoutAliases: npmLifecycle(projectConfig), aliases: environment && npmLifecycleAliases(environment),
           },
         });
       }

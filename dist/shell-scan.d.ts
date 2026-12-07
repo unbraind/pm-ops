@@ -138,6 +138,8 @@ export declare function shellExpansionSplits(parameter: string, quoted: boolean)
 export declare function recordBraceExpansion(word: ShellToken, unquoted: string): void;
 /** Whether this token has an unquoted shell brace expansion. */
 export declare function hasBraceExpansion(word: ShellToken): boolean;
+/** Whether the shell may expand one option operand into several argv entries. */
+export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
 /** Whether the command sends standard output to a separately named destination. */
 export declare function redirectsShellStdout(words: ShellCommand): boolean;
 /** Read the shell mode from an executable command, including shell builtin wrappers. */
@@ -145,7 +147,7 @@ export declare function unsupportedShellSemantics(words: ShellCommand): string |
 /** Check for a literal pipefail operand at a set option boundary. */
 export declare function releaseCommandUsesPipefail(words: ShellCommand): boolean;
 /** Identify the first out-of-corpus form in a participating release body. */
-export declare function releaseHookConstructProblem(commands: readonly ShellCommand[], text: string, spans: WeakMap<ShellToken, ShellTokenSpan>, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean): {
+export declare function releaseHookConstructProblem(commands: readonly ShellCommand[], text: string, spans: WeakMap<ShellToken, ShellTokenSpan>, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean, checkShellModes?: boolean): {
     words: ShellCommand;
     problem: string;
 } | undefined;

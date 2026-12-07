@@ -9,8 +9,8 @@
  */
 import { describeUnsupportedReleaseHook, isShellAssignment, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
-import { hasBraceExpansion, isShellEvaluator, redirectOnly, redirectsShellStdout, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseLoopScope, releaseOutputProducer, } from "./release-hook-grammar.js";
+import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -194,6 +194,14 @@ export function activeNpmLifecycle(policy) {
 function configuredNpmLifecycle(policy) {
     return typeof policy === "object" ? policy.configured : policy;
 }
+/** Read proven configuration that survives clearing all inherited aliases. */
+function projectFallback(policy) {
+    return typeof policy === "object" ? policy.withoutAliases : undefined;
+}
+/** Return aliases that npm does not erase with its canonical environment key. */
+export function npmLifecycleAliases(environment) {
+    return Object.fromEntries(Object.entries(environment).filter(([name, value]) => name !== "npm_config_ignore_scripts" && /^npm_config_ignore[-_]scripts$/i.test(name) && value !== ""));
+}
 /** Convert npm's literal ignore-scripts setting into lifecycle execution. */
 function lifecycleSetting(value) {
     if (value === true || value === "true")
@@ -244,16 +252,21 @@ function lifecycleEnvironment(assignments) {
     return {
         active: active && lifecycleSetting(active[1]),
         clearsCanonical: entries.get("npm_config_ignore_scripts") === "",
+        aliasEdits: Object.fromEntries([...entries].filter(([name]) => name !== "npm_config_ignore_scripts")),
         clearsAlias: ordered.some(([name, value]) => name !== "npm_config_ignore_scripts" && value === ""),
         alias: aliases[0] && lifecycleSetting(aliases[0][1]),
         portableAlias: portable && lifecycleSetting(portable[1]),
     };
 }
 /** Resolve this npm command and the environment it exports to its scripts. */
-function forwardedLifecycle(override, inherited, inheritedFallback, environment) {
+function forwardedLifecycle(override, inherited, inheritedFallback, environment, withoutAliases = "unknown", inheritedAliases) {
     // Some script shells drop environment names containing hyphens.
     const clearsFallback = environment?.clearsAlias;
-    const fallback = clearsFallback ? "unknown" : inheritedFallback;
+    const remaining = clearsFallback && inheritedAliases && Object.fromEntries(Object.entries(inheritedAliases)
+        .filter(([name]) => !Object.hasOwn(environment.aliasEdits, name)));
+    const fallback = !clearsFallback ? inheritedFallback : !remaining ? "unknown"
+        : Object.keys(remaining).length ? npmLifecycle(undefined, remaining) : withoutAliases;
+    const aliases = inheritedAliases && npmLifecycleAliases({ ...inheritedAliases, ...environment?.aliasEdits });
     const retained = environment?.alias ?? fallback;
     const portable = environment?.portableAlias ?? fallback;
     const configured = retained === portable ? portable : "unknown";
@@ -261,8 +274,8 @@ function forwardedLifecycle(override, inherited, inheritedFallback, environment)
     // npm exports ignore-scripts=true. An override back to false writes
     // an empty value unless the environment already supplied false.
     if (override !== true || ambient === true)
-        return { enabled: override ?? ambient, nested: override ?? ambient, configured };
-    return { enabled: true, nested: ambient === "unknown" && configured !== true ? "unknown" : configured, configured };
+        return { enabled: override ?? ambient, nested: override ?? ambient, configured, withoutAliases, aliases };
+    return { enabled: true, nested: ambient === "unknown" && configured !== true ? "unknown" : configured, configured, withoutAliases, aliases };
 }
 /** Resolve the same graph used by preparation and continuation, including comment-only hooks. */
 export function resolveChangelogHooks(scripts, hooks, lifecycle = "unknown") {
@@ -915,6 +928,8 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
     function visit(name, args, parents, policy, releasePath, bindings = new Set(), uncertainLifecycle = false, config = { reloadable: activeNpmLifecycle(policy) !== false, mayHaveChanged: false }, written = new Set(), inheritedLoopReads, configuredHook = false, inheritedStdout = true) {
         const lifecycle = activeNpmLifecycle(policy);
         const configured = configuredNpmLifecycle(policy);
+        const withoutAliases = projectFallback(policy);
+        const aliases = typeof policy === "object" ? policy.aliases : undefined;
         const chain = [...parents, name].join(" -> ");
         if (parents.includes(name)) {
             if (hooks)
@@ -969,7 +984,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
             return;
         const writtenCount = written.size;
         const cacheKey = args.length === 0 && !inheritedLoopReads
-            ? JSON.stringify([checkContext, configuredHook, inheritedStdout, lifecycle, configured, uncertainLifecycle, config, name, [...bindings].sort(), [...written].sort()])
+            ? JSON.stringify([checkContext, configuredHook, inheritedStdout, withoutAliases, aliases, lifecycle, configured, uncertainLifecycle, config, name, [...bindings].sort(), [...written].sort()])
             : undefined;
         let memo;
         if (cacheKey !== undefined) {
@@ -998,14 +1013,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
         let mayHaveChanged = config.mayHaveChanged;
         const branches = [];
         const loops = new Map();
-        const hiddenOutputs = new Set();
-        let hidden = false;
-        for (let index = commands.length - 1; index >= 0; index--) {
-            const words = commands[index];
-            hidden = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && hidden);
-            if (hidden)
-                hiddenOutputs.add(words);
-        }
+        const hiddenOutputs = releaseCommandsWithHiddenStdout(commands);
         for (const words of commands) {
             // Different branches can both run across separate loop iterations.
             const loopReads = checkContext ? inheritedLoopReads ?? repeatedHookReads(words, loops) : undefined;
@@ -1045,7 +1053,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
                 const isNpm = forward.runner === "npm";
                 const clearsCanonical = forward.environment?.clearsCanonical;
                 const fallback = clearsCanonical && previouslyRan ? "unknown" : configured;
-                const policy = forwardedLifecycle(forward.lifecycle, lifecycle, fallback, forward.environment);
+                const policy = forwardedLifecycle(forward.lifecycle, lifecycle, fallback, forward.environment, previouslyRan ? "unknown" : withoutAliases, aliases);
                 if (implicitEnv)
                     continue;
                 if (!names.has(forward.target) && (forward.optional || !hooks)) {
@@ -1085,7 +1093,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
     function visitSequence(target, parents, policy, releasePath, isNpm, args = [], bindings, config = { reloadable: policy.nested !== false, mayHaveChanged: false }, written = new Set(), loopReads, configuredHook = releasePath && parents.length === 0, inheritedStdout = true) {
         for (const name of names.sequence(target, !npm.mainOnly && (!isNpm || policy.enabled !== false))) {
             const main = name === target;
-            visit(name, main ? args : [], parents, { active: policy.nested, configured: policy.configured }, releasePath, bindings, isNpm && !main && policy.enabled === "unknown", config, written, loopReads, configuredHook, inheritedStdout);
+            visit(name, main ? args : [], parents, { active: policy.nested, configured: policy.configured, withoutAliases: policy.withoutAliases, aliases: policy.aliases }, releasePath, bindings, isNpm && !main && policy.enabled === "unknown", config, written, loopReads, configuredHook, inheritedStdout);
             if ((main && args.length > 0) || parsed.get(name).commands.some(mayChangeNpmConfig))
                 config = { ...config, mayHaveChanged: true };
         }
@@ -1095,7 +1103,9 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
     for (const [step, { lifecycle }] of workflowSteps ?? [])
         visit(step, [], [], lifecycle, false);
     collectingWorkflowEntries = false;
-    const projectPolicy = { enabled: activeNpmLifecycle(lifecycle), nested: activeNpmLifecycle(lifecycle), configured: configuredNpmLifecycle(lifecycle) };
+    const projectPolicy = { enabled: activeNpmLifecycle(lifecycle), nested: activeNpmLifecycle(lifecycle),
+        configured: configuredNpmLifecycle(lifecycle), withoutAliases: projectFallback(lifecycle) ?? "unknown",
+        aliases: typeof lifecycle === "object" ? lifecycle.aliases : undefined };
     for (const hook of hooks ?? entryPoints) {
         if (!hooks && !names.has(hook))
             continue;
@@ -1545,29 +1555,35 @@ function parseSupportedReleaseHook(text, hook = "standalone") {
         throw new Error(construct.problem);
     return parsed;
 }
-/** Check whether all terminal renderers receive the flag without editing their caller. */
+/** Require a set of prepared alternatives to agree on the renderer kind. */
 function allPreparedRenderers(last, scripts, names, hasGenerator, depth, hook, recipient, args = []) {
-    return depth <= MAX_SCRIPT_FORWARDS && last.length > 0 && last.every(words => {
+    if (depth > MAX_SCRIPT_FORWARDS)
+        return undefined;
+    let common;
+    for (const words of last) {
         const producer = releaseOutputProducer(words);
         const command = releaseHookCommand(producer === recipient ? [...producer, ...args] : producer);
         if (!command)
-            return false;
-        if (hasGenerator && generatorCommand(command))
-            return true;
+            return undefined;
         const forward = scriptForward(basename(command[0].value), command.slice(1), names);
-        if (!forward)
-            return customRendererOptions(command, hook).options.length > 0;
-        if (!forward.target)
-            return false;
-        const body = scripts.get(forward.target);
-        if (!body)
-            return false;
-        const { commands, spans } = parseSupportedReleaseHook(body, forward.target);
-        const nextRecipient = forward.args.length ? commandReceivingArguments(body, commands, spans) : undefined;
-        const { last: next, skippedByLoopControl } = finalHookCommands(commands);
-        assertLoopRendererReachable(next, skippedByLoopControl);
-        return allPreparedRenderers(next, scripts, names, hasGenerator, depth + 1, forward.target, nextRecipient, forward.args);
-    });
+        let kind;
+        if (hasGenerator && generatorCommand(command))
+            kind = "generator";
+        else if (!forward)
+            kind = customRendererOptions(command, hook).options.length > 0 ? "custom" : undefined;
+        else if (forward.target && scripts.has(forward.target)) {
+            const body = scripts.get(forward.target);
+            const { commands, spans } = parseSupportedReleaseHook(body, forward.target);
+            const nextRecipient = forward.args.length ? commandReceivingArguments(body, commands, spans) : undefined;
+            const { last: next, skippedByLoopControl } = finalHookCommands(commands);
+            assertLoopRendererReachable(next, skippedByLoopControl);
+            kind = allPreparedRenderers(next, scripts, names, hasGenerator, depth + 1, forward.target, nextRecipient, forward.args);
+        }
+        if (!kind || (common && common !== kind))
+            return undefined;
+        common = kind;
+    }
+    return common;
 }
 const RENDERER_SWITCHES = new Set([
     INCLUDE_EMPTY_FLAG, DATE_FLAG, PACKAGE_VERSION_FLAG, "--all-release-tags", "--check", "--github-step-summary",
@@ -1590,7 +1606,7 @@ function customRendererOptions(invocation, hook) {
         if (VALUE_OPTIONS.has(token.value)) {
             if (!next)
                 refuseHook(describeUnsupportedReleaseHook("Missing custom renderer operand for " + token.value, hook));
-            if (token.value === "--title" && next.multipleWords) {
+            if (token.value === "--title" && shellWordMayExpandToMultiple(next)) {
                 refuseHook(describeUnsupportedReleaseHook("non-scalar custom renderer --title operand", hook));
             }
         }

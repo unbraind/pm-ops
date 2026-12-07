@@ -4,7 +4,7 @@
  * construct retained on its command. Source spans always refer to the input.
  */
 import { basename } from "node:path";
-import { commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, shellExpansionSplits, } from "./shell-scan.js";
+import { commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, shellExpansionSplits, } from "./shell-scan.js";
 import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, } from "./release-shell-constructs.js";
 const problems = new WeakMap();
 const possibleGeneratorTargets = new WeakSet();
@@ -31,6 +31,32 @@ export function releaseOutputProducer(command) {
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
 export function followingReleaseOperator(command) {
     return followingOperators.get(command);
+}
+const compoundCloser = new Map([
+    ["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"],
+]);
+const compoundEndings = new Set(compoundCloser.values());
+/** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
+export function releaseCommandsWithHiddenStdout(commands) {
+    const hidden = new Set();
+    const compounds = [];
+    let hiddenPipeline = false;
+    for (let index = commands.length - 1; index >= 0; index--) {
+        const words = commands[index];
+        hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && hiddenPipeline);
+        const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
+            .map(word => word.value).reverse();
+        if (hiddenPipeline || compounds.at(-1)?.hidden)
+            hidden.add(words);
+        for (const control of controls) {
+            if (compoundEndings.has(control)) {
+                compounds.push({ end: control, hidden: hiddenPipeline || compounds.at(-1)?.hidden === true });
+            }
+            else if (compounds.length > 0 && compoundCloser.get(control) === compounds.at(-1).end)
+                compounds.pop();
+        }
+    }
+    return hidden;
 }
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export function isIsolatedReleaseCommand(words) {
@@ -200,18 +226,19 @@ export function parseReleaseHook(source, scope = "hook") {
                             expandable.push(line.value);
                     }
                     const body = { value: text.slice(start, end), quoted: true, startsQuoted: true };
+                    let executesBody = false;
                     for (let index = commandIndex; index < commands.length; index++) {
                         const stage = commands[index];
                         if (isShellEvaluator(commandName(stage) ?? ""))
-                            possibleGeneratorTargets.add(body);
+                            executesBody = true;
                         if (!piped.has(stage))
                             break;
                     }
                     const evaluates = /\$\(|`/.test(expandable.join("\n").replace(/\\[\\$`]/g, "\0"));
-                    if (evaluates)
+                    if (evaluates || executesBody)
                         possibleGeneratorTargets.add(body);
                     const generatorText = mentionsGenerator(body) || /\b(?:npm|pnpm|bun)\s+run\b/.test(body.value);
-                    if (generatorText && (evaluates || !isCatHeredoc(opener))) {
+                    if (executesBody || evaluates || (generatorText && !isCatHeredoc(opener))) {
                         problems.set(body, "Here-document with a possible generator command");
                         spans.set(body, { start, end });
                         commands.push([body]);

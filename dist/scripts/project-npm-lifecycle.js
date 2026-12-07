@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { npmLifecycle, npmLifecycleEnvironmentValues, releaseHookUsingPipefail } from "../release-changelog-options.js";
+import { npmLifecycle, npmLifecycleAliases, npmLifecycleEnvironmentValues, releaseHookUsingPipefail } from "../release-changelog-options.js";
 import { spawnSync } from "../subprocess.js";
 import { isMainInvocation } from "./main-invocation.js";
 import { npmLauncherRuntime } from "./release-runtime.js";
@@ -52,7 +52,11 @@ export function projectNpmLifecyclePolicy(cwd) {
     if (result.status === WORKSPACE_SELECTION_EXIT)
         throw new Error(WORKSPACE_SELECTION);
     const [active, configured] = result.status === 0 ? result.stdout.split(":") : [];
-    return { active: parseNpmLifecycle(active), configured: parseNpmLifecycle(configured) };
+    const fallback = parseNpmLifecycle(configured);
+    const aliases = npmLifecycleAliases(npmLifecycleFallbackEnvironment(process.env));
+    const noAliases = Object.keys(aliases).length === 0;
+    const evidence = fallback === "unknown" ? {} : { aliases, ...(noAliases ? { withoutAliases: fallback } : {}) };
+    return { active: parseNpmLifecycle(active), configured: fallback, ...evidence };
 }
 /** Read a literal shell from the workflow input or the project's committed npm configuration. */
 function durableNpmScriptShell(cwd, cli) {

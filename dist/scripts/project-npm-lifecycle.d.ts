@@ -2,10 +2,7 @@ import { type NpmLifecycle, type NpmLifecyclePolicy } from "../release-changelog
 /** Decode a scalar written by the npm probe or verified release receipt. */
 export declare function parseNpmLifecycle(value: string | undefined): NpmLifecycle;
 /** Retain the config that nested npm commands reload after clearing the exported setting. */
-export declare function projectNpmLifecyclePolicy(cwd: string): {
-    active: NpmLifecycle;
-    configured: NpmLifecycle;
-};
+export declare function projectNpmLifecyclePolicy(cwd: string): Extract<NpmLifecyclePolicy, object>;
 /** Prove that a hook requiring pipefail uses a shell available to both release jobs. */
 export declare function assertProjectNpmScriptShell(cwd: string, scripts: ReadonlyMap<string, string>, hooks: readonly string[], lifecycle: NpmLifecyclePolicy): void;
 /** Model clearing npm's canonical key before a nested invocation reloads configuration. */

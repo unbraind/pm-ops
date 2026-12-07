@@ -19,9 +19,15 @@ export type NpmLifecyclePolicy = NpmLifecycle | {
     active: NpmLifecycle;
     /** Effective policy with the lowercase npm_config_ignore_scripts entry removed. */
     configured: NpmLifecycle;
+    /** A proven configuration value independent of inherited lifecycle aliases. */
+    withoutAliases?: NpmLifecycle;
+    /** Inherited aliases with a known spelling, excluding npm's canonical key. */
+    aliases?: Readonly<Record<string, unknown>>;
 };
 /** Read the active setting from either a simple policy or the richer npm environment. */
 export declare function activeNpmLifecycle(policy: NpmLifecyclePolicy): NpmLifecycle;
+/** Return aliases that npm does not erase with its canonical environment key. */
+export declare function npmLifecycleAliases(environment: Readonly<Record<string, unknown>>): Record<string, unknown>;
 /** Collect the nonempty environment aliases npm can read as ignore-scripts. */
 export declare function npmLifecycleEnvironmentValues(environment: Readonly<Record<string, unknown>>): unknown[];
 /** Resolve CLI-independent npm configuration from the workflow env and project .npmrc. */

@@ -4,6 +4,8 @@ import { type ReleaseShellScope } from "./release-shell-constructs.ts";
 export declare function releaseOutputProducer(command: ShellCommand): ShellCommand;
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
 export declare function followingReleaseOperator(command: ShellCommand): "and" | "or" | "pipe" | undefined;
+/** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
+export declare function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export declare function isIsolatedReleaseCommand(words: ShellCommand): boolean;
 /** Whether the command belongs to the condition list of a while or until loop. */

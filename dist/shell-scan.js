@@ -359,7 +359,7 @@ export function redirectOnly(words) {
 }
 /** Classify a shell command's parameter and brace expansions before option decisions. */
 export function shellExpansionSplits(parameter, quoted) {
-    return !quoted || /^\{@\}|^@|^\{![A-Za-z_]\w*@\}/.test(parameter);
+    return !quoted || /^(?:\{@|@|\{![A-Za-z_]\w*@\})/.test(parameter);
 }
 const braceExpansions = new WeakSet();
 const BRACE_EXPANSION = /(?<!\$)\{(?:[^{}]*,[^{}]*|(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?)\}/;
@@ -368,11 +368,14 @@ export function recordBraceExpansion(word, unquoted) {
     if (!BRACE_EXPANSION.test(unquoted))
         return;
     braceExpansions.add(word);
-    word.multipleWords = true;
 }
 /** Whether this token has an unquoted shell brace expansion. */
 export function hasBraceExpansion(word) {
     return braceExpansions.has(word);
+}
+/** Whether the shell may expand one option operand into several argv entries. */
+export function shellWordMayExpandToMultiple(word) {
+    return word.multipleWords === true || hasBraceExpansion(word);
 }
 /** Whether the command sends standard output to a separately named destination. */
 export function redirectsShellStdout(words) {
@@ -406,12 +409,12 @@ export function releaseCommandUsesPipefail(words) {
     return false;
 }
 /** Identify the first out-of-corpus form in a participating release body. */
-export function releaseHookConstructProblem(commands, text, spans, hook, scope, relevant = () => true) {
+export function releaseHookConstructProblem(commands, text, spans, hook, scope, relevant = () => true, checkShellModes = false) {
     for (const [words, construct] of releaseCommandConstructs(commands, scope)) {
         if (commands.some(relevant))
             return { words, problem: describeUnsupportedReleaseHook(construct, hook) };
     }
-    if (scope === "workflow" && commands.some(relevant)) {
+    if (checkShellModes && commands.some(relevant)) {
         for (const words of commands) {
             const mode = unsupportedShellSemantics(words);
             if (mode)

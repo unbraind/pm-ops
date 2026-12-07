@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { npmLifecycle, npmLifecycleEnvironmentValues, releaseHookUsingPipefail, type NpmLifecycle, type NpmLifecyclePolicy } from "../release-changelog-options.ts";
+import { npmLifecycle, npmLifecycleAliases, npmLifecycleEnvironmentValues, releaseHookUsingPipefail, type NpmLifecycle, type NpmLifecyclePolicy } from "../release-changelog-options.ts";
 import { spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 import { npmLauncherRuntime } from "./release-runtime.ts";
@@ -46,11 +46,15 @@ export function parseNpmLifecycle(value: string | undefined): NpmLifecycle {
 }
 
 /** Retain the config that nested npm commands reload after clearing the exported setting. */
-export function projectNpmLifecyclePolicy(cwd: string): { active: NpmLifecycle; configured: NpmLifecycle } {
+export function projectNpmLifecyclePolicy(cwd: string): Extract<NpmLifecyclePolicy, object> {
   const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--policy"], { cwd, encoding: "utf8" });
   if (result.status === WORKSPACE_SELECTION_EXIT) throw new Error(WORKSPACE_SELECTION);
   const [active, configured] = result.status === 0 ? result.stdout.split(":") : [];
-  return { active: parseNpmLifecycle(active), configured: parseNpmLifecycle(configured) };
+  const fallback = parseNpmLifecycle(configured);
+  const aliases = npmLifecycleAliases(npmLifecycleFallbackEnvironment(process.env));
+  const noAliases = Object.keys(aliases).length === 0;
+  const evidence = fallback === "unknown" ? {} : { aliases, ...(noAliases ? { withoutAliases: fallback } : {}) };
+  return { active: parseNpmLifecycle(active), configured: fallback, ...evidence };
 }
 
 /** Read a literal shell from the workflow input or the project's committed npm configuration. */

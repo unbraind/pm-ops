@@ -6,7 +6,7 @@
 import { basename } from "node:path";
 import {
   commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection,
-  hasBraceExpansion, recordBraceExpansion, shellExpansionSplits,
+  hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, shellExpansionSplits,
   type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 
@@ -41,6 +41,31 @@ export function releaseOutputProducer(command: ShellCommand): ShellCommand {
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
 export function followingReleaseOperator(command: ShellCommand): "and" | "or" | "pipe" | undefined {
   return followingOperators.get(command);
+}
+
+const compoundCloser = new Map([
+  ["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"],
+]);
+const compoundEndings = new Set(compoundCloser.values());
+
+/** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
+export function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand> {
+  const hidden = new Set<ShellCommand>();
+  const compounds: Array<{ end: string; hidden: boolean }> = [];
+  let hiddenPipeline = false;
+  for (let index = commands.length - 1; index >= 0; index--) {
+    const words = commands[index];
+    hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && hiddenPipeline);
+    const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
+      .map(word => word.value).reverse();
+    if (hiddenPipeline || compounds.at(-1)?.hidden) hidden.add(words);
+    for (const control of controls) {
+      if (compoundEndings.has(control)) {
+        compounds.push({ end: control, hidden: hiddenPipeline || compounds.at(-1)?.hidden === true });
+      } else if (compounds.length > 0 && compoundCloser.get(control) === compounds.at(-1)!.end) compounds.pop();
+    }
+  }
+  return hidden;
 }
 
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
@@ -203,15 +228,16 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
             if (expand) expandable.push(line.value);
           }
           const body: ShellToken = { value: text.slice(start, end), quoted: true, startsQuoted: true };
+          let executesBody = false;
           for (let index = commandIndex; index < commands.length; index++) {
             const stage = commands[index];
-            if (isShellEvaluator(commandName(stage) ?? "")) possibleGeneratorTargets.add(body);
+            if (isShellEvaluator(commandName(stage) ?? "")) executesBody = true;
             if (!piped.has(stage)) break;
           }
           const evaluates = /\$\(|`/.test(expandable.join("\n").replace(/\\[\\$`]/g, "\0"));
-          if (evaluates) possibleGeneratorTargets.add(body);
+          if (evaluates || executesBody) possibleGeneratorTargets.add(body);
           const generatorText = mentionsGenerator(body) || /\b(?:npm|pnpm|bun)\s+run\b/.test(body.value);
-          if (generatorText && (evaluates || !isCatHeredoc(opener))) {
+          if (executesBody || evaluates || (generatorText && !isCatHeredoc(opener))) {
             problems.set(body, "Here-document with a possible generator command");
             spans.set(body, { start, end });
             commands.push([body]);

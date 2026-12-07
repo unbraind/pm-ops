@@ -1276,7 +1276,7 @@ export function publishInvocationsIn(source: SourceFile): PublishInvocation[] {
       if (body.containerJob !== undefined) constructProblem = describeUnsupportedReleaseHook("container job", hook);
       else {
         const parsed = parseReleaseHook(body.text, "workflow");
-        constructProblem = releaseHookConstructProblem(parsed.commands, body.text, parsed.spans, hook, "workflow")?.problem;
+        constructProblem = releaseHookConstructProblem(parsed.commands, body.text, parsed.spans, hook, "workflow", undefined, true)?.problem;
       }
     }
     return invocations.map((invocation) => ({

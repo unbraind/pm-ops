@@ -2019,7 +2019,7 @@ test("npm preserves invocation-local aliases when clearing its canonical lifecyc
     hook: "env " + assignments + " npm " + options.join(" "), relay: "npm run middle", middle: "npm run writer",
     writer: "pm-changelog " + standing, prewriter: "pm-changelog --release-version-from-package",
   });
-  const policy = { active: false, configured: false } as const;
+  const policy = projectNpmLifecyclePolicy(root);
   for (const [assignments, enabled] of [
     ["NPM_CONFIG_IGNORE_SCRIPTS=false npm_config_ignore_scripts=true", true],
     ["npm_config_ignore_scripts=true", false],
@@ -4309,7 +4309,7 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
   },
   {
     name: "expanded renderer title",
-    spellings: ["Release-{draft,final}", "Release-{1..3}", '"${!RELEASE_NOTE_@}"', '"${@}"'],
+    spellings: ["Release-{draft,final}", "Release-{1..3}", '"${!RELEASE_NOTE_@}"', '"${@}"', '"${@:1}"', '"${@:2:3}"'],
     check: title => {
       const prefix = "node notes.mjs --title ";
       assert.throws(() => includeEmptyCustomHook(prefix + title, new Map()), /unsupported_construct:.*non-scalar custom renderer --title/);
@@ -4375,6 +4375,10 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
       const resolveHooks = (hook: string) => resolveChangelogHooks({ ...scripts, "release:notes": hook }, ["release:notes"],
         { active: false, configured: false });
       assert.throws(() => resolveHooks(relay), /Cannot determine npm ignore-scripts.*prewriter/);
+      const policy = { active: false, configured: true, withoutAliases: false } as const;
+      const stats = (aliases: Record<string, unknown>) => resolveChangelogHooks(scripts, ["release:notes"], { ...policy, aliases });
+      assert.equal(stats({ [alias]: "false" }).has("prewriter"), false);
+      assert.equal(stats({ NpM_CoNfIg_IgNoRe_ScRiPtS: "false" }).has("prewriter"), true);
       assert.equal(resolveHooks(relay.replace(alias + "= ", "")).has("prewriter"), false);
       const explicit = () => resolveHooks(relay.replace("= npm_config", "=false npm_config"));
       if (alias.includes("-")) assert.throws(explicit, /Cannot determine npm ignore-scripts.*prewriter/);
@@ -4422,7 +4426,9 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
   {
     name: "missing optional renderer after a dry output",
     spellings: ["pm-changelog %s --stdout >preview.md", "pm-changelog %s --output preview.md",
-      "pm-changelog %s --stdout | head >preview.md", "npm run preview >preview.md"],
+      "pm-changelog %s --stdout | head >preview.md", "npm run preview >preview.md",
+      "{ pm-changelog %s --stdout; } >preview.md", "{ { pm-changelog %s --stdout; }; } >preview.md",
+      "if true; then pm-changelog %s --stdout; fi >preview.md"],
     check: spelling => {
       const missing = "; npm run --if-present missing";
       const hook = spelling.replace("%s", standing) + missing;
@@ -4430,6 +4436,8 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
       assert.throws(() => includeEmptyCustomHook(hook, scripts, true), /unsupported_construct:.*missing optional renderer/);
       const real = "pm-changelog " + standing + " --stdout" + missing;
       assert.equal(includeEmptyCustomHook(real, new Map(), true), real);
+      const visibleBrace = "{ pm-changelog " + standing + " --stdout; } 2>diagnostics.log" + missing;
+      assert.equal(includeEmptyCustomHook(visibleBrace, new Map(), true), visibleBrace);
     },
   },
   {
