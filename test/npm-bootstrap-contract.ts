@@ -63,7 +63,9 @@ function expansionSkeleton(raw: string): string {
 function mayExpandToMultipleWords(token: ShellToken, raw: string): boolean {
   if (shellWordMayExpandToMultiple(token)) return true;
   const skeleton = expansionSkeleton(raw);
-  if (/[*?[]/.test(skeleton)) return true;
+  if (/[*?]|[+@!]\(/.test(skeleton)) return true;
+  const bracket = skeleton.indexOf("[");
+  if (bracket !== -1 && skeleton.indexOf("]", bracket + 1) !== -1) return true;
   const probe: ShellToken = { ...token };
   recordBraceExpansion(probe, skeleton);
   return hasBraceExpansion(probe);
@@ -158,7 +160,7 @@ function installingCommand(
 /** Inspect top-level and exec shell payloads with the shell scanner's depth budget. */
 function scanNpmInstalls(script: string, depth: number): string[][] {
   const installs: string[][] = [];
-  const { commands, spans } = tokenizeCommandsWithSpans(script, depth);
+  const { commands, spans } = tokenizeCommandsWithSpans(script, depth, true);
   const source = (token: ShellToken): string => {
     const span = spans.get(token);
     return releaseShellWordSource(token) ?? (span ? script.slice(span.start, span.end) : token.value);

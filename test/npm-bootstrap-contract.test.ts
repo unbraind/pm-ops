@@ -174,10 +174,18 @@ const bootstrapWordCases = [
   ["glob operand", "unquoted star", "npm exec --call='npm ci' [-]*", true],
   ["glob operand", "unquoted question mark", "npm exec --call='npm ci' ?-offline", true],
   ["glob operand", "unquoted bracket", "npm exec --call='npm ci' [-]-offline", true],
+  ["glob operand", "unmatched bracket", "npm exec --call='npm ci' literal[", false],
+  ["glob operand", "quoted closing bracket", "npm exec --call='npm ci' literal[abc']'", false],
   ["glob operand", "single and double quoted", "npm exec --call='npm ci' '[-]*' \"--offlin?\"", false],
   ["glob operand", "escaped", String.raw`npm exec --call='npm ci' \[-]\* --offlin\?`, false],
   ["glob operand", "partially quoted, literal glob", "npm exec --call='npm ci' offlin'[e]'", false],
   ["glob operand", "partially quoted, active glob", "npm exec --call='npm ci' [-]'*'", true],
+  ["glob operand", "extglob alternation", "npm exec --call='npm ci' @(--offline|--no-audit)", true],
+  ["glob operand", "nested extglob before the call option", "npm exec --no-yes @(-+(-)offline|--no-audit) --call='npm ci'", true],
+  ["glob operand", "partly quoted extglob", "npm exec --no-yes @('--offline'|--no-audit) --call='npm ci'", true],
+  ["glob operand", "quoted extglob", "npm exec --call='npm ci' '@(--offline|--no-audit)'", false],
+  ["glob operand", "escaped extglob", String.raw`npm exec --call='npm ci' \@\(--offline\|--no-audit\)`, false],
+  ["glob operand", "bare parentheses in a bracket pattern", "npm exec --call='npm ci' @([-()]offline)", true],
   ["protected call", "single quoted braces", "npm exec --call='echo {a,b}/npm'", false],
   ["protected call", "double quoted glob", 'npm exec --call="echo [ab]*/npm"', false],
   ["protected call", "separate option operand", "npm exec --call 'echo {a,b}/npm'", false],
@@ -191,7 +199,7 @@ const bootstrapWordCases = [
 for (const [family, spelling, source, installs] of bootstrapWordCases) {
   test(`#390 ${family}: ${spelling}`, () => {
     const literal = "'" + source.replaceAll("'", "'\\''") + "'";
-    for (const script of [source, "bash -c " + literal, "eval " + literal]) {
+    for (const script of [source, "bash -O extglob -c " + literal, "eval " + literal]) {
       assert.equal(npmInstalls(script).length > 0, installs, script);
     }
   });
