@@ -1,6 +1,6 @@
 /** Inspect every command in bootstrap steps rather than exempting the whole script. */
 import assert from "node:assert/strict";
-import { commandArguments, commandName, tokenizeCommands, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
+import { commandArguments, commandName, hasBraceExpansion, recordBraceExpansion, shellWordMayExpandToMultiple, tokenizeCommands, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
 
 import { npxFrontend, parseNpmArgv, type NpmArgument } from "./npm-argv.ts";
 
@@ -34,6 +34,18 @@ function isDirectorySpec(target: string): boolean {
     !/^[^/\\]+\/[^/\\]+$/.test(spec);
 }
 
+/**
+ * The shared tokenizer dequotes words without recording brace expansion, so
+ * re-check the word's text. A quoted brace group is also treated as
+ * expandable, which only costs an early usage-refusal proof, never an install.
+ */
+function mayBraceExpand(token: ShellToken): boolean {
+  if (shellWordMayExpandToMultiple(token)) return true;
+  const probe: ShellToken = { ...token };
+  recordBraceExpansion(probe, token.value);
+  return hasBraceExpansion(probe);
+}
+
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
 function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocation {
   const { positional, yes, packages, call } = parseNpmArgv(program === "npx" ? npxFrontend(words) : words);
@@ -43,8 +55,9 @@ function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocatio
   }
 
   // The parsed call is a usage conflict before acquisition or child execution.
-  // An expanded option can consume an otherwise positional word, so only
-  // a fully resolved argv proves an early refusal.
+  // An expanded option can consume an otherwise positional word, and a brace
+  // expansion can turn an apparent positional into options, so only a fully
+  // resolved argv with one argument per word proves an early refusal.
   if (call?.value && positional.length && words.every(word => !word.unresolved)) {
     return { installs: false };
   }
@@ -91,8 +104,10 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
     if (name !== "npm-check-npm" && name !== "npm-check-npx") return [];
     const program = name === "npm-check-npm" ? "npm" : "npx";
     const words = args.map(token => originalWords.get(token) ?? token.value);
-    const classification = classifyNpm(program, args.map(({ unresolved }, argumentIndex) =>
-      ({ value: words[argumentIndex], argumentIndex, unresolved })));
+    // A brace expansion is as unresolved as a parameter expansion here: Bash
+    // can turn `{--a,--b}` into options, so the literal word proves nothing.
+    const classification = classifyNpm(program, args.map((token, argumentIndex) =>
+      ({ value: words[argumentIndex], argumentIndex, unresolved: token.unresolved || mayBraceExpand(token) || undefined })));
     if (classification.installs) return [[program, ...words]];
     if (classification.call !== undefined) {
       // The shared shell tokenizer stops after eight evaluation levels.

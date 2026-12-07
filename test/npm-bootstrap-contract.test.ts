@@ -157,6 +157,10 @@ test("the npm exec usage refusal requires a resolved argument boundary", () => {
     // At runtime the option can take the apparent positional as its operand.
     assert.throws(() => assertNoNpmInstalls("npm exec --call='npm ci' " + option + " fixture"), /must not install/);
   }
+  // Bash expands these braces into options, leaving no positional, so npm runs the call payload.
+  for (const braces of ["{--ignore-scripts,--no-audit}", "-{-no-audit,-ignore-scripts}", "{a,b}"]) {
+    assert.throws(() => assertNoNpmInstalls("npm exec --call='npm ci' " + braces), /must not install/);
+  }
   assertNoNpmInstalls("npm exec --call='npm ci' --offline fixture");
 });
 
