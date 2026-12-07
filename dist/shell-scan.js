@@ -345,10 +345,10 @@ export function tokenizeCommands(text, depth = 0) {
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
  */
-export function tokenizeCommandsWithSpans(text) {
+export function tokenizeCommandsWithSpans(text, depth = 0) {
     const spans = new WeakMap();
     const logical = logicalShellSource(text);
-    const commands = scanShellCommands(logical.text, 0, false, undefined, spans);
+    const commands = scanShellCommands(logical.text, depth, false, undefined, spans);
     if (logical.offsets)
         for (const word of commands.flat()) {
             const span = spans.get(word);
