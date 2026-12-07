@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, releaseTagSpellings, sameReleaseTagCoordinate, validateReleaseCandidate,
   verifyReleaseHandoff, type ReleaseCandidate, type ContinuationEvidence, type RetirementEvidence } from "../release-continuation.ts";
 
-import { assertPublicationWorkflow } from "../scripts/resume-merged-release.ts";
+import { assertPublicationWorkflow, resumeMergedRelease } from "../scripts/resume-merged-release.ts";
+import type { ReleaseApi } from "../scripts/release-continuation.ts";
+import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
 
 test("release tag equivalence covers independent month, day and numeric suffix padding", () => {
@@ -165,6 +167,69 @@ test("#400 orphan retirement still requires a settled attempt, unused tag and ac
     retirementTiming: { lastAttemptAt: 1, registryCheckedAt: 2 + publicationSettleMs } }),
   { kind: "retire", removeTag: { tag: c.tag, sha } });
 });
+
+const readBackCommit = "1".repeat(40);
+const readBackTag = "v2026.12.07";
+const readBackRef = `refs/tags/${readBackTag}`;
+const matching = { ref: readBackRef, object: { type: "commit", sha: readBackCommit } };
+const different = { ...matching, object: { type: "commit", sha: "2".repeat(40) } };
+
+/** A FIFO GitHub ref read sequence that starts with an absent tag and one successful POST. */
+function readBackFixture(readBack: readonly (typeof matching | null)[]) {
+  const reads = [null, ...readBack];
+  const waits: number[] = [];
+  let creates = 0, dispatches = 0;
+  const api: ReleaseApi = async (path, method, body) => {
+    if (path.includes("/contents/")) return {
+      sha: readBackCommit, encoding: "base64", content: Buffer.from(releaseCallerFixture().caller).toString("base64"),
+    };
+    if (path.includes("/runs?")) return { total_count: 0, workflow_runs: [] };
+    if (path.endsWith("/git/ref/tags/" + readBackTag)) {
+      assert.ok(reads.length, "read-back must stay bounded");
+      return reads.shift();
+    }
+    assert.equal(method, "POST");
+    if (path.endsWith("/git/refs")) {
+      assert.deepEqual(body, { ref: readBackRef, sha: readBackCommit });
+      creates++;
+    } else {
+      assert.ok(path.endsWith("/dispatches"));
+      assert.deepEqual(body, { ref: readBackRef, inputs: { "publication-commit": readBackCommit } });
+      dispatches++;
+    }
+    return {};
+  };
+  return {
+    waits, reads, effects: () => ({ creates, dispatches }),
+    run: () => resumeMergedRelease("unbraind/pm-ops", ".github/workflows/release.yml", readBackCommit, "3".repeat(40),
+      readBackTag, api, async ms => { waits.push(ms); }),
+  };
+}
+
+for (const [label, reads, waits, error] of [
+  ["immediate match", [matching], [], null],
+  ["404 then match", [null, matching], [1_000], null],
+  ["persistent 404", [null, null, null, null, null], [1_000, 2_000, 4_000, 8_000], /tag not yet readable/],
+  ["present but different", [different], [], /ref disagrees with the protected merge/],
+] as const) {
+  test(`#400 tag read-back: ${label}`, async () => {
+    const f = readBackFixture(reads);
+    if (error) await assert.rejects(f.run(), error);
+    else assert.match(await f.run(), /Requested exact-commit publication/);
+    assert.deepEqual(f.effects(), { creates: 1, dispatches: error ? 0 : 1 });
+    assert.deepEqual(f.waits, waits);
+    assert.deepEqual(f.reads, []);
+    if (waits.length === 0) {
+      // The response must have the same meaning after the ref was temporarily invisible.
+      const delayed = readBackFixture([null, ...reads]);
+      if (error) await assert.rejects(delayed.run(), error);
+      else assert.match(await delayed.run(), /Requested exact-commit publication/);
+      assert.deepEqual(delayed.waits, [1_000]);
+      assert.deepEqual(delayed.reads, []);
+      assert.deepEqual(delayed.effects(), f.effects());
+    }
+  });
+}
 
 test("CI pending beyond 30 minutes releases preparation; suppressed bot push is recovered by a later hourly pass exactly once", () => {
   const c = candidateFixture(), e = evidenceFixture();

@@ -6,17 +6,16 @@ status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#400","github_author:unbraind"
 created_at: "2026-12-07T20:32:47Z"
-updated_at: "2026-12-07T20:46:12.100Z"
-assignee: codex-sol
-claim_principal: codex-sol
+updated_at: "2026-12-07T20:51:23.687Z"
 author: pm-github
 repro_steps: "Create the lightweight handoff tag at the protected merge, then change the release workflow on main before the first tag read-back or a later publication succeeds. Reconcile and try explicit retirement on current main."
 expected_result: "A short read-back lag does not fail handoff. Explicit retirement can clear a verified, settled, unused lightweight tag at the exact merge."
 actual_result: "Reconcile refuses the changed workflow, while explicit retirement refuses the existing tag."
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-07T20:36:37.601Z",codex-sol,"Read issue #400 and its hand recovery in full. The item was missing from current main and the gated exact-issue dry run found no existing match, so I imported just #400. Plan: use the existing retirement table to authorize an exact-SHA tag lease and preserve evidence in the operator artifact, then separately fix bounded tag read-back and prove the regressions with fixtures. No live release operations."
   "2026-12-07T20:42:45.691Z",codex-sol,"The retirement table now returns the exact ref lease only for an unused lightweight tag at the bot-owned merge. The adapter checks GitHub Releases (including drafts), npm, dispatch settlement, equivalent tags, open pull requests and workflow pins on main and PR heads twice before deletion. The operator artifact keeps the branch snapshot and adds the removed tag and SHA. Tag read-back retries only confirmed 404s after the POST."
   "2026-12-07T20:46:12.097Z",codex-sol,"Revert proof (independent scratch runs): node --test --test-name-pattern=\"#400\" test/release-continuation.test.ts. Fixed: 18 pass, 0 fail. Removing only the orphan-admission row: 14 fail, 4 pass, including every workflow/tag matrix row, the named 2026-12-07 deadlock and the settlement guard case. Restoring that row and reverting only the post-POST read-back: 4 fail, 14 pass. Unchanged refusal rows are paired with the orphan admission on the same workflow. Immediate match and present-but-different are each paired with the same response preceded by a 404, to prove the retry while still asserting immediate behavior."
+  "2026-12-07T20:51:21.747Z",codex-sol,"Gate results: pm test --run --progress ran the three linked suites with npm 11.21.0, 931 passed, zero failed or skipped. The final snapshot and orphan adapter focus passed 20 tests. Typecheck, test typecheck, lint, release publish attestation and workflow actionlint passed. Unfiltered actionlint flags the existing concurrency.queue and job.workflow_sha/workflow_ref fields, so the syntax rerun excluded only those diagnostics. The generated changelog matched the existing file before adding the requested Unreleased entry. npm run changelog:check rejects that draft entry because the generator excludes in-progress items. Kept the note and left the item open. Follow-up: ops-changelog-draft-unreleased. No live tag, release or workflow run was changed."
 files[12]{path,scope}:
   .github/workflows/daily-release.yml,project
   CHANGELOG.md,project
