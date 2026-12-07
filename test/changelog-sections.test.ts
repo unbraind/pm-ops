@@ -2476,3 +2476,21 @@ test("#359 a failed receipt rollback names both failures and preserves previous 
   assert.equal(readFileSync(backup!, "utf8"), "old");
   assert.equal(readFileSync(target, "utf8"), "new");
 });
+
+
+test("#359 a failed receipt rollback does not claim a backup for a new file", t => {
+  const root = mkdtempSync(join(temporaryRoot, "receipt-recovery-new-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, "new-output");
+  const remove = fs.rmSync;
+  const failingRemove = t.mock.method(fs, "rmSync", (path: string, options?: fs.RmOptions) => {
+    if (path === target) throw new Error("remove fixture error");
+    remove(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeFileWithReceipts(target, "new", () => { throw new Error("receipt fixture error"); }), (error: unknown) =>
+      error instanceof AggregateError && /receipt fixture error.*remove fixture error/.test(error.message) && !error.message.includes("Original retained"));
+  } finally { failingRemove.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(target, "utf8"), "new");
+});

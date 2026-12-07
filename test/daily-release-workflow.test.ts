@@ -506,6 +506,7 @@ test("prepare rebuilds and checks the trusted planner before loading it", () => 
   assert.equal(build.if, undefined);
   assert.equal(build["continue-on-error"], undefined);
   assert.match(build.run, /cd "\$\{CONTINUATION_SCRIPT%\/scripts\/\*\}"/);
+  assert.match(build.run, /unset npm_config_script_shell NPM_CONFIG_SCRIPT_SHELL/);
   assert.match(build.run, /npm ci .*--ignore-scripts/);
   assert.match(build.run, /rm -rf -- dist\/\s+npm run build\s+git diff --exit-code -- dist\//);
   assert.match(build.run, /git status --porcelain=v1 --untracked-files=all --ignored=matching -- dist\//);
@@ -549,7 +550,7 @@ test("prepare rejects obsolete tracked tools and leaves the candidate checkout a
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "npm_config_allow_scripts"));
   const build = step("Verify trusted release tool build");
   const check = () => runBashFixture(build.run, {
-    cwd: candidate, encoding: "utf8", env: { ...env, npm_config_script_shell: "./caller-only-shell", ...build.env, CONTINUATION_SCRIPT: join(trusted, "scripts/release-continuation.ts") },
+    cwd: candidate, encoding: "utf8", env: { ...env, npm_config_script_shell: "./caller-only-shell", CONTINUATION_SCRIPT: join(trusted, "scripts/release-continuation.ts") },
   });
   const clean = check();
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);

@@ -520,11 +520,10 @@ jobs:
         run: node "${CONTINUATION_SCRIPT%/scripts/*}/dist/continuation-runtime.js"
       - name: Verify trusted release tool build
         shell: bash
-        env:
-          npm_config_script_shell: ""
         run: |
           set -euo pipefail
           cd "${CONTINUATION_SCRIPT%/scripts/*}"
+          unset npm_config_script_shell NPM_CONFIG_SCRIPT_SHELL
           npm ci --include=dev --ignore-scripts --no-audit --no-fund
           rm -rf -- dist/
           npm run build
