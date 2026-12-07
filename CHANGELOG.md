@@ -4,7 +4,7 @@
 
 ### Dependencies
 
-- Bump pm-changelog
+- Bump pm-changelog from 2026.11.20 to 2026.12.3 in the pm-toolchain group across 1 directory ([#371](https://github.com/unbraind/pm-ops/pull/371))
 
 ## 2026.12.7 - 2026-12-07
 
