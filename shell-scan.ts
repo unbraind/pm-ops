@@ -32,7 +32,7 @@
  * @packageDocumentation
  */
 
-import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState } from "./release-shell-constructs.ts";
+import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseCompoundStart, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, releaseShellWordSource, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState } from "./release-shell-constructs.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -409,14 +409,15 @@ export interface ShellTokenSpan {
  * Find commands and retain source offsets for words that can be edited in place.
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
+ * Opt in to pathname patterns when checking argv in a shell that may enable extglob.
  */
-export function tokenizeCommandsWithSpans(text: string, depth = 0): {
+export function tokenizeCommandsWithSpans(text: string, depth = 0, pathnamePatterns = false): {
   commands: ShellCommand[];
   spans: WeakMap<ShellToken, ShellTokenSpan>;
 } {
   const spans = new WeakMap<ShellToken, ShellTokenSpan>();
   const logical = logicalShellSource(text);
-  const commands = scanShellCommands(logical.text, depth, false, undefined, spans);
+  const commands = scanShellCommands(logical.text, depth, false, undefined, spans, 0, pathnamePatterns);
   if (logical.offsets) for (const word of commands.flat()) {
     const span = spans.get(word);
     if (span) spans.set(word, { start: logical.offsets[span.start], end: logical.offsets[span.end] });
@@ -619,6 +620,7 @@ function scanShellCommands(
   children?: ShellChildRegion[],
   spans?: WeakMap<ShellToken, ShellTokenSpan>,
   offset = 0,
+  pathnamePatterns = false,
 ): ShellCommand[] {
   if (depth > 8) return [];
   const commands: ShellCommand[] = [];
@@ -639,6 +641,8 @@ function scanShellCommands(
   /** The word following an unquoted =~ retains a literal regex end anchor. */
   let regexOperand = false;
   let patternDepth = 0;
+  /** Bash extended glob parentheses belong to an argument, not a command list. */
+  let pathnamePatternDepth = 0;
   /** Compound assignments keep element words out of command position. */
   let arrayAssignment = false;
   /** Case subjects and patterns expand words, while each arm body runs commands. */
@@ -840,6 +844,21 @@ function scanShellCommands(
       unresolvedAt ??= value.length;
       multipleWords = true;
     }
+    if (pathnamePatterns && !conditional && !inShellCasePattern(cases.at(-1))
+      && /[?*+@!]/.test(character) && text[index + 1] === "("
+      && (character !== "!" || started || !couldStartNegatedSubshell(command))) {
+      pathnamePatternDepth++;
+      value += character + "(";
+      started = true;
+      index++;
+      continue;
+    }
+    if (pathnamePatternDepth > 0) {
+      if (character === "(") pathnamePatternDepth++;
+      if (character === ")") pathnamePatternDepth--;
+      value += character;
+      continue;
+    }
     if (conditional) {
       patternDepth = conditionalPatternDepth(patternDepth, character, started ? text[index - 1] : undefined, regexOperand);
       if (patternDepth < 0) {
@@ -955,12 +974,14 @@ function scanShellCommands(
     const start = body.start + (backquoted ? 1 : 2);
     const end = body.end - Number(text[body.end - 1] === "`");
     const childSpans = !backquoted || text.slice(start, end) === body.text ? spans : undefined;
-    const inner = scanShellCommands(body.text, depth + 1, body.arithmetic, undefined, childSpans, offset + start);
+    const inner = scanShellCommands(body.text, depth + 1, body.arithmetic, undefined, childSpans, offset + start, pathnamePatterns);
     if (body.doubleQuoted) for (const words of inner) {
       if (words.some(word => /^\d*<<-?$/.test(shellRedirection(word)?.operator ?? ""))) nestedHeredocs.add(words);
     }
     commands.push(...inner);
   }
+  const scanEvaluatorBody = (body: string) => scanShellCommands(joinContinuations(body), depth + 1, false,
+    undefined, undefined, 0, pathnamePatterns);
   for (const found of [...commands]) {
     // A YAML key's value is shell text, and it may arrive as ONE quoted word:
     // `run: "npm publish"` leaves a single token holding the whole command, so
@@ -972,7 +993,7 @@ function scanShellCommands(
     const quotedBody = bodyToken?.quoted === true && /[\s;&|]/.test(bodyToken.value);
     if (key !== undefined && !key.startsQuoted && quotedBody && /^[A-Za-z_][A-Za-z0-9_-]*:$/.test(key.value)) {
       const body = found.slice(keyAt + 1).map((token) => token.value).join(" ");
-      if (body.length > 0) commands.push(...tokenizeCommands(body, depth + 1));
+      if (body.length > 0) commands.push(...scanEvaluatorBody(body));
     }
     // Every reading, not just the first: `sudo -u root bash -c '…'` resolves to
     // `root` on the primary reading, so recursing only there never reaches the
@@ -988,11 +1009,24 @@ function scanShellCommands(
       // unattested publish and fails a workflow that is in fact attested.
       const bodies = new Set([...words.filter((word) => !word.startsWith("-")), words.join(" ")]);
       for (const body of bodies) {
-        commands.push(...tokenizeCommands(body, depth + 1));
+        commands.push(...scanEvaluatorBody(body));
       }
     }
   }
   return commands;
+}
+
+/** Keep ! followed by a subshell readable as shell control when extglob may be off. */
+function couldStartNegatedSubshell(command: ShellCommand): boolean {
+  let timeOptions = false;
+  const prefix = command.filter(word => {
+    const raw = releaseShellWordSource(word);
+    if (raw === "time") { timeOptions = true; return false; }
+    if (timeOptions && (raw === "-p" || raw === "--")) return false;
+    timeOptions = false;
+    return true;
+  });
+  return isReleaseCompoundStart(prefix);
 }
 
 /**

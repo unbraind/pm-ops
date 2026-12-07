@@ -1,6 +1,7 @@
 /** Inspect every command in bootstrap steps rather than exempting the whole script. */
 import assert from "node:assert/strict";
 import { commandArguments, commandName, hasBraceExpansion, recordBraceExpansion, shellWordMayExpandToMultiple, tokenizeCommandsWithSpans, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
+import { releaseShellWordSource } from "../release-shell-constructs.ts";
 
 import { npxFrontend, parseNpmArgv, type NpmArgument } from "./npm-argv.ts";
 
@@ -35,10 +36,10 @@ function isDirectorySpec(target: string): boolean {
 }
 
 /**
- * Mask quoted and escaped text, so only braces the shell can expand remain.
+ * Mask quoted and escaped text, so only braces and globs the shell can expand remain.
  * `'echo {a,b}'` masks to `x`, whereas `{echo,npm}' ci'` keeps its brace group.
  */
-function braceSkeleton(raw: string): string {
+function expansionSkeleton(raw: string): string {
   let skeleton = "";
   for (let index = 0; index < raw.length; index++) {
     const character = raw[index];
@@ -56,14 +57,17 @@ function braceSkeleton(raw: string): string {
 }
 
 /**
- * The shared tokenizer dequotes words without recording brace expansion, so
- * re-check the word's source with quoted text masked. A word without a source
- * span (rebuilt from an evaluator argument) is checked as if it were unquoted.
+ * Check for shell expansions that can change argv before npm sees it.
+ * The shared tokenizer leaves brace and pathname expansion to the caller.
  */
-function mayBraceExpand(token: ShellToken, raw: string | undefined): boolean {
+function mayExpandToMultipleWords(token: ShellToken, raw: string): boolean {
   if (shellWordMayExpandToMultiple(token)) return true;
+  const skeleton = expansionSkeleton(raw);
+  if (/[*?]|[+@!]\(/.test(skeleton)) return true;
+  const bracket = skeleton.indexOf("[");
+  if (bracket !== -1 && skeleton.indexOf("]", bracket + 1) !== -1) return true;
   const probe: ShellToken = { ...token };
-  recordBraceExpansion(probe, raw === undefined ? token.value : braceSkeleton(raw));
+  recordBraceExpansion(probe, skeleton);
   return hasBraceExpansion(probe);
 }
 
@@ -76,8 +80,8 @@ function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocatio
   }
 
   // The parsed call is a usage conflict before acquisition or child execution.
-  // An expanded option can consume an otherwise positional word, and a brace
-  // expansion can turn an apparent positional into options, so only a fully
+  // An expanded option can consume an otherwise positional word, and braces
+  // or globs can turn an apparent positional into options, so only a fully
   // resolved argv with one argument per word proves an early refusal.
   if (call?.value && positional.length && words.every(word => !word.unresolved)) {
     return { installs: false };
@@ -93,21 +97,24 @@ function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocatio
   return acquires ? { installs: true } : { installs: false, child: positional, call };
 }
 
+/** Keep the source token and npm argv spelling when the walker needs a protected token. */
+type OriginalWords = Map<ShellToken, { source: ShellToken; value: string }>;
+
 /** Replace only the basename so shell assignments, options and redirections keep their role. */
-function protectProgram(token: ShellToken, originalWords: Map<ShellToken, string>): ShellToken {
+function protectProgram(token: ShellToken, originals: OriginalWords, spelling = token.value): ShellToken {
   // The shared walker splits basenames on slashes. Normalize the final
   // separator while preserving the original argv for the contract result.
-  const value = token.value.replace(/(^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/,
+  const value = spelling.replace(/(^|[\\/])(npm|npx|timeout)(?:\.cmd)?$/,
     (_match, separator: string, program: string) => (separator ? "/" : "") + "npm-check-" + program);
   if (value === token.value) return token;
   const protectedToken = { ...token, value };
-  originalWords.set(protectedToken, token.value);
+  originals.set(protectedToken, { source: originals.get(token)?.source ?? token, value: spelling });
   return protectedToken;
 }
 
 /** Follow shell wrappers and installed runners to an install or an exec shell payload. */
 function installingCommand(
-  command: ShellCommand, originalWords: Map<ShellToken, string>, depth: number, source: (token: ShellToken) => string | undefined,
+  command: ShellCommand, originals: OriginalWords, depth: number, source: (token: ShellToken) => string,
 ): string[][] {
   let executing = command;
   while (executing.length > 0) {
@@ -126,11 +133,11 @@ function installingCommand(
     }
     if (name !== "npm-check-npm" && name !== "npm-check-npx") return [];
     const program = name === "npm-check-npm" ? "npm" : "npx";
-    const words = args.map(token => originalWords.get(token) ?? token.value);
-    // Bash can turn an unquoted `{--a,--b}` into several words, so such a word
-    // is unresolved: it cannot prove the argument boundary or a readable call.
-    const classification = classifyNpm(program, args.map((token, argumentIndex) => ({
-      value: words[argumentIndex], argumentIndex, unresolved: token.unresolved || mayBraceExpand(token, source(token)) || undefined,
+    const rawArgs = args.map(token => originals.get(token) ?? { source: token, value: token.value });
+    const words = rawArgs.map(word => word.value);
+    // An expanding word cannot prove the argument boundary or a readable call.
+    const classification = classifyNpm(program, rawArgs.map(({ source: token, value }, argumentIndex) => ({
+      value, argumentIndex, unresolved: token.unresolved || mayExpandToMultipleWords(token, source(token)) || undefined,
     })));
     if (classification.installs) return [[program, ...words]];
     if (classification.call !== undefined) {
@@ -144,7 +151,7 @@ function installingCommand(
     if (classification.child === undefined) return [];
     executing = classification.child.map(({ value, argumentIndex }) => {
       const token = args[argumentIndex]!;
-      return value === words[argumentIndex] ? token : protectProgram({ ...token, value }, originalWords);
+      return value === words[argumentIndex] ? token : protectProgram(token, originals, value);
     });
   }
   return [];
@@ -153,19 +160,19 @@ function installingCommand(
 /** Inspect top-level and exec shell payloads with the shell scanner's depth budget. */
 function scanNpmInstalls(script: string, depth: number): string[][] {
   const installs: string[][] = [];
-  const { commands, spans } = tokenizeCommandsWithSpans(script, depth);
-  const source = (token: ShellToken): string | undefined => {
+  const { commands, spans } = tokenizeCommandsWithSpans(script, depth, true);
+  const source = (token: ShellToken): string => {
     const span = spans.get(token);
-    return span && script.slice(span.start, span.end);
+    return releaseShellWordSource(token) ?? (span ? script.slice(span.start, span.end) : token.value);
   };
   for (const tokens of commands) {
     // Redirection words are not npm arguments (`npm run x > notes.md`).
     const command = withoutRedirections(tokens);
     // Keep npm and npx in command position instead of letting the shared
     // shell scanner consume their runner prefixes. Printed arguments stay inert.
-    const originalWords = new Map<ShellToken, string>();
-    const protectedCommand = command.map(token => protectProgram(token, originalWords));
-    installs.push(...installingCommand(protectedCommand, originalWords, depth, source));
+    const originals: OriginalWords = new Map();
+    const protectedCommand = command.map(token => protectProgram(token, originals));
+    installs.push(...installingCommand(protectedCommand, originals, depth, source));
   }
   return installs;
 }

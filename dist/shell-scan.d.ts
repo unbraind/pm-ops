@@ -127,8 +127,9 @@ export interface ShellTokenSpan {
  * Find commands and retain source offsets for words that can be edited in place.
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
+ * Opt in to pathname patterns when checking argv in a shell that may enable extglob.
  */
-export declare function tokenizeCommandsWithSpans(text: string, depth?: number): {
+export declare function tokenizeCommandsWithSpans(text: string, depth?: number, pathnamePatterns?: boolean): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
 };

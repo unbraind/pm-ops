@@ -75,6 +75,10 @@ export function isReleaseCompoundStart(words) {
 export function recordReleaseShellWord(word, raw) {
     literalWords.set(word, raw);
 }
+/** Read the lexical spelling, even when a reconstructed evaluator word has no outer source span. */
+export function releaseShellWordSource(word) {
+    return literalWords.get(word);
+}
 /** Classify lexical command prefixes without tracking their execution scopes. */
 export function releaseCommandConstructs(commands, scope) {
     const problems = new Map();

@@ -31,7 +31,7 @@
  *
  * @packageDocumentation
  */
-import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, unsupportedReleaseShellMode } from "./release-shell-constructs.js";
+import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseCompoundStart, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, releaseShellWordSource, unsupportedReleaseShellMode } from "./release-shell-constructs.js";
 const fixedOptionNames = new WeakMap();
 const redirections = new WeakMap();
 const REDIRECTION = /^(?:[0-9]*(?:>>|>\||<>|<<<|<<-?|[<>])&?|&>>?)/;
@@ -344,11 +344,12 @@ export function tokenizeCommands(text, depth = 0) {
  * Find commands and retain source offsets for words that can be edited in place.
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
+ * Opt in to pathname patterns when checking argv in a shell that may enable extglob.
  */
-export function tokenizeCommandsWithSpans(text, depth = 0) {
+export function tokenizeCommandsWithSpans(text, depth = 0, pathnamePatterns = false) {
     const spans = new WeakMap();
     const logical = logicalShellSource(text);
-    const commands = scanShellCommands(logical.text, depth, false, undefined, spans);
+    const commands = scanShellCommands(logical.text, depth, false, undefined, spans, 0, pathnamePatterns);
     if (logical.offsets)
         for (const word of commands.flat()) {
             const span = spans.get(word);
@@ -549,7 +550,7 @@ export function releaseHookConstructProblem(commands, text, spans, hook, scope, 
  * Arithmetic mode suppresses operand commands while retaining executable children.
  * The public entry retains its existing signature and token object contract.
  */
-function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0) {
+function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0, pathnamePatterns = false) {
     if (depth > 8)
         return [];
     const commands = [];
@@ -570,6 +571,8 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
     /** The word following an unquoted =~ retains a literal regex end anchor. */
     let regexOperand = false;
     let patternDepth = 0;
+    /** Bash extended glob parentheses belong to an argument, not a command list. */
+    let pathnamePatternDepth = 0;
     /** Compound assignments keep element words out of command position. */
     let arrayAssignment = false;
     /** Case subjects and patterns expand words, while each arm body runs commands. */
@@ -796,6 +799,23 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
             unresolvedAt ??= value.length;
             multipleWords = true;
         }
+        if (pathnamePatterns && !conditional && !inShellCasePattern(cases.at(-1))
+            && /[?*+@!]/.test(character) && text[index + 1] === "("
+            && (character !== "!" || started || !couldStartNegatedSubshell(command))) {
+            pathnamePatternDepth++;
+            value += character + "(";
+            started = true;
+            index++;
+            continue;
+        }
+        if (pathnamePatternDepth > 0) {
+            if (character === "(")
+                pathnamePatternDepth++;
+            if (character === ")")
+                pathnamePatternDepth--;
+            value += character;
+            continue;
+        }
         if (conditional) {
             patternDepth = conditionalPatternDepth(patternDepth, character, started ? text[index - 1] : undefined, regexOperand);
             if (patternDepth < 0) {
@@ -919,7 +939,7 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
         const start = body.start + (backquoted ? 1 : 2);
         const end = body.end - Number(text[body.end - 1] === "`");
         const childSpans = !backquoted || text.slice(start, end) === body.text ? spans : undefined;
-        const inner = scanShellCommands(body.text, depth + 1, body.arithmetic, undefined, childSpans, offset + start);
+        const inner = scanShellCommands(body.text, depth + 1, body.arithmetic, undefined, childSpans, offset + start, pathnamePatterns);
         if (body.doubleQuoted)
             for (const words of inner) {
                 if (words.some(word => /^\d*<<-?$/.test(shellRedirection(word)?.operator ?? "")))
@@ -927,6 +947,7 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
             }
         commands.push(...inner);
     }
+    const scanEvaluatorBody = (body) => scanShellCommands(joinContinuations(body), depth + 1, false, undefined, undefined, 0, pathnamePatterns);
     for (const found of [...commands]) {
         // A YAML key's value is shell text, and it may arrive as ONE quoted word:
         // `run: "npm publish"` leaves a single token holding the whole command, so
@@ -939,7 +960,7 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
         if (key !== undefined && !key.startsQuoted && quotedBody && /^[A-Za-z_][A-Za-z0-9_-]*:$/.test(key.value)) {
             const body = found.slice(keyAt + 1).map((token) => token.value).join(" ");
             if (body.length > 0)
-                commands.push(...tokenizeCommands(body, depth + 1));
+                commands.push(...scanEvaluatorBody(body));
         }
         // Every reading, not just the first: `sudo -u root bash -c '…'` resolves to
         // `root` on the primary reading, so recursing only there never reaches the
@@ -956,11 +977,27 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
             // unattested publish and fails a workflow that is in fact attested.
             const bodies = new Set([...words.filter((word) => !word.startsWith("-")), words.join(" ")]);
             for (const body of bodies) {
-                commands.push(...tokenizeCommands(body, depth + 1));
+                commands.push(...scanEvaluatorBody(body));
             }
         }
     }
     return commands;
+}
+/** Keep ! followed by a subshell readable as shell control when extglob may be off. */
+function couldStartNegatedSubshell(command) {
+    let timeOptions = false;
+    const prefix = command.filter(word => {
+        const raw = releaseShellWordSource(word);
+        if (raw === "time") {
+            timeOptions = true;
+            return false;
+        }
+        if (timeOptions && (raw === "-p" || raw === "--"))
+            return false;
+        timeOptions = false;
+        return true;
+    });
+    return isReleaseCompoundStart(prefix);
 }
 /**
  * Protect lexical child state from parent structural scans and expansion.

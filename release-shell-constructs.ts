@@ -98,6 +98,11 @@ export function recordReleaseShellWord(word: object, raw: string): void {
   literalWords.set(word, raw);
 }
 
+/** Read the lexical spelling, even when a reconstructed evaluator word has no outer source span. */
+export function releaseShellWordSource(word: object): string | undefined {
+  return literalWords.get(word);
+}
+
 /** Classify lexical command prefixes without tracking their execution scopes. */
 export function releaseCommandConstructs<Command extends ReadonlyArray<{ releaseKeyword?: boolean }>>(
   commands: readonly Command[], scope: ReleaseShellScope,
