@@ -83,34 +83,31 @@ export function verifyReleaseHandoff(candidate, manifest, notes, packageBytes) {
 /** Match the ten-minute npm visibility window in the daily publish workflow. */
 export const publicationSettleMs = 10 * 60_000;
 /** Bind every transition to the freshly read same-repository bot branch and exact candidate head. */
-function assertContinuationIdentity(c, e) {
-    validateReleaseCandidate(c);
-    if (c.repository !== e.repository || c.defaultBranch !== e.defaultBranch || c.workflow !== e.workflow
-        || !ownsContinuationPr(e.pr, e.repository, e.defaultBranch) || e.pr.head !== c.headSha)
-        throw new Error("Release identity changed");
+function continuationIdentityMatches(c, e) {
+    return c.repository === e.repository && c.defaultBranch === e.defaultBranch && c.workflow === e.workflow
+        && ownsContinuationPr(e.pr, e.repository, e.defaultBranch) && e.pr.head === c.headSha;
 }
-/** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
+/** Read the first matching row. An already-closed retired PR needs no publication check or write. */
 export function decideUnpublishedRetirement(c, e) {
-    assertContinuationIdentity(c, e);
-    if (e.retireUnpublished !== true)
-        throw new Error("Operator retirement requires you to explicitly set retire-unpublished=true in a reconcile-only run.");
-    if (e.releaseSha !== null)
-        throw new Error("Operator retirement refused because a GitHub Release exists. Reconcile the existing release.");
-    if (e.tagSha !== null)
-        throw new Error("Operator retirement refused because a Git tag exists. Reconcile publication for the existing tag.");
-    if (e.registry === "unverified")
-        throw new Error("Operator retirement refused because npm registry evidence is unavailable. Retry retirement when the live version check succeeds.");
-    if (e.registry !== "absent")
-        throw new Error("Operator retirement refused because the version exists on npm. Verify provenance and reconcile publication.");
-    if (e.attempted) {
-        const timing = e.retirementTiming;
-        if (!timing)
-            throw new Error("Operator retirement refused because the attempt outcome is ambiguous. Verify the publication journal and exact npm version before retrying.");
-        if (!(timing.registryCheckedAt > timing.lastAttemptAt + publicationSettleMs)) {
-            throw new Error("Operator retirement refused while the attempt is settling. Wait until more than 10 minutes after the latest publish attempt, then rerun retirement for a fresh npm check.");
-        }
-    }
-    return "retire";
+    validateReleaseCandidate(c);
+    const retired = e.receiptState === "retired";
+    const timing = e.retirementTiming;
+    const rows = [
+        [!continuationIdentityMatches(c, e), { kind: "refuse", reason: "Release identity changed" }],
+        [e.retireUnpublished !== true, { kind: "refuse", reason: "Operator retirement requires you to explicitly set retire-unpublished=true in a reconcile-only run." }],
+        [retired && e.pr.state === "closed", { kind: "no-op" }],
+        [e.releaseSha !== null, { kind: "refuse", reason: "Operator retirement refused because a GitHub Release exists. Reconcile the existing release." }],
+        [e.tagSha !== null, { kind: "refuse", reason: "Operator retirement refused because a Git tag exists. Reconcile publication for the existing tag." }],
+        [e.registry === "unverified", { kind: "refuse", reason: "Operator retirement refused because npm registry evidence is unavailable. Retry retirement when the live version check succeeds." }],
+        [e.registry !== "absent", { kind: "refuse", reason: "Operator retirement refused because the version exists on npm. Verify provenance and reconcile publication." }],
+        [e.attempted && !timing, { kind: "refuse", reason: "Operator retirement refused because the attempt outcome is ambiguous. Verify the publication journal and exact npm version before retrying." }],
+        [e.attempted && !!timing && !(timing.registryCheckedAt > timing.lastAttemptAt + publicationSettleMs), {
+                kind: "refuse", reason: "Operator retirement refused while the attempt is settling. Wait until more than 10 minutes after the latest publish attempt, then rerun retirement for a fresh npm check.",
+            }],
+        [retired, { kind: "resume-close" }],
+        [true, { kind: "retire" }],
+    ];
+    return rows.find(([matches]) => matches)[1];
 }
 const publicationGateForms = [
     /^github\.repository\s*==\s*'[\w.-]+\/[\w.-]+'$/,
@@ -211,9 +208,15 @@ export function publicationDispatchErrors(dispatchInputs, withBlock) {
 }
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export function decideReleaseContinuation(c, e) {
-    assertContinuationIdentity(c, e);
-    if (e.retireUnpublished === true)
-        return decideUnpublishedRetirement(c, e);
+    if (e.retireUnpublished === true) {
+        const decision = decideUnpublishedRetirement(c, e);
+        if (decision.kind === "refuse")
+            throw new Error(decision.reason);
+        return "retire";
+    }
+    validateReleaseCandidate(c);
+    if (!continuationIdentityMatches(c, e))
+        throw new Error("Release identity changed");
     if (e.run.repository !== c.repository || e.run.branch !== c.defaultBranch || e.run.sha !== c.baseSha || e.run.workflow !== c.workflow
         || !["schedule", "workflow_dispatch"].includes(e.run.event) || e.run.conclusion !== "success" || e.run.attempt !== c.runAttempt
         || !e.artifactAvailable)

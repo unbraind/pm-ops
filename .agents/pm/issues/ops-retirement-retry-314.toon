@@ -1,0 +1,33 @@
+id: ops-retirement-retry-314
+title: Resume interrupted unpublished release retirement
+description: An owned PR can remain open after a durable retirement receipt is saved.
+type: Issue
+status: open
+priority: 2
+tags[2]: "area:release","gh:unbraind/pm-ops#314"
+created_at: "2026-12-07T18:54:50.977Z"
+updated_at: "2026-12-07T19:06:50.068Z"
+author: codex-sol
+acceptance_criteria: Explicit retry rechecks publication safety and closes only the exact retired candidate; publication remains excluded; uninterrupted retirement is unchanged.
+repro_steps: "Persist the retired receipt, reject the PR close, and dispatch retire-unpublished again."
+comments[3]{created_at,author,text}:
+  "2026-12-07T18:55:18.485Z",codex-sol,"The current adapter already resumes comment-journal retirement, but legacy body retirement disappears from selection. Keep the saved receipt identity and route both initial retirement and resumed closure through one publication-safety table."
+  "2026-12-07T19:04:58.134Z",codex-sol,"Focused regressions pass with the fix. Removing retired-body discovery fails with a missing expected safety refusal on retry. Letting normal discovery include retired bodies fails the publication exclusion assertion. Replacing the active retirement table outcome with no-op fails the successful single-run control. The retry verifies tag, GitHub Release, npm visibility and timing, writes only the close, and repeats as a no-op."
+  "2026-12-07T19:06:37.215Z",codex-sol,"Linked node --test run passed all 468 continuation and adapter tests with zero failures or skips. Build, test typecheck, package typecheck and lint passed. Both receipt formats also no-op when the exact retired PR closes during discovery."
+files[9]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  dist/release-continuation.d.ts,project
+  dist/release-continuation.d.ts.map,project
+  dist/release-continuation.js,project
+  dist/release-continuation.js.map,project
+  release-continuation.ts,project
+  scripts/release-continuation.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-continuation.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-07T18:59:54.275Z",local_mutation,fix/release-retirement-retry-314-321
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_number: 314
+github_url: "https://github.com/unbraind/pm-ops/issues/314"
+body: ""

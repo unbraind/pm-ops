@@ -777,6 +777,73 @@ test("operator retirement confirms closure and refuses a missing close write", a
   });
 });
 
+test("operator redispatch closes an exact retired PR body only after rechecking publication safety", async t => {
+  const cutoff = Date.parse("2026-11-06T04:20:00Z");
+  const clock = t.mock.method(Date, "now", () => cutoff + 1);
+  await withAdapter(async f => {
+    setMergeState(f, false); f.state.main = f.c.baseSha;
+    process.env.TRIGGER_SHA = f.c.baseSha; process.env.RETIRE_UNPUBLISHED = "true";
+    f.pr.auto_merge = { merge_method: "squash" };
+    f.control.failWriteAt = 3;
+    await assert.rejects(runReleaseContinuation("probe"), /refused PATCH.*404/);
+    const retired = f.pr.body;
+    assert.deepEqual(parseCandidateReceipt(retired, true), f.receipt);
+    assert.equal(parseCandidateReceipt(retired), null);
+    assert.equal(f.pr.auto_merge, null);
+    assert.equal(f.pr.state, "open");
+
+    process.env.RETIRE_UNPUBLISHED = "false";
+    assert.equal(await probeOutput(f), "pending=false\n");
+    await assert.rejects(runReleaseContinuation("attempt"), /receipt is missing/);
+    process.env.RETIRE_UNPUBLISHED = "true";
+    Object.assign(f.state, { tag: f.c.headSha });
+    await assert.rejects(runReleaseContinuation("probe"), /Git tag exists/);
+    Object.assign(f.state, { tag: null, release: true });
+    await assert.rejects(runReleaseContinuation("probe"), /GitHub Release exists/);
+    Object.assign(f.state, { release: false, registry: true });
+    await assert.rejects(runReleaseContinuation("probe"), /version exists on npm/);
+    Object.assign(f.state, { registry: false });
+    const attemptedAt = new Date(cutoff - publicationSettleMs).toISOString();
+    f.state.comments.push({ user: { login: "github-actions[bot]" }, created_at: attemptedAt,
+      body: "<!-- pm-ops-publication-v1\n" + JSON.stringify({ candidate: releaseDigest(JSON.stringify(f.c)), attemptedAt }) + "\n-->" });
+    clock.mock.mockImplementation(() => cutoff - 1);
+    await assert.rejects(runReleaseContinuation("probe"), /attempt is settling/);
+    assert.equal(f.control.writes, 3);
+    assert.equal(f.pr.state, "open");
+
+    clock.mock.mockImplementation(() => cutoff + 1);
+    assert.match(await probeOutput(f), /^pending=false\naction=resume-close\nretired=true\n/);
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.pr.body, retired);
+    assert.equal(f.control.writes, 4, "retry only writes the close");
+    assert.equal(await probeOutput(f), "pending=false\n");
+    assert.equal(f.control.writes, 4, "completed retirement is a no-op");
+  });
+});
+
+test("operator retry does not write again when the exact retired PR closes during discovery", async () => {
+  for (const journal of [false, true]) await withAdapter(async f => {
+    if (journal) await promoteRefreshFixture(f);
+    else setMergeState(f, false);
+    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    f.control.failWriteAt = f.control.writes + (journal ? 2 : 3);
+    await assert.rejects(runReleaseContinuation("probe"), /refused PATCH.*404/);
+    const writes = f.control.writes;
+    const transport = globalThis.fetch;
+    let reads = 0;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "GET" && String(input).endsWith("/pulls/42") && ++reads === (journal ? 3 : 2)) {
+        f.pr.state = "closed";
+      }
+      return transport(input, init);
+    };
+    assert.equal(await probeOutput(f), "pending=false\n");
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.control.writes, writes);
+  });
+});
+
 test("operator cancellation preserves all publication evidence and supports legacy GitHub-only receipts", async () => {
   for (const [evidence, remedy] of [
     ["tag", /Reconcile publication for the existing tag/],
@@ -854,6 +921,47 @@ test("operator retirement requires a fresh exact-version 404 after the latest du
       assert.ok(!existsSync(join(f.root, "hooks")));
     }
     assert.equal(reads, 1);
+  });
+});
+
+test("three journaled publish calls retire only after the late final attempt settles", async t => {
+  const first = Date.parse("2026-11-06T04:00:00Z");
+  const last = first + 2 * publicationSettleMs;
+  const clock = t.mock.method(Date, "now", () => first);
+  await withAdapter(async f => {
+    await assert.rejects(runReleaseContinuation("retry-attempt"), /Publish retry is not admitted/);
+    for (const [mode, time] of [["attempt", first], ["retry-attempt", first + 30_000], ["retry-attempt", last]] as const) {
+      clock.mock.mockImplementation(() => time);
+      await runReleaseContinuation(mode);
+      f.state.comments.at(-1)!.created_at = new Date(time).toISOString();
+    }
+    assert.equal(f.state.comments.length, 3);
+    const latestRecord = f.state.comments.at(-1)!;
+    const savedBody = latestRecord.body;
+    const writes = f.control.writes;
+    latestRecord.body = savedBody.slice(0, -4);
+    await assert.rejects(runReleaseContinuation("retry-attempt"), /Publish retry is not admitted/);
+    latestRecord.body = savedBody;
+    const trigger = process.env.TRIGGER_SHA;
+    process.env.TRIGGER_SHA = f.c.baseSha;
+    await assert.rejects(runReleaseContinuation("retry-attempt"), /Publish retry is not admitted/);
+    process.env.TRIGGER_SHA = trigger;
+    process.env.GITHUB_RUN_ATTEMPT = "2";
+    await assert.rejects(runReleaseContinuation("retry-attempt"), /Publish retry is not admitted/);
+    process.env.GITHUB_RUN_ATTEMPT = "1";
+    f.pr.body = retiredCandidateBody(f.receipt, "Retired");
+    await assert.rejects(runReleaseContinuation("retry-attempt"), /Publish retry is not admitted/);
+    f.pr.body = candidateBody(f.receipt);
+    assert.equal(f.control.writes, writes);
+
+    process.env.RETIRE_UNPUBLISHED = "true";
+    clock.mock.mockImplementation(() => last + publicationSettleMs - 1);
+    await assert.rejects(runReleaseContinuation("probe"), /latest publish attempt/);
+    assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+    assert.equal(f.control.writes, writes);
+    clock.mock.mockImplementation(() => last + publicationSettleMs + 1);
+    assert.match(await probeOutput(f), /^pending=false\naction=retire\nretired=true\n/);
+    assert.deepEqual(parseCandidateReceipt(f.pr.body, true), f.receipt);
   });
 });
 
@@ -2754,7 +2862,7 @@ test("refresh journal terminal records preserve description and remain terminal 
         await assert.rejects(runReleaseContinuation("resume-refresh"), /Retry retire-unpublished/);
         process.env.RETIRE_UNPUBLISHED = "true";
       }
-      assert.match(await probeOutput(f), /action=retire/);
+      assert.match(await probeOutput(f), disposition === "retry" ? /action=resume-close/ : /action=retire/);
       const retired = parseCandidateReceipt(f.state.comments.at(-1)!.body, true)!;
       assert.equal(retired.candidate.headSha, unpushed ? old : f.c.headSha);
       assert.equal(f.state.comments.length, 2, "one preparation and one retirement");
@@ -2770,10 +2878,10 @@ test("refresh journal terminal records preserve description and remain terminal 
 });
 
 /** Verify explicit retirement preserves the description and authorizes exact branch reuse. */
-async function assertJournalRetirement(f: ReturnType<typeof remoteFixture> & { root: string }, description: string): Promise<void> {
+async function assertJournalRetirement(f: ReturnType<typeof remoteFixture> & { root: string }, description: string, action: "retire" | "resume-close" = "retire"): Promise<void> {
   process.env.RETIRE_UNPUBLISHED = "true";
   const output = await probeOutput(f);
-  assert.match(output, /action=retire/);
+  assert.ok(output.includes(`\naction=${action}\n`), "expected retirement action " + action);
   assert.deepEqual(outputReceipt(output), f.receipt);
   assert.deepEqual(parseCandidateReceipt(f.state.comments.at(-1)!.body, true), f.receipt);
   assert.equal(f.pr.body, description);
@@ -3356,7 +3464,7 @@ test("expired staged refresh retires the old head and admits fresh preparation",
     }
 
     const output = await probeOutput(f);
-    assert.match(output, /^pending=false\naction=retire\nretired=true\n/);
+    assert.match(output, artifactMissing ? /^pending=false\naction=resume-close\nretired=true\n/ : /^pending=false\naction=retire\nretired=true\n/);
     assert.equal(f.pr.state, "closed");
     assert.equal(f.pr.head.sha, prior);
     assert.equal(f.state.comments.length, 2, "closure retry keeps a single retirement record");
@@ -3482,7 +3590,7 @@ test("retirement rechecks the head and journal after persistence and before clos
     assert.ok(!f.calls.some(call => call.method === "PATCH"));
     if (change === "staged-push") f.state.comments.pop();
     f.pr.head.sha = f.c.headSha;
-    await assertJournalRetirement(f, f.pr.body!);
+    await assertJournalRetirement(f, f.pr.body!, change === "journal" ? "retire" : "resume-close");
   });
 });
 
