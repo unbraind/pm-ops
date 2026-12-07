@@ -1,6 +1,6 @@
 /** Structural and canonical tag provenance checks for shared release workflow callers. */
 import { isScalar, parseDocument } from "yaml";
-import { publicationDispatchErrors } from "./release-continuation.js";
+import { auditPublicationDispatch } from "./release-continuation.js";
 import { assertContinuationSelection } from "./continuation-runtime.js";
 import { CaptureRefusal, execFileSync } from "./subprocess.js";
 import metadata from "./release-metadata.json" with { type: "json" };
@@ -73,6 +73,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
     const workflow = mapping(document.toJS());
     const jobs = Object.entries(mapping(workflow.jobs));
     const errors = [];
+    const notes = [];
     let pin;
     let checksRead = false;
     const trigger = mapping(workflow.on);
@@ -104,8 +105,13 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         const inputs = mapping(job.with);
         const dispatchInputs = mapping(mapping(trigger.workflow_dispatch).inputs);
         const legacy = metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1]);
+        // A callee without continuation support never dispatches this caller, so its
+        // declarations stay exempt exactly as before; every other pin is audited
+        // against what its callee runs, with legacy shapes accepted and noted.
         if (!legacy || "publication-commit" in dispatchInputs) {
-            errors.push(...publicationDispatchErrors(dispatchInputs, job.with));
+            const dispatch = auditPublicationDispatch(dispatchInputs, job.with, false);
+            errors.push(...dispatch.errors);
+            notes.push(...dispatch.notes);
         }
         // Audited legacy tools predate native continuation; retain their existing caller contract.
         if (!legacy) {
@@ -130,6 +136,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         errors.push("caller contains private workflow logic");
     if (errors.length > 0 || pin === undefined)
         return { status: "refused", errors };
+    const observed = notes.length > 0 ? { notes } : {};
     if (!checksRead && !metadata.legacyWorkflowShas.includes(pin.sha)) {
         return { status: "refused", errors: ["caller permissions must grant checks: read for continuation workflow pins; only audited legacy workflow SHAs may omit it"] };
     }
@@ -142,10 +149,10 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
             return { status: "refused", errors: [error.message] };
         tags = metadata.tags;
         if (!(pin.tag in tags))
-            return { status: "unverified-offline", errors: ["unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance"] };
+            return { status: "unverified-offline", errors: ["unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance"], ...observed };
     }
     return tags[pin.tag] === pin.sha
-        ? { status: "verified", errors: [] }
+        ? { status: "verified", errors: [], ...observed }
         : { status: "refused", errors: ["release SHA must match the exact canonical pm-ops release tag named in its comment (including v prefix, zero padding and any -N suffix)"] };
 }
 /** Compatibility diagnostics; use inspectReleaseCaller to distinguish offline deferral from refusal. */

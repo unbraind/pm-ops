@@ -7,7 +7,7 @@ import test from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension from "../index.ts";
 import { checkReleaseCaller, fetchCanonicalReleaseTags, inspectReleaseCaller } from "../release-caller.ts";
-import { runReleaseCaller, releaseCallerMain } from "../scripts/release-caller.ts";
+import { runReleaseCaller, releaseCallerMain, deriveLegacyWorkflowShas } from "../scripts/release-caller.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { CAPTURE_LIMIT, CaptureRefusal, spawnSync } from "../subprocess.ts";
@@ -121,7 +121,7 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
   const beforePath = process.env.PATH;
   try {
     const gh = join(root, "gh"), path = join(root, "release.yml"), output = join(root, "metadata.json");
-    writeFileSync(gh, `#!/bin/sh\nprintf '%s\\n' 'refs/tags/v2026.10.19\tcommit\t${releasedSha}'\n`);
+    writeFileSync(gh, `#!/bin/sh\ncase "$*" in\n  *contents/*) printf '%s\\n' 'bmFtZTogUmV1c2FibGUgZGFpbHkgcmVsZWFzZQ==' ;;\n  *) printf '%s\\n' 'refs/tags/v2026.10.19\tcommit\t${releasedSha}' ;;\nesac\n`);
     chmodSync(gh, 0o755);
     process.env.PATH = `${root}:${beforePath}`;
     writeFileSync(path, caller);
@@ -129,7 +129,7 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
     const moduleUrl = new URL("../scripts/release-caller.ts", import.meta.url).href;
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, path], moduleUrl);
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", output], moduleUrl);
-    assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.19": releasedSha }, legacyWorkflowShas: metadata.legacyWorkflowShas });
+    assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.19": releasedSha }, legacyWorkflowShas: [releasedSha] });
     writeFileSync(gh, "#!/bin/sh\nexit 7\n");
     assert.equal(runReleaseCaller(path, () => {}), true);
   } finally {
@@ -358,7 +358,7 @@ test("tag continuation callers preserve repository and approval gates and accept
   const enabled = "${{ github.repository == 'example/package' && vars.PM_RELEASE_APPROVED == 'true' }}";
   assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled), canonical), []);
   for (const source of [replaceFixtureOnce(opted, "type: string", "type: boolean"), replaceFixtureOnce(opted, "required: false", "required: true"),
-    replaceFixtureOnce(opted, "required: false", "default: main"), withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"),
+    replaceFixtureOnce(opted, "required: false", "default: main"),
     withCallerInput(opted, "release-enabled", "${{ github.ref_name == 'main' }}"),
     withCallerInput(opted, "release-enabled", "${{ github['ref'] == 'refs/heads/main' }}"),
     withCallerInput(opted, "release-enabled", "${{ github.repository == 'example/package' && github.ref_name == 'main' }}")]) {
@@ -368,6 +368,9 @@ test("tag continuation callers preserve repository and approval gates and accept
   const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
   assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled.replace(" }}", " && " + tagGate + " }}")), canonical), []);
   const mainOnly = withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
+  const narrowed = inspectReleaseCaller(mainOnly, () => canonical);
+  assert.equal(narrowed.status, "verified");
+  assert.deepEqual(narrowed.notes, ["tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard"]);
   const githubOnly = withCallerInput(mainOnly, "npm-publish", false);
   assert.deepEqual(checkReleaseCaller(githubOnly, canonical), []);
   const legacy = replaceFixtureOnce(opted, [
@@ -380,21 +383,73 @@ test("tag continuation callers preserve repository and approval gates and accept
   assert.deepEqual(checkReleaseCaller(withCallerInput(legacy, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"), canonical), []);
 });
 
-test("publication-commit dispatch declaration is required outside audited legacy pins", () => {
+test("a missing publication-commit declaration keeps the pin valid and notes the lost capability", () => {
   const sha = "e".repeat(40), tag = "v2099.01.01";
   const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.19", tag);
   const resolveTags = () => ({ ...canonical, [tag]: sha });
   const githubOnly = withCallerInput(withCallerInput(current, "npm-publish", false),
     "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
-  for (const [name, source, expected] of [
-    ["new pin with dispatch input", current, "verified"],
-    ["new pin with missing dispatch input", replaceFixtureOnce(current, "      publication-commit:", "      other-input:"), "refused"],
-    ["GitHub-only caller with main-only approval", githubOnly, "verified"],
-    ["GitHub-only caller still needs the dispatch declaration", replaceFixtureOnce(githubOnly, "      publication-commit:", "      other-input:"), "refused"],
-    ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified"],
+  for (const [name, source, expected, notes] of [
+    ["new pin with dispatch input", current, "verified", []],
+    ["new pin with missing dispatch input", replaceFixtureOnce(current, "      publication-commit:", "      other-input:"), "verified",
+      ["moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in"]],
+    ["GitHub-only caller with main-only approval", githubOnly, "verified", []],
+    ["GitHub-only caller with a missing dispatch declaration", replaceFixtureOnce(githubOnly, "      publication-commit:", "      other-input:"), "verified",
+      ["moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in"]],
+    ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified", []],
   ] as const) {
     const result = inspectReleaseCaller(source, resolveTags);
     assert.equal(result.status, expected, name);
-    if (expected === "refused") assert.match(result.errors.join("\n"), /publication-commit.*optional string/);
+    assert.deepEqual(result.notes ?? [], notes, name);
+  }
+  for (const [name, source] of [
+    ["a boolean publication-commit", replaceFixtureOnce(current, "type: string", "type: boolean")],
+    ["a required publication-commit", replaceFixtureOnce(current, "required: false", "required: true")],
+    ["a publication-commit with a default value", replaceFixtureOnce(current, "required: false", "required: false\n        default: main")],
+  ] as const) {
+    const result = inspectReleaseCaller(source, resolveTags);
+    assert.equal(result.status, "refused", name);
+    assert.match(result.errors.join("\n"), /publication-commit must be an optional string without a default value/, name);
+  }
+});
+
+test("metadata refresh derives legacy status from each canonical callee", () => {
+  const legacySha = "a".repeat(40), continuationSha = "b".repeat(40);
+  const tags = { "v2026.11.27": legacySha, "v2026.12.03": continuationSha, "v2026.12.03-2": continuationSha };
+  const callee = (sha: string) => sha === continuationSha
+    ? "      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}\n"
+    : "name: Reusable daily release\n";
+  assert.deepEqual(deriveLegacyWorkflowShas(tags, callee), [legacySha]);
+  const snapshotShas = Object.values(metadata.tags);
+  assert.ok(metadata.legacyWorkflowShas.every(sha => snapshotShas.includes(sha)), "every derived legacy SHA is a canonical release the snapshot knows");
+});
+
+test("the caller contract accepts exactly the shapes the pinned callee runs", () => {
+  const http = readFileSync(new URL("./fixtures/release-caller-legacy-http.yml", import.meta.url), "utf8");
+  const ado = readFileSync(new URL("./fixtures/release-caller-canonical-ado.yml", import.meta.url), "utf8");
+  const httpSha = "e5c9fd92c1877e70a66f8c61eee467f825cce475", httpTag = "v2026.11.27";
+  const continuationSha = "dc317700e79eaf4865b98588a6004a6dd8395544", continuationTag = "v2026.12.04";
+  const oldShapeAtContinuationPin = http.replace(httpSha, continuationSha).replace("# " + httpTag, "# " + continuationTag);
+  const resolve = () => ({ [httpTag]: httpSha, [continuationTag]: continuationSha });
+  const canonicalGuard = "      release-enabled: ${{ vars.PM_RELEASE_APPROVED == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}";
+  const movedMain = "moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in";
+  const mainOnly = "tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard";
+  for (const [name, source, status, notes, error] of [
+    ["legacy callee with the old caller shape", http, "verified", []],
+    ["continuation callee with the old caller shape", oldShapeAtContinuationPin, "verified", [movedMain, mainOnly]],
+    ["continuation callee with the canonical caller shape", ado, "verified", []],
+    ["publication-commit with a default value", replaceFixtureOnce(ado, "        required: false", "        required: false\n        default: main"), "refused", [], /publication-commit must be an optional string without a default value/],
+    ["publication-commit that is not a string", replaceFixtureOnce(ado, "type: string", "type: boolean"), "refused", [], /publication-commit must be an optional string without a default value/],
+    ["publication-commit that is required", replaceFixtureOnce(ado, "        required: false", "        required: true"), "refused", [], /publication-commit must be an optional string without a default value/],
+    ["a ref guard wider than main", replaceFixtureOnce(ado, canonicalGuard, "      release-enabled: ${{ github.ref_name == 'main' }}"), "refused", [], /release-enabled rejects operand/],
+    ["a weakened approval-variable check", replaceFixtureOnce(ado, canonicalGuard, "      release-enabled: ${{ vars.PM_RELEASE_APPROVED == 'false' }}"), "refused", [], /release-enabled rejects operand/],
+    ["an unpinned reusable workflow reference", ado.replace(continuationSha + " ", "main "), "refused", [], /full commit SHA/],
+    ["a zero placeholder SHA", ado.replace(continuationSha, "0".repeat(40)), "refused", [], /full commit SHA/],
+    ["a fork-only SHA", ado.replace(continuationSha, "f".repeat(40)), "refused", [], /exact canonical pm-ops release tag/],
+  ] as const) {
+    const result = inspectReleaseCaller(source, resolve);
+    assert.equal(result.status, status, name + ": " + result.errors.join("; "));
+    assert.deepEqual(result.notes ?? [], notes, name);
+    if (error !== undefined) assert.match(result.errors.join("\n"), error, name);
   }
 });
