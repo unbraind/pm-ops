@@ -103,7 +103,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     PREPARED_NPM_LIFECYCLE: "unknown", PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
   const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "SUPERSEDED_PR_HEADS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH",
-    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "PREPARED_NPM_LIFECYCLE_EVIDENCE", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
+    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "PREPARED_NPM_LIFECYCLE_EVIDENCE", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "REMOVED_TAG_SHA", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
   delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
   delete process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE;
   Object.assign(process.env, values);
@@ -728,6 +728,10 @@ test("operator retirement snapshots only the exact observable release branch hea
     process.env.RETIRED_TAG = "v2026.11.06";
     await runReleaseContinuation("retirement-snapshot");
     assert.deepEqual(JSON.parse(readFileSync(snapshot, "utf8")), [first]);
+    const removed = join(f.root, "pm-ops-release-retirement-tag.json");
+    assert.equal(existsSync(removed), false);
+    process.env.REMOVED_TAG_SHA = "not-a-sha";
+    await assert.rejects(runReleaseContinuation("retirement-snapshot"), /Unreadable removed release tag receipt/);
     globalThis.fetch = async () => Response.json({});
     await assert.rejects(runReleaseContinuation("retirement-snapshot"), /Unreadable release branch inventory/);
   });
@@ -864,6 +868,96 @@ test("operator cancellation preserves all publication evidence and supports lega
   const f = remoteFixture(); delete f.c.toolsSha; f.c.npmPublish = false; f.pr.body = candidateBody(f.receipt);
   const result = await inspectCandidate(f.receipt, { ...f.options, retireUnpublished: true }, f.api, f.registry);
   assert.equal(result.action, "retire"); assert.equal(result.toolsSha, f.c.baseSha);
+});
+
+test("#400 operator retirement leases the exact orphan tag and puts its deletion in the retirement artifact", async t => {
+  const cutoff = Date.parse("2026-11-06T04:00:00Z") + publicationSettleMs;
+  t.mock.method(Date, "now", () => cutoff + 1);
+  for (const scenario of ["orphan", "foreign", "annotated", "draft", "npm", "settling", "active", "completed",
+    "PR reference", "main pin", "PR pin", "missing pin", "equivalent tag", "different tree", "detached merge", "changed tag", "lease rejected", "old delivery"]) {
+    await t.test(scenario, async () => withAdapter(async f => {
+      const sha = f.pr.merge_commit_sha!, tag = f.c.tag, ref = "refs/tags/" + tag;
+      f.state.main = "9".repeat(40);
+      if (scenario === "different tree") f.state.tree = "4".repeat(40);
+      process.env.TRIGGER_SHA = scenario === "old delivery" ? sha : f.state.main;
+      process.env.RETIRE_UNPUBLISHED = "true";
+      const prHead = "7".repeat(40);
+      const putativePin = { name: "consumer.yml", type: "file" };
+      const transport = globalThis.fetch;
+      let tagReads = 0;
+      globalThis.fetch = async (input, init) => {
+        const path = String(input);
+        if (path.endsWith("/git/ref/tags/" + tag)) {
+          tagReads++;
+          return Response.json({ ref, object: { type: scenario === "annotated" ? "tag" : "commit",
+            sha: scenario === "foreign" || (scenario === "changed tag" && tagReads > 1) ? f.c.headSha : sha } });
+        }
+        if (path.includes("/compare/") && scenario === "detached merge") return Response.json({ status: "diverged" });
+        if (path.endsWith("/git/ref/tags/v2026.11.6") && scenario === "equivalent tag") return Response.json({ object: { sha } });
+        if (path.includes("/releases?")) return Response.json(scenario === "draft" ? [{ tag_name: tag, draft: true }] : []);
+        if (path.includes("/actions/runs?branch=" + tag)) {
+          const status = scenario === "active" ? "in_progress" : "completed";
+          const at = new Date(cutoff - publicationSettleMs + Number(scenario === "settling")).toISOString();
+          return Response.json({ workflow_runs: ["active", "settling", "completed"].includes(scenario) ? [{ status, updated_at: at }] : [] });
+        }
+        if (path.includes("/pulls?state=open&per_page")) return Response.json(
+          ["PR reference", "PR pin"].includes(scenario)
+            ? [{ title: "Test", body: scenario === "PR reference" ? "Test " + ref : null, head: { ref: "work", sha: prHead }, base: { ref: "main" } }]
+            : []);
+        if (path.includes("/contents/.github/workflows?")) {
+          const pin = scenario === "main pin" || scenario === "missing pin" || (scenario === "PR pin" && path.endsWith(prHead));
+          return Response.json(pin ? [putativePin] : []);
+        }
+        if (path.includes("/contents/.github/workflows/consumer.yml?")) {
+          return scenario === "missing pin" ? new Response("{}", { status: 404 }) : Response.json({
+            content: Buffer.from(`jobs:
+  release:
+    uses: ${f.c.repository}/${f.c.workflow}@${tag}`).toString("base64"), encoding: "base64",
+          });
+        }
+        if (path.endsWith("/git/matching-refs/heads/release/")) return Response.json([
+          { ref: "refs/heads/" + f.pr.head.ref, object: { sha: f.c.headSha } },
+        ]);
+        if (init?.method && init.method !== "GET") assert.ok(existsSync(join(f.root, "tag-push")), "removal must precede receipt retirement");
+        return transport(input, init);
+      };
+      f.state.registry = scenario === "npm";
+      const git = join(f.root, "git");
+      writeFileSync(git, `#!/bin/sh
+printf '%s\n' "$@" > "$RELEASE_FIXTURE/tag-push"
+exit ${scenario === "lease rejected" ? 1 : 0}
+`, { mode: 0o755 });
+      const allowed = scenario === "orphan" || scenario === "completed";
+      if (allowed || scenario === "old delivery") {
+        assert.match(await probeOutput(f), allowed ? /action=retire\nretired=true/ : /action=retire\nretired=false/);
+      } else {
+        const reason = scenario === "lease rejected" ? /Command failed: git/ : scenario === "draft" ? /GitHub Release exists/
+          : scenario === "missing pin" ? /Unreadable workflow pin/ : /Git tag exists/;
+        await assert.rejects(runReleaseContinuation("probe"), reason);
+      }
+      const push = join(f.root, "tag-push");
+      assert.equal(existsSync(push), allowed || scenario === "lease rejected");
+      if (existsSync(push)) {
+        const args = readFileSync(push, "utf8").trimEnd().split("\n");
+        assert.deepEqual(args.slice(-4), ["push", `--force-with-lease=${ref}:${sha}`, `https://github.com/${f.c.repository}.git`, ":" + ref]);
+      }
+      if (allowed) {
+        const probe = readFileSync(join(f.root, "output"), "utf8");
+        assert.match(probe, new RegExp(`^removed_tag_sha=${sha}$`, "m"));
+        assert.ok(f.pr.body!.includes(`Removed orphan tag ${tag} at ${sha}.`));
+        process.env.RETIRED_TAG = tag;
+        process.env.REMOVED_TAG_SHA = sha;
+        await runReleaseContinuation("retirement-snapshot");
+        const snapshot = JSON.parse(readFileSync(join(f.root, "pm-ops-release-retirement.json"), "utf8"));
+        assert.deepEqual(snapshot, [{ branch: f.pr.head.ref, head: f.c.headSha }]);
+        const removedTag = JSON.parse(readFileSync(join(f.root, "pm-ops-release-retirement-tag.json"), "utf8"));
+        assert.deepEqual(removedTag, { tag, sha });
+      } else {
+        assert.equal(f.control.writes, 0);
+        assert.equal(parseCandidateReceipt(f.pr.body)?.artifactId, f.receipt.artifactId);
+      }
+    }));
+  }
 });
 
 test("operator retirement refuses a publication journal with an incomplete closing marker", async () => {
