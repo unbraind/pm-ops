@@ -1203,7 +1203,7 @@ jobs:
             fi
             RELEASE_PR_NUMBER="$pr_number" REMOTE_BRANCH_SHA="$remote_branch_sha" VERIFIED_COMMIT="$release_commit" node "$CONTINUATION_SCRIPT" stage-refresh
           elif [[ -n "$remote_branch_sha" ]]; then
-            branch_decision="$(RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" node "$CONTINUATION_SCRIPT" retired-branch)"
+            branch_decision="$(RELEASE_BRANCH="$release_branch" REMOTE_BRANCH_SHA="$remote_branch_sha" INITIAL_CANDIDATE_HEAD="$release_commit" node "$CONTINUATION_SCRIPT" retired-branch)"
             read -r branch_action archive_ref <<< "$branch_decision"
             if [[ "$branch_action" == archive ]]; then
               git fetch --no-tags origin "refs/heads/${release_branch}"
