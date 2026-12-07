@@ -2266,6 +2266,22 @@ test("receipt transition matrix enumerates inventory, artifact recovery and rele
   assert.equal(rows, 271449 + 4 * first.length);
 });
 
+test("receipt transition matrix distinguishes forbidden squash from settling", () => {
+  const head = "b".repeat(40), states = ["open", "merged", "closed-unmerged"] as const;
+  const checkSets = [["SUCCESS", "SUCCESS"], ["SUCCESS", "PENDING"], ["FAILURE"], []];
+  for (const inventory of ["exact", "wrong head", "empty", "ambiguous"]) for (const state of states)
+    for (const autoMerge of [false, true, undefined]) for (const mergeState of ["CLEAN", "BLOCKED"])
+      for (const checks of checkSets) for (const squashAllowed of [false, true, undefined]) {
+        const fact = { number: 42, state, head, receiptHead: inventory === "wrong head" ? "a".repeat(40) : head, mergeSha: null, autoMerge };
+        const receipts = inventory === "empty" ? [] : inventory === "ambiguous" ? [fact, { ...fact, number: 43 }] : [fact];
+        const request = { operation: "diagnose-squash" as const, state: mergeState, checks, squashAllowed };
+        const forbidden = inventory === "exact" && state === "open" && autoMerge === false && mergeState === "CLEAN"
+          && checks === checkSets[0] && squashAllowed === false;
+        assert.equal(decideReceiptTransition(receipts, request).kind, forbidden ? "refuse" : "hold",
+          JSON.stringify({ receipts, request }));
+      }
+});
+
 test("receipt transition matrix enumerates orphaned candidate archive and refusal", () => {
   const head = "b".repeat(40), branch = "release/2026.11.06";
   const values = [false, true];
@@ -4128,6 +4144,47 @@ test("release diagnosis allows only currently waiting exact-head PR runs to expl
   }
   Object.assign(f.pr.head, { sha: "changed" });
   await assert.rejects(f.reason(), /head or ownership changed/);
+});
+
+test("disabled squash does not disguise a waiting or failed required check", async () => {
+  const f = diagnosisFixture(); f.pr.mergeable_state = "clean";
+  const api: ReleaseApi = (path, method, body) => path === "repos/" + f.c.repository
+    ? Promise.resolve({ allow_squash_merge: false }) : f.api(path, method, body);
+  const reason = () => releaseWaitReason(f.pr.number, f.c.headSha, f.c.repository, api, f.proof);
+  assert.match(await reason(), /awaiting workflow approval/);
+  Object.assign(f.run, { status: "in_progress", conclusion: null });
+  Object.assign(f.check, { status: "IN_PROGRESS", conclusion: null });
+  assert.match(await reason(), /still settling/);
+  Object.assign(f.check, { status: "COMPLETED", conclusion: "FAILURE" });
+  assert.match(await reason(), /failing: CI/);
+});
+
+test("forbidden protected squash is terminal in the next hourly probe and keeps its receipt", async () => {
+  await withAdapter(async f => {
+    setMergeState(f, false);
+    f.pr.mergeable_state = "clean";
+    f.state.main = f.c.baseSha;
+    process.env.TRIGGER_SHA = f.c.baseSha;
+    f.pr.body = "New release PR";
+    const gh = join(f.root, "gh");
+    writeFileSync(gh, readFileSync(gh, "utf8").replace('"pr merge")', '"pr merge") echo "Squash merges are not allowed on this repository" >&2; exit 1 ;;\n"unused")'));
+    await assert.rejects(runReleaseContinuation("request"), /Command failed.*--squash/);
+    assert.equal(f.pr.auto_merge, null);
+    assert.equal(f.state.comments.length, 1);
+    const journal = f.state.comments[0].body;
+    assert.ok(journal.includes(JSON.stringify(f.receipt)));
+    const transport = globalThis.fetch;
+    let allowed = false;
+    globalThis.fetch = async (input, init) => String(input) === "https://api.github.com/repos/" + f.c.repository
+      ? Response.json({ default_branch: "main", allow_squash_merge: allowed }) : transport(input, init);
+
+    await assert.rejects(probeOutput(f), /Squash merges are not allowed on this repository.*Settings/);
+    assert.doesNotMatch(readFileSync(join(f.root, "output"), "utf8"), /resume_refresh=true/);
+    assert.deepEqual(f.state.comments.map(comment => comment.body), [journal]);
+    assert.equal(f.control.writes, 1);
+    allowed = true;
+    assert.match(await probeOutput(f), /^resume_refresh=true$/m);
+  });
 });
 
 test("pending continuation reports the current blocker through the real entry point", async () => {

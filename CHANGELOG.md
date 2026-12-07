@@ -4,10 +4,10 @@
 
 ### Dependencies
 
+- Bump the codeql-actions group across 1 directory with 2 updates ([#325](https://github.com/unbraind/pm-ops/pull/325))
 - Bump the dependencies group across 1 directory with 2 updates ([#352](https://github.com/unbraind/pm-ops/pull/352))
 - Bump the pm-github-workflows group with 2 updates ([#374](https://github.com/unbraind/pm-ops/pull/374))
 - Bump taiki-e/install-action from 2.90.6 to 2.90.12 ([#375](https://github.com/unbraind/pm-ops/pull/375))
-- Bump the codeql-actions group across 1 directory with 2 updates
 
 ## 2026.12.6 - 2026-12-06
 
