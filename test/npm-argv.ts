@@ -10,8 +10,6 @@ export interface NpmArgument {
   value: string;
   argumentIndex: number;
   unresolved?: boolean;
-  /** Brace expansion can turn this one word into several argv entries. */
-  expands?: boolean;
 }
 
 type Types = Record<string, unknown>;

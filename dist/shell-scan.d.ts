@@ -128,7 +128,7 @@ export interface ShellTokenSpan {
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
  */
-export declare function tokenizeCommandsWithSpans(text: string): {
+export declare function tokenizeCommandsWithSpans(text: string, depth?: number): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
 };

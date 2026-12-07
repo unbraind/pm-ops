@@ -165,6 +165,9 @@ test("the npm exec usage refusal requires a resolved argument boundary", () => {
   // Braces inside a readable call payload are the payload's own words, not npm argv.
   assertNoNpmInstalls("npm exec --call='echo {a,b}'");
   assert.deepEqual(npmInstalls("npm exec --call='npm ci {--no-audit,--offline}'"), [["npm", "ci", "{--no-audit,--offline}"]]);
+  // Unquoted braces in the call word expand into two --call options; the last one runs.
+  assert.throws(() => assertNoNpmInstalls("npm exec --call={echo,npm}' ci'"), /must not install/);
+  assertNoNpmInstalls("npm exec --call='npm ci' '{a,b}'");
 });
 
 test("npx --no-install=false is not an acquisition veto", () => {
