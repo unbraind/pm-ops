@@ -1,0 +1,30 @@
+id: ops-followup-383
+title: npm option table follow-ups
+description: Stock Windows npm.cmd can select the pinned CLI outside PATH. Direct tests behind a version-manager shim need an explicit CLI override. npm exec rejects a nonempty call combined with positional arguments before package acquisition.
+type: Issue
+status: open
+priority: 3
+tags[1]: "gh:unbraind/pm-ops#383"
+created_at: "2026-12-07T09:00:16.861Z"
+updated_at: "2026-12-07T09:13:14.711Z"
+author: codex-sol
+repro_steps: Run the bootstrap contract tests directly with the pinned CLI selected by a Windows global prefix or hidden behind an opaque shim. Compare call and positional combinations against pinned npm.
+comments[4]{created_at,author,text}:
+  "2026-12-07T09:00:20.545Z",codex-sol,Read the full GitHub issue. No matching imported item exists at origin/main fed12d7. Establish red regressions and use the existing generated contract before running the targeted gates.
+  "2026-12-07T09:04:00.628Z",codex-sol,"Confirmed on origin/main with tests-only changes: stock Windows global-prefix import and explicit shim override both fail before registration; pinned npm returns EUSAGE while the acquisition classifier reports an install. The generated option matrix also fails on the same rule. Reuse the stock launcher resolver; apply the usage rule after npm option parsing."
+  "2026-12-07T09:11:23.479Z",codex-sol,"Independent revert proofs on test/npm-bootstrap-contract.test.ts: removing stock Windows prefix discovery fails the direct import with only the stock launcher on PATH; removing PM_OPS_TEST_NPM_CLI fails the opaque-shim import; removing the parsed call/positional usage gate causes the pinned EUSAGE contract regression to report acquisition. Each single revert failed its named test and was restored. The complete generated npm option matrix covered 46485 argv cases."
+  "2026-12-07T09:13:10.799Z",codex-sol,"The four linked named suites passed under pm test with 549 tests, zero failures and zero skips. npm run lint, npm run typecheck and npm run changelog:check also passed. The initial two-minute linked-run timeout was resolved by increasing the runner timeout without changing the test command. Windows launcher behavior was verified with the stock launcher fixture."
+files[3]{path,scope}:
+  test/npm-argv.ts,project
+  test/npm-bootstrap-contract.test.ts,project
+  test/npm-bootstrap-contract.ts,project
+tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/npm-bootstrap-contract.test.ts test/daily-release-workflow.test.ts test/release-workflow.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-07T09:05:09.744Z",local_mutation,fix/npm-option-table-383
+  npm run lint,project,codex-sol,"2026-12-07T09:05:10.956Z",local_mutation,fix/npm-option-table-383
+  npm run typecheck,project,codex-sol,"2026-12-07T09:05:12.250Z",local_mutation,fix/npm-option-table-383
+  "npm run changelog:check",project,codex-sol,"2026-12-07T09:05:13.590Z",local_mutation,fix/npm-option-table-383
+docs[1]{path,scope}:
+  test/README.md,project
+github_number: 383
+github_url: "https://github.com/unbraind/pm-ops/issues/383"
+body: ""

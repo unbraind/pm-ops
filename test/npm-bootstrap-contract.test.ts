@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileFunction } from "node:vm";
 import test from "node:test";
 import { parse } from "yaml";
+import { spawnSync } from "../subprocess.ts";
 import { npmNopt, npmOptionTypes, npmRoot, npmShorthands, npxFrontend, parseNpmArgv } from "./npm-argv.ts";
 import { assertNoNpmInstalls, assertPinnedNpmBootstrap, npmInstalls } from "./npm-bootstrap-contract.ts";
 
@@ -24,6 +26,54 @@ function upstreamNpx(args: string[]): string[] {
   runNpx(Object.assign(requireStub, { resolve: fromNpx.resolve }), proc, { error: () => {} });
   return proc.argv.slice(2);
 }
+
+const npmArgvUrl = new URL("npm-argv.ts", import.meta.url).href;
+const npmCliFile = join(npmRoot, "bin/npm-cli.js");
+
+/** Start a direct Node consumer without npm providing its lifecycle environment. */
+function directNpmImport(cwd: string, env: NodeJS.ProcessEnv, setup = "") {
+  const clean = { ...process.env, ...env };
+  delete clean.npm_execpath;
+  return spawnSync(process.execPath, ["--input-type=module", "-e",
+    setup + "console.log((await import(" + JSON.stringify(npmArgvUrl) + ")).npmRoot)"],
+  { cwd, env: clean, encoding: "utf8", timeout: 15_000 });
+}
+
+test("direct Node tests follow a stock Windows npm.cmd to the pinned global prefix", t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "npm-argv-prefix-")));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 14, retryDelay: 100 }));
+  const bin = join(root, "node with spaces");
+  const bundled = join(bin, "node_modules/npm/bin");
+  const prefix = join(root, "global prefix");
+  mkdirSync(bundled, { recursive: true });
+  const globalModules = join(prefix, "node_modules");
+  mkdirSync(globalModules, { recursive: true });
+  symlinkSync(npmRoot, join(globalModules, "npm"), "junction");
+  writeFileSync(join(bundled, "npm-cli.js"), "");
+  writeFileSync(join(bundled, "../package.json"), '{"name":"npm","version":"0.0.0"}');
+  const { "npm.cmd": launcher } = JSON.parse(readFileSync(new URL("fixtures/launchers/npm-11.21.0/templates.json", import.meta.url), "utf8")) as Record<"npm.cmd", string>;
+  for (const dir of [bin, bundled]) writeFileSync(join(dir, "npm.cmd"), launcher);
+  writeFileSync(join(bundled, "npm-prefix.js"), "console.log(" + JSON.stringify(prefix) + ")");
+  const node = join(bin, "node.exe");
+  copyFileSync(process.execPath, node);
+  const setup = "Object.defineProperty(process,'platform',{value:'win32'});" +
+    "Object.defineProperty(process,'execPath',{value:" + JSON.stringify(node) + "});";
+  const result = directNpmImport(root, { PATH: bin, PATHEXT: ".CMD", MSYSTEM: "", PM_OPS_TEST_NPM_CLI: undefined }, setup);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), npmRoot);
+});
+
+test("direct Node tests accept the pinned npm CLI behind an opaque PATH shim", t => {
+  const root = mkdtempSync(join(tmpdir(), "npm-argv-shim-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, process.platform === "win32" ? "npm.cmd" : "npm"), "opaque launcher", { mode: 0o755 });
+  const noOverride = directNpmImport(root, { PATH: root, PM_OPS_TEST_NPM_CLI: undefined });
+  assert.notEqual(noOverride.status, 0);
+  assert.match(noOverride.stderr, /Bootstrap contract tests require npm@/);
+  const result = directNpmImport(root, { PATH: root, PM_OPS_TEST_NPM_CLI: npmCliFile });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), npmRoot);
+});
 
 test("generated npm options, aliases and groups agree with the pinned CLI across the npx boundary", context => {
   // Any config option can change which word becomes the acquisition target.
@@ -71,6 +121,7 @@ test("generated npm options, aliases and groups agree with the pinned CLI across
           call: upstream.call ?? "",
         }, description);
         const acquiring = upstream.argv.remain[0] === "exec" && upstream.yes !== false &&
+          !(upstream.call && upstream.argv.remain.length > 1) &&
           (upstream.argv.remain.length > 1 || (upstream.package?.length ?? 0) > 0);
         const script = [program, ...input.map(word => JSON.stringify(word))].join(" ");
         assert.deepEqual(npmInstalls(script), acquiring ? [[program, ...input]] : [], description);
@@ -80,6 +131,25 @@ test("generated npm options, aliases and groups agree with the pinned CLI across
   }
   assert.equal(cases, options.size * 45);
   context.diagnostic(`checked ${cases} argv cases`);
+});
+
+test("the pinned npm exec usage refusal never runs a positional target or a call payload", t => {
+  const root = mkdtempSync(join(tmpdir(), "npm-argv-usage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const args of [
+    ["exec", "--call=node --version", "ci"],
+    ["exec", "fixture", "--call=fixture"],
+    ["x", "--no-yes", "-c", "npm ci", "npm", "ci"],
+    ["exec", "--package=fixture", "--call=npm ci", "--", "fixture"],
+  ]) {
+    const result = spawnSync(process.execPath, [npmCliFile, "--offline", "--cache", root, "--userconfig", devNull,
+      "--globalconfig", join(root, "global.npmrc"), ...args], { cwd: root, encoding: "utf8", timeout: 15_000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /EUSAGE/);
+    assertNoNpmInstalls(["npm", ...args.map(word => JSON.stringify(word))].join(" "));
+  }
+  assertNoNpmInstalls("npx -c 'npm ci' -- fixture");
+  assert.throws(() => assertNoNpmInstalls('npm exec --call="$BOOTSTRAP_CHILD" fixture'), /must not install/);
 });
 
 test("npx --no-install=false is not an acquisition veto", () => {

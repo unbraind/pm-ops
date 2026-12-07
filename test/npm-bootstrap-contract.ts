@@ -35,12 +35,17 @@ function isDirectorySpec(target: string): boolean {
 }
 
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
-function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
-  const words = args.map((value, argumentIndex) => ({ value, argumentIndex }));
+function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocation {
   const { positional, yes, packages, call } = parseNpmArgv(program === "npx" ? npxFrontend(words) : words);
   const subcommand = program === "npx" ? "exec" : normalizeSubcommand(positional.shift()?.value ?? "");
   if (subcommand !== "exec" && subcommand !== "x") {
     return { installs: INSTALL_SUBCOMMANDS.has(subcommand) || UPDATE_SUBCOMMANDS.has(subcommand) };
+  }
+
+  // The parsed call is a usage conflict before acquisition or child execution.
+  // An expansion is not proof of a nonempty call or even of this argv shape.
+  if (call?.value && !call.unresolved && positional.length && positional.every(word => !word.unresolved)) {
+    return { installs: false };
   }
 
   // npm refuses missing packages only for a literal false. Null (including
@@ -85,12 +90,13 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
     if (name !== "npm-check-npm" && name !== "npm-check-npx") return [];
     const program = name === "npm-check-npm" ? "npm" : "npx";
     const words = args.map(token => originalWords.get(token) ?? token.value);
-    const classification = classifyNpm(program, words);
+    const classification = classifyNpm(program, args.map(({ unresolved }, argumentIndex) =>
+      ({ value: words[argumentIndex], argumentIndex, unresolved })));
     if (classification.installs) return [[program, ...words]];
     if (classification.call !== undefined) {
       // The shared shell tokenizer stops after eight evaluation levels.
       // Refuse an unreadable call rather than treating it as install-free.
-      if (args[classification.call.argumentIndex]?.unresolved) return [[program, ...words]];
+      if (classification.call.unresolved) return [[program, ...words]];
       if (classification.call.value) {
         return depth >= 8 ? [[program, ...words]] : scanNpmInstalls(classification.call.value, depth + 1);
       }
