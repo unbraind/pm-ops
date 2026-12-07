@@ -5,7 +5,7 @@ import {
   changelogArguments, includeEmptyCustomHook, includeEmptyForwardedGenerators, resolveChangelogHooks, rewriteReleaseHookDates,
   visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
-import { assertProjectNpmScriptShell, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
+import { assertProjectNpmScriptShell, npmLifecycleEvidence, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
 import { appendReleaseReceipts, assertDistinctReleaseReceipt, plainReleasePath, writeFileWithReceipts } from "./release-file-receipts.ts";
 
 try {
@@ -63,7 +63,7 @@ try {
   }
   /** Record the policy used by the saved manifest. */
   const writeReceipt = (path: string) => appendReleaseReceipts([{
-    path, records: true, text: "npm_lifecycle=" + lifecycle.active + "\nnpm_lifecycle_configured=" + lifecycle.configured + "\n",
+    path, records: true, text: "npm_lifecycle=" + lifecycle.active + "\nnpm_lifecycle_configured=" + lifecycle.configured + "\nnpm_lifecycle_evidence=" + npmLifecycleEvidence(lifecycle) + "\n",
   }]);
   if (changed) {
     const prepared = JSON.stringify(pkg, null, 2) + "\n";

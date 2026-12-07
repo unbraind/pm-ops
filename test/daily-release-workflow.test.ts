@@ -1520,6 +1520,7 @@ test("continuation enforces the merge day before publish and still tags after mi
   assert.equal(dispatchCheck.env?.RELEASE_NPM_SCRIPT_SHELL, "${{ inputs.npm-script-shell }}");
   assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycle) }}");
   assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE_CONFIGURED, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleConfigured) }}");
+  assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE_EVIDENCE, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleEvidence) }}");
   const check = step("Check prepared heading day before publication");
   assert.ok(steps.includes(check));
   assert.equal(check["continue-on-error"], undefined);
@@ -1610,7 +1611,7 @@ test("continuation enforces the merge day before publish and still tags after mi
   assert.equal(tagStep.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
 });
 
-test("both heading checks receive the active and configured lifecycle values recorded for the verified candidate", () => {
+test("heading checks receive the npm lifecycle evidence recorded for the verified candidate", () => {
   const generation = step("Generate changelog and release notes");
   const manifest = step("Record immutable release candidate");
   const policy = step("Prepare npm changelog hooks");
@@ -1626,10 +1627,13 @@ test("both heading checks receive the active and configured lifecycle values rec
   for (const [name, prepared, candidate] of [
     ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle", "npmLifecycle"],
     ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured", "npmLifecycleConfigured"],
+    ["PREPARED_NPM_LIFECYCLE_EVIDENCE", "npm_lifecycle_evidence", "npmLifecycleEvidence"],
   ]) {
     assert.equal(generation.env?.[name], "${{ steps." + policy.id + ".outputs." + prepared + " }}");
     assert.equal(manifest.env?.[name], "${{ steps." + policy.id + ".outputs." + prepared + " }}");
     for (const entry of checks) assert.equal(entry.env?.[name], "${{ steps.continue.outputs." + candidate + " }}");
+    assert.equal(step("Check prepared heading day before dispatch").env?.[name],
+      "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate." + candidate + ") }}");
   }
 });
 

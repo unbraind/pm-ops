@@ -1,4 +1,5 @@
 /** Resolve the effective, explicitly configured lifecycle policy in npm's project context. */
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -46,15 +47,30 @@ export function parseNpmLifecycle(value: string | undefined): NpmLifecycle {
 }
 
 /** Retain the config that nested npm commands reload after clearing the exported setting. */
-export function projectNpmLifecyclePolicy(cwd: string): Extract<NpmLifecyclePolicy, object> {
-  const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--policy"], { cwd, encoding: "utf8" });
+export function projectNpmLifecyclePolicy(cwd: string, env = process.env): Extract<NpmLifecyclePolicy, object> {
+  const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--policy"], { cwd, env, encoding: "utf8" });
   if (result.status === WORKSPACE_SELECTION_EXIT) throw new Error(WORKSPACE_SELECTION);
   const [active, configured] = result.status === 0 ? result.stdout.split(":") : [];
   const fallback = parseNpmLifecycle(configured);
-  const aliases = npmLifecycleAliases(npmLifecycleFallbackEnvironment(process.env));
+  const aliases = npmLifecycleAliases(npmLifecycleFallbackEnvironment(env));
   const noAliases = Object.keys(aliases).length === 0;
   const evidence = fallback === "unknown" ? {} : { aliases, ...(noAliases ? { withoutAliases: fallback } : {}) };
   return { active: parseNpmLifecycle(active), configured: fallback, ...evidence };
+}
+
+/** Bind the effective policy without recording raw npm environment values in a receipt. */
+export function npmLifecycleEvidence(policy: Extract<NpmLifecyclePolicy, object>): string {
+  const aliases = policy.aliases && Object.entries(policy.aliases).map(([name, value]) => [
+    name, value === "true" || value === "false" ? value : "unknown",
+  ]);
+  return createHash("sha256").update(JSON.stringify([policy.active, policy.configured, policy.withoutAliases, aliases])).digest("hex");
+}
+
+/** Re-establish the complete decision evidence against the verified project. */
+export function verifiedNpmLifecyclePolicy(cwd: string, evidence: string): Extract<NpmLifecyclePolicy, object> {
+  const policy = projectNpmLifecyclePolicy(cwd);
+  if (npmLifecycleEvidence(policy) !== evidence) throw new Error("The npm lifecycle policy changed after changelog preparation");
+  return policy;
 }
 
 /** Read a literal shell from the workflow input or the project's committed npm configuration. */
@@ -146,6 +162,7 @@ async function probeLauncher(bundle: boolean): Promise<void> {
 if (isMainInvocation(process.argv, import.meta.url)) {
   const bundle = process.argv[2] === "--policy";
   const cli = process.argv[3];
-  if (cli === undefined) await probeLauncher(bundle);
+  if (process.argv[2] === "--evidence") process.stdout.write(npmLifecycleEvidence(projectNpmLifecyclePolicy(".")));
+  else if (cli === undefined) await probeLauncher(bundle);
   else await printPolicy(bundle, cli);
 }

@@ -18,7 +18,7 @@
  * @packageDocumentation
  */
 import { describeUnsupportedReleaseHook, unsupportedReleaseConstruct } from "./release-shell-constructs.ts";
-import { parseReleaseHook } from "./release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook } from "./release-hook-grammar.ts";
 import { readRegularText } from "./regular-input.ts";
 import { execFileSync } from "./subprocess.ts";
 import { closeSync, constants, fstatSync, statSync, openSync, readSync } from "node:fs";
@@ -39,7 +39,6 @@ import {
   heredocExpansionLines,
   isolateShellChildren,
   joinContinuations,
-  releaseHookConstructProblem,
   scalarAssignmentEvents,
   segmentShellLine,
   type ShellCommand,
@@ -1276,7 +1275,7 @@ export function publishInvocationsIn(source: SourceFile): PublishInvocation[] {
       if (body.containerJob !== undefined) constructProblem = describeUnsupportedReleaseHook("container job", hook);
       else {
         const parsed = parseReleaseHook(body.text, "workflow");
-        constructProblem = releaseHookConstructProblem(parsed.commands, body.text, parsed.spans, hook, "workflow", undefined, true)?.problem;
+        constructProblem = inspectReleaseHookSubset(parsed, body.text, hook, "workflow")?.problem;
       }
     }
     return invocations.map((invocation) => ({

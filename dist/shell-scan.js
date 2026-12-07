@@ -365,34 +365,29 @@ const braceExpansions = new WeakSet();
 const BRACE_RANGE = /^(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?$/;
 /** Record brace expansion in one pass over the unquoted, unescaped word. */
 export function recordBraceExpansion(word, unquoted) {
-    let open = -1;
-    let comma = false;
+    const groups = [];
     for (let index = 0; index < unquoted.length; index++) {
         const character = unquoted[index];
+        const group = groups.at(-1);
         if (character === "{") {
-            open = unquoted[index - 1] === "$" ? -1 : index;
-            comma = false;
+            if (group)
+                group.nested = true;
+            groups.push({ open: index, comma: false, parameter: group?.parameter === true || unquoted[index - 1] === "$", nested: false });
         }
-        else if (open !== -1 && character === "}") {
-            if (comma || BRACE_RANGE.test(unquoted.slice(open + 1, index))) {
+        else if (group && character === "}") {
+            groups.pop();
+            if (!group.parameter && (group.comma || !group.nested && BRACE_RANGE.test(unquoted.slice(group.open + 1, index)))) {
                 braceExpansions.add(word);
                 return;
             }
-            open = -1;
         }
-        else if (character === ",")
-            comma = true;
+        else if (group && character === ",")
+            group.comma = true;
     }
 }
 /** Whether this token has an unquoted shell brace expansion. */
 export function hasBraceExpansion(word) {
     return braceExpansions.has(word);
-}
-/** Whether brace alternatives could introduce option-shaped words rather than fixed values. */
-export function braceExpansionMayIntroduceOption(word) {
-    if (!hasBraceExpansion(word) || /^-{1,2}[A-Za-z0-9_][A-Za-z0-9_-]*=/.test(word.value))
-        return false;
-    return word.value.startsWith("-") || (word.value.startsWith("{") && /[{,]-/.test(word.value));
 }
 /** Whether the shell may expand one option operand into several argv entries. */
 export function shellWordMayExpandToMultiple(word) {
@@ -430,21 +425,14 @@ export function releaseCommandUsesPipefail(words) {
     return false;
 }
 /** Identify the first out-of-corpus form in a participating release body. */
-export function releaseHookConstructProblem(commands, text, spans, hook, scope, relevant = () => true, checkShellModes = false) {
+export function releaseHookConstructProblem(commands, text, spans, hook, scope, relevant = () => true) {
     for (const [words, construct] of releaseCommandConstructs(commands, scope)) {
         if (commands.some(relevant))
-            return { words, problem: describeUnsupportedReleaseHook(construct, hook) };
-    }
-    if (checkShellModes && commands.some(relevant)) {
-        for (const words of commands) {
-            const mode = unsupportedShellSemantics(words);
-            if (mode)
-                return { words, problem: describeUnsupportedReleaseHook(mode, hook) };
-        }
+            return { words, construct, kind: "opaque", problem: describeUnsupportedReleaseHook(construct, hook) };
     }
     const redirect = scope === "hook" && commands.find(unresolvedRedirectOnly);
     if (redirect)
-        return { words: redirect, problem: describeUnsupportedReleaseHook("unresolved redirect-only command", hook) };
+        return { words: redirect, construct: "unresolved redirect-only command", kind: "redirect", problem: describeUnsupportedReleaseHook("unresolved redirect-only command", hook) };
     if (commands.every(words => words.every(word => spans.has(word)))) {
         const lines = text.split("\n");
         const bodies = heredocBodyLines(lines);
@@ -467,7 +455,7 @@ export function releaseHookConstructProblem(commands, text, spans, hook, scope, 
                 const span = scanned.spans.get(word);
                 spans.set(word, span ?? { start: 0, end: text.length });
             }
-            return { words, problem: describeUnsupportedReleaseHook(construct, hook) };
+            return { words, construct, kind: "opaque", problem: describeUnsupportedReleaseHook(construct, hook) };
         }
     }
     return undefined;

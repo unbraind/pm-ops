@@ -690,7 +690,9 @@ Regenerating main cannot change changelogs inside historical release commits.
 
 Preparation, continuation and the date verifier read the same release-hook
 language. In workflows, each YAML `run` value is a complete shell body. Quotes
-can contain spaces, newlines, a literal `#`, or an operator.
+can contain spaces, newlines, a literal `#`, or an operator. The generated
+[release-hook shell subset](docs/release-hook-shell-subset.md) lists the supported
+classes and the typed refusals.
 
 - Run `pm-changelog` directly, by executable path, or through the repository's
   `node scripts/pm-changelog.ts` adapter or generator entry point `node dist/cli.js`.
@@ -725,9 +727,10 @@ can contain spaces, newlines, a literal `#`, or an operator.
   A declared `scripts.env` entry follows the same rules as any other script.
 
 Keep generator option names literal. Put dynamic scalar values in a quoted
-operand, for example `--title "$TITLE"`. Shell evaluators, command substitutions,
-array expansions and executable here-documents produce a refusal with the
-canonical replacement. Preparation inserts `--include-empty` ahead of a
+operand, for example `--title "$TITLE"`. Literal evaluator bodies are checked
+against the same subset, but preparation does not rewrite a generator hidden
+inside one. A missing optional notes renderer requires an unconditional
+notes generator with visible stdout. Preparation inserts `--include-empty` ahead of a
 trailing value-taking option whose operand a caller supplies.
 
 ### Execution context
@@ -745,7 +748,9 @@ cannot model:
   `env npm_config_ignore_scripts=true npm run writer`. A workflow environment
   value or project `.npmrc` can also set `ignore-scripts`. When its value is
   unknown, preparation refuses an implicit pre/post hook that may write
-  `CHANGELOG.md`.
+  `CHANGELOG.md`. The workflow records a fingerprint of the full npm lifecycle
+  policy, including alias-clearing evidence. Generation checks for policy drift
+  and continuation reestablishes that same policy before walking the hooks.
 - Wrappers outside the supported list, including `nohup`, at any depth.
 
 The refusal names the construct and gives the canonical form. Run

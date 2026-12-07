@@ -42,8 +42,7 @@ import { tallyFlaggedInvocations } from "../invocation-audit.ts";
 import { executableShellBodies } from "../attestation.ts";
 import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "../release-changelog-options.ts";
 
-import { describeReleaseContextChange, parseReleaseHook, refuseHook } from "../release-hook-grammar.ts";
-import { releaseHookConstructProblem } from "../shell-scan.ts";
+import { describeReleaseContextChange, inspectReleaseHookSubset, parseReleaseHook, refuseHook } from "../release-hook-grammar.ts";
 import { describeUnsupportedReleaseHook } from "../release-shell-constructs.ts";
 
 export { DATE_FLAG, VERSION_INPUTS, isRealCalendarDay } from "../release-changelog-options.ts";
@@ -194,8 +193,9 @@ function addConfiguredHooks(
 
 /** Flag a nested workflow command without following its forwards into the root manifest. */
 function inspectProjectStep(file: string, text: string, line: number, directory: unknown): Invocation[] {
-  const { commands, spans, heredocBodies } = parseReleaseHook(text, "workflow");
-  const construct = releaseHookConstructProblem(commands, text, spans, file + ":" + line, "workflow", words => canReachGenerator(words));
+  const parsed = parseReleaseHook(text, "workflow");
+  const { commands, spans, heredocBodies } = parsed;
+  const construct = inspectReleaseHookSubset(parsed, text, file + ":" + line, "workflow", words => canReachGenerator(words));
   if (construct) {
     return inspectCommand(construct.words, { file, line, command: text }, new Set(), construct.problem);
   }

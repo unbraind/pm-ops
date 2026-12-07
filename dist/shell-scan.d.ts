@@ -31,7 +31,7 @@
  *
  * @packageDocumentation
  */
-import { type ReleaseShellScope } from "./release-shell-constructs.ts";
+import { type ReleaseShellClass, type ReleaseShellScope } from "./release-shell-constructs.ts";
 /** One word of a command, after quote resolution. */
 export interface ShellToken {
     /** The word's text with its quoting removed. */
@@ -138,8 +138,6 @@ export declare function shellExpansionSplits(parameter: string, quoted: boolean)
 export declare function recordBraceExpansion(word: ShellToken, unquoted: string): void;
 /** Whether this token has an unquoted shell brace expansion. */
 export declare function hasBraceExpansion(word: ShellToken): boolean;
-/** Whether brace alternatives could introduce option-shaped words rather than fixed values. */
-export declare function braceExpansionMayIntroduceOption(word: ShellToken): boolean;
 /** Whether the shell may expand one option operand into several argv entries. */
 export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
 /** Whether the command sends standard output to a separately named destination. */
@@ -149,8 +147,10 @@ export declare function unsupportedShellSemantics(words: ShellCommand): string |
 /** Check for a literal pipefail operand at a set option boundary. */
 export declare function releaseCommandUsesPipefail(words: ShellCommand): boolean;
 /** Identify the first out-of-corpus form in a participating release body. */
-export declare function releaseHookConstructProblem(commands: readonly ShellCommand[], text: string, spans: WeakMap<ShellToken, ShellTokenSpan>, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean, checkShellModes?: boolean): {
+export declare function releaseHookConstructProblem(commands: readonly ShellCommand[], text: string, spans: WeakMap<ShellToken, ShellTokenSpan>, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean): {
     words: ShellCommand;
+    construct: string;
+    kind: ReleaseShellClass;
     problem: string;
 } | undefined;
 /**

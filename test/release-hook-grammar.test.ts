@@ -6,7 +6,7 @@ import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
 import { stringify } from "yaml";
 import { auditPublishAttestation, executableShellBodies } from "../attestation.ts";
-import { projectNpmLifecyclePolicy } from "../scripts/project-npm-lifecycle.ts";
+import { npmLifecycleEvidence, projectNpmLifecyclePolicy } from "../scripts/project-npm-lifecycle.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
 import { execFileSync } from "../subprocess.ts";
 import { runBashFixture } from "./bash-fixture.ts";
@@ -15,7 +15,8 @@ import {
   assertReleaseHeadingDate, assertReleaseHookHeadingDate, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
-import { parseReleaseHook } from "../release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook } from "../release-hook-grammar.ts";
+import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
 
 const standing = "--release-version-from-package --date-from-version";
@@ -112,7 +113,8 @@ test("preparation and npm agree when the project disables lifecycle hooks", t =>
     execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts"), output], { cwd: root, env: runEnv });
     const prepared = JSON.parse(readFileSync(manifest, "utf8")).scripts;
     assert.equal(existsSync(runEnv.GITHUB_OUTPUT), false);
-    assert.equal(readFileSync(output, "utf8"), "npm_lifecycle=" + override + "\nnpm_lifecycle_configured=false\n");
+    assert.equal(readFileSync(output, "utf8"), "npm_lifecycle=" + override + "\nnpm_lifecycle_configured=false\nnpm_lifecycle_evidence="
+      + npmLifecycleEvidence(projectNpmLifecyclePolicy(root, runEnv)) + "\n");
     if (override) assert.match(prepared.prehook, /--date-fallback 2026-11-17/);
     else assert.equal(prepared.prehook, scripts.prehook);
     execFileSync(process.execPath, [npmCli(), "run", "hook"], { cwd: root, env: runEnv });
@@ -254,8 +256,8 @@ test("notes preparation routes options before tee and refuses an opaque pipeline
   }
   for (const suffix of [" | node sink.mjs", " | node sink.mjs | tee preview.md", " | tee preview.md | node sink.mjs", " | tee >(sh)"]) {
     const script = render + suffix;
-    assert.throws(() => includeEmptyCustomHook(script, new Map()), /Pipeline to an opaque executable/);
-    assert.throws(() => includeEmptyCustomHook("npm run render", new Map([["render", script]])), /Pipeline to an opaque executable/);
+    assert.throws(() => includeEmptyCustomHook(script, new Map()), /Pipeline to an opaque executable|process substitution/);
+    assert.throws(() => includeEmptyCustomHook("npm run render", new Map([["render", script]])), /Pipeline to an opaque executable|process substitution/);
   }
 });
 
@@ -279,7 +281,7 @@ test("background notes pipelines are refused through direct and forwarded hooks"
   }
 });
 
-test("an unversioned lifecycle generator can select CHANGELOG.md through brace expansion", () => {
+test("an active lifecycle generator refuses a brace-expanded path, even without version input", () => {
   const hooks = ["changelog:full"];
   const inspect = (output: string, flags = "", lifecycle = npmLifecycle(undefined)) =>
     resolveChangelogHooks({ "changelog:full": "pm-changelog " + standing,
@@ -288,11 +290,11 @@ test("an unversioned lifecycle generator can select CHANGELOG.md through brace e
     assert.throws(() => inspect(option + "CHANGELOG.m{d..d}"), /ignore-scripts.*postchangelog:full/);
     assert.doesNotThrow(() => inspect(option + "'CHANGELOG.m{d..d}'"));
     assert.doesNotThrow(() => inspect(option + "preview.md"));
-    assert.doesNotThrow(() => inspect(option + "CHANGELOG.m{d..d}", " --stdout"));
-    assert.doesNotThrow(() => inspect(option + "CHANGELOG.m{d..d}", "", npmLifecycle("ignore-scripts=false")));
+    assert.throws(() => inspect(option + "CHANGELOG.m{d..d}", " --stdout"), /unquoted brace expansion/);
+    assert.throws(() => inspect(option + "CHANGELOG.m{d..d}", "", npmLifecycle("ignore-scripts=false")), /unquoted brace expansion/);
     assert.equal(inspect(option + "CHANGELOG.m{d..d}", "", npmLifecycle("ignore-scripts=true")).size, 1);
   }
-  assert.doesNotThrow(() => inspect("--output=CHANGELOG.m{d..d} --output preview.md"));
+  assert.throws(() => inspect("--output=CHANGELOG.m{d..d} --output preview.md"), /unquoted brace expansion/);
 });
 
 test("unquoted generator operands cannot hide a runtime version option", () => {
@@ -625,7 +627,7 @@ test("a descriptor duplication joins a continuation before it is refused", () =>
 
 test("versioned generator options refuse unquoted brace expansion", () => {
   const writer = "pm-changelog " + standing;
-  const reason = /unquoted brace expansion.*versioned generator options.*script file/i;
+  const reason = /unquoted brace expansion.*options.*script file/i;
   for (const arg of ["--{date-from-version,date-fallback}=2026-11-17", "--title=release-{1..3}", "--title={'one',two}"]) {
     const hook = writer + " " + arg;
     assert.throws(() => resolveChangelogHooks({ hook }, ["hook"]), reason);
@@ -637,7 +639,7 @@ test("versioned generator options refuse unquoted brace expansion", () => {
     assert.doesNotThrow(() => resolveChangelogHooks({ hook: writer + " " + arg }, ["hook"]));
   }
   assert.throws(() => resolveChangelogHooks({ hook: "pm-changelog --date-from-version --title={one,two}" }, ["hook"]), reason);
-  assert.doesNotThrow(() => resolveChangelogHooks({ hook: "pm-changelog --stdout --title={one,two}" }, ["hook"]));
+  assert.throws(() => resolveChangelogHooks({ hook: "pm-changelog --stdout --title={one,two}" }, ["hook"]), reason);
 });
 
 test("a generator assignment cannot cross an npm run forward", () => {
@@ -930,7 +932,7 @@ test("release hooks refuse shell modes and builtins that can invalidate the pars
   }
   assert.throws(() => resolveChangelogHooks({ "changelog:full": ". ./writer.sh" }, ["changelog:full"]), /release_hook_unsupported_construct: \. in hook/);
   assert.deepEqual(auditInvocations([workflow("source ./settings.sh; echo ready", writer)]).failures, []);
-  assert.equal(includeEmptyReleaseSections("source ./settings.sh; echo ready"), "source ./settings.sh; echo ready");
+  assert.throws(() => includeEmptyReleaseSections("source ./settings.sh; echo ready"), /unsupported_construct: source.*Shell offset 0/);
 });
 
 test("directory changes remain local to pipeline stages and subshells", () => {
@@ -1103,7 +1105,7 @@ test("literal cat file redirects preserve here-document data without allowing ex
 test("release hooks refuse to execute a file written by an earlier redirect", () => {
   const body = "pm-changelog " + standing;
   const redirect = "echo '" + body + "' >generate.sh; ";
-  const refuse = /generated release hook file .*commit the script to the repository/i;
+  const generated = /generated release hook file .*commit the script to the repository/i;
   for (const [write, execute] of [
     [redirect, "sh generate.sh"],
     [redirect, "/fixture/bin/sh generate.sh"],
@@ -1127,6 +1129,8 @@ test("release hooks refuse to execute a file written by an earlier redirect", ()
     ["echo script >/fixture/bin/node; ", "/fixture/bin/node ignored.js"],
     ['echo script >"$TARGET"; ', 'sh "${TARGET}"'],
   ]) {
+    const refuse = execute === 'sh "${TARGET}"' ? /unsupported_construct: unclassified shell evaluator body.*Shell offset/
+      : /^(?:source|\.) /.test(execute) ? /unsupported_construct: (?:source|\.) in hook.*script file.*Shell offset/ : generated;
     const hook = write + execute;
     const scripts = new Map([["changelog:full", hook]]);
     assert.throws(() => rewriteReleaseHookDates(scripts, ["changelog:full"], day), refuse, hook);
@@ -1595,7 +1599,9 @@ test("workspace preparation records only a resolved npm lifecycle setting", t =>
     const output = join(root, "outputs");
     writeFileSync(output, "");
     execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts"), output], { cwd: member, env: { ...env, ...overrides } });
-    return [readFileSync(output, "utf8").trim(), JSON.parse(readFileSync(manifest, "utf8")).scripts.prehook];
+    const receipt = readFileSync(output, "utf8").trim().split("\n");
+    assert.equal(receipt.pop(), "npm_lifecycle_evidence=" + npmLifecycleEvidence(projectNpmLifecyclePolicy(member, { ...env, ...overrides })));
+    return [receipt.join("\n"), JSON.parse(readFileSync(manifest, "utf8")).scripts.prehook];
   };
   const enabled = ["npm_lifecycle=true\nnpm_lifecycle_configured=true", scripts.prehook.replace("--date-from-version", "--date-fallback " + day) + " --include-empty"];
   const disabled = ["npm_lifecycle=false\nnpm_lifecycle_configured=false", scripts.prehook];
@@ -2019,7 +2025,17 @@ test("npm preserves invocation-local aliases when clearing its canonical lifecyc
     hook: "env " + assignments + " npm " + options.join(" "), relay: "npm run middle", middle: "npm run writer",
     writer: "pm-changelog " + standing, prewriter: "pm-changelog --release-version-from-package",
   });
-  const policy = projectNpmLifecyclePolicy(root);
+  writeFileSync(manifest, JSON.stringify({ name: "fixture", scripts: hookScripts("npm_config_ignore_scripts=true") }));
+  const inheritedWorkspaces = process.env.npm_config_workspaces;
+  process.env.npm_config_workspaces = "true";
+  const policy = (() => {
+    try {
+      return projectNpmLifecyclePolicy(root, env);
+    } finally {
+      if (inheritedWorkspaces === undefined) delete process.env.npm_config_workspaces;
+      else process.env.npm_config_workspaces = inheritedWorkspaces;
+    }
+  })();
   for (const [assignments, enabled] of [
     ["NPM_CONFIG_IGNORE_SCRIPTS=false npm_config_ignore_scripts=true", true],
     ["npm_config_ignore_scripts=true", false],
@@ -2484,6 +2500,43 @@ test("an OR list preserves alternative custom notes renderers, including through
   assert.equal(includeEmptyCustomHook(generators, new Map(), true), generators);
 });
 
+test("npm lifecycle fingerprints bind the ordered aliases without exposing non-boolean values", () => {
+  const policy = { active: false, configured: false };
+  const equivalent = (value: string) => npmLifecycleEvidence({ ...policy, aliases: { NPM_CONFIG_IGNORE_SCRIPTS: value } });
+  assert.equal(equivalent("unrecognized-a"), equivalent("unrecognized-b"));
+  assert.notEqual(equivalent("true"), equivalent("false"));
+  assert.notEqual(npmLifecycleEvidence({ ...policy, aliases: { NPM_CONFIG_IGNORE_SCRIPTS: "false", "npm_config_ignore-scripts": "true" } }),
+    npmLifecycleEvidence({ ...policy, aliases: { "npm_config_ignore-scripts": "true", NPM_CONFIG_IGNORE_SCRIPTS: "false" } }));
+});
+
+test("heading verification re-establishes the alias-clearing policy recorded at preparation", { skip: process.platform === "win32" }, t => {
+  const root = mkdtempSync(join(tmpdir(), "release-policy-evidence-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const hook = "release:notes";
+  const env = { ...isolatedNpmConfig(root), ...gitFixtureEnv({}),
+    NPM_PROJECT_PATH: root, CHANGELOG_SCRIPT: hook, CHANGELOG_CHECK_SCRIPT: hook, NOTES_SCRIPT: hook,
+    RELEASE_HEADING_DATE: day, GIT_AUTHOR_DATE: day + "T12:00:00Z", GIT_COMMITTER_DATE: day + "T12:00:00Z" };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env });
+  git("init", "-q");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture");
+  writeFileSync(join(root, ".npmrc"), "ignore-scripts=true\n");
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "2026.11.17", scripts: {
+    [hook]: "env NPM_CONFIG_IGNORE_SCRIPTS= npm_config_ignore_scripts=true npm --ignore-scripts=false run relay",
+    relay: "npm run writer", writer: "pm-changelog " + standing + " --stdout", prewriter: "pm-changelog --release-version-from-package",
+  } }));
+  const receipt = join(root, "output");
+  execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts"), receipt], { cwd: root, env, stdio: "pipe" });
+  const fields = Object.fromEntries(readFileSync(receipt, "utf8").trim().split("\n").map(line => line.split("=")));
+  const fingerprint = execFileSync(process.execPath, [resolve("scripts/project-npm-lifecycle.ts"), "--evidence"], { cwd: root, env, encoding: "utf8" });
+  assert.equal(fingerprint, fields.npm_lifecycle_evidence);
+  const prepared = { ...env, PREPARED_NPM_LIFECYCLE: fields.npm_lifecycle, PREPARED_NPM_LIFECYCLE_CONFIGURED: fields.npm_lifecycle_configured,
+    PREPARED_NPM_LIFECYCLE_EVIDENCE: fields.npm_lifecycle_evidence };
+  const verify = (override: NodeJS.ProcessEnv = {}) => execFileSync(process.execPath, [resolve("scripts/release-continuation.ts"), "heading-date"],
+    { cwd: root, env: { ...prepared, ...override }, stdio: "pipe" });
+  assert.doesNotThrow(verify);
+  assert.throws(() => verify({ NPM_CONFIG_IGNORE_SCRIPTS: "true" }), /lifecycle policy changed/);
+});
+
 test("continuation independently reloads the npm fallback with only a recorded active setting", t => {
   const root = mkdtempSync(join(tmpdir(), "continued-npm-fallback-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -2788,7 +2841,8 @@ test("preparation uses npm's parsed lifecycle boolean for one environment spelli
     writeFileSync(output, "");
     assert.equal(execFileSync(process.execPath, [npmCli(true), "config", "get", "ignore-scripts"], options).trim(), String(!lifecycle));
     execFileSync(process.execPath, prepare, options);
-    assert.equal(readFileSync(output, "utf8"), "npm_lifecycle=" + lifecycle + "\nnpm_lifecycle_configured=unknown\n");
+    assert.equal(readFileSync(output, "utf8"), "npm_lifecycle=" + lifecycle + "\nnpm_lifecycle_configured=unknown\nnpm_lifecycle_evidence="
+      + npmLifecycleEvidence(projectNpmLifecyclePolicy(root, options.env)) + "\n");
     assert.equal(JSON.parse(readFileSync(manifest, "utf8")).scripts.posthook, scripts.posthook);
   }
   const invalid = { cwd: root, env: { ...env, npm_config_ignore_scripts: "ambiguous" }, encoding: "utf8" as const };
@@ -4311,7 +4365,7 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
     name: "expanded renderer option names",
     spellings: ["--{check,stdout}", "--{ch,bl}eck", "--{check,stdout,debug}"],
     check: flags => {
-      assert.throws(() => includeEmptyCustomHook("node notes.mjs " + flags, new Map()), /unsupported_construct:.*dynamic custom renderer option/);
+      assert.throws(() => includeEmptyCustomHook("node notes.mjs " + flags, new Map()), /unsupported_construct:.*brace expansion/);
       const scalar = 'node notes.mjs --title="$TITLE"';
       assert.equal(includeEmptyCustomHook(scalar, new Map()), scalar + " --include-empty");
     },
@@ -4321,7 +4375,8 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
     spellings: ["Release-{draft,final}", "Release-{1..3}", "Release-{a..z..2}", '"${!RELEASE_NOTE_@}"', '"${@}"', '"${@:1}"', '"${@:2:3}"'],
     check: title => {
       const prefix = "node notes.mjs --title ";
-      assert.throws(() => includeEmptyCustomHook(prefix + title, new Map()), /unsupported_construct:.*non-scalar custom renderer --title/);
+      assert.throws(() => includeEmptyCustomHook(prefix + title, new Map()), title.startsWith("Release-")
+        ? /unsupported_construct:.*brace expansion/ : /unsupported_construct:.*non-scalar custom renderer --title/);
       for (const scalar of ["'Release-{draft,final}'", "Release-{raw}", "--include-empty", '"${!RELEASE_NOTE_*}"']) {
         assert.equal(includeEmptyCustomHook(prefix + scalar, new Map()), prefix + scalar + " --include-empty");
       }
@@ -4498,4 +4553,108 @@ test("#359 nested lifecycle documentation describes npm's project reload", () =>
   const section = readFileSync(resolve("README.md"), "utf8");
   assert.match(section, /Nested npm calls use the exported\s+environment and reload project configuration when no environment override remains/);
   assert.match(section, /override the setting explicitly, for example with\s+`--ignore-scripts=false`/);
+});
+
+const subsetSpellings = {
+  command: { allows: ["true", "LEVEL=info command -v node"] },
+  list: { allows: ["test -f marker && echo ready || echo pending; true", "echo rea\\\ndy\ntrue"] },
+  pipeline: { allows: ["pm-changelog --stdout | head", "pm-changelog --stdout | { head; }"] },
+  redirect: { allows: ["node notes.mjs 2>diagnostics.log", "node notes.mjs 2>&1", "{ head; } > preview.md"],
+    refuses: ['>"$DESTINATION"'] },
+  word: { allows: ["node notes.mjs --title '{nested,{a,b}}'", "echo '${items[@]}' \"( > data )\"", "echo \\{a,b}"] },
+  scalar: { allows: ['node notes.mjs --title "$TITLE"', 'node notes.mjs --title="${TITLE:-draft}"'] },
+  invocation: { allows: ["node dist/cli.js --stdout", "npm run relay -- --stdout", "pnpm run relay", "bun run relay"] },
+  control: { allows: ["if test -f marker; then node notes.mjs; fi", "while test -f marker; do break; done",
+    "for x in a b; do echo \"$x\"; done", "{ echo ready; }"] },
+  evaluator: { allows: ["bash -c 'set -eu; echo ready'", "sh -euc 'echo ready' fixture", "eval -- 'echo' 'ready'", "eval", "sh notes.sh", "sh -- notes.sh", "bash --norc -o errexit -c 'echo ready'"],
+    refuses: ['bash -c "$BODY"', 'bash "$SWITCH" -c "echo ready"', 'eval "$BODY"', "bash -c", "eval '-bad-option'",
+      Array.from({ length: 9 }).reduce<string>(body => "eval '" + body.replaceAll("'", "'\\''") + "'", "echo ready")] },
+  braceExpansion: { allows: ["echo {plain}", "echo {word..other}", "echo {abc}", 'echo "${TITLE:-draft,ready}"'],
+    refuses: ["node notes.mjs --{include-empty,{preview},quiet}", "pm-changelog {,draft}--include-empty",
+      "node notes.mjs --title=Release-{01..03}", "node notes.mjs --title=Release-{draft,}"] },
+  arrayExpansion: { allows: ["echo '${items[0]}'"], refuses: ['node notes.mjs --title "${items[@]}"',
+    'node notes.mjs --title="${items[*]}"', 'node notes.mjs --title "${items[0]}"', 'node notes.mjs --title ${#items[@]}'] },
+  groupedPipelineRedirect: { allows: ["{ echo ready | head; } > preview.md"],
+    refuses: ["pm-changelog --stdout | { head; } > preview.md", "pm-changelog --stdout | (head) > preview.md",
+      "pm-changelog --stdout | { head > preview.md; }", "{ { head; } > preview.md; } | head",
+      "echo ready | { head 2>diagnostics.log; }", "echo ready | if true; then head; fi > preview.md"] },
+  shellMode: { allows: ["set -euo pipefail", "set -- -f", "echo 'set -f'", "bash -c 'echo \"set -f\"'"],
+    refuses: ["set -f; echo ready", "bash -c 'set -f; echo ready'", "sh -c 'set -o noglob; echo ready'",
+      "eval 'builtin set -o noglob; echo ready'", "bash -f -c 'echo ready'", "bash -fc 'echo ready'",
+      "bash -O extglob -c 'echo ready'", "bash --unmodeled -c 'echo ready'", "bash --rcfile preview.sh -c 'echo ready'"] },
+  opaque: { allows: ["echo ordinary"], refuses: ["echo ready & wait", "echo 'unfinished", "echo trailing\\", "time echo ready",
+      "node notes.mjs --title $'draft'", "node notes.mjs <(echo draft)", "(( counter++ )); echo ready", "items=(draft ready)",
+      'bash -c \'echo "$(echo child)"\'', "bash -c 'eval \"echo ready & wait\"'", "bash -c '(echo ready)'", "bash -c 'echo ready | node notes.mjs'"] },
+} satisfies Record<ReleaseShellClass, { allows: string[]; refuses?: string[] }>;
+
+test("the documented release-shell subset is generated from the classifier table", () => {
+  assert.equal(readFileSync(new URL("../docs/release-hook-shell-subset.md", import.meta.url), "utf8"), renderReleaseShellSubset());
+});
+
+for (const kind of Object.keys(RELEASE_SHELL_SUBSET) as ReleaseShellClass[]) {
+  const cases: { allows: string[]; refuses?: string[] } = subsetSpellings[kind];
+  test("release shell subset class " + kind, () => {
+    const classify = (source: string) => inspectReleaseHookSubset(parseReleaseHook(source), source, "notes", "hook");
+    for (const source of cases.allows) assert.equal(classify(source), undefined, source);
+    for (const source of cases.refuses ?? []) {
+      const decision = classify(source);
+      assert.ok(decision?.refusal instanceof ReleaseShellSubsetError, source);
+      assert.equal(decision.refusal.code, "release_hook_unsupported_construct", source);
+      assert.equal(decision.refusal.kind, kind, source);
+      assert.equal(decision.refusal.hook, "notes", source);
+      assert.ok(decision.refusal.offset >= 0 && decision.refusal.offset < source.length, source);
+      assert.match(decision.problem, /Shell offset \d+\./, source);
+    }
+  });
+}
+
+test("grouped redirects, nested and empty braces, and quoted arrays refuse at the notes entry", () => {
+  const missing = "; npm run --if-present missing";
+  const cases = [
+    ["groupedPipelineRedirect", "pm-changelog --stdout | { head; } > preview.md" + missing, "> preview.md"],
+    ["groupedPipelineRedirect", "pm-changelog --stdout | (head) > preview.md" + missing, "> preview.md"],
+    ["braceExpansion", "node notes.mjs --{include-empty,{preview},quiet}", "--{"],
+    ["braceExpansion", "node notes.mjs --title=Release-{,ready}", "--title"],
+    ["arrayExpansion", 'node notes.mjs --title "${titles[@]}"', '"${titles[@]}"'],
+  ];
+  for (const [kind, source, needle] of cases) {
+    assert.throws(() => includeEmptyCustomHook(source, new Map(), true), error => error instanceof ReleaseShellSubsetError
+      && error.kind === kind && error.offset === source.indexOf(needle), source);
+  }
+  assert.throws(() => includeEmptyReleaseSections("pm-changelog {,draft}--include-empty"), error => error instanceof ReleaseShellSubsetError
+    && error.kind === "braceExpansion" && error.offset === "pm-changelog ".length);
+  assert.equal(includeEmptyReleaseSections('pm-changelog "{,draft}--include-empty"'), 'pm-changelog "{,draft}--include-empty" --include-empty');
+  const visible = "pm-changelog --stdout | { head; }" + missing;
+  assert.equal(includeEmptyCustomHook(visible, new Map(), true), visible);
+});
+
+test("publish and changelog workflow steps share the evaluator mode refusal", () => {
+  for (const wrap of [(body: string) => "bash -c '" + body + "'", (body: string) => "sh -c '" + body + "'", (body: string) => "eval '" + body + "'"]) {
+    for (const mode of ["set -f", "set -o noglob"]) {
+      const generator = wrap(mode + "; pm-changelog " + standing);
+      const publisher = wrap(mode + "; npm publish --provenance");
+      assert.match(auditInvocations([workflow(generator)]).failures[0] ?? "", /unsupported_construct: set .* in shell evaluator body.*Shell offset/);
+      assert.match(auditPublishAttestation([workflow(publisher)]).failures[0] ?? "", /unsupported_construct: set .* in shell evaluator body.*Shell offset/);
+    }
+    assert.deepEqual(auditPublishAttestation([workflow(wrap("set -eu; npm publish --provenance"))]).failures, []);
+  }
+});
+
+test("a missing optional notes renderer needs a generator on the unconditional path", () => {
+  const writer = "pm-changelog --stdout";
+  const optional = "; npm run --if-present missing";
+  const relays = new Map([["notes", "test -f marker && " + writer], ["visible", writer]]);
+  const rejected = [
+    "if test -f marker; then " + writer + "; fi",
+    "test -f marker && " + writer, "test -f marker || " + writer, "test -f marker && { echo ready; " + writer + "; }",
+    "while test -f marker; do " + writer + "; break; done", "npm run notes", "test -f marker && npm run visible",
+    "test -f marker && " + writer + " | head",
+  ];
+  for (const source of rejected) {
+    assert.throws(() => includeEmptyCustomHook(source + optional, relays, true), error => error instanceof ReleaseShellSubsetError
+      && error.kind === "control" && /missing optional renderer.*unconditional notes generator/.test(error.message), source);
+  }
+  for (const source of [writer, "echo ready; " + writer, "npm run visible", "{ echo ready; " + writer + "; }", writer + " | head"]) {
+    assert.equal(includeEmptyCustomHook(source + optional, relays, true), source + optional);
+  }
 });

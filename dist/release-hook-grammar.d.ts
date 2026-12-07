@@ -1,5 +1,5 @@
 import { type ShellCommand, type ShellToken, type ShellTokenSpan } from "./shell-scan.ts";
-import { type ReleaseShellScope } from "./release-shell-constructs.ts";
+import { ReleaseShellSubsetError, type ReleaseShellScope } from "./release-shell-constructs.ts";
 /** Return the producing command upstream of a supported output filter. */
 export declare function releaseOutputProducer(command: ShellCommand): ShellCommand;
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
@@ -34,4 +34,12 @@ export declare function parseReleaseHook(source: string, scope?: ReleaseShellSco
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;
 };
+/** The one decision point for the supported release-shell subset. */
+export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean, depth?: number): {
+    words: ShellCommand;
+    problem: string;
+    refusal: ReleaseShellSubsetError;
+} | undefined;
+/** Commands on the unconditional path through the list, excluding branches and loop bodies. */
+export declare function unconditionalReleaseCommands(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
 //# sourceMappingURL=release-hook-grammar.d.ts.map

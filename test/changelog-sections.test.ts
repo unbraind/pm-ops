@@ -114,6 +114,12 @@ function quoteFixtureArgument(argument: string): string {
   return "'" + argument.replaceAll("'", "'\\''") + "'";
 }
 
+const lifecycleOutputs = [
+  ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle"],
+  ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured"],
+  ["PREPARED_NPM_LIFECYCLE_EVIDENCE", "npm_lifecycle_evidence"],
+] as const;
+
 /** The workflow step this suite executes, read straight from the YAML so reverting its policy breaks the proof. */
 function changelogStepScript(source = readFileSync(resolve(".github/workflows/daily-release.yml"), "utf8")): string {
   const workflow = parse(source) as { jobs: { prepare: { steps: { name?: string; id?: string; run?: string; env?: Record<string, string> }[] } } };
@@ -123,19 +129,18 @@ function changelogStepScript(source = readFileSync(resolve(".github/workflows/da
   assert.ok(preparation?.id && preparation.run);
   assert.ok(generation?.run);
   assert.equal(preparation.env?.RELEASE_HEADING_DATE, "${{ steps.decide.outputs.heading_date }}", "RELEASE_HEADING_DATE");
-  for (const [key, output] of [["PREPARED_NPM_LIFECYCLE", "npm_lifecycle"],
-    ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured"]]) {
+  for (const [key, output] of lifecycleOutputs) {
     assert.equal(generation.env?.[key], "${{ steps." + preparation.id + ".outputs." + output + " }}", key);
   }
   return preparation.run + `\nexport PREPARED_NPM_LIFECYCLE="$(sed -n 's/^npm_lifecycle=//p' "$GITHUB_OUTPUT" | tail -n 1)"
-export PREPARED_NPM_LIFECYCLE_CONFIGURED="$(sed -n 's/^npm_lifecycle_configured=//p' "$GITHUB_OUTPUT" | tail -n 1)"\n` + generation.run;
+export PREPARED_NPM_LIFECYCLE_CONFIGURED="$(sed -n 's/^npm_lifecycle_configured=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+export PREPARED_NPM_LIFECYCLE_EVIDENCE="$(sed -n 's/^npm_lifecycle_evidence=//p' "$GITHUB_OUTPUT" | tail -n 1)"\n` + generation.run;
 }
 
-test("the generation fixture requires both lifecycle outputs to be wired in the workflow", () => {
+test("the generation fixture requires all lifecycle outputs to be wired in the workflow", () => {
   const source = readFileSync(resolve(".github/workflows/daily-release.yml"), "utf8");
   assert.doesNotThrow(() => changelogStepScript(source));
-  for (const [key, output] of [["PREPARED_NPM_LIFECYCLE", "npm_lifecycle"],
-    ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured"]]) {
+  for (const [key, output] of lifecycleOutputs) {
     const mapping = key + ": ${{ steps.changelog.outputs." + output + " }}";
     assert.ok(source.includes(mapping));
     assert.throws(() => changelogStepScript(source.replace(mapping, mapping.replace(key, "UNUSED_POLICY"))), new RegExp(key));
@@ -890,7 +895,8 @@ test("a resumed release passes preparation, continuation and post-tag checks acr
     assert.match(readFileSync(join(root, "CHANGELOG.md"), "utf8"), /^## 2026\.10\.23 - 2026-10-24$/m);
     commitPreparedRelease(root, env, merge);
     const receipt = readFileSync(releaseEnv.GITHUB_OUTPUT!, "utf8").trim().split("\n");
-    assert.deepEqual(receipt, ["npm_lifecycle=false", "npm_lifecycle_configured=unknown"]);
+    assert.deepEqual(receipt.slice(0, 2), ["npm_lifecycle=false", "npm_lifecycle_configured=unknown"]);
+    assert.match(receipt[2], /^npm_lifecycle_evidence=[a-f0-9]{64}$/);
     const live: NodeJS.ProcessEnv = { ...releaseEnv, npm_config_ignore_scripts: "false" };
     delete live.PREPARED_NPM_LIFECYCLE;
     const verify = [releaseEnv.CONTINUATION_SCRIPT!, "heading-date"];

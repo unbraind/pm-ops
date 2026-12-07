@@ -234,6 +234,11 @@ test("behind-base squash merges retire only untouched unpublished receipts, incl
   for (const npmLifecycleConfigured of [true, false, "unknown"] as const) {
     validateReleaseCandidate({ ...candidateFixture(), npmLifecycle: false, npmLifecycleConfigured });
   }
+  const prepared = { ...candidateFixture(), npmLifecycle: false, npmLifecycleConfigured: true };
+  const evidence = "a".repeat(64);
+  validateReleaseCandidate({ ...prepared, npmLifecycleEvidence: evidence });
+  assert.throws(() => validateReleaseCandidate({ ...prepared, npmLifecycleEvidence: "not a digest" }), /Malformed/);
+  assert.throws(() => validateReleaseCandidate({ ...prepared, npmLifecycleConfigured: undefined, npmLifecycleEvidence: evidence }), /Malformed/);
   assert.throws(() => validateReleaseCandidate({ ...candidateFixture(), npmLifecycleConfigured: false } as ReleaseCandidate), /Malformed/);
   assert.throws(() => validateReleaseCandidate({ ...candidateFixture(), npmLifecycle: false, npmLifecycleConfigured: "disabled" } as unknown as ReleaseCandidate), /Malformed/);
   const legacy = candidateFixture(); delete legacy.toolsSha; validateReleaseCandidate(legacy);

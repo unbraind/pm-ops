@@ -1,0 +1,23 @@
+# Release-hook shell subset
+
+<!-- Generated from release-shell-constructs.ts. -->
+
+Preparation, heading-date verification, and the participating workflow audit use this shell subset.
+A refusal identifies the construct, owning hook, and its character offset. This is a static audit, not a shell.
+
+| Class | Syntax | Decision |
+| --- | --- | --- |
+| `command` | Simple commands, leading scalar assignments and literal command names | Supported. Context-changing builtins and dynamic command selection require a committed script. |
+| `list` | &&, \|\|, ; and logical newlines | Supported. An executable backslash-newline joins the commands' physical lines. |
+| `pipeline` | Ordinary pipeline stages and modeled output filters | Supported. Redirected compound stages are refused. |
+| `redirect` | Simple file and descriptor redirects | Supported with a classified destination. A hook cannot rely on an unresolved redirect-only command. |
+| `word` | Literal, escaped, single-quoted and double-quoted words | Supported. Quoted braces and expansion text in single quotes are data. |
+| `scalar` | Plain variables and scalar parameter expansions | Supported as data in operands with a provable boundary. Release selectors and control options stay literal. |
+| `invocation` | Direct generator or modeled Node, npm, pnpm and Bun invocation | Supported with literal executable and script selection and the modeled argument separators. |
+| `control` | Modeled conditionals, loop lists and unredirected compound pipeline stages | Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output. |
+| `evaluator` | Literal eval or shell -c bodies | Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused. |
+| `braceExpansion` | Unquoted brace expansion, including nested groups or empty alternatives | Refused. Quote brace text when it is data. |
+| `arrayExpansion` | Array parameter expansions, including quoted array operands | Refused. Pass a quoted scalar operand or move the array logic into a committed script. |
+| `groupedPipelineRedirect` | Redirects in or on a compound pipeline stage | Refused. Put the stage and its redirects into a committed script. |
+| `shellMode` | Unmodeled shell modes and builtin changes | Refused. Shell-mode checks apply inside literal evaluator bodies too. |
+| `opaque` | Background execution, malformed tokens, process substitution, array assignment and other opaque syntax | Refused when the release audit cannot classify their effect. Use a committed script. |

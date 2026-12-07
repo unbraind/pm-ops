@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertReleaseHookHeadingDate, releaseCommitDay, resolveChangelogHooks } from "../release-changelog-options.ts";
-import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
+import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy, verifiedNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
 import { assertPublicationWorkflow, resumeMergedRelease } from "./resume-merged-release.ts";
 import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./release-runtime.ts";
 import { originalPublicationSigner, publicationTagRef, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
@@ -1550,9 +1550,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   }
   if (mode === "heading-date") {
     const project = required("NPM_PROJECT_PATH");
-    const { PREPARED_NPM_LIFECYCLE: active, PREPARED_NPM_LIFECYCLE_CONFIGURED: configured } = process.env;
-    // An older candidate can lack either field. Preserve its existing probe behavior.
-    const lifecycle = active ? {
+    const { PREPARED_NPM_LIFECYCLE: active, PREPARED_NPM_LIFECYCLE_CONFIGURED: configured, PREPARED_NPM_LIFECYCLE_EVIDENCE: evidence } = process.env;
+    // Candidates without a policy fingerprint retain the legacy scalar probe.
+    const lifecycle = evidence ? verifiedNpmLifecyclePolicy(project, evidence) : active ? {
       active: parseNpmLifecycle(active),
       configured: configured ? parseNpmLifecycle(configured) : projectNpmLifecyclePolicy(project).configured,
     } : projectNpmLifecyclePolicy(project);
@@ -1628,6 +1628,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       runId: Number(required("GITHUB_RUN_ID")), runAttempt: Number(required("GITHUB_RUN_ATTEMPT")), workflow, configDigest, npmPublish: required("NPM_PUBLISH") === "true",
     };
     if (configured) c.npmLifecycleConfigured = parseNpmLifecycle(configured);
+    if (process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE) c.npmLifecycleEvidence = process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE;
     validateReleaseCandidate(c);
     writeFileSync(join(handoff, "candidate.json"), JSON.stringify(c));
     return;

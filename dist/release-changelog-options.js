@@ -7,10 +7,10 @@
  * Source spans belong to the script that wrote each word. Shell evaluation,
  * unknown wrappers and ambiguous policies require a canonical invocation.
  */
-import { describeUnsupportedReleaseHook, isShellAssignment, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
+import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
-import { braceExpansionMayIntroduceOption, hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, } from "./release-hook-grammar.js";
+import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -762,12 +762,6 @@ function changelogInvocation(words, scriptNames, hook = "standalone", audit = fa
     const generator = generatorCommand(invocation);
     if (generator) {
         const args = generator.slice(1);
-        if (args.some(hasBraceExpansion) && (hasVersionInput(args) || args.some(({ value }) => /^--date(?:[-=]|$)/.test(value)))) {
-            refuseHook("Unquoted brace expansion in versioned generator options" + SCRIPT_FILE_ADVICE);
-        }
-        if (args.some(braceExpansionMayIntroduceOption)) {
-            refuseHook("Unquoted brace expansion can introduce generator options" + SCRIPT_FILE_ADVICE);
-        }
         assertSingleWordGeneratorOperands(args);
         return generator;
     }
@@ -953,18 +947,17 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
         const job = step?.containerJob;
         const containerCommand = job !== undefined && unsupportedReleaseConstruct("container job", scope)
             && commands.find(words => needsReleaseProject(words, releasePaths));
-        const shellConstruct = (releasePath || scope === "workflow") && releaseHookConstructProblem(commands, text, spans, step?.label ?? name, scope, words => {
+        const unprovedLifecycle = uncertainLifecycle && knownWriters.canGenerate(name, undefined, true, [], lifecycle, configured);
+        const shellConstruct = !unprovedLifecycle && inspectReleaseHookSubset(script, text, step?.label ?? name, scope, words => {
             if (releasePath)
                 return true;
             return canReachGenerator(words, releasePaths);
         });
-        const construct = containerCommand ? {
-            words: containerCommand,
-            problem: describeUnsupportedReleaseHook("container job " + JSON.stringify(job), forwardToScript(containerCommand)?.target ?? job),
-        } : shellConstruct;
+        const refusal = containerCommand && new ReleaseShellSubsetError("opaque", "container job " + JSON.stringify(job), forwardToScript(containerCommand)?.target ?? job, spans.get(containerCommand[0]).start);
+        const construct = refusal ? { words: containerCommand, problem: refusal.message, refusal } : shellConstruct;
         if (construct) {
             if (hooks)
-                throw new Error(construct.problem);
+                throw construct.refusal;
             if (!reportedConstructs.has(name)) {
                 const { words, problem: contextProblem } = construct;
                 inspect({ parents, name, names, text, words, effective: words, spans, forwardedSeparators: [], contextProblem });
@@ -1002,7 +995,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
             withoutArgs.set(cacheKey, memo);
         }
         const invocationNames = checkContext ? names : knownWriters;
-        if (uncertainLifecycle && knownWriters.canGenerate(name, undefined, true, [], lifecycle, configured)) {
+        if (unprovedLifecycle) {
             const lifecycleProblem = `Cannot determine npm ignore-scripts for lifecycle hook ${JSON.stringify(name)} that may write CHANGELOG.md. Set npm_config_ignore_scripts on the consuming step or use an explicit npm --ignore-scripts=true/false option. A project .npmrc applies when no environment override is present; user/global npm config and external env are uncertain`;
             const contextProblem = commands.some(words => redirectsChangelog(words, true)) ? lifecycleProblem + ". " + CHANGELOG_TRAVERSAL : lifecycleProblem;
             if (hooks)
@@ -1017,6 +1010,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
         const branches = [];
         const loops = new Map();
         const hiddenOutputs = releaseCommandsWithHiddenStdout(commands);
+        const unconditional = npm.unconditionalOutput ? unconditionalReleaseCommands(commands) : undefined;
         for (const words of commands) {
             // Different branches can both run across separate loop iterations.
             const loopReads = checkContext ? inheritedLoopReads ?? repeatedHookReads(words, loops) : undefined;
@@ -1043,7 +1037,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
                 inspect({ parents, name, names, text, words, effective, spans, forwardedSeparators: separators, contextProblem });
                 return;
             }
-            const stdoutVisible = inheritedStdout && !hiddenOutputs.has(words);
+            const stdoutVisible = inheritedStdout && !hiddenOutputs.has(words) && (!unconditional || unconditional.has(words));
             inspect({ parents, name, names: invocationNames, text, words, effective, spans, forwardedSeparators: separators, configuredHook, stdoutVisible });
             if (forward) {
                 if (forward.target === undefined) {
@@ -1553,9 +1547,9 @@ function assertLoopRendererReachable(renderers, skippedByLoopControl) {
 /** Apply the same construct refusal to standalone options and renderer selection. */
 function parseSupportedReleaseHook(text, hook = "standalone") {
     const parsed = parseReleaseHook(text);
-    const construct = releaseHookConstructProblem(parsed.commands, text, parsed.spans, hook, "hook");
+    const construct = inspectReleaseHookSubset(parsed, text, hook, "hook");
     if (construct)
-        throw new Error(construct.problem);
+        throw construct.refusal;
     return parsed;
 }
 /** Require a set of prepared alternatives to agree on the renderer kind. */
@@ -1740,7 +1734,7 @@ function finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook
     refuseHook("Cannot identify one renderer before the trailing status command. Use a single script entry point");
 }
 /** Count npm option boundaries between a configured custom hook and its final executable. */
-function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook) {
+function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook, locate) {
     const names = new Set(scripts.keys());
     let count = 0;
     let blockedTarget;
@@ -1762,7 +1756,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
             refuseHook(describeUnsupportedReleaseHook("npm's implicit env", hook));
         if (forward.optional && !text) {
             if (!allowStatusOnly && !rendersNotes())
-                refuseHook(describeUnsupportedReleaseHook("missing optional renderer " + forward.target, hook));
+                throw new ReleaseShellSubsetError("control", "missing optional renderer " + forward.target + " without an unconditional notes generator", hook, locate(invocation[0]));
             return undefined;
         }
         if (forward.unsupported) {
@@ -1774,6 +1768,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
             refuseHook(describeUnsupportedReleaseHook("missing renderer " + forward.target, hook));
         hook = forward.target;
         const { commands, spans } = parseSupportedReleaseHook(text, hook);
+        locate = token => spans.get(token).start;
         const recipient = commandReceivingArguments(text, commands, spans);
         const terminal = finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
         if (!terminal)
@@ -1797,7 +1792,7 @@ function hookGeneratorRendersNotes(script, scripts, hook) {
         if (stdoutVisible && args && changelogOutputTarget(args).stdout) {
             renders = true;
         }
-    }, [hook], undefined, undefined, { lifecycle: true, mainOnly: true });
+    }, [hook], undefined, undefined, { lifecycle: true, mainOnly: true, unconditionalOutput: true });
     return renders;
 }
 /** Save the flag and any npm delimiters on the root caller, preserving shared target scripts. */
@@ -1811,7 +1806,7 @@ export function includeEmptyCustomHook(script, scripts, hasGenerator = false, al
     const separator = scriptForward(basename(program.value), args)?.npmSeparator;
     const boundary = separator ? args.indexOf(separator) : -1;
     const rendersNotes = () => hasGenerator && hookGeneratorRendersNotes(script, scripts, hook);
-    const route = customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook);
+    const route = customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook, token => spans.get(token).start);
     if (!route)
         return script; // The generator receives the flag in its own script.
     const { count, terminator, options = [] } = route;

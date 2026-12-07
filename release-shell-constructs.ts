@@ -171,3 +171,59 @@ export function unsupportedReleaseShellMode([program, ...args]: readonly { value
   if (program.value === "set") return unsupportedSetSwitch(args);
   return /^(?:shopt|enable|alias|source|\.)$/.test(program.value) ? program.value : undefined;
 }
+
+/** One contract for the lexer, the generated reference and cross-audit tests. */
+export const RELEASE_SHELL_SUBSET = {
+  command: { syntax: "Simple commands, leading scalar assignments and literal command names", policy: "Supported. Context-changing builtins and dynamic command selection require a committed script." },
+  list: { syntax: "&&, ||, ; and logical newlines", policy: "Supported. An executable backslash-newline joins the commands' physical lines." },
+  pipeline: { syntax: "Ordinary pipeline stages and modeled output filters", policy: "Supported. Redirected compound stages are refused." },
+  redirect: { syntax: "Simple file and descriptor redirects", policy: "Supported with a classified destination. A hook cannot rely on an unresolved redirect-only command." },
+  word: { syntax: "Literal, escaped, single-quoted and double-quoted words", policy: "Supported. Quoted braces and expansion text in single quotes are data." },
+  scalar: { syntax: "Plain variables and scalar parameter expansions", policy: "Supported as data in operands with a provable boundary. Release selectors and control options stay literal." },
+  invocation: { syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation", policy: "Supported with literal executable and script selection and the modeled argument separators." },
+  control: { syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages", policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output." },
+  evaluator: { syntax: "Literal eval or shell -c bodies", policy: "Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused." },
+  braceExpansion: { syntax: "Unquoted brace expansion, including nested groups or empty alternatives", policy: "Refused. Quote brace text when it is data." },
+  arrayExpansion: { syntax: "Array parameter expansions, including quoted array operands", policy: "Refused. Pass a quoted scalar operand or move the array logic into a committed script." },
+  groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Refused. Put the stage and its redirects into a committed script." },
+  shellMode: { syntax: "Unmodeled shell modes and builtin changes", policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too." },
+  opaque: { syntax: "Background execution, malformed tokens, process substitution, array assignment and other opaque syntax", policy: "Refused when the release audit cannot classify their effect. Use a committed script." },
+} as const;
+
+/** Stable category for a release-shell decision. */
+export type ReleaseShellClass = keyof typeof RELEASE_SHELL_SUBSET;
+
+/** Typed refusal preserving the originating hook and character offset. */
+export class ReleaseShellSubsetError extends Error {
+  /** Stable diagnostic type shared by auditing and preparation. */
+  readonly code = UNSUPPORTED_RELEASE_HOOK;
+
+  /** Subset entry owning the refusal. */
+  readonly kind: ReleaseShellClass;
+  /** Human-readable construct. */
+  readonly construct: string;
+  /** Script name or workflow source location. */
+  readonly hook: string;
+  /** Zero-based source offset in the owning shell body. */
+  readonly offset: number;
+
+  constructor(kind: ReleaseShellClass, construct: string, hook: string, offset: number) {
+    super(describeUnsupportedReleaseHook(construct, hook) + " Shell offset " + offset + ". Use a direct pm-changelog invocation when possible.");
+    this.kind = kind;
+    this.construct = construct;
+    this.hook = hook;
+    this.offset = offset;
+    this.name = "ReleaseShellSubsetError";
+  }
+}
+
+/** Render the checked-in shell reference from the same contract used by tests. */
+export function renderReleaseShellSubset(): string {
+  const rows = Object.entries(RELEASE_SHELL_SUBSET).map(([kind, { syntax, policy }]) => "| `" + kind + "` | " + syntax.replaceAll("|", "\\|") + " | " + policy + " |");
+  return [
+    "# Release-hook shell subset", "", "<!-- Generated from release-shell-constructs.ts. -->", "",
+    "Preparation, heading-date verification, and the participating workflow audit use this shell subset.",
+    "A refusal identifies the construct, owning hook, and its character offset. This is a static audit, not a shell.", "",
+    "| Class | Syntax | Decision |", "| --- | --- | --- |", ...rows, "",
+  ].join("\n");
+}

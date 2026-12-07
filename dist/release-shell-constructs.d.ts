@@ -45,5 +45,82 @@ export declare function unsupportedReleaseShellMode([program, ...args]: readonly
     value: string;
     unresolved?: boolean;
 }[]): string | undefined;
+/** One contract for the lexer, the generated reference and cross-audit tests. */
+export declare const RELEASE_SHELL_SUBSET: {
+    readonly command: {
+        readonly syntax: "Simple commands, leading scalar assignments and literal command names";
+        readonly policy: "Supported. Context-changing builtins and dynamic command selection require a committed script.";
+    };
+    readonly list: {
+        readonly syntax: "&&, ||, ; and logical newlines";
+        readonly policy: "Supported. An executable backslash-newline joins the commands' physical lines.";
+    };
+    readonly pipeline: {
+        readonly syntax: "Ordinary pipeline stages and modeled output filters";
+        readonly policy: "Supported. Redirected compound stages are refused.";
+    };
+    readonly redirect: {
+        readonly syntax: "Simple file and descriptor redirects";
+        readonly policy: "Supported with a classified destination. A hook cannot rely on an unresolved redirect-only command.";
+    };
+    readonly word: {
+        readonly syntax: "Literal, escaped, single-quoted and double-quoted words";
+        readonly policy: "Supported. Quoted braces and expansion text in single quotes are data.";
+    };
+    readonly scalar: {
+        readonly syntax: "Plain variables and scalar parameter expansions";
+        readonly policy: "Supported as data in operands with a provable boundary. Release selectors and control options stay literal.";
+    };
+    readonly invocation: {
+        readonly syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation";
+        readonly policy: "Supported with literal executable and script selection and the modeled argument separators.";
+    };
+    readonly control: {
+        readonly syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages";
+        readonly policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output.";
+    };
+    readonly evaluator: {
+        readonly syntax: "Literal eval or shell -c bodies";
+        readonly policy: "Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused.";
+    };
+    readonly braceExpansion: {
+        readonly syntax: "Unquoted brace expansion, including nested groups or empty alternatives";
+        readonly policy: "Refused. Quote brace text when it is data.";
+    };
+    readonly arrayExpansion: {
+        readonly syntax: "Array parameter expansions, including quoted array operands";
+        readonly policy: "Refused. Pass a quoted scalar operand or move the array logic into a committed script.";
+    };
+    readonly groupedPipelineRedirect: {
+        readonly syntax: "Redirects in or on a compound pipeline stage";
+        readonly policy: "Refused. Put the stage and its redirects into a committed script.";
+    };
+    readonly shellMode: {
+        readonly syntax: "Unmodeled shell modes and builtin changes";
+        readonly policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too.";
+    };
+    readonly opaque: {
+        readonly syntax: "Background execution, malformed tokens, process substitution, array assignment and other opaque syntax";
+        readonly policy: "Refused when the release audit cannot classify their effect. Use a committed script.";
+    };
+};
+/** Stable category for a release-shell decision. */
+export type ReleaseShellClass = keyof typeof RELEASE_SHELL_SUBSET;
+/** Typed refusal preserving the originating hook and character offset. */
+export declare class ReleaseShellSubsetError extends Error {
+    /** Stable diagnostic type shared by auditing and preparation. */
+    readonly code = "release_hook_unsupported_construct";
+    /** Subset entry owning the refusal. */
+    readonly kind: ReleaseShellClass;
+    /** Human-readable construct. */
+    readonly construct: string;
+    /** Script name or workflow source location. */
+    readonly hook: string;
+    /** Zero-based source offset in the owning shell body. */
+    readonly offset: number;
+    constructor(kind: ReleaseShellClass, construct: string, hook: string, offset: number);
+}
+/** Render the checked-in shell reference from the same contract used by tests. */
+export declare function renderReleaseShellSubset(): string;
 export {};
 //# sourceMappingURL=release-shell-constructs.d.ts.map

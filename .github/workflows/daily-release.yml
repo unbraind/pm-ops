@@ -325,6 +325,7 @@ jobs:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycle) }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleConfigured) }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleEvidence) }}
         run: |
           set -euo pipefail
           root="$GITHUB_WORKSPACE/resume-project"
@@ -796,6 +797,7 @@ jobs:
         env:
           PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.changelog.outputs.npm_lifecycle_evidence }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
           RELEASE_HEADING_DATE: ${{ steps.decide.outputs.heading_date }}
         shell: bash
@@ -806,14 +808,14 @@ jobs:
             just changelog-check
             just release-notes > "$RUNNER_TEMP/RELEASE_NOTES.md"
           else
-            prepared_policy="$PREPARED_NPM_LIFECYCLE:$PREPARED_NPM_LIFECYCLE_CONFIGURED"
-            if [[ ! "$prepared_policy" =~ ^(true|false|unknown):(true|false|unknown)$ ]]; then
-              echo "::error::Missing or invalid prepared npm lifecycle policy"
+            prepared_policy="$PREPARED_NPM_LIFECYCLE_EVIDENCE"
+            if [[ ! "$prepared_policy" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "::error::Missing or invalid prepared npm lifecycle evidence"
               exit 1
             fi
             verify_lifecycle() {
               local policy
-              policy=$(node "${CONTINUATION_SCRIPT%/scripts/*}/scripts/project-npm-lifecycle.ts" --policy)
+              policy=$(node "${CONTINUATION_SCRIPT%/scripts/*}/scripts/project-npm-lifecycle.ts" --evidence)
               if [[ "$policy" != "$prepared_policy" ]]; then
                 echo "::error::The npm lifecycle policy changed after changelog preparation"
                 return 1
@@ -926,6 +928,7 @@ jobs:
           WORKFLOW_TOOLS_SHA: ${{ job.workflow_sha }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.changelog.outputs.npm_lifecycle_evidence }}
           VERIFIED_COMMIT: ${{ steps.pack.outputs.commit }}
           VERIFIED_TREE: ${{ steps.pack.outputs.tree }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
@@ -1741,6 +1744,7 @@ jobs:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.continue.outputs.npmLifecycleEvidence }}
         run: node "$CONTINUATION_SCRIPT" heading-date
       - name: Verify npm will accept this workflow's OIDC identity
         if: steps.continue.outputs.action == 'publish' && inputs.npm-publish
@@ -1985,6 +1989,7 @@ jobs:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.continue.outputs.npmLifecycleEvidence }}
           RELEASE_TAG: ${{ needs.reconcile.outputs.tag }}
           MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
         run: |
