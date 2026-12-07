@@ -508,6 +508,7 @@ function hasActiveReceiptAtHead(receipts: readonly ReceiptTransitionFacts[], hea
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: InitialBranchRequest): InitialBranchTransition;
 /** Apply the receipt transition matrix without remote reads or mutations. */
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition;
+/** Classify transition evidence before the adapter may perform a release effect. */
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition {
   if (request.operation === "initial-branch") {
     if (request.beforeRetirement) {

@@ -6,12 +6,12 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#343","github_author:unbraind"
 created_at: "2026-11-30T17:09:59Z"
-updated_at: "2026-12-07T02:01:53.423Z"
+updated_at: "2026-12-07T02:06:30.979Z"
 author: pm-github
 repro_steps: Fail PR creation in the protected-PR request after its first branch push. Retry with the same remote head and no prior PR receipt.
 expected_result: Resume PR creation for the exact owned preparation while refusing a foreign branch.
 actual_result: The retry enters retired-branch and stops before creating a PR.
-comments[10]{created_at,author,text}:
+comments[12]{created_at,author,text}:
   "2026-11-30T17:29:08.277Z",codex-agent,Verified in the request shell fixture while working on #320. The first request reached the leased push and failed at PR creation. The retry reached the retired-branch check and stopped before another push. Initial creation needs a durable identity available before the first PR exists.
   "2026-12-03T14:51:56.226Z",codex-sol,"PR #344: persist the initial authenticated receipt before review cleanup so a failed read leaves a candidate scheduled recovery can resume."
   "2026-12-03T15:02:24.729Z",codex-sol,"PRRT_kwDOTOTl1M6_LVrp revert proof: restoring the prior workflow exited 1 in its actual request-shell regression because the receipt transition never ran before cleanup. The adapter regression confirms the recorded receipt is discoverable before squash and can be reused without creating a second journal record."
@@ -22,6 +22,8 @@ comments[10]{created_at,author,text}:
   "2026-12-07T01:56:44.401Z",codex-sol,Verified review thread PRRT_kwDOTOTl1M7Aba4g against the merged base. Initial admission omitted closed PR history while archive admission checked authenticated retirement records by tag coordinate. The shared operator snapshot check already requires a successful original attempt. Add workflow-shell replay for both sides of the prepared commit cutoff and route the refusal through the transition matrix.
   "2026-12-07T01:58:42.883Z",codex-sol,"PRRT_kwDOTOTl1M7Aba4g revert proof: reversing only the adapter changes while keeping the synthetic workflow replay makes the later same-tag retirement case admit PR creation again (status 0, assertion fails). With the change restored, the cutoff and matrix cases pass, and the typed later-retirement refusal occurs before a second push or create. An earlier journal and a later journal for a different tag still allow retry. Failed operator attempts still do not provide standalone retirement proof."
   "2026-12-07T02:01:48.066Z",codex-sol,"On the merged base, the pinned pm run of the named adapter and workflow files passed 497 tests with no failures or skips. Lint, typecheck, test TypeScript checks and build passed. The build left the tracked dist unchanged."
+  "2026-12-07T02:06:06.605Z",codex-sol,"On 5b1ede6, Node 26 CI stopped at the docstring gate because the transition implementation did not have its own JSDoc after adding overloads. Document the implementation and keep the transition behavior unchanged."
+  "2026-12-07T02:06:28.305Z",codex-sol,"The implementation JSDoc changes no runtime behavior. The focused initial PR replay and matrix passed again, as did lint and typecheck. CI will rerun the docstring gate on the next pushed head."
 files[3]{path,scope}:
   .github/workflows/daily-release.yml,project
   scripts/release-continuation.ts,project
