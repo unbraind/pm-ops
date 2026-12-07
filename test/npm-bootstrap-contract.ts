@@ -37,7 +37,7 @@ function isDirectorySpec(target: string): boolean {
 /**
  * The shared tokenizer dequotes words without recording brace expansion, so
  * re-check the word's text. A quoted brace group is also treated as
- * expandable, which only costs an early usage-refusal proof, never an install.
+ * expandable, which only withholds the early usage-refusal proof.
  */
 function mayBraceExpand(token: ShellToken): boolean {
   if (shellWordMayExpandToMultiple(token)) return true;
@@ -58,7 +58,7 @@ function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocatio
   // An expanded option can consume an otherwise positional word, and a brace
   // expansion can turn an apparent positional into options, so only a fully
   // resolved argv with one argument per word proves an early refusal.
-  if (call?.value && positional.length && words.every(word => !word.unresolved)) {
+  if (call?.value && positional.length && words.every(word => !word.unresolved && !word.expands)) {
     return { installs: false };
   }
 
@@ -104,10 +104,10 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
     if (name !== "npm-check-npm" && name !== "npm-check-npx") return [];
     const program = name === "npm-check-npm" ? "npm" : "npx";
     const words = args.map(token => originalWords.get(token) ?? token.value);
-    // A brace expansion is as unresolved as a parameter expansion here: Bash
-    // can turn `{--a,--b}` into options, so the literal word proves nothing.
+    // Bash can turn `{--a,--b}` into options, so a brace word cannot prove the
+    // argument boundary. It stays readable: a literal `--call` payload is still scanned.
     const classification = classifyNpm(program, args.map((token, argumentIndex) =>
-      ({ value: words[argumentIndex], argumentIndex, unresolved: token.unresolved || mayBraceExpand(token) || undefined })));
+      ({ value: words[argumentIndex], argumentIndex, unresolved: token.unresolved, expands: mayBraceExpand(token) || undefined })));
     if (classification.installs) return [[program, ...words]];
     if (classification.call !== undefined) {
       // The shared shell tokenizer stops after eight evaluation levels.

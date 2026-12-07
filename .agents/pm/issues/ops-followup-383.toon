@@ -6,10 +6,10 @@ status: open
 priority: 3
 tags[1]: "gh:unbraind/pm-ops#383"
 created_at: "2026-12-07T09:00:16.861Z"
-updated_at: "2026-12-07T10:33:02.074Z"
+updated_at: "2026-12-07T10:56:59.958Z"
 author: codex-sol
 repro_steps: Run the bootstrap contract tests directly with the pinned CLI selected by a Windows global prefix or hidden behind an opaque shim. Compare call and positional combinations against pinned npm.
-comments[7]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-12-07T09:00:20.545Z",codex-sol,Read the full GitHub issue. No matching imported item exists at origin/main fed12d7. Establish red regressions and use the existing generated contract before running the targeted gates.
   "2026-12-07T09:04:00.628Z",codex-sol,"Confirmed on origin/main with tests-only changes: stock Windows global-prefix import and explicit shim override both fail before registration; pinned npm returns EUSAGE while the acquisition classifier reports an install. The generated option matrix also fails on the same rule. Reuse the stock launcher resolver; apply the usage rule after npm option parsing."
   "2026-12-07T09:11:23.479Z",codex-sol,"Independent revert proofs on test/npm-bootstrap-contract.test.ts: removing stock Windows prefix discovery fails the direct import with only the stock launcher on PATH; removing PM_OPS_TEST_NPM_CLI fails the opaque-shim import; removing the parsed call/positional usage gate causes the pinned EUSAGE contract regression to report acquisition. Each single revert failed its named test and was restored. The complete generated npm option matrix covered 46485 argv cases."
@@ -17,6 +17,7 @@ comments[7]{created_at,author,text}:
   "2026-12-07T09:18:23.332Z",codex-sol,Exact-head review of f1cb607 identified that a dynamic shell option can consume the apparent positional operand. Reproduce in the bootstrap contract and require fully resolved argv before treating the call/positional combination as a usage refusal.
   "2026-12-07T09:21:06.579Z",codex-sol,"Confirmed the dynamic argv regression fails on f1cb607 and passes with the resolved-argv gate. Re-ran the four linked named suites with 550 passes and 0 skips. Lint, typecheck, changelog check, and test compilation passed."
   "2026-12-07T10:33:02.073Z","harness:claude-code","author=unbrained,text=Orchestrator fix for the CodeRabbit Major on #387 (brace expansion before the npm exec usage-refusal proof): the shared tokenizer does not record brace expansion, so test/npm-bootstrap-contract.ts now treats a word with a brace group as unresolved. npm exec --call='npm ci' {--ignore-scripts,--no-audit} is now reported as an install. Evidence: npm-bootstrap-contract.test.ts 32/32 with the fix, 31/32 reverted (the new brace case fails); release-continuation-adapter, daily-release-workflow and release-workflow tests 518/518; lint and typecheck pass."
+  "2026-12-07T10:56:59.957Z","harness:claude-code","author=unbrained,text=Follow-up to 063707b for Greptile's #387 finding: the brace check had marked a readable quoted --call payload unresolved, so npm exec --call='echo {a,b}' counted as an install. Brace uncertainty is now a separate expands flag that only withholds the early usage-refusal proof; literal payloads are still scanned. Evidence: npm-bootstrap-contract.test.ts 32/32 with the fix, 31/32 at 063707b (the echo {a,b} case fails); 7 dependent suites 1,086/1,086; lint and typecheck pass."
 files[3]{path,scope}:
   test/npm-argv.ts,project
   test/npm-bootstrap-contract.test.ts,project
