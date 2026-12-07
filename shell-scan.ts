@@ -434,18 +434,48 @@ export function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefine
   return command;
 }
 
-/** Read literal shell builtins with their own arguments through shell-only wrappers. */
-export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
-  if (!releaseHookCommand(words)) return undefined;
+/** Identify the shell builtin and whether Bash's builtin wrapper owns its redirects. */
+function shellBuiltinInvocation(words: ShellCommand): { argv: ShellCommand; viaBuiltin: boolean } | undefined {
   const argv = withoutRedirections(words);
   let index = argv.findIndex(word => !word.releaseKeyword && !isShellAssignment(word));
+  let viaBuiltin = false;
   while (argv[index]?.value === "command" || argv[index]?.value === "builtin") {
     const command = argv[index].value === "command";
+    viaBuiltin ||= !command;
     index++;
     if (command && argv[index]?.value === "-p") index++;
     if (argv[index]?.value === "--") index++;
   }
-  return argv[index] && !argv[index].unresolved ? argv.slice(index) : undefined;
+  return argv[index] && !argv[index].unresolved ? { argv: argv.slice(index), viaBuiltin } : undefined;
+}
+
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
+  return shellBuiltinInvocation(words)?.argv;
+}
+
+/** Classify exec before peeling the wrapper or interpreting the program it would run. */
+export function releaseShellExec(words: ShellCommand): "replace" | "redirects" | undefined {
+  const invocation = shellBuiltinInvocation(words);
+  if (invocation?.argv[0].value !== "exec") return undefined;
+  const { argv, viaBuiltin } = invocation;
+  let index = 1;
+  for (; index < argv.length; index++) {
+    const flag = argv[index];
+    if (flag.unresolved) return "replace";
+    if (flag.value === "--") { index++; break; }
+    if (!/^-[^-]/.test(flag.value)) break;
+    const options = /^-[cl]*(a.*)?$/.exec(flag.value);
+    // An invalid or ambiguous option cannot prove that the shell continues.
+    if (!options) return "replace";
+    if (options[1] === "a") {
+      const name = argv[++index];
+      if (!name || (name.unresolved && (!name.quoted || name.multipleWords))) return "replace";
+    }
+  }
+  if (index < argv.length) return "replace";
+  // The explicit builtin wrapper applies its redirects only to its own call.
+  return viaBuiltin ? undefined : "redirects";
 }
 
 /** Recognize commands that can stop the current shell or script. */
@@ -453,7 +483,7 @@ export function releaseShellTerminator(words: ShellCommand): "exit" | "return" |
   const argv = releaseShellBuiltin(words);
   const name = argv?.[0].value;
   if (name === "exit" || name === "return") return name;
-  return name === "exec" && releaseHookCommand(argv!) ? name : undefined;
+  return name === "exec" && releaseShellExec(words) === "replace" ? name : undefined;
 }
 
 /** Whether the shell performs redirects without invoking an executable. */
@@ -499,10 +529,20 @@ export function shellWordMayExpandToMultiple(word: ShellToken): boolean {
   return word.multipleWords === true || hasBraceExpansion(word);
 }
 
-/** Trace each right-hand descriptor to the stream inherited before any redirects. */
-function replacesShellDescriptor(words: ShellCommand, descriptor: 0 | 1): boolean {
-  const streams = new Map<number, number | "file" | "unavailable">();
-  const inherited = (fd: number) => streams.get(fd) ?? (fd <= 2 ? fd : "unavailable");
+/** Destination of a descriptor relative to the shell's original streams. */
+type ShellStream = number | "file" | "unavailable" | "unknown" | "pipe-in" | "pipe-out";
+
+/** Descriptor edits relative to the streams inherited by the shell. */
+export type ShellDescriptors = ReadonlyMap<number, ShellStream>;
+
+/** Read a descriptor, assuming only the three standard streams begin open. */
+export function shellStream(descriptors: ShellDescriptors, fd: number): ShellStream {
+  return descriptors.get(fd) ?? (fd <= 2 ? fd : "unavailable");
+}
+
+/** Apply redirections left to right, or return no state if a redirect may fail. */
+export function redirectShellDescriptors(words: ShellCommand, inherited: ShellDescriptors): ShellDescriptors | undefined {
+  const streams = new Map(inherited);
   for (const [index, word] of words.entries()) {
     const redirect = shellRedirection(word);
     if (!redirect) continue;
@@ -511,29 +551,37 @@ function replacesShellDescriptor(words: ShellCommand, descriptor: 0 | 1): boolea
     const operation = operator.slice(source.length);
     const fd = source ? Number(source) : operation.startsWith("<") ? 0 : 1;
     const target = joined ? word : words[index + 1];
-    const destination = joined ? word.value.slice(operator.length) : target?.value;
+    if (!target || (!joined && shellRedirection(target))) return undefined;
+    const destination = joined ? word.value.slice(operator.length) : target.value;
     const copying = operation === ">&" || operation === "<&";
-    const duplicate = copying && !target?.unresolved ? /^(\d+)(-?)$/.exec(destination ?? "") : null;
+    const content = /^<<[<-]?$/.test(operation);
+    if (!content && (!destination || target.unresolved || hasBraceExpansion(target))) return undefined;
+    const duplicate = copying ? /^(\d+)(-?)$/.exec(destination) : null;
     if (duplicate) {
       const from = Number(duplicate[1]);
-      const stream = inherited(from);
+      const stream = shellStream(streams, from);
       // A failed copy prevents command execution, even if a later redirect
       // would restore the stream we were looking for.
-      if (stream === "unavailable") return true;
+      if (stream === "unavailable" || stream === "unknown") return undefined;
       streams.set(fd, stream);
       if (duplicate[2] && from !== fd) streams.set(from, "unavailable");
-    } else if (copying && destination === "-" && !target?.unresolved) {
+    } else if (copying && destination === "-") {
       streams.set(fd, "unavailable");
     } else {
       // Only stdout accepts a file operand to descriptor duplication in Bash.
-      // An unresolved duplication operand cannot prove that the command runs.
       const combined = operation.startsWith("&>") || (operation === ">&" && fd === 1);
-      if (copying && (!combined || !destination || target?.unresolved)) return true;
+      if (copying && !combined) return undefined;
       streams.set(fd, "file");
       if (combined) streams.set(2, "file");
     }
   }
-  return inherited(descriptor) !== descriptor;
+  return streams;
+}
+
+/** Check a standard descriptor against the streams initially inherited by a command. */
+function replacesShellDescriptor(words: ShellCommand, fd: 0 | 1): boolean {
+  const descriptors = redirectShellDescriptors(words, new Map());
+  return !descriptors || shellStream(descriptors, fd) !== fd;
 }
 
 /** Whether the command no longer writes to inherited stdout. */
@@ -544,6 +592,14 @@ export function redirectsShellStdout(words: ShellCommand): boolean {
 /** Whether the command no longer reads from inherited stdin. */
 export function redirectsShellStdin(words: ShellCommand): boolean {
   return replacesShellDescriptor(words, 0);
+}
+
+/** Keep only descriptor facts that agree on both paths of a conditional exec. */
+export function joinShellDescriptors(before: ShellDescriptors, after: ShellDescriptors): ShellDescriptors {
+  const streams = new Map(before);
+  // A transfer starts with a copy of the input, so it only adds or changes entries.
+  for (const [fd, stream] of after) if (shellStream(before, fd) !== stream) streams.set(fd, "unknown");
+  return streams;
 }
 
 /** Detect a redirect-only command whose destination can expand at runtime. */

@@ -1,0 +1,37 @@
+id: ops-s4mq
+title: Track redirect failure and exec shell effects in release notes hooks
+description: ""
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#391"
+created_at: "2026-12-07T16:00:57.782Z"
+updated_at: "2026-12-07T16:38:21.254Z"
+author: codex-sol-ops-391
+repro_steps: "Prepare release notes hooks with a restored stdout after an unresolved redirect, exec env without a child, or a commandless exec redirect in a relay."
+expected_result: Require executable redirects and prove shell reachability and visible output across persistent descriptor edits.
+comments[7]{created_at,author,text}:
+  "2026-12-07T16:01:23.934Z",codex-sol-ops-391,Reproduced all three issue examples on origin/main at 55353ad. Add separate regressions and use shared descriptor and shell-builtin state for the proof.
+  "2026-12-07T16:11:30.439Z",codex-sol-ops-391,"The quote and evaluator matrix passes. Independent reverts each exit 1 for the unresolved target before stdout restoration, wrapper-only exec termination, and persistent exec in a relayed if condition. Disabling the same-shell evaluator boundary also exits 1 on its paired regression. Child shell effects remain isolated, and saved stdout can be restored across commands."
+  "2026-12-07T16:17:24.595Z",codex-sol-ops-391,"The four-file linked run reached its 420-second timeout while the changelog integration fixtures were still running. The complete grammar file passed 369 tests directly. Retry the affected files directly so the integration fixtures can finish, and keep a separate focused tracker command."
+  "2026-12-07T16:27:46.478Z",codex-sol-ops-391,"The focused PM-linked grammar command passed all 369 tests. The named release-runtime and shell-command-scan files passed 47 tests, and the three selected changelog-section forwarding and notes integration cases passed. Build, lint, typecheck and changelog:check passed. A direct unfiltered retry of the original four-file runner is still running beyond the original tracker timeout."
+  "2026-12-07T16:33:51.505Z",codex-sol-ops-391,"A post-push Bash comparison exposed an aliasing bug in the new persistent descriptor model. A saved inherited stdin descriptor is not the receiving end of a new pipe, and a saved inherited stdout descriptor can bypass the pipe. Give pipeline ends separate identities and cover both directions with paired regressions."
+  "2026-12-07T16:35:59.253Z",codex-sol-ops-391,"The unfiltered direct retry passed all 504 tests before the pipeline and review follow-ups. The exact-head reviews confirmed the pipe endpoint alias and the missing published shell scanner exports, and reproduced a visibility gap in manifest and workflow evaluator audits. Bash prints the later marker after commandless builtin exec with a redirect, and does not print it after exec with an attached name and one command word, matching the existing execution model. No behavior changes were made for those two findings."
+  "2026-12-07T16:38:19.287Z",codex-sol-ops-391,"The pipeline-endpoint, cross-audit evaluator and public scanner export corrections each fail an independent targeted revert. Final linked runs passed 372 grammar tests, 48 runtime and scanner tests, and three targeted changelog integration tests, with no failures or skips. Build, lint and typecheck passed."
+files[6]{path,scope}:
+  release-changelog-options.ts,project
+  release-hook-grammar.ts,project
+  release-shell-constructs.ts,project
+  shell-scan.ts,project
+  test/release-hook-grammar.test.ts,project
+  test/shell-command-scan.test.ts,project
+tests[4]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/changelog-sections.test.ts test/release-hook-grammar.test.ts test/release-runtime.test.ts test/shell-command-scan.test.ts,project,420,codex-sol-ops-391,"2026-12-07T16:08:27.965Z",local_mutation,fix/release-hook-exec-redirects-391
+  node --test test/release-hook-grammar.test.ts,project,300,codex-sol-ops-391,"2026-12-07T16:17:26.905Z",local_mutation,fix/release-hook-exec-redirects-391
+  node --test --test-concurrency=2 test/release-runtime.test.ts test/shell-command-scan.test.ts,project,300,codex-sol-ops-391,"2026-12-07T16:27:43.569Z",local_mutation,fix/release-hook-exec-redirects-391
+  node --test --test-name-pattern='forwarded custom renderers|configured forwarding|notes preparation requires a definite' test/changelog-sections.test.ts,project,300,codex-sol-ops-391,"2026-12-07T16:27:45.109Z",local_mutation,fix/release-hook-exec-redirects-391
+docs[1]{path,scope}:
+  docs/release-hook-shell-subset.md,project
+github_number: 391
+github_url: "https://github.com/unbraind/pm-ops/issues/391"
+body: ""

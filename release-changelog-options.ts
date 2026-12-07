@@ -1076,8 +1076,8 @@ export function visitChangelogScriptCommands(
     let mayHaveChanged = config.mayHaveChanged;
     const branches: HookWriteBranch[] = [];
     const loops = new Map<ShellToken, Set<string>>();
-    const hiddenOutputs = releaseCommandsWithHiddenStdout(commands);
     const unconditional = npm.unconditionalOutput ? unconditionalReleaseCommands(commands) : undefined;
+    const hiddenOutputs = releaseCommandsWithHiddenStdout(commands, unconditional);
     for (const words of commands) {
       // Different branches can both run across separate loop iterations.
       const loopReads = checkContext ? inheritedLoopReads ?? repeatedHookReads(words, loops) : undefined;
