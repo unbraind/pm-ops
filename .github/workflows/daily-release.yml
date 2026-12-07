@@ -1866,7 +1866,7 @@ jobs:
         working-directory: ${{ env.NPM_PROJECT_PATH }}
       - name: Publish npm package
         id: publish
-        if: steps.continue.outputs.action != 'complete' && inputs.npm-publish
+        if: (steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && inputs.npm-publish
         shell: bash
         env:
           NPM_VERSION: ${{ needs.reconcile.outputs.version }}
@@ -1970,12 +1970,16 @@ jobs:
           refuse_unattested_or_fail
         working-directory: ${{ env.NPM_PROJECT_PATH }}
       - name: Install optional hook dependencies
-        if: (steps.continue.outputs.action != 'complete' && inputs.publish-script != '') || inputs.post-release-script != ''
+        if: >-
+          ((steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && inputs.publish-script != '')
+          || (contains(fromJSON('["publish","recover","complete"]'), steps.continue.outputs.action) && inputs.post-release-script != '')
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         run: npm ci --ignore-scripts
       - name: Publish extra targets
         id: extra_publish
-        if: steps.continue.outputs.action != 'complete' && (!inputs.npm-publish || steps.publish.outcome == 'success')
+        if: >-
+          (steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover')
+          && (!inputs.npm-publish || steps.publish.outcome == 'success')
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         shell: bash
         run: |
@@ -1983,7 +1987,9 @@ jobs:
           if [[ -n "$PUBLISH_SCRIPT" ]]; then npm run "$PUBLISH_SCRIPT"; fi
       - name: Push release tag
         id: push_tag
-        if: steps.continue.outputs.action != 'complete' && steps.extra_publish.outcome == 'success'
+        if: >-
+          (steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover')
+          && steps.extra_publish.outcome == 'success'
         shell: bash
         env:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
@@ -2046,7 +2052,10 @@ jobs:
         shell: bash
       - name: Post release hook
         id: post_hook
-        if: "success() && (steps.github_release.outcome == 'success' || steps.continue.outputs.action == 'complete') && inputs.post-release-script != ''"
+        if: >-
+          success() && (steps.continue.outputs.action == 'complete'
+          || ((steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && steps.github_release.outcome == 'success'))
+          && inputs.post-release-script != ''
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2069,7 +2078,10 @@ jobs:
           expected_sha="$EXPECTED_HEAD"
           git push --force-with-lease="refs/heads/${release_branch}:${expected_sha}" origin ":refs/heads/${release_branch}" || echo "::warning::Could not delete the verified merged release branch."
       - name: Complete durable release intent
-        if: "!cancelled() && (steps.github_release.outcome == 'success' || steps.continue.outputs.action == 'complete') && (inputs.post-release-script == '' || steps.post_hook.outcome == 'success')"
+        if: >-
+          !cancelled() && (steps.continue.outputs.action == 'complete'
+          || ((steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && steps.github_release.outcome == 'success'))
+          && (inputs.post-release-script == '' || steps.post_hook.outcome == 'success')
         shell: bash
         run: node "$CONTINUATION_SCRIPT" complete
     needs: reconcile
@@ -2085,7 +2097,12 @@ jobs:
       - verify_bun
       - reconcile
       - request
-    if: "!cancelled() && inputs.audit-script != '' && needs.reconcile.outputs.action != 'resume' && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"
+    # No receipt leaves action empty. The audit still runs on ordinary no-release days.
+    if: >-
+      !cancelled() && inputs.audit-script != ''
+      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied"]'), needs.reconcile.outputs.action)
+      && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success')
+      && (!inputs.reconcile-only || needs.release.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
