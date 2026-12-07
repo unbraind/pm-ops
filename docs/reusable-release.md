@@ -498,6 +498,12 @@ on the ref or historical PR at that head.
 | Publish or reconcile publication | An exact merged receipt and the corresponding publication decision from fresh evidence. |
 | Dispatch exact-commit publication | An owned merged receipt that matches the exact dispatch commit, with caller workflow, ancestry and tag checks. |
 
+If an exact-head release PR is CLEAN, its required checks are green, no
+auto-merge request is armed, and GitHub reports that squash merges are disabled,
+hourly reconciliation fails with a settings remedy. It preserves the receipt
+and does not retry the squash request. Failing checks and waiting workflow
+approvals keep their own diagnostics.
+
 ### Operator retirement
 
 Run the release caller with `reconcile-only: true` and `retire-unpublished: true`

@@ -478,6 +478,7 @@ type ReceiptTransitionRequest =
   | { operation: "initial-branch"; head: string; expectedHead: string; liveHead: string | undefined;
       preparedBase: string; liveBase: string | undefined; preparationMatches: boolean; hasPullRequest: boolean;
       tagExists: boolean; beforeRetirement: boolean }
+  | { operation: "diagnose-squash"; state: string; checks: readonly string[]; squashAllowed: boolean | undefined }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
   | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
   | { operation: "effect"; action: "arm-squash" | "resolve-threads" | "disable-auto" | "record-preparation" }
@@ -490,7 +491,7 @@ type ReceiptTransition =
   | { kind: "allow" }
   | { kind: "archive"; branch: string; head: string }
   | { kind: "retire"; targets: { number: number; reason: string; expiredLease: boolean }[] }
-  | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push"; freshPreparation?: boolean }
+  | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push" | "settling"; freshPreparation?: boolean }
   | { kind: "refuse"; reason: string };
 
 /** An open or merged intent still owns its exact release head. */
@@ -516,6 +517,16 @@ export function decideReceiptTransition(receipts: readonly ReceiptTransitionFact
       }
     }
     return { kind: "refuse", reason: "Unverified retired release branch" };
+  }
+
+  if (request.operation === "diagnose-squash") {
+    const [receipt] = receipts;
+    if (receipts.length === 1 && receipt.state === "open" && receipt.receiptHead === receipt.head && receipt.autoMerge === false
+      && request.state === "CLEAN" && request.checks.length > 0 && request.checks.every(check => check === "SUCCESS")
+      && request.squashAllowed === false) {
+      return { kind: "refuse", reason: "Squash merges are not allowed on this repository. Enable squash merging in Settings → General → Pull Requests, then rerun Daily Release. The candidate receipt was retained." };
+    }
+    return { kind: "hold", reason: "settling" };
   }
 
   if (request.operation === "effect") {
@@ -1150,7 +1161,7 @@ export function publishingSignerWorkflow(workflowRef: string, selfPublicationTag
 
 /** Diagnose a pending protected PR from freshly read exact-head evidence, never remembered approval. */
 export async function releaseWaitReason(number: number, head: string, repository: string, api: ReleaseApi = githubApi,
-  proof: () => { runs?: string[]; failures?: string[] } = () => requiredProtection(number, head, undefined, true)): Promise<string> {
+  proof: () => { states?: string[]; runs?: string[]; failures?: string[] } = () => requiredProtection(number, head, undefined, true)): Promise<string> {
   const pr = await api(`repos/${repository}/pulls/${number}`) as RestPr & { mergeable_state: string };
   if (!ownsContinuationPr(identity(pr), repository, "main") || pr.head.sha !== head || pr.state !== "open") throw new Error("Release diagnosis head or ownership changed");
   const state = pr.mergeable_state.toUpperCase();
@@ -1164,6 +1175,12 @@ export async function releaseWaitReason(number: number, head: string, repository
   const waiting = runs.filter(run => eligible.has(String(run.id)) && run.head_sha === head && run.event === "pull_request"
     && (run.status === "waiting" || run.status === "action_required" || run.conclusion === "action_required"));
   if (waiting.length) return "awaiting workflow approval: " + waiting.map(run => run.html_url).join(", ");
+  const settings = state === "CLEAN" && pr.auto_merge === null
+    ? await api(`repos/${repository}`) as { allow_squash_merge?: boolean } | null : null;
+  const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: head }], {
+    operation: "diagnose-squash", state, checks: required.states ?? [], squashAllowed: settings?.allow_squash_merge,
+  });
+  if (decision.kind === "refuse") throw new Error(`Release PR #${number}: ${decision.reason}`);
   return `still settling (merge state: ${state}): inspect required checks and review decisions.`;
 }
 
