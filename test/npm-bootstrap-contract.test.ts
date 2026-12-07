@@ -152,6 +152,14 @@ test("the pinned npm exec usage refusal never runs a positional target or a call
   assert.throws(() => assertNoNpmInstalls('npm exec --call="$BOOTSTRAP_CHILD" fixture'), /must not install/);
 });
 
+test("the npm exec usage refusal requires a resolved argument boundary", () => {
+  for (const option of ["--$OPTION", '"$OPTION"']) {
+    // At runtime the option can take the apparent positional as its operand.
+    assert.throws(() => assertNoNpmInstalls("npm exec --call='npm ci' " + option + " fixture"), /must not install/);
+  }
+  assertNoNpmInstalls("npm exec --call='npm ci' --offline fixture");
+});
+
 test("npx --no-install=false is not an acquisition veto", () => {
   assert.deepEqual(upstreamNpx(["--no-install=false", "fixture"]), ["exec", "--yes=false", "--", "fixture"]);
   assert.deepEqual(npmInstalls("npx --no-install=false fixture"), [["npx", "--no-install=false", "fixture"]]);

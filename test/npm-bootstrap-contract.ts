@@ -43,8 +43,9 @@ function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocatio
   }
 
   // The parsed call is a usage conflict before acquisition or child execution.
-  // An expansion is not proof of a nonempty call or even of this argv shape.
-  if (call?.value && !call.unresolved && positional.length && positional.every(word => !word.unresolved)) {
+  // An expanded option can consume an otherwise positional word, so only
+  // a fully resolved argv proves an early refusal.
+  if (call?.value && positional.length && words.every(word => !word.unresolved)) {
     return { installs: false };
   }
 
