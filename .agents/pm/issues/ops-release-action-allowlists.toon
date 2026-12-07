@@ -1,0 +1,44 @@
+id: ops-release-action-allowlists
+title: Require explicit daily release continuation action allowlists
+description: Gate reusable daily release publication and hooks on the exact actions admitted by the continuation runtime.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#389"
+created_at: "2026-12-07T13:29:10.382Z"
+updated_at: "2026-12-07T13:35:53.799Z"
+author: codex-sol
+repro_steps: Evaluate the npm publisher condition with npm publishing enabled and an empty or unexpected verify action.
+expected_result: Only publish and recover admit the publisher. Every direct continuation action condition declares its allowed values.
+actual_result: "The negative comparison admits an empty, pending, or unexpected action."
+comments[4]:
+  - created_at: "2026-12-07T13:29:29.542Z"
+    author: codex-sol
+    text: "Inventoried all 12 action conditions. The receipt transition admits publish/recover/complete for verification. check_resume_heading and resume_merged admit resume; release admits publish/recover/complete; heading verification and npm OIDC preflight admit publish; npm publisher, extra targets and tag push admit publish/recover. Hook dependencies admit publish/recover for either configured hook, and complete only for a configured post-release hook. Post-hook and completion admit complete directly or publish/recover after successful GitHub Release creation, then recheck live complete evidence. Audit explicitly admits all known probe actions except resume, including an empty action from a no-receipt probe, and rejects unknown actions."
+  - created_at: "2026-12-07T13:32:22.200Z"
+    author: codex-sol
+    text: "Red-green and revert proof: node --test --test-name-pattern='continuation workflow gates use explicit action allowlists' test/daily-release-workflow.test.ts exits 1 with the origin/main workflow restored while keeping the new test. The assertion identifies the permissive npm publisher condition. Restoring the fixed workflow passes the table and publisher simulation, including empty and unexpected actions with npm publishing enabled."
+    edited_at: "2026-12-07T13:35:46.857Z"
+  - created_at: "2026-12-07T13:35:11.619Z"
+    author: codex-sol
+    text: "Pinned npm 11.21.0 used. npm run lint, npm run typecheck, and npm run build:test passed. The changelog is regenerated and checked after tracker updates are complete."
+  - created_at: "2026-12-07T13:35:49.090Z"
+    author: codex-sol
+    text: "Linked node test command passed 543 tests, zero failures or skips, covering the daily release workflow, release workflow, continuation decision and continuation adapter. No caller pin changed. GitHub CI will check the pushed head."
+files[5]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  test/daily-release-workflow.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation.test.ts,project
+  test/release-workflow.test.ts,project
+tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-workflow.test.ts test/release-continuation.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-07T13:32:20.170Z",local_mutation,fix/release-continuation-action-gates-389
+  npm run lint,project,codex-sol,"2026-12-07T13:35:07.361Z",local_mutation,fix/release-continuation-action-gates-389
+  npm run typecheck,project,codex-sol,"2026-12-07T13:35:07.361Z",local_mutation,fix/release-continuation-action-gates-389
+  "npm run build:test",project,codex-sol,"2026-12-07T13:35:07.361Z",local_mutation,fix/release-continuation-action-gates-389
+  "npm run changelog:check",project,codex-sol,"2026-12-07T13:35:07.361Z",local_mutation,fix/release-continuation-action-gates-389
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_number: 389
+github_url: "https://github.com/unbraind/pm-ops/issues/389"
+body: ""

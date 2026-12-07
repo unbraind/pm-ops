@@ -589,7 +589,7 @@ test("array expansions cannot silently supply or replace a release policy", () =
   for (const text of [command, command + " --release-version-from-package", command + "\ncommon=()"]) {
     const result = auditInvocations([{ file: ".github/workflows/release.yml", text: workflowRun(text) }]);
     assert.equal(result.failures.length, 1);
-    assert.match(result.failures[0], /array expansion.*Use a direct pm-changelog/i);
+    assert.match(result.failures[0], /release_hook_unsupported_construct: shell array assignment.*Use a direct pm-changelog/i);
   }
 });
 
@@ -607,13 +607,13 @@ test("decoded scripts retain multiline quoted arguments and report the JSON scri
   const missing = { ...source, text: manifest(command) };
   assert.match(auditInvocations([missing]).failures[0], /^package\.json:1 \(script "changelog"\): .*neither/);
   const unclosed = { ...source, text: manifest(`echo ready\n${FLAGGED} "line one\nline two`) };
-  assert.match(auditInvocations([unclosed]).failures[0], /^package\.json:1 \(script "changelog"\): malformed/);
+  assert.match(auditInvocations([unclosed]).failures[0], /^package\.json:1 \(script "changelog"\): release_hook_unsupported_construct: malformed/);
   const firstStep = workflowRun(FLAGGED);
   const malformedWorkflow = { file: ".github/workflows/release.yml",
     text: firstStep + '\n      - name: Another generator\n        run: |\n          ' + FLAGGED + ' "unclosed' };
   const workflowAudit = auditInvocations([malformedWorkflow]);
   assert.equal(workflowAudit.failures.length, 1);
-  assert.match(workflowAudit.failures[0], /release\.yml:8: malformed/);
+  assert.match(workflowAudit.failures[0], /release\.yml:8: release_hook_unsupported_construct: malformed/);
   assert.deepEqual(invocationsIn(malformedWorkflow).map(invocation => invocation.line), [5, 8]);
   assert.deepEqual(auditInvocations([{ ...malformedWorkflow, text: firstStep }]).failures, []);
 });

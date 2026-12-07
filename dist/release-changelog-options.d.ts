@@ -19,9 +19,15 @@ export type NpmLifecyclePolicy = NpmLifecycle | {
     active: NpmLifecycle;
     /** Effective policy with the lowercase npm_config_ignore_scripts entry removed. */
     configured: NpmLifecycle;
+    /** A proven configuration value independent of inherited lifecycle aliases. */
+    withoutAliases?: NpmLifecycle;
+    /** Inherited aliases with a known spelling, excluding npm's canonical key. */
+    aliases?: Readonly<Record<string, unknown>>;
 };
 /** Read the active setting from either a simple policy or the richer npm environment. */
 export declare function activeNpmLifecycle(policy: NpmLifecyclePolicy): NpmLifecycle;
+/** Return aliases that npm does not erase with its canonical environment key. */
+export declare function npmLifecycleAliases(environment: Readonly<Record<string, unknown>>): Record<string, unknown>;
 /** Collect the nonempty environment aliases npm can read as ignore-scripts. */
 export declare function npmLifecycleEnvironmentValues(environment: Readonly<Record<string, unknown>>): unknown[];
 /** Resolve CLI-independent npm configuration from the workflow env and project .npmrc. */
@@ -32,8 +38,8 @@ export declare function resolveChangelogHooks(scripts: Record<string, unknown> |
 export declare function canReachGenerator(words: ShellCommand, names?: ReadonlySet<string>, seen?: Set<string>, writing?: boolean, lifecycle?: NpmLifecycle, configured?: NpmLifecycle): boolean;
 /** Outside a release hook, trace only redirects carrying a generator or a known script forward. */
 export declare function generatedWriterProblem(words: ShellCommand, written: Set<string>, heredoc?: ShellToken, names?: ReadonlySet<string>, seen?: Set<string>): string | undefined;
-/** Find the first resolved script that enables or disables the shell's pipefail option. */
-export declare function releaseHookUsingPipefail(hooks: ReadonlyMap<string, string>): string | undefined;
+/** Find pipefail on the same effective argv used to validate the hook. */
+export declare function releaseHookUsingPipefail(scripts: ReadonlyMap<string, string>, hooks: readonly string[], lifecycle: NpmLifecyclePolicy): string | undefined;
 /** Whether a non-root step could run a generator or delegate to its local package scripts. */
 export declare function needsReleaseProject(words: ShellCommand, names?: ReadonlySet<string>): boolean;
 /** Read generator arguments during an audit, where only declared forwards are trusted. */
@@ -60,6 +66,8 @@ export interface ChangelogScriptCommand {
     contextProblem?: string;
     /** The invocation belongs to an explicitly configured release hook. */
     configuredHook?: boolean;
+    /** Whether stdout reaches the caller instead of a redirection. */
+    stdoutVisible?: boolean;
 }
 /** Static inputs for one workflow step in the release-hook audit. */
 export interface WorkflowReleaseStep {
@@ -76,6 +84,8 @@ interface NpmLifecycleInputs {
     lifecycle: NpmLifecyclePolicy;
     /** Inspect only explicitly invoked scripts when classifying the configured main command. */
     mainOnly?: boolean;
+    /** Count stdout as notes only when the generator runs unconditionally. */
+    unconditionalOutput?: boolean;
     /** Hooks also invoked by a reusable release caller under the project configuration. */
     projectEntryPoints?: ReadonlySet<string>;
     /** Static environment of each standalone workflow step. */
@@ -130,7 +140,7 @@ export declare function includeEmptyReleaseSections(script: string, scriptNames?
 export declare function includeEmptyCustomHook(script: string, scripts: ReadonlyMap<string, string>, hasGenerator?: boolean, allowStatusOnly?: boolean, hook?: string): string;
 /** Refresh the inline pins, or restore the standing policy for a current version. */
 export declare function rewriteReleaseHeadingDate(script: string, headingDate: string, scriptNames?: ReadonlySet<string>): string;
-/** Add the empty-section flag at the call site when it supplies the generator entrypoint. */
+/** Allocate a flag once per effective generator argv, including its npm arguments. */
 export declare function includeEmptyForwardedGenerators(scripts: ReadonlyMap<string, string>, hooks: readonly string[], lifecycle: NpmLifecyclePolicy): Map<string, string>;
 /** Rewrite all heading options received by the manifest's resolved release hooks. */
 export declare function rewriteReleaseHookDates(scripts: ReadonlyMap<string, string>, hooks: readonly string[], headingDate: string, lifecycle?: NpmLifecyclePolicy, packageVersion?: string): Map<string, string>;

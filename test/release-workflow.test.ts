@@ -270,6 +270,16 @@ test("no run script in the release job interpolates workflow context", () => {
   assert.deepEqual(offenders, [], `run scripts must not interpolate workflow context:\n  ${offenders.join("\n  ")}`);
 });
 
+/** Permit the literal caller input and a whole command that only removes its shell setting. */
+function assertRegistryNpmEnvironment(source: string): void {
+  const npmEnvironment = source
+    .replace(/^ {6}npm_config_script_shell: \$\{\{ inputs\.npm-script-shell \}\}$/gm, "")
+    .replace(/^ {10}unset npm_config_script_shell NPM_CONFIG_SCRIPT_SHELL$/gm, "");
+  for (const [, name] of npmEnvironment.matchAll(/\b(npm_config_[a-z0-9_]+|NPM_CONFIG_[A-Z0-9_]+)\b/gi)) {
+    assert.equal(name.toUpperCase(), "NPM_CONFIG_USERCONFIG", `release workflow must not set ${name}, which can carry a registry credential`);
+  }
+}
+
 test("no registry credential is configured, under any name or mechanism", () => {
   // Rejecting three literal token names is not enough: the credential can come
   // back as `secrets.PUBLISH_TOKEN` piped into an .npmrc `_authToken` line, or
@@ -330,17 +340,10 @@ test("no registry credential is configured, under any name or mechanism", () => 
   }
 
 
-  // npm config environment overrides can also carry credentials. The publish
-  // step uses NPM_CONFIG_USERCONFIG to locate the file it scrubs. The exact
-  // workflow input binding only selects the shell used to run package scripts.
-  const npmEnvironment = source.replace(/^ {6}npm_config_script_shell: \$\{\{ inputs\.npm-script-shell \}\}$/gm, "");
-  for (const [, name] of npmEnvironment.matchAll(/\b(npm_config_[a-z0-9_]+|NPM_CONFIG_[A-Z0-9_]+)\b/gi)) {
-    assert.equal(
-      name.toUpperCase(),
-      "NPM_CONFIG_USERCONFIG",
-      `release workflow must not set ${name}, which can carry a registry credential`
-    );
-  }
+  assertRegistryNpmEnvironment(source);
+  const reset = "unset npm_config_script_shell NPM_CONFIG_SCRIPT_SHELL";
+  assert.ok(source.includes(reset));
+  assert.throws(() => assertRegistryNpmEnvironment(source.replace(reset, reset + "; export npm_config_script_shell=fixture")), /must not set/);
 
   // The publish step must carry no secret at all. Elsewhere in the job
   // `secrets.GITHUB_TOKEN` is legitimate (the gh CLI needs it), so this is

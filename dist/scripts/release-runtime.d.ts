@@ -3,7 +3,7 @@ export declare const workflowToolsRoot: string;
 /** Locate an npm CLI without executing a shell or switching the selected Node. */
 export declare function npmCli(pathOnly?: boolean): string;
 /** Find npm as the project's shell sees it and identify the interpreter it uses. */
-export declare function npmLauncherRuntime(): {
+export declare function npmLauncherRuntime(cwd?: string): {
     cli: string;
     node: string;
 };

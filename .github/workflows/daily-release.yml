@@ -325,6 +325,7 @@ jobs:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycle) }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleConfigured) }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleEvidence) }}
         run: |
           set -euo pipefail
           root="$GITHUB_WORKSPACE/resume-project"
@@ -523,6 +524,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${CONTINUATION_SCRIPT%/scripts/*}"
+          unset npm_config_script_shell NPM_CONFIG_SCRIPT_SHELL
           npm ci --include=dev --ignore-scripts --no-audit --no-fund
           rm -rf -- dist/
           npm run build
@@ -795,6 +797,7 @@ jobs:
         env:
           PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.changelog.outputs.npm_lifecycle_evidence }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
           RELEASE_HEADING_DATE: ${{ steps.decide.outputs.heading_date }}
         shell: bash
@@ -805,14 +808,14 @@ jobs:
             just changelog-check
             just release-notes > "$RUNNER_TEMP/RELEASE_NOTES.md"
           else
-            prepared_policy="$PREPARED_NPM_LIFECYCLE:$PREPARED_NPM_LIFECYCLE_CONFIGURED"
-            if [[ ! "$prepared_policy" =~ ^(true|false|unknown):(true|false|unknown)$ ]]; then
-              echo "::error::Missing or invalid prepared npm lifecycle policy"
+            prepared_policy="$PREPARED_NPM_LIFECYCLE_EVIDENCE"
+            if [[ ! "$prepared_policy" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "::error::Missing or invalid prepared npm lifecycle evidence"
               exit 1
             fi
             verify_lifecycle() {
               local policy
-              policy=$(node "${CONTINUATION_SCRIPT%/scripts/*}/scripts/project-npm-lifecycle.ts" --policy)
+              policy=$(node "${CONTINUATION_SCRIPT%/scripts/*}/scripts/project-npm-lifecycle.ts" --evidence)
               if [[ "$policy" != "$prepared_policy" ]]; then
                 echo "::error::The npm lifecycle policy changed after changelog preparation"
                 return 1
@@ -925,6 +928,7 @@ jobs:
           WORKFLOW_TOOLS_SHA: ${{ job.workflow_sha }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.changelog.outputs.npm_lifecycle_evidence }}
           VERIFIED_COMMIT: ${{ steps.pack.outputs.commit }}
           VERIFIED_TREE: ${{ steps.pack.outputs.tree }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
@@ -1740,6 +1744,7 @@ jobs:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.continue.outputs.npmLifecycleEvidence }}
         run: node "$CONTINUATION_SCRIPT" heading-date
       - name: Verify npm will accept this workflow's OIDC identity
         if: steps.continue.outputs.action == 'publish' && inputs.npm-publish
@@ -1861,7 +1866,7 @@ jobs:
         working-directory: ${{ env.NPM_PROJECT_PATH }}
       - name: Publish npm package
         id: publish
-        if: steps.continue.outputs.action != 'complete' && inputs.npm-publish
+        if: (steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && inputs.npm-publish
         shell: bash
         env:
           NPM_VERSION: ${{ needs.reconcile.outputs.version }}
@@ -1965,12 +1970,16 @@ jobs:
           refuse_unattested_or_fail
         working-directory: ${{ env.NPM_PROJECT_PATH }}
       - name: Install optional hook dependencies
-        if: (steps.continue.outputs.action != 'complete' && inputs.publish-script != '') || inputs.post-release-script != ''
+        if: >-
+          ((steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && inputs.publish-script != '')
+          || (contains(fromJSON('["publish","recover","complete"]'), steps.continue.outputs.action) && inputs.post-release-script != '')
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         run: npm ci --ignore-scripts
       - name: Publish extra targets
         id: extra_publish
-        if: steps.continue.outputs.action != 'complete' && (!inputs.npm-publish || steps.publish.outcome == 'success')
+        if: >-
+          (steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover')
+          && (!inputs.npm-publish || steps.publish.outcome == 'success')
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         shell: bash
         run: |
@@ -1978,12 +1987,15 @@ jobs:
           if [[ -n "$PUBLISH_SCRIPT" ]]; then npm run "$PUBLISH_SCRIPT"; fi
       - name: Push release tag
         id: push_tag
-        if: steps.continue.outputs.action != 'complete' && steps.extra_publish.outcome == 'success'
+        if: >-
+          (steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover')
+          && steps.extra_publish.outcome == 'success'
         shell: bash
         env:
           RELEASE_NPM_SCRIPT_SHELL: ${{ inputs.npm-script-shell }}
           PREPARED_NPM_LIFECYCLE: ${{ steps.continue.outputs.npmLifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.continue.outputs.npmLifecycleConfigured }}
+          PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.continue.outputs.npmLifecycleEvidence }}
           RELEASE_TAG: ${{ needs.reconcile.outputs.tag }}
           MERGED_SHA: ${{ needs.reconcile.outputs.merged_sha }}
         run: |
@@ -2009,10 +2021,10 @@ jobs:
             echo "::notice::${release_tag} is already on origin at the verified commit; nothing to push."
             exit 0
           fi
-          # Publication is irreversible. A heading mismatch is advisory here,
-          # including recovery of an already published artifact; always tag it.
+          # Publication is irreversible. Failed heading verification is
+          # advisory after npm accepts the artifact; always tag it.
           if [[ "$IS_RUST" != true ]] && ! node "$CONTINUATION_SCRIPT" heading-date; then
-            echo "::warning::Published release heading differs from its verified merge day; continuing to tag the accepted artifact."
+            echo "::warning::Could not verify the published release heading. See the preceding diagnostic. Continuing to tag the accepted artifact."
           fi
           require_verified_head
           if git rev-parse --verify --quiet "refs/tags/${release_tag}" > /dev/null; then
@@ -2040,7 +2052,10 @@ jobs:
         shell: bash
       - name: Post release hook
         id: post_hook
-        if: "success() && (steps.github_release.outcome == 'success' || steps.continue.outputs.action == 'complete') && inputs.post-release-script != ''"
+        if: >-
+          success() && (steps.continue.outputs.action == 'complete'
+          || ((steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && steps.github_release.outcome == 'success'))
+          && inputs.post-release-script != ''
         working-directory: ${{ env.NPM_PROJECT_PATH }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2063,7 +2078,10 @@ jobs:
           expected_sha="$EXPECTED_HEAD"
           git push --force-with-lease="refs/heads/${release_branch}:${expected_sha}" origin ":refs/heads/${release_branch}" || echo "::warning::Could not delete the verified merged release branch."
       - name: Complete durable release intent
-        if: "!cancelled() && (steps.github_release.outcome == 'success' || steps.continue.outputs.action == 'complete') && (inputs.post-release-script == '' || steps.post_hook.outcome == 'success')"
+        if: >-
+          !cancelled() && (steps.continue.outputs.action == 'complete'
+          || ((steps.continue.outputs.action == 'publish' || steps.continue.outputs.action == 'recover') && steps.github_release.outcome == 'success'))
+          && (inputs.post-release-script == '' || steps.post_hook.outcome == 'success')
         shell: bash
         run: node "$CONTINUATION_SCRIPT" complete
     needs: reconcile
@@ -2079,7 +2097,12 @@ jobs:
       - verify_bun
       - reconcile
       - request
-    if: "!cancelled() && inputs.audit-script != '' && needs.reconcile.outputs.action != 'resume' && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"
+    # No receipt leaves action empty. The audit still runs on ordinary no-release days.
+    if: >-
+      !cancelled() && inputs.audit-script != ''
+      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied"]'), needs.reconcile.outputs.action)
+      && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success')
+      && (!inputs.reconcile-only || needs.release.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write

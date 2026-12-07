@@ -25,6 +25,8 @@ export interface ReleaseCandidate {
     npmLifecycle?: boolean | "unknown";
     /** Fallback lifecycle execution prepared for nested npm calls. */
     npmLifecycleConfigured?: boolean | "unknown";
+    /** Digest of the full resolved npm lifecycle evidence, including aliases. */
+    npmLifecycleEvidence?: string;
     runId: number;
     runAttempt: number;
     workflow: string;

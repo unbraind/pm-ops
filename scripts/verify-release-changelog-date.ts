@@ -40,10 +40,9 @@ import {
 import { isMainInvocation } from "./main-invocation.ts";
 import { tallyFlaggedInvocations } from "../invocation-audit.ts";
 import { executableShellBodies } from "../attestation.ts";
-import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, visitChangelogScriptCommands, type WorkflowReleaseStep } from "../release-changelog-options.ts";
+import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "../release-changelog-options.ts";
 
-import { describeReleaseContextChange, parseReleaseHook, refuseHook } from "../release-hook-grammar.ts";
-import { releaseHookConstructProblem } from "../shell-scan.ts";
+import { describeReleaseContextChange, inspectReleaseHookSubset, parseReleaseHook, refuseHook } from "../release-hook-grammar.ts";
 import { describeUnsupportedReleaseHook } from "../release-shell-constructs.ts";
 
 export { DATE_FLAG, VERSION_INPUTS, isRealCalendarDay } from "../release-changelog-options.ts";
@@ -167,7 +166,7 @@ function addConfiguredHooks(
   if (document.errors[0]) throw document.errors[0];
   const workflow = document.toJS() as { jobs?: Record<string, { if?: unknown; uses?: string; with?: Record<string, unknown> } | null> } | null;
   for (const [id, job] of Object.entries(workflow?.jobs ?? {})) {
-    if (job?.if === false) continue;
+    if (job?.if === false || (typeof job?.if === "string" && /^\s*\$\{\{\s*false\s*\}\}\s*$/i.test(job.if))) continue;
     if (typeof job?.uses !== "string" || !/(?:^|\/)\.github\/workflows\/daily-release\.ya?ml(?:@[^\s]+)?$/.test(job.uses)) continue;
     if (job.with?.rust === true || job.with?.["release-enabled"] === false) continue;
     if (!maySelectRootProject(job.with?.["npm-project-dir"])) continue;
@@ -194,8 +193,9 @@ function addConfiguredHooks(
 
 /** Flag a nested workflow command without following its forwards into the root manifest. */
 function inspectProjectStep(file: string, text: string, line: number, directory: unknown): Invocation[] {
-  const { commands, spans, heredocBodies } = parseReleaseHook(text, "workflow");
-  const construct = releaseHookConstructProblem(commands, text, spans, file + ":" + line, "workflow", words => canReachGenerator(words));
+  const parsed = parseReleaseHook(text, "workflow");
+  const { commands, spans, heredocBodies } = parsed;
+  const construct = inspectReleaseHookSubset(parsed, text, file + ":" + line, "workflow", words => canReachGenerator(words));
   if (construct) {
     return inspectCommand(construct.words, { file, line, command: text }, new Set(), construct.problem);
   }
@@ -240,6 +240,7 @@ function invocationsAcross(sources: SourceFile[]): Invocation[] {
           lifecycle: {
             active: npmLifecycle(projectConfig, environment),
             configured: npmLifecycle(projectConfig, { ...environment, npm_config_ignore_scripts: "" }),
+            withoutAliases: npmLifecycle(projectConfig), aliases: environment && npmLifecycleAliases(environment),
           },
         });
       }

@@ -62,8 +62,10 @@ const literalWords = new WeakMap();
 const CONTROL_PREFIX = /^(?:\(+|\{|!|if|then|elif|else|do|while|until)$/;
 /** Recognize a standalone brace reserved word at a command boundary. */
 export function isReleaseGroupBrace(brace, words) {
-    if (brace === "}")
-        return words.length === 0;
+    return brace === "}" ? words.length === 0 : isReleaseCompoundStart(words);
+}
+/** Recognize a compound-command boundary from literal shell prefixes. */
+export function isReleaseCompoundStart(words) {
     const source = words.map(word => literalWords.get(word));
     // Bash accepts a function header with no parentheses before the group.
     const prefix = source.at(-2) === "function" ? source.slice(0, -2) : source;
@@ -130,8 +132,27 @@ export function readShellLogicalLine(text, start, joins) {
 export function hasShellContinuation(line) {
     return /(?<!\\)(?:\\\\)*\\$/.test(line);
 }
-/** Find the first set switch outside the shell modes modeled by the hook grammar. */
-function unsupportedSetSwitch(args) {
+const SET_OPTION_SHELLS = new Map([
+    ["errexit", "portable"], ["nounset", "portable"], ["pipefail", "bash"],
+]);
+const LAUNCH_OPTION_SHELLS = new Map([
+    ["--noprofile", "bash"], ["--norc", "bash"],
+]);
+/** Unknown options refuse, and known shell requirements are enforced when supplied. */
+function shellOptionProblem(spelling, requiredShell, evaluatorShell) {
+    if (!requiredShell)
+        return spelling;
+    if (requiredShell !== "portable" && evaluatorShell !== undefined && evaluatorShell !== requiredShell) {
+        return spelling + " (requires " + requiredShell + ", evaluator shell is " + evaluatorShell + ")";
+    }
+    return undefined;
+}
+/** Check a long launch switch against the explicit evaluator shell. */
+export function unsupportedEvaluatorLaunchOption(flag, evaluatorShell) {
+    return shellOptionProblem(flag, LAUNCH_OPTION_SHELLS.get(flag), evaluatorShell);
+}
+/** Find the first switch the hook grammar or known evaluator shell cannot support. */
+function unsupportedSetSwitch(args, evaluatorShell) {
     for (let i = 0; i < args.length; i++) {
         const flag = args[i];
         if (flag.unresolved)
@@ -145,15 +166,67 @@ function unsupportedSetSwitch(args) {
         const option = args[++i];
         if (option?.unresolved)
             return "set " + flag.value;
-        if (option && !/^(?:errexit|nounset|pipefail)$/.test(option.value))
-            return "set " + flag.value + " " + option.value;
+        if (option) {
+            const problem = shellOptionProblem("set " + flag.value + " " + option.value, SET_OPTION_SHELLS.get(option.value), evaluatorShell);
+            if (problem)
+                return problem;
+        }
     }
     return undefined;
 }
 /** Unsupported modes change parsing, builtin lookup, or pipeline isolation. */
-export function unsupportedReleaseShellMode([program, ...args]) {
+export function unsupportedReleaseShellMode([program, ...args], evaluatorShell) {
     if (program.value === "set")
-        return unsupportedSetSwitch(args);
+        return unsupportedSetSwitch(args, evaluatorShell);
     return /^(?:shopt|enable|alias|source|\.)$/.test(program.value) ? program.value : undefined;
+}
+/** One contract for the lexer, the generated reference and cross-audit tests. */
+export const RELEASE_SHELL_SUBSET = {
+    command: { syntax: "Simple commands, leading scalar assignments and literal command names", policy: "Supported. Context-changing builtins and dynamic command selection require a committed script." },
+    list: { syntax: "&&, ||, ; and logical newlines", policy: "Supported. An executable backslash-newline joins the commands' physical lines." },
+    pipeline: { syntax: "Ordinary pipeline stages and modeled output filters", policy: "Supported. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused." },
+    redirect: { syntax: "Simple file and descriptor redirects", policy: "Supported with a classified destination. Descriptor duplications follow earlier redirects. A move onto itself preserves the stream. A copy from a closed or unproved descriptor cannot prove notes output. A hook cannot rely on an unresolved redirect-only command." },
+    word: { syntax: "Literal, escaped, single-quoted and double-quoted words", policy: "Supported. Quoted braces and expansion text in single quotes are data." },
+    scalar: { syntax: "Plain variables and scalar parameter expansions", policy: "Supported as data in operands with a provable boundary. Release selectors and control options stay literal." },
+    invocation: { syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation", policy: "Supported with literal executable and script selection and the modeled argument separators. Diagnostics for forwarded commands identify the source of the command token." },
+    control: { syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages", policy: "Supported where the release reader can establish control flow. The initial if condition runs before branch selection. Exit, return and exec with a command can stop later commands in the same shell. A notes renderer that may be skipped is not proof of output." },
+    conditional: { syntax: "Bash [[ expression ]] tests, including the =~ regex operand", policy: "Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries. Grouping parentheses may touch neighboring words without splitting regex or glob patterns." },
+    evaluator: { syntax: "Literal eval or shell -c bodies", policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused." },
+    braceExpansion: { syntax: "Unquoted brace expansion, including nested groups or empty alternatives", policy: "Refused. Quote brace text when it is data." },
+    arrayExpansion: { syntax: "Shell arrays and array parameter expansions, including quoted operands", policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags." },
+    groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Refused. Put the stage and its redirects into a committed script." },
+    shellMode: { syntax: "Shell modes and builtin changes", policy: "Unmodeled changes are refused. Bash-only launch flags and named options such as pipefail require an explicit Bash evaluator. Top-level npm hook options still use the npm shell probe." },
+    opaque: { syntax: "Background execution, malformed tokens, process substitution and other opaque syntax", policy: "Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models." },
+};
+/** Typed refusal preserving the originating hook and character offset. */
+export class ReleaseShellSubsetError extends Error {
+    /** Stable diagnostic type shared by auditing and preparation. */
+    code = UNSUPPORTED_RELEASE_HOOK;
+    /** Subset entry owning the refusal. */
+    kind;
+    /** Human-readable syntax or shell mode that led the audit to refuse the hook. */
+    construct;
+    /** Script name or workflow source location. */
+    hook;
+    /** Zero-based source offset in the owning shell body. */
+    offset;
+    constructor(kind, construct, hook, offset) {
+        super(describeUnsupportedReleaseHook(construct, hook) + " Shell offset " + offset + ". Use a direct pm-changelog invocation when possible.");
+        this.kind = kind;
+        this.construct = construct;
+        this.hook = hook;
+        this.offset = offset;
+        this.name = "ReleaseShellSubsetError";
+    }
+}
+/** Render the checked-in shell reference from the same contract used by tests. */
+export function renderReleaseShellSubset() {
+    const rows = Object.entries(RELEASE_SHELL_SUBSET).map(([kind, { syntax, policy }]) => "| `" + kind + "` | " + syntax.replaceAll("|", "\\|") + " | " + policy + " |");
+    return [
+        "# Release-hook shell subset", "", "<!-- Generated from release-shell-constructs.ts. -->", "",
+        "Preparation, heading-date verification, and the participating workflow audit use this shell subset.",
+        "A refusal identifies the construct, owning hook, and its character offset. This is a static audit, not a shell.", "",
+        "| Class | Syntax | Decision |", "| --- | --- | --- |", ...rows, "",
+    ].join("\n");
 }
 //# sourceMappingURL=release-shell-constructs.js.map

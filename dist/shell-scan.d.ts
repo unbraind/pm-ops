@@ -31,7 +31,7 @@
  *
  * @packageDocumentation
  */
-import { type ReleaseShellScope } from "./release-shell-constructs.ts";
+import { type ReleaseShellClass, type ReleaseShellScope } from "./release-shell-constructs.ts";
 /** One word of a command, after quote resolution. */
 export interface ShellToken {
     /** The word's text with its quoting removed. */
@@ -78,6 +78,10 @@ export declare function shellRedirection(token: ShellToken): {
 export declare function fixedOptionName(token: ShellToken): string | undefined;
 /** Whether this program's shell text is scanned recursively. */
 export declare function isShellEvaluator(program: string): boolean;
+/** Whether a conditional marker is a complete, unquoted shell word at this boundary. */
+export declare function isShellConditionalToken(source: string, index: number, marker: "[[" | "]]"): boolean;
+/** Update the current pattern depth, or return -1 for a conditional grouping delimiter. */
+export declare function conditionalPatternDepth(depth: number, character: string, previous: string | undefined, regexOperand: boolean): number;
 /** A lexical child region, before any parent binding is expanded. */
 interface ShellChildRegion {
     /** First character of the opening delimiter. */
@@ -124,15 +128,39 @@ export interface ShellTokenSpan {
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
  */
-export declare function tokenizeCommandsWithSpans(text: string): {
+export declare function tokenizeCommandsWithSpans(text: string, depth?: number): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
 };
 /** Expose the shell command beneath command and builtin prefixes. */
 export declare function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export declare function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Recognize commands that can stop the current shell or script. */
+export declare function releaseShellTerminator(words: ShellCommand): "exit" | "return" | "exec" | undefined;
+/** Whether the shell performs redirects without invoking an executable. */
+export declare function redirectOnly(words: ShellCommand): boolean;
+/** Classify a shell command's parameter and brace expansions before option decisions. */
+export declare function shellExpansionSplits(parameter: string, quoted: boolean): boolean;
+/** Record brace expansion in one pass over the unquoted, unescaped word. */
+export declare function recordBraceExpansion(word: ShellToken, unquoted: string): void;
+/** Whether this token has an unquoted shell brace expansion. */
+export declare function hasBraceExpansion(word: ShellToken): boolean;
+/** Whether the shell may expand one option operand into several argv entries. */
+export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
+/** Whether the command no longer writes to inherited stdout. */
+export declare function redirectsShellStdout(words: ShellCommand): boolean;
+/** Whether the command no longer reads from inherited stdin. */
+export declare function redirectsShellStdin(words: ShellCommand): boolean;
+/** Read the shell mode from an executable command, including shell builtin wrappers. */
+export declare function unsupportedShellSemantics(words: ShellCommand, evaluatorShell?: string): string | undefined;
+/** Check for a literal pipefail operand at a set option boundary. */
+export declare function releaseCommandUsesPipefail(words: ShellCommand): boolean;
 /** Identify the first out-of-corpus form in a participating release body. */
 export declare function releaseHookConstructProblem(commands: readonly ShellCommand[], text: string, spans: WeakMap<ShellToken, ShellTokenSpan>, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean): {
     words: ShellCommand;
+    construct: string;
+    kind: ReleaseShellClass;
     problem: string;
 } | undefined;
 /**
