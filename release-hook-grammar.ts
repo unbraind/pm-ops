@@ -6,7 +6,7 @@
 import { basename } from "node:path";
 import {
   commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection,
-  hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin,
+  hasBraceExpansion, recordBraceExpansion, redirectsShellStdin, redirectsShellStdout, releaseHookConstructProblem, releaseShellTerminator, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin,
   type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 
@@ -22,7 +22,8 @@ const unknownSyntax = new WeakMap<ShellToken, string>();
 const possibleGeneratorTargets = new WeakSet<ShellToken>();
 const variableReferences = new WeakMap<ShellToken, string[]>();
 const optionNames = new WeakMap<ShellToken, string>();
-const isolatedCommands = new WeakSet<ShellToken>();
+const pipelineStages = new WeakSet<ShellToken>();
+const subshellCommands = new WeakSet<ShellToken>();
 const pipelineProducers = new WeakMap<ShellCommand, ShellCommand>();
 const followingOperators = new WeakMap<ShellCommand, "and" | "or" | "pipe">();
 const loopConditions = new WeakSet<ShellToken>();
@@ -56,9 +57,11 @@ export function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[
   const hidden = new Set<ShellCommand>();
   const compounds: Array<{ end: string; hidden: boolean }> = [];
   let hiddenPipeline = false;
+  let inputRedirected = false;
   for (let index = commands.length - 1; index >= 0; index--) {
     const words = commands[index];
-    hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && hiddenPipeline);
+    hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && (hiddenPipeline || inputRedirected));
+    inputRedirected = redirectsShellStdin(words);
     const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
       .map(word => word.value).reverse();
     if (hiddenPipeline || compounds.at(-1)?.hidden) hidden.add(words);
@@ -73,7 +76,7 @@ export function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[
 
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export function isIsolatedReleaseCommand(words: ShellCommand): boolean {
-  return isolatedCommands.has(words[0]);
+  return pipelineStages.has(words[0]) || subshellCommands.has(words[0]);
 }
 
 /** Whether the command belongs to the condition list of a while or until loop. */
@@ -181,7 +184,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       if (loops.some(loop => loop.condition)) loopConditions.add(words[0]);
       if (loops.length) enclosingLoops.set(words[0], loops[0].head);
       if (inSubshell) {
-        isolatedCommands.add(words[0]);
+        subshellCommands.add(words[0]);
         if (!hookSyntaxProblem(words)) problems.set(words[0], "Shell grouping or substitution");
       }
       commands.push(words);
@@ -391,7 +394,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   // Keep the ordinary output-filter pipeline used by release workflows.
   let upstream: ShellCommand[] = [];
   for (const command of commands) {
-    if (upstream.length || piped.has(command)) isolatedCommands.add(command[0]);
+    if (upstream.length || piped.has(command)) pipelineStages.add(command[0]);
     if (upstream.length) {
       const sink = releaseHookCommand(command)?.[0];
       const name = sink ? basename(sink.value) : "";
@@ -549,18 +552,34 @@ export function inspectReleaseHookSubset(
 /** Commands on the unconditional path through the list, excluding branches and loop bodies. */
 export function unconditionalReleaseCommands(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand> {
   const guaranteed = new Set<ShellCommand>();
-  const compounds: { closes: string; conditional: boolean }[] = [];
+  const compounds: { opens: string; closes: string; conditional: boolean; incomingPipe: boolean; mayStop: boolean }[] = [];
+  const shell = { mayStop: false };
   let afterConditional = false;
+  let previousPipe = false;
   for (const words of commands) {
+    const following = followingReleaseOperator(words);
+    let incomingPipe = previousPipe;
     for (const word of words) {
       if (!word.releaseKeyword && !(word === words[0] && isReleaseIterationHeader(words))) break;
       const closes = compoundCloser.get(word.value);
-      if (closes) compounds.push({ closes, conditional: word.value !== "{" || afterConditional || compounds.at(-1)?.conditional === true });
-      else if (compounds.at(-1)?.closes === word.value) compounds.pop();
+      const enclosing = compounds.at(-1);
+      if (closes) {
+        compounds.push({ opens: word.value, closes, incomingPipe, mayStop: (enclosing ?? shell).mayStop,
+          conditional: afterConditional || enclosing?.conditional === true || (word.value !== "{" && word.value !== "if") });
+        incomingPipe = false;
+      } else if (enclosing?.closes === word.value) {
+        compounds.pop();
+        if (enclosing.mayStop && !enclosing.incomingPipe && following !== "pipe") (compounds.at(-1) ?? shell).mayStop = true;
+      } else if (word.value === "then" && enclosing?.opens === "if") enclosing.conditional = true;
     }
-    if (!afterConditional && compounds.at(-1)?.conditional !== true) guaranteed.add(words);
-    const following = followingReleaseOperator(words);
+    const enclosing = compounds.at(-1);
+    const scope = enclosing ?? shell;
+    if (!scope.mayStop && !afterConditional && enclosing?.conditional !== true) guaranteed.add(words);
+    // A terminator in a separate pipeline process cannot stop this list.
+    // In a compound stage it can still stop later commands within that stage.
+    if (!incomingPipe && following !== "pipe" && !subshellCommands.has(words[0]) && releaseShellTerminator(words)) scope.mayStop = true;
     afterConditional = following === "pipe" ? afterConditional : following !== undefined;
+    previousPipe = following === "pipe";
   }
   return guaranteed;
 }

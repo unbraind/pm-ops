@@ -9,7 +9,7 @@
  */
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
-import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
+import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
 import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
@@ -1473,10 +1473,11 @@ function finalHookCommands(commands) {
         if (isReleaseIterationHeader(words))
             continue;
         if (terminated && releaseHookCommand(words)) {
-            const effect = terminated === "exec" ? "exec replaces" : "exit terminates";
-            refuseHook("Cannot select a later renderer after " + effect + " the shell. Use a single script entry point");
+            const effect = terminated === "exec" ? "exec replaces the shell"
+                : terminated === "return" ? "return leaves the script" : "exit terminates the shell";
+            refuseHook("Cannot select a later renderer after " + effect + ". Use a single script entry point");
         }
-        const terminator = rendererShellTerminator(words);
+        const terminator = isIsolatedReleaseCommand(words) ? undefined : releaseShellTerminator(words);
         terminated ??= terminator;
         if (terminator === "exit" && !afterAnd && overridesFailureWithSuccess(words)) {
             last = [...new Set([...last, ...skippedInPreviousList])];
@@ -1487,7 +1488,7 @@ function finalHookCommands(commands) {
         const producer = releaseOutputProducer(words);
         const status = rendererStatusName(producer);
         if ((status === "break" || status === "continue") && !isIsolatedReleaseCommand(producer)) {
-            const level = Number(rendererBuiltin(producer)?.[1]?.value ?? 1);
+            const level = Number(releaseShellBuiltin(producer)?.[1]?.value ?? 1);
             const scopes = Number.isInteger(level) && level > 0 ? loopEntries.slice(-level) : loopEntries;
             for (const loop of scopes)
                 loop.maySkipRenderer = true;
@@ -1512,7 +1513,7 @@ function finalHookCommands(commands) {
         if (preservesEarlierRenderers)
             last = [...new Set([...last, ...skippedInPreviousList])];
         if ((!words[0].releaseKeyword || words.length > 1)
-            && terminator !== "exit"
+            && terminator !== "exit" && terminator !== "return"
             && !redirectOnly
             && !preservesEarlierRenderers && !masksPreviousFailure
             && !((alternatives.length > 0 || loopEntries.length > 0 || isReleaseLoopCondition(words)
@@ -1615,7 +1616,7 @@ function customRendererOptions(invocation, hook) {
 const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "false", ":"]);
 /** Read the actual status command name through its wrappers. */
 function rendererStatusName(words) {
-    const builtin = rendererBuiltin(words)?.[0].value;
+    const builtin = releaseShellBuiltin(words)?.[0].value;
     if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isIsolatedReleaseCommand(words)))
         return builtin;
     const command = releaseHookCommand(words);
@@ -1654,36 +1655,9 @@ function stderrRendererLog(words) {
 function rendererStatusCommand(words) {
     return rendererStatusName(words) !== undefined;
 }
-/** Read literal shell builtins with their own arguments through shell-only wrappers. */
-function rendererBuiltin(words) {
-    if (!releaseHookCommand(words))
-        return undefined;
-    const argv = withoutRedirections(words);
-    let index = argv.findIndex(word => !word.releaseKeyword && !isShellAssignment(word));
-    while (argv[index]?.value === "command" || argv[index]?.value === "builtin") {
-        const command = argv[index].value === "command";
-        index++;
-        if (command && argv[index]?.value === "-p")
-            index++;
-        if (argv[index]?.value === "--")
-            index++;
-    }
-    return argv[index] && !argv[index].unresolved ? argv.slice(index) : undefined;
-}
-/** Identify a builtin that can prevent the rest of the current shell from running. */
-function rendererShellTerminator(words) {
-    if (isIsolatedReleaseCommand(words))
-        return undefined;
-    const builtin = rendererBuiltin(words);
-    if (builtin?.[0].value === "exit")
-        return "exit";
-    if (builtin?.[0].value === "exec" && builtin.length > 1)
-        return "exec";
-    return undefined;
-}
 /** An explicit exit operand can turn a failed preceding list into a successful hook. */
 function overridesFailureWithSuccess(words) {
-    const args = rendererBuiltin(words);
+    const args = releaseShellBuiltin(words);
     const operand = args[args[1]?.value === "--" ? 2 : 1];
     return operand !== undefined && (Boolean(operand.unresolved)
         || (/^[+-]?\d+$/.test(operand.value) && BigInt(operand.value) % 256n === 0n));
@@ -1736,6 +1710,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
     const names = new Set(scripts.keys());
     let count = 0;
     let blockedTarget;
+    const sources = [{ hook, spans: locations }];
     for (let depth = 0; depth <= MAX_SCRIPT_FORWARDS; depth++) {
         const program = basename(invocation[0].value);
         const forward = scriptForward(program, invocation.slice(1), names);
@@ -1753,8 +1728,14 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
         if (isImplicitNpmEnv(forward, text))
             refuseHook(describeUnsupportedReleaseHook("npm's implicit env", hook));
         if (forward.optional && !text) {
-            if (!allowStatusOnly && !rendersNotes())
-                throw new ReleaseShellSubsetError("control", "missing optional renderer " + forward.target + " without an unconditional notes generator", hook, locations.get(invocation[0]).start);
+            if (!allowStatusOnly && !rendersNotes()) {
+                // A wrapper can consume its own program and run a token that came
+                // from the caller's forwarded argv. Report the source that owns it.
+                const token = invocation[0];
+                const source = sources.find(({ spans }) => spans.has(token));
+                throw new ReleaseShellSubsetError("control", "missing optional renderer " + forward.target +
+                    " without an unconditional notes generator", source.hook, source.spans.get(token).start);
+            }
             return undefined;
         }
         if (forward.unsupported) {
@@ -1766,7 +1747,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
             refuseHook(describeUnsupportedReleaseHook("missing renderer " + forward.target, hook));
         hook = forward.target;
         const { commands, spans, recipient: attached } = parseSupportedReleaseHook(text, hook, forward.args);
-        locations = spans;
+        sources.push({ hook, spans });
         const recipient = attached ?? commandReceivingArguments(text, commands, spans);
         const terminal = finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
         if (!terminal)

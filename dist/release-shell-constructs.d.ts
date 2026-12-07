@@ -61,11 +61,11 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly pipeline: {
         readonly syntax: "Ordinary pipeline stages and modeled output filters";
-        readonly policy: "Supported. Redirected compound stages are refused.";
+        readonly policy: "Supported. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused.";
     };
     readonly redirect: {
         readonly syntax: "Simple file and descriptor redirects";
-        readonly policy: "Supported with a classified destination. A hook cannot rely on an unresolved redirect-only command.";
+        readonly policy: "Supported with a classified destination. Descriptor duplications follow earlier redirects. A move onto itself preserves the stream. A copy from a closed or unproved descriptor cannot prove notes output. A hook cannot rely on an unresolved redirect-only command.";
     };
     readonly word: {
         readonly syntax: "Literal, escaped, single-quoted and double-quoted words";
@@ -77,11 +77,11 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly invocation: {
         readonly syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation";
-        readonly policy: "Supported with literal executable and script selection and the modeled argument separators.";
+        readonly policy: "Supported with literal executable and script selection and the modeled argument separators. Diagnostics for forwarded commands identify the source of the command token.";
     };
     readonly control: {
         readonly syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages";
-        readonly policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output.";
+        readonly policy: "Supported where the release reader can establish control flow. The initial if condition runs before branch selection. Exit, return and exec with a command can stop later commands in the same shell. A notes renderer that may be skipped is not proof of output.";
     };
     readonly conditional: {
         readonly syntax: "Bash [[ expression ]] tests, including the =~ regex operand";

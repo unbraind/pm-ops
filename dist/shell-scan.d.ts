@@ -134,6 +134,10 @@ export declare function tokenizeCommandsWithSpans(text: string, depth?: number):
 };
 /** Expose the shell command beneath command and builtin prefixes. */
 export declare function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export declare function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Recognize commands that can stop the current shell or script. */
+export declare function releaseShellTerminator(words: ShellCommand): "exit" | "return" | "exec" | undefined;
 /** Whether the shell performs redirects without invoking an executable. */
 export declare function redirectOnly(words: ShellCommand): boolean;
 /** Classify a shell command's parameter and brace expansions before option decisions. */
@@ -144,8 +148,10 @@ export declare function recordBraceExpansion(word: ShellToken, unquoted: string)
 export declare function hasBraceExpansion(word: ShellToken): boolean;
 /** Whether the shell may expand one option operand into several argv entries. */
 export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
-/** Whether the command sends standard output to a separately named destination. */
+/** Whether the command no longer writes to inherited stdout. */
 export declare function redirectsShellStdout(words: ShellCommand): boolean;
+/** Whether the command no longer reads from inherited stdin. */
+export declare function redirectsShellStdin(words: ShellCommand): boolean;
 /** Read the shell mode from an executable command, including shell builtin wrappers. */
 export declare function unsupportedShellSemantics(words: ShellCommand, evaluatorShell?: string): string | undefined;
 /** Check for a literal pipefail operand at a set option boundary. */

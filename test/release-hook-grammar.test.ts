@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { stringify } from "yaml";
 import { auditPublishAttestation, executableShellBodies } from "../attestation.ts";
 import { npmLifecycleEvidence, projectNpmLifecyclePolicy } from "../scripts/project-npm-lifecycle.ts";
@@ -2584,6 +2584,12 @@ test("continuation independently reloads the npm fallback with only a recorded a
   }
 });
 
+/** Run the environment-file probe with the requested baseline locale. */
+function runEnvFileProbe(run: string, cwd: string, env: NodeJS.ProcessEnv): string {
+  return execFileSync("bash", ["-c", 'case "${LC_ALL-}" in C|POSIX) ;; *) exit 78 ;; esac\n' + run],
+    { cwd, env: { ...env, BASH_ENV: "" }, encoding: "utf8", stdio: "pipe" });
+}
+
 test("environment-file writes reflect redirect quoting and the producer's success condition", t => {
   const root = mkdtempSync(join(tmpdir(), "release env file "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -2604,7 +2610,7 @@ test("environment-file writes reflect redirect quoting and the producer's succes
       const run = `echo npm_config_ignore_scripts=false >> "$GITHUB_ENV"\necho npm_config_ignore_scripts=true ${redirect} ${target}\ntrue`;
       if (process.platform !== "win32") {
         writeFileSync(file, "");
-        execFileSync("bash", ["-c", run], { env: { ...process.env, GITHUB_ENV: file }, stdio: "pipe" });
+        runEnvFileProbe(run, root, { ...process.env, GITHUB_ENV: file, LC_ALL: "C" });
         const lines = readFileSync(file, "utf8").trim().split("\n");
         assert.equal(lines.at(-1), "npm_config_ignore_scripts=" + quoted);
       }
@@ -2628,7 +2634,7 @@ test("environment-file writes reflect redirect quoting and the producer's succes
     const run = setup + "\necho npm_config_ignore_scripts=true >> " + destination + "\ntrue";
     if (process.platform !== "win32") {
       writeFileSync(file, "");
-      const execute = () => execFileSync("bash", ["-c", 'test "${LC_ALL-}" = C || exit 78\n' + run], { cwd: root, env: { ...process.env, GITHUB_ENV: file, LC_ALL: "C" }, stdio: "pipe" });
+      const execute = () => runEnvFileProbe(run, root, { ...process.env, GITHUB_ENV: file, LC_ALL: "C" });
       if (setup === "set -e") assert.throws(execute, /ambiguous redirect/);
       else assert.doesNotThrow(execute);
       assert.equal(readFileSync(file, "utf8"), enabled ? "npm_config_ignore_scripts=true\n" : "");
@@ -4555,17 +4561,142 @@ test("#359 nested lifecycle documentation describes npm's project reload", () =>
   assert.match(section, /override the setting explicitly, for example with\s+`--ignore-scripts=false`/);
 });
 
+const visibleGenerator = "pm-changelog --stdout";
+const missingOptional = "npm run --if-present missing";
+
+/** Run renderer decisions through the same subset contract as lexer decisions. */
+function assertOptionalNotes(prefix: string, accepted: boolean): void {
+  const source = prefix + "; " + missingOptional;
+  const inspect = () => includeEmptyCustomHook(source, new Map(), true);
+  if (accepted) assert.equal(inspect(), source);
+  else assert.throws(inspect, error => error instanceof ReleaseShellSubsetError && error.kind === "control"
+    && error.offset === source.lastIndexOf("npm") && /missing optional renderer/.test(error.message));
+}
+
 const subsetSpellings = {
   command: { allows: ["true", "LEVEL=info command -v node"] },
   list: { allows: ["test -f marker && echo ready || echo pending; true", "echo rea\\\ndy\ntrue"] },
-  pipeline: { allows: ["pm-changelog --stdout | head", "pm-changelog --stdout | { head; }"] },
+  pipeline: { allows: ["pm-changelog --stdout | head", "pm-changelog --stdout | { head; }"], decisions: {
+    "stdin redirected away from the pipe": () => {
+      for (const sink of ["head <file", "head 0< file", "head <&3", "head | tail <file", "head <file | tail"]) {
+        assertOptionalNotes(visibleGenerator + " | " + sink, false);
+      }
+      for (const sink of ["head <&0", "head 3<file", "head | tail"]) {
+        assertOptionalNotes(visibleGenerator + " | " + sink, true);
+      }
+    },
+  } },
   redirect: { allows: ["node notes.mjs 2>diagnostics.log", "node notes.mjs 2>&1", "{ head; } > preview.md"],
-    refuses: ['>"$DESTINATION"'] },
+    refuses: ['>"$DESTINATION"'], decisions: {
+      "stdout descriptor self-duplication keeps output visible": () => {
+        for (const redirect of ["1>&1", ">& 1", '1>&"1"', "1>&1 | head"]) assertOptionalNotes(visibleGenerator + " " + redirect, true);
+        for (const redirect of ["1>&2", "1>&-", ">file 1>&1", ">1", "1>>&1", '1>&"$DESCRIPTOR"', "1>&"]) assertOptionalNotes(visibleGenerator + " " + redirect, false);
+      },
+      "descriptor aliases preserve the destination in redirect order": () => {
+        for (const redirects of ["3>&1 >file 1>&3", "2>&1 1>&2", "3>&1 >file 1>&3-", "2>&1 >&- 1>&2"]) {
+          assertOptionalNotes(visibleGenerator + " " + redirects, true);
+        }
+        for (const redirects of [">file 3>&1 1>&3", "3>&1 3>&- >file 1>&3", "2>&1 &>file 1>&2", "2>&1 >&file 1>&2", "2>&1 1>&file 1>&2",
+          '2>&1 >&"$DESTINATION" 1>&2', "3>&1 >file 1>&3- 1>&3"]) {
+          assertOptionalNotes(visibleGenerator + " " + redirects, false);
+        }
+        assertOptionalNotes(visibleGenerator + " | head 3<&0 <file 0<&3", true);
+        assertOptionalNotes(visibleGenerator + " | head <file 3<&0 0<&3", false);
+      },
+      "failed descriptor copies cannot prove notes output": () => {
+        for (const redirects of ["3>&1 1>&- 2>&1 1>&3", "3>&1 2>&9 1>&3", '3>&1 1>&"$FD" 2>&1 1>&3',
+          '3>&"$FD"', "2>&file", '>&"-$FD"']) {
+          assertOptionalNotes(visibleGenerator + " " + redirects, false);
+        }
+        // Copying a descriptor known to be open on a file is not a failed copy.
+        assertOptionalNotes(visibleGenerator + " 4>&1 3>file >file 2>&3 1>&4", true);
+      },
+      "moving a descriptor onto itself keeps its inherited stream": () => {
+        assertOptionalNotes(visibleGenerator + " | head 0<&0-", true);
+        assertOptionalNotes(visibleGenerator + " 1>&1-", true);
+        assertOptionalNotes(visibleGenerator + " 3>&1 >file 1>&3- 2>&3", false);
+      },
+      "environment-file probe ignores caller startup": t => {
+        if (process.platform === "win32") return t.skip("Requires Bash");
+        const root = mkdtempSync(join(tmpdir(), "release env startup "));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const startup = join(root, "startup.sh");
+        writeFileSync(startup, "exit 79\n");
+        assert.equal(runEnvFileProbe("echo ready", root, { ...process.env, BASH_ENV: startup, LC_ALL: "C" }).trim(), "ready");
+      },
+      "environment-file probe accepts the POSIX locale": t => {
+        if (process.platform === "win32") return t.skip("Requires Bash");
+        assert.equal(runEnvFileProbe("echo ready", process.cwd(), { ...process.env, BASH_ENV: "", LC_ALL: "POSIX" }).trim(), "ready");
+      },
+    } },
   word: { allows: ["node notes.mjs --title '{nested,{a,b}}'", "echo '${items[@]}' \"( > data )\"", "echo \\{a,b}"] },
   scalar: { allows: ['node notes.mjs --title "$TITLE"', 'node notes.mjs --title="${TITLE:-draft}"'] },
-  invocation: { allows: ["node dist/cli.js --stdout", "npm run relay -- --stdout", "pnpm run relay", "bun run relay"] },
+  invocation: { allows: ["node dist/cli.js --stdout", "npm run relay -- --stdout", "pnpm run relay", "bun run relay"], decisions: {
+    "forwarded optional renderer retains its originating source span": () => {
+      const relay = "echo ready; env MODE=1";
+      const forwarded = "npm run relay -- " + missingOptional;
+      for (const [source, scripts, hook, offset] of [
+        [forwarded, new Map([["relay", relay]]), "release:notes", forwarded.lastIndexOf("npm")],
+        ["npm run outer", new Map([["outer", forwarded], ["relay", relay]]), "outer", forwarded.lastIndexOf("npm")],
+        ["npm run relay", new Map([["relay", relay + " " + missingOptional]]), "relay", relay.length + 1],
+      ] as const) {
+        assert.throws(() => includeEmptyCustomHook(source, scripts, true), error => error instanceof ReleaseShellSubsetError
+          && error.kind === "control" && error.hook === hook && error.offset === offset
+          && /missing optional renderer/.test(error.message));
+      }
+    },
+  } },
   control: { allows: ["if test -f marker; then node notes.mjs; fi", "while test -f marker; do break; done",
-    "for x in a b; do echo \"$x\"; done", "{ echo ready; }"] },
+    "for x in a b; do echo \"$x\"; done", "{ echo ready; }"], decisions: {
+      "shell termination prevents later generators from proving output": () => {
+        const root = "npm run relay; " + missingOptional;
+        const prepare = (relay: string) => includeEmptyCustomHook(root, new Map([["relay", relay]]), true);
+        const generator = visibleGenerator;
+        for (const relay of [
+          "if exit 0; " + generator + "; then :; fi",
+          "{ builtin -- exit 0; " + generator + "; }",
+          "{ { command -p exit 0; }; " + generator + "; }",
+          "if return 0; " + generator + "; then :; fi",
+          "if exec true; " + generator + "; then :; fi",
+          "if exit 0 && :; " + generator + "; then :; fi",
+          "if test -f mark || exit 0; " + generator + "; then :; fi",
+          "if test -f mark; then exit 0; fi; " + generator,
+          "while test -f mark; do exit 0; done; " + generator,
+          "{ exit 0; " + generator + "; } | head",
+        ]) {
+          assert.throws(() => prepare(relay), error => error instanceof ReleaseShellSubsetError && error.kind === "control"
+            && /missing optional renderer/.test(error.message), relay);
+        }
+        for (const relay of [
+          generator + "; exit 0",
+          "if exec " + generator + "; then :; fi",
+          "if exec --; " + generator + "; then :; fi",
+          "if builtin exec --; " + generator + "; then :; fi",
+          "if exec 3>file; " + generator + "; then :; fi",
+          "env exit 0; " + generator,
+          "exit 0 | head; " + generator,
+          "echo ready | exit 0; " + generator,
+          "echo ready | head; " + generator,
+          "{ exit 0; } | head; " + generator,
+          "echo ready | { exit 0; }; " + generator,
+          "(exit 0); " + generator,
+          "while test -f mark; do break; done; " + generator,
+        ]) assert.equal(prepare(relay), root, relay);
+        for (const [command, diagnostic] of [["exit 0", /exit terminates the shell/], ["return 0", /return leaves the script/],
+          ["exec true", /exec replaces the shell/]] as const) {
+          assert.throws(() => includeEmptyCustomHook(command + "; node notes.mjs", new Map()), diagnostic);
+        }
+      },
+      "first if condition runs before branch selection": () => {
+        for (const condition of [visibleGenerator, ":; " + visibleGenerator, "if " + visibleGenerator + "; then :; fi"]) {
+          assertOptionalNotes("if " + condition + "; then :; fi", true);
+        }
+        for (const prefix of ["test -f marker && { if " + visibleGenerator + "; then :; fi; }",
+          "if test -f marker; then :; elif " + visibleGenerator + "; then :; fi",
+          "if test -f marker; then if " + visibleGenerator + "; then :; fi; fi",
+          "if test -f marker && " + visibleGenerator + "; then :; fi"]) assertOptionalNotes(prefix, false);
+      },
+    } },
   conditional: { allows: [
     "[[ v12 =~ ^v[0-9]{1,3}$ ]] && true",
     "[[ v12 =~ ^(v|r)[0-9]{1,3}$ ]]&&true",
@@ -4586,7 +4717,15 @@ const subsetSpellings = {
   groupedPipelineRedirect: { allows: ["{ echo ready | head; } > preview.md"],
     refuses: ["pm-changelog --stdout | { head; } > preview.md", "pm-changelog --stdout | (head) > preview.md",
       "pm-changelog --stdout | { head > preview.md; }", "{ { head; } > preview.md; } | head",
-      "echo ready | { head 2>diagnostics.log; }", "echo ready | if true; then head; fi > preview.md"] },
+      "echo ready | { head 2>diagnostics.log; }", "echo ready | if true; then head; fi > preview.md"], decisions: {
+      "compound stages cannot redirect incoming notes": () => {
+        for (const stage of ["{ head <file; }", "(head <file)", "if true; then head <file; fi", "{ { head <file; }; }"]) {
+          const source = visibleGenerator + " | " + stage + "; " + missingOptional;
+          assert.throws(() => includeEmptyCustomHook(source, new Map(), true), error => error instanceof ReleaseShellSubsetError
+            && error.kind === "groupedPipelineRedirect" && error.offset === source.indexOf("<file"));
+        }
+      },
+    } },
   shellMode: { allows: ["set -euo pipefail", "set -- -f", "echo 'set -f'", "bash -c 'echo \"set -f\"'",
     "bash -c 'set -eo pipefail'", "bash -o pipefail -c 'echo ready'", "sh -o errexit -c 'set -u'",
     "bash -c 'eval \"set -o pipefail\"'"],
@@ -4598,14 +4737,19 @@ const subsetSpellings = {
   opaque: { allows: ["echo ordinary"], refuses: ["echo ready & wait", "echo 'unfinished", "echo trailing\\", "time echo ready",
       "node notes.mjs --title $'draft'", "node notes.mjs <(echo draft)", "(( counter++ )); echo ready", "[[ draft == {draft,final}",
       'bash -c \'echo "$(echo child)"\'', "bash -c 'eval \"echo ready & wait\"'", "bash -c '(echo ready)'", "bash -c 'echo ready | node notes.mjs'"] },
-} satisfies Record<ReleaseShellClass, { allows: string[]; refuses?: string[] }>;
+} satisfies Record<ReleaseShellClass, {
+  allows: string[]; refuses?: string[]; decisions?: Record<string, (t: TestContext) => void>;
+}>;
 
 test("the documented release-shell subset is generated from the classifier table", () => {
   assert.equal(readFileSync(new URL("../docs/release-hook-shell-subset.md", import.meta.url), "utf8"), renderReleaseShellSubset());
 });
 
 for (const kind of Object.keys(RELEASE_SHELL_SUBSET) as ReleaseShellClass[]) {
-  const cases: { allows: string[]; refuses?: string[] } = subsetSpellings[kind];
+  const cases: { allows: string[]; refuses?: string[]; decisions?: Record<string, (t: TestContext) => void> } = subsetSpellings[kind];
+  for (const [name, decision] of Object.entries(cases.decisions ?? {})) {
+    test("release shell subset " + kind + " " + name, decision);
+  }
   test("release shell subset class " + kind, () => {
     const classify = (source: string) => inspectReleaseHookSubset(parseReleaseHook(source), source, "notes", "hook");
     for (const source of cases.allows) assert.equal(classify(source), undefined, source);

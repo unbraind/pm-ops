@@ -9,12 +9,12 @@ A refusal identifies the construct, owning hook, and its character offset. This 
 | --- | --- | --- |
 | `command` | Simple commands, leading scalar assignments and literal command names | Supported. Context-changing builtins and dynamic command selection require a committed script. |
 | `list` | &&, \|\|, ; and logical newlines | Supported. An executable backslash-newline joins the commands' physical lines. |
-| `pipeline` | Ordinary pipeline stages and modeled output filters | Supported. Redirected compound stages are refused. |
-| `redirect` | Simple file and descriptor redirects | Supported with a classified destination. A hook cannot rely on an unresolved redirect-only command. |
+| `pipeline` | Ordinary pipeline stages and modeled output filters | Supported. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused. |
+| `redirect` | Simple file and descriptor redirects | Supported with a classified destination. Descriptor duplications follow earlier redirects. A move onto itself preserves the stream. A copy from a closed or unproved descriptor cannot prove notes output. A hook cannot rely on an unresolved redirect-only command. |
 | `word` | Literal, escaped, single-quoted and double-quoted words | Supported. Quoted braces and expansion text in single quotes are data. |
 | `scalar` | Plain variables and scalar parameter expansions | Supported as data in operands with a provable boundary. Release selectors and control options stay literal. |
-| `invocation` | Direct generator or modeled Node, npm, pnpm and Bun invocation | Supported with literal executable and script selection and the modeled argument separators. |
-| `control` | Modeled conditionals, loop lists and unredirected compound pipeline stages | Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output. |
+| `invocation` | Direct generator or modeled Node, npm, pnpm and Bun invocation | Supported with literal executable and script selection and the modeled argument separators. Diagnostics for forwarded commands identify the source of the command token. |
+| `control` | Modeled conditionals, loop lists and unredirected compound pipeline stages | Supported where the release reader can establish control flow. The initial if condition runs before branch selection. Exit, return and exec with a command can stop later commands in the same shell. A notes renderer that may be skipped is not proof of output. |
 | `conditional` | Bash [[ expression ]] tests, including the =~ regex operand | Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries. Grouping parentheses may touch neighboring words without splitting regex or glob patterns. |
 | `evaluator` | Literal eval or shell -c bodies | Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused. |
 | `braceExpansion` | Unquoted brace expansion, including nested groups or empty alternatives | Refused. Quote brace text when it is data. |
