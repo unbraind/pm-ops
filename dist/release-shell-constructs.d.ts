@@ -88,8 +88,8 @@ export declare const RELEASE_SHELL_SUBSET: {
         readonly policy: "Refused. Quote brace text when it is data.";
     };
     readonly arrayExpansion: {
-        readonly syntax: "Array parameter expansions, including quoted array operands";
-        readonly policy: "Refused. Pass a quoted scalar operand or move the array logic into a committed script.";
+        readonly syntax: "Shell arrays and array parameter expansions, including quoted operands";
+        readonly policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags.";
     };
     readonly groupedPipelineRedirect: {
         readonly syntax: "Redirects in or on a compound pipeline stage";
@@ -100,7 +100,7 @@ export declare const RELEASE_SHELL_SUBSET: {
         readonly policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too.";
     };
     readonly opaque: {
-        readonly syntax: "Background execution, malformed tokens, process substitution, array assignment and other opaque syntax";
+        readonly syntax: "Background execution, malformed tokens, process substitution and other opaque syntax";
         readonly policy: "Refused when the release audit cannot classify their effect. Use a committed script.";
     };
 };

@@ -1020,10 +1020,15 @@ export function visitChangelogScriptCommands(
     const containerCommand = job !== undefined && unsupportedReleaseConstruct("container job", scope)
       && commands.find(words => needsReleaseProject(words, releasePaths));
     const unprovedLifecycle = uncertainLifecycle && knownWriters.canGenerate(name, undefined, true, [], lifecycle, configured);
+    let recipient: ShellCommand | undefined;
+    if (args.length > 0) {
+      if (!recipients.has(name)) recipients.set(name, commandReceivingArguments(text, commands, spans));
+      recipient = recipients.get(name);
+    }
     const shellConstruct = !unprovedLifecycle && inspectReleaseHookSubset(script, text, step?.label ?? name, scope, words => {
       if (releasePath) return true;
       return canReachGenerator(words, releasePaths);
-    });
+    }, recipient ? { recipient, args } : undefined);
     const refusal = containerCommand && new ReleaseShellSubsetError(
       "opaque", "container job " + JSON.stringify(job), forwardToScript(containerCommand)?.target ?? job!, spans.get(containerCommand[0])!.start,
     );
@@ -1037,11 +1042,6 @@ export function visitChangelogScriptCommands(
       }
       visited.add(name);
       return;
-    }
-    let recipient: ShellCommand | undefined;
-    if (args.length > 0) {
-      if (!recipients.has(name)) recipients.set(name, commandReceivingArguments(text, commands, spans));
-      recipient = recipients.get(name);
     }
     const reachable = step ? releasePaths : knownWriters;
     const checkContext = releasePath || reachable.canGenerate(name)
@@ -1611,11 +1611,12 @@ function assertLoopRendererReachable(renderers: ShellCommand[], skippedByLoopCon
 }
 
 /** Apply the same construct refusal to standalone options and renderer selection. */
-function parseSupportedReleaseHook(text: string, hook = "standalone") {
+function parseSupportedReleaseHook(text: string, hook = "standalone", args: readonly ShellToken[] = []) {
   const parsed = parseReleaseHook(text);
-  const construct = inspectReleaseHookSubset(parsed, text, hook, "hook");
+  const recipient = args.length ? commandReceivingArguments(text, parsed.commands, parsed.spans) : undefined;
+  const construct = inspectReleaseHookSubset(parsed, text, hook, "hook", undefined, recipient ? { recipient, args } : undefined);
   if (construct) throw construct.refusal;
-  return parsed;
+  return { ...parsed, recipient };
 }
 
 /** Require a set of prepared alternatives to agree on the renderer kind. */
@@ -1635,8 +1636,7 @@ function allPreparedRenderers(
     else if (!forward) kind = customRendererOptions(command, hook).options.length > 0 ? "custom" : undefined;
     else if (forward.target && scripts.has(forward.target)) {
       const body = scripts.get(forward.target)!;
-      const { commands, spans } = parseSupportedReleaseHook(body, forward.target);
-      const nextRecipient = forward.args.length ? commandReceivingArguments(body, commands, spans) : undefined;
+      const { commands, recipient: nextRecipient } = parseSupportedReleaseHook(body, forward.target, forward.args);
       const { last: next, skippedByLoopControl } = finalHookCommands(commands);
       assertLoopRendererReachable(next, skippedByLoopControl);
       kind = allPreparedRenderers(next, scripts, names, hasGenerator, depth + 1, forward.target, nextRecipient, forward.args);
@@ -1820,9 +1820,9 @@ function customForwardDelimiters(
     if (forward.runner === "npm" && !forward.npmSeparator) count++;
     if (!text) refuseHook(describeUnsupportedReleaseHook("missing renderer " + forward.target, hook));
     hook = forward.target!;
-    const { commands, spans } = parseSupportedReleaseHook(text, hook);
+    const { commands, spans, recipient: attached } = parseSupportedReleaseHook(text, hook, forward.args);
     locate = token => spans.get(token)!.start;
-    const recipient = commandReceivingArguments(text, commands, spans);
+    const recipient = attached ?? commandReceivingArguments(text, commands, spans);
     const terminal = finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
     if (!terminal) return undefined;
     const producer = releaseOutputProducer(recipient && releaseHookCommand(recipient) && !rendererStatusCommand(recipient) ? recipient : terminal);

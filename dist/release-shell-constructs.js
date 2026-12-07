@@ -168,10 +168,10 @@ export const RELEASE_SHELL_SUBSET = {
     control: { syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages", policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output." },
     evaluator: { syntax: "Literal eval or shell -c bodies", policy: "Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused." },
     braceExpansion: { syntax: "Unquoted brace expansion, including nested groups or empty alternatives", policy: "Refused. Quote brace text when it is data." },
-    arrayExpansion: { syntax: "Array parameter expansions, including quoted array operands", policy: "Refused. Pass a quoted scalar operand or move the array logic into a committed script." },
+    arrayExpansion: { syntax: "Shell arrays and array parameter expansions, including quoted operands", policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags." },
     groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Refused. Put the stage and its redirects into a committed script." },
     shellMode: { syntax: "Unmodeled shell modes and builtin changes", policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too." },
-    opaque: { syntax: "Background execution, malformed tokens, process substitution, array assignment and other opaque syntax", policy: "Refused when the release audit cannot classify their effect. Use a committed script." },
+    opaque: { syntax: "Background execution, malformed tokens, process substitution and other opaque syntax", policy: "Refused when the release audit cannot classify their effect. Use a committed script." },
 };
 /** Typed refusal preserving the originating hook and character offset. */
 export class ReleaseShellSubsetError extends Error {

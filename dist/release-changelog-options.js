@@ -948,11 +948,17 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
         const containerCommand = job !== undefined && unsupportedReleaseConstruct("container job", scope)
             && commands.find(words => needsReleaseProject(words, releasePaths));
         const unprovedLifecycle = uncertainLifecycle && knownWriters.canGenerate(name, undefined, true, [], lifecycle, configured);
+        let recipient;
+        if (args.length > 0) {
+            if (!recipients.has(name))
+                recipients.set(name, commandReceivingArguments(text, commands, spans));
+            recipient = recipients.get(name);
+        }
         const shellConstruct = !unprovedLifecycle && inspectReleaseHookSubset(script, text, step?.label ?? name, scope, words => {
             if (releasePath)
                 return true;
             return canReachGenerator(words, releasePaths);
-        });
+        }, recipient ? { recipient, args } : undefined);
         const refusal = containerCommand && new ReleaseShellSubsetError("opaque", "container job " + JSON.stringify(job), forwardToScript(containerCommand)?.target ?? job, spans.get(containerCommand[0]).start);
         const construct = refusal ? { words: containerCommand, problem: refusal.message, refusal } : shellConstruct;
         if (construct) {
@@ -965,12 +971,6 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
             }
             visited.add(name);
             return;
-        }
-        let recipient;
-        if (args.length > 0) {
-            if (!recipients.has(name))
-                recipients.set(name, commandReceivingArguments(text, commands, spans));
-            recipient = recipients.get(name);
         }
         const reachable = step ? releasePaths : knownWriters;
         const checkContext = releasePath || reachable.canGenerate(name)
@@ -1545,12 +1545,13 @@ function assertLoopRendererReachable(renderers, skippedByLoopControl) {
     }
 }
 /** Apply the same construct refusal to standalone options and renderer selection. */
-function parseSupportedReleaseHook(text, hook = "standalone") {
+function parseSupportedReleaseHook(text, hook = "standalone", args = []) {
     const parsed = parseReleaseHook(text);
-    const construct = inspectReleaseHookSubset(parsed, text, hook, "hook");
+    const recipient = args.length ? commandReceivingArguments(text, parsed.commands, parsed.spans) : undefined;
+    const construct = inspectReleaseHookSubset(parsed, text, hook, "hook", undefined, recipient ? { recipient, args } : undefined);
     if (construct)
         throw construct.refusal;
-    return parsed;
+    return { ...parsed, recipient };
 }
 /** Require a set of prepared alternatives to agree on the renderer kind. */
 function allPreparedRenderers(last, scripts, names, hasGenerator, depth, hook, recipient, args = []) {
@@ -1570,8 +1571,7 @@ function allPreparedRenderers(last, scripts, names, hasGenerator, depth, hook, r
             kind = customRendererOptions(command, hook).options.length > 0 ? "custom" : undefined;
         else if (forward.target && scripts.has(forward.target)) {
             const body = scripts.get(forward.target);
-            const { commands, spans } = parseSupportedReleaseHook(body, forward.target);
-            const nextRecipient = forward.args.length ? commandReceivingArguments(body, commands, spans) : undefined;
+            const { commands, recipient: nextRecipient } = parseSupportedReleaseHook(body, forward.target, forward.args);
             const { last: next, skippedByLoopControl } = finalHookCommands(commands);
             assertLoopRendererReachable(next, skippedByLoopControl);
             kind = allPreparedRenderers(next, scripts, names, hasGenerator, depth + 1, forward.target, nextRecipient, forward.args);
@@ -1767,9 +1767,9 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
         if (!text)
             refuseHook(describeUnsupportedReleaseHook("missing renderer " + forward.target, hook));
         hook = forward.target;
-        const { commands, spans } = parseSupportedReleaseHook(text, hook);
+        const { commands, spans, recipient: attached } = parseSupportedReleaseHook(text, hook, forward.args);
         locate = token => spans.get(token).start;
-        const recipient = commandReceivingArguments(text, commands, spans);
+        const recipient = attached ?? commandReceivingArguments(text, commands, spans);
         const terminal = finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
         if (!terminal)
             return undefined;

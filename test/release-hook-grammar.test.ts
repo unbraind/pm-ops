@@ -4573,7 +4573,7 @@ const subsetSpellings = {
     refuses: ["node notes.mjs --{include-empty,{preview},quiet}", "pm-changelog {,draft}--include-empty",
       "node notes.mjs --title=Release-{01..03}", "node notes.mjs --title=Release-{draft,}"] },
   arrayExpansion: { allows: ["echo '${items[0]}'"], refuses: ['node notes.mjs --title "${items[@]}"',
-    'node notes.mjs --title="${items[*]}"', 'node notes.mjs --title "${items[0]}"', 'node notes.mjs --title ${#items[@]}'] },
+    'node notes.mjs --title="${items[*]}"', 'node notes.mjs --title "${items[0]}"', 'node notes.mjs --title ${#items[@]}', 'items=(draft ready)'] },
   groupedPipelineRedirect: { allows: ["{ echo ready | head; } > preview.md"],
     refuses: ["pm-changelog --stdout | { head; } > preview.md", "pm-changelog --stdout | (head) > preview.md",
       "pm-changelog --stdout | { head > preview.md; }", "{ { head; } > preview.md; } | head",
@@ -4583,7 +4583,7 @@ const subsetSpellings = {
       "eval 'builtin set -o noglob; echo ready'", "bash -f -c 'echo ready'", "bash -fc 'echo ready'",
       "bash -O extglob -c 'echo ready'", "bash --unmodeled -c 'echo ready'", "bash --rcfile preview.sh -c 'echo ready'"] },
   opaque: { allows: ["echo ordinary"], refuses: ["echo ready & wait", "echo 'unfinished", "echo trailing\\", "time echo ready",
-      "node notes.mjs --title $'draft'", "node notes.mjs <(echo draft)", "(( counter++ )); echo ready", "items=(draft ready)",
+      "node notes.mjs --title $'draft'", "node notes.mjs <(echo draft)", "(( counter++ )); echo ready",
       'bash -c \'echo "$(echo child)"\'', "bash -c 'eval \"echo ready & wait\"'", "bash -c '(echo ready)'", "bash -c 'echo ready | node notes.mjs'"] },
 } satisfies Record<ReleaseShellClass, { allows: string[]; refuses?: string[] }>;
 
@@ -4657,4 +4657,28 @@ test("a missing optional notes renderer needs a generator on the unconditional p
   for (const source of [writer, "echo ready; " + writer, "npm run visible", "{ echo ready; " + writer + "; }", writer + " | head"]) {
     assert.equal(includeEmptyCustomHook(source + optional, relays, true), source + optional);
   }
+});
+
+test("the publish workflow reader still verifies proved arrays under the shared shell checks", () => {
+  for (const quote of ['"${flags[@]}"', '${flags[@]}']) {
+    const body = "flags=(--provenance)\nnpm publish " + quote;
+    assert.deepEqual(auditPublishAttestation([workflow(body)]).failures, [], body);
+    assert.match(auditPublishAttestation([workflow("set -f; " + body)]).failures[0] ?? "", /unsupported_construct: set -f/);
+    const notes = 'titles=(draft ready); node notes.mjs --title "${titles[@]}"';
+    assert.throws(() => includeEmptyCustomHook(notes, new Map()), /unsupported_construct: shell array assignment/);
+  }
+  const unproved = 'bash -c \'flags=(--provenance); npm publish "${flags[@]}"\'';
+  assert.match(auditPublishAttestation([workflow(unproved)]).failures[0] ?? "", /cannot prove publisher arguments/);
+});
+
+test("literal evaluator bodies are checked after npm attaches forwarded words", () => {
+  const notes = "; pm-changelog --stdout";
+  const scripts = (argv: string, helper = "sh -c") => ({ hook: "npm run helper -- " + argv + notes, helper });
+  for (const helper of ["sh -c", "bash -euc", "eval"]) {
+    assert.equal(resolveChangelogHooks(scripts("'echo ready'", helper), ["hook"]).get("helper"), helper);
+    assert.throws(() => resolveChangelogHooks(scripts("'set -f; echo ready'", helper), ["hook"]),
+      error => error instanceof ReleaseShellSubsetError && error.kind === "shellMode" && error.hook === "helper" && error.offset === 0);
+  }
+  assert.throws(() => resolveChangelogHooks({ hook: "npm run helper" + notes, helper: "sh -c" }, ["hook"]),
+    error => error instanceof ReleaseShellSubsetError && error.kind === "evaluator" && error.offset === 3);
 });

@@ -17,7 +17,7 @@ A refusal identifies the construct, owning hook, and its character offset. This 
 | `control` | Modeled conditionals, loop lists and unredirected compound pipeline stages | Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output. |
 | `evaluator` | Literal eval or shell -c bodies | Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused. |
 | `braceExpansion` | Unquoted brace expansion, including nested groups or empty alternatives | Refused. Quote brace text when it is data. |
-| `arrayExpansion` | Array parameter expansions, including quoted array operands | Refused. Pass a quoted scalar operand or move the array logic into a committed script. |
+| `arrayExpansion` | Shell arrays and array parameter expansions, including quoted operands | Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags. |
 | `groupedPipelineRedirect` | Redirects in or on a compound pipeline stage | Refused. Put the stage and its redirects into a committed script. |
 | `shellMode` | Unmodeled shell modes and builtin changes | Refused. Shell-mode checks apply inside literal evaluator bodies too. |
-| `opaque` | Background execution, malformed tokens, process substitution, array assignment and other opaque syntax | Refused when the release audit cannot classify their effect. Use a committed script. |
+| `opaque` | Background execution, malformed tokens, process substitution and other opaque syntax | Refused when the release audit cannot classify their effect. Use a committed script. |

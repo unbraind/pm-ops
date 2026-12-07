@@ -15,7 +15,7 @@ import {
   ReleaseShellSubsetError, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState,
 } from "./release-shell-constructs.ts";
 
-const arrayOperands = new WeakSet<ShellToken>();
+const shellArrays = new WeakMap<ShellToken, string>();
 const parenthesisEdges = new WeakMap<ShellToken, readonly string[]>();
 const problems = new WeakMap<ShellToken, string>();
 const unknownSyntax = new WeakMap<ShellToken, string>();
@@ -268,7 +268,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     let unquoted = "";
     let quote = "";
     let problem: string | undefined;
-    let arrayOperand = false;
+    let arrayConstruct: string | undefined;
     let opaque: string | undefined;
     const edges: string[] = [];
     let quoted = false;
@@ -312,15 +312,15 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
         if (char === "`" || text[i] === "(") problem = "Shell command substitution";
       }
       if (quote !== "'" && char === "$" && /^\{[!#]?[A-Za-z_]\w*\[/.test(text.slice(i))) {
-        arrayOperand = true;
-        problem = "Shell array expansion";
+        arrayConstruct = "Shell array expansion";
+        problem = arrayConstruct;
       }
       if (!quote && "*?[".includes(char)) { unresolved = true; splits = true; }
       if (!quote && char === "$" && text[i] === "'") opaque = "ANSI-C quoted shell word";
       if (!quote && char === "(") {
         if (unquoted.endsWith("<") || unquoted.endsWith(">")) opaque = "Shell grouping or substitution (process substitution)";
         if (unquoted === "" && text[i] === "(") opaque = "Shell arithmetic command";
-        if (/^[A-Za-z_]\w*\+?=$/.test(unquoted)) opaque = "Shell array assignment";
+        if (/^[A-Za-z_]\w*\+?=$/.test(unquoted)) arrayConstruct = "Shell array assignment";
       }
       if (!quote && /[()]/.test(char)) {
         problem ??= "Shell grouping or substitution";
@@ -351,7 +351,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
         stripTabs: input.operator.endsWith("-"), expand: !quoted && !escapedDelimiter, opener: words, commandIndex: commands.length });
     }
     recordBraceExpansion(token, unquoted);
-    if (arrayOperand) arrayOperands.add(token);
+    if (arrayConstruct) shellArrays.set(token, arrayConstruct);
     if (opaque) unknownSyntax.set(token, opaque);
     if (edges.length) parenthesisEdges.set(token, edges);
     if (references.length) variableReferences.set(token, references);
@@ -470,38 +470,55 @@ function unclassifiedSyntax(problem: string | undefined, recursive: boolean): bo
     || recursive && (problem === OPAQUE_PIPELINE || /^(?:Shell command substitution|Shell grouping or substitution|Here-document with a possible generator)/.test(problem)));
 }
 
+/** Publish workflows also have a binding-aware attestation reader for effective argv. */
+type ReleaseShellAudit = ReleaseShellScope | "publish";
+
+/** Argument words appended at the script runner's one lexical recipient. */
+interface ReleaseForwardedWords {
+  /** Command in the original shell body that receives the arguments. */
+  recipient: ShellCommand;
+  /** Words parsed in the caller, including their quote and expansion facts. */
+  args: readonly ShellToken[];
+}
+
 /** The one decision point for the supported release-shell subset. */
 export function inspectReleaseHookSubset(
-  parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, scope: ReleaseShellScope,
-  relevant: (words: ShellCommand) => boolean = () => true, depth = 0,
+  parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit,
+  relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0,
 ): { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError } | undefined {
   const { commands, spans } = parsed;
+  const scope = audit === "publish" ? "workflow" : audit;
+  const effective = (words: ShellCommand) => words === forward?.recipient ? [...words, ...forward.args] : words;
+  const participates = (words: ShellCommand) => relevant(effective(words));
+  // Forwarded argv retains the caller token, but a refusal in the callee points to its command.
   const refuse = (kind: ReleaseShellClass, construct: string, words: ShellCommand, token = words[0]) => {
-    const refusal = new ReleaseShellSubsetError(kind, construct, hook, spans.get(token)!.start);
+    const refusal = new ReleaseShellSubsetError(kind, construct, hook, (spans.get(token) ?? spans.get(words[0]))!.start);
     return { words, problem: refusal.message, refusal };
   };
-  const existing = releaseHookConstructProblem(commands, source, spans, hook, scope, relevant);
+  const existing = releaseHookConstructProblem(commands, source, spans, hook, scope, participates);
   if (existing) return refuse(existing.kind, existing.construct, existing.words);
-  if (!commands.some(relevant)) return undefined;
+  if (!commands.some(participates)) return undefined;
   const grouped = groupedPipelineRedirect(commands);
   if (grouped) return refuse("groupedPipelineRedirect", "redirect in a grouped pipeline stage", grouped.words, grouped.target);
   for (const words of commands) {
     for (const token of words) {
       if (hasBraceExpansion(token)) return refuse("braceExpansion", "unquoted brace expansion in shell options or operands", words, token);
-      if (arrayOperands.has(token)) return refuse("arrayExpansion", "shell array expansion", words, token);
+      const array = shellArrays.get(token);
+      if (array && audit !== "publish") return refuse("arrayExpansion", array.toLowerCase(), words, token);
       const opaque = unknownSyntax.get(token);
       if (opaque) return refuse("opaque", opaque, words, token);
       const syntax = problems.get(token);
-      if (unclassifiedSyntax(syntax, depth > 0)) return refuse("opaque", syntax!, words, token);
+      if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }
-    const mode = unsupportedShellSemantics(words);
-    if (mode) return refuse("shellMode", mode, words, unwrapShellBuiltin(words)?.[0]);
-    const evaluator = literalEvaluator(words);
+    const command = effective(words);
+    const mode = unsupportedShellSemantics(command);
+    if (mode) return refuse("shellMode", mode, words, unwrapShellBuiltin(command)?.[0]);
+    const evaluator = literalEvaluator(command);
     if (!evaluator) continue;
     if (evaluator.mode) return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
     const body = evaluator.body;
     if (body === undefined || depth >= 8) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
-    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, scope, undefined, depth + 1);
+    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1);
     if (nested) return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
   }
   return undefined;

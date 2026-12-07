@@ -1249,7 +1249,7 @@ export function publishInvocationsIn(source) {
                 constructProblem = describeUnsupportedReleaseHook("container job", hook);
             else {
                 const parsed = parseReleaseHook(body.text, "workflow");
-                constructProblem = inspectReleaseHookSubset(parsed, body.text, hook, "workflow")?.problem;
+                constructProblem = inspectReleaseHookSubset(parsed, body.text, hook, "publish")?.problem;
             }
         }
         return invocations.map((invocation) => ({

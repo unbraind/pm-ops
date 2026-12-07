@@ -34,12 +34,22 @@ export declare function parseReleaseHook(source: string, scope?: ReleaseShellSco
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;
 };
+/** Publish workflows also have a binding-aware attestation reader for effective argv. */
+type ReleaseShellAudit = ReleaseShellScope | "publish";
+/** Argument words appended at the script runner's one lexical recipient. */
+interface ReleaseForwardedWords {
+    /** Command in the original shell body that receives the arguments. */
+    recipient: ShellCommand;
+    /** Words parsed in the caller, including their quote and expansion facts. */
+    args: readonly ShellToken[];
+}
 /** The one decision point for the supported release-shell subset. */
-export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, scope: ReleaseShellScope, relevant?: (words: ShellCommand) => boolean, depth?: number): {
+export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number): {
     words: ShellCommand;
     problem: string;
     refusal: ReleaseShellSubsetError;
 } | undefined;
 /** Commands on the unconditional path through the list, excluding branches and loop bodies. */
 export declare function unconditionalReleaseCommands(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
+export {};
 //# sourceMappingURL=release-hook-grammar.d.ts.map
