@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump pm-changelog
+
 ## 2026.12.7 - 2026-12-07
 
 ### Dependencies
