@@ -239,6 +239,11 @@ function isBraceBoundary(character) {
         || character === ";" || character === "&" || character === "|"
         || character === "\n" || character === "(" || character === ")";
 }
+/** Whether a conditional marker is a complete, unquoted shell word at this boundary. */
+export function isShellConditionalToken(source, index, marker) {
+    const next = source[index + marker.length];
+    return source.startsWith(marker, index) && (isBraceBoundary(next) || next === "<" || next === ">");
+}
 /**
  * Read a command/process substitution or backtick and return its inner text.
  *
@@ -406,9 +411,9 @@ function unresolvedRedirectOnly(words) {
     });
 }
 /** Read the shell mode from an executable command, including shell builtin wrappers. */
-export function unsupportedShellSemantics(words) {
+export function unsupportedShellSemantics(words, evaluatorShell) {
     const command = unwrapShellBuiltin(words);
-    return command && unsupportedReleaseShellMode(command);
+    return command && unsupportedReleaseShellMode(command, evaluatorShell);
 }
 /** Check for a literal pipefail operand at a set option boundary. */
 export function releaseCommandUsesPipefail(words) {
@@ -532,11 +537,11 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
         const character = text[index];
         if (!started)
             wordStart = index;
-        if (!started && text.startsWith("[[", index) && isBraceBoundary(text[index + 2])
+        if (!started && isShellConditionalToken(text, index, "[[")
             && commandName(command) === undefined) {
             conditional = true;
         }
-        if (conditional && !started && text.startsWith("]]", index) && isBraceBoundary(text[index + 2])) {
+        if (conditional && !started && isShellConditionalToken(text, index, "]]")) {
             value = "]]";
             started = true;
             endCommand(index + 2);

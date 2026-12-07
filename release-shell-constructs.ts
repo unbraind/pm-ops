@@ -82,7 +82,11 @@ const CONTROL_PREFIX = /^(?:\(+|\{|!|if|then|elif|else|do|while|until)$/;
 
 /** Recognize a standalone brace reserved word at a command boundary. */
 export function isReleaseGroupBrace(brace: string, words: readonly object[]): boolean {
-  if (brace === "}") return words.length === 0;
+  return brace === "}" ? words.length === 0 : isReleaseCompoundStart(words);
+}
+
+/** Recognize a compound-command boundary from literal shell prefixes. */
+export function isReleaseCompoundStart(words: readonly object[]): boolean {
   const source = words.map(word => literalWords.get(word));
   // Bash accepts a function header with no parentheses before the group.
   const prefix = source.at(-2) === "function" ? source.slice(0, -2) : source;
@@ -151,8 +155,32 @@ export function hasShellContinuation(line: string): boolean {
   return /(?<!\\)(?:\\\\)*\\$/.test(line);
 }
 
-/** Find the first set switch outside the shell modes modeled by the hook grammar. */
-function unsupportedSetSwitch(args: readonly { value: string; unresolved?: boolean }[]): string | undefined {
+/** Shell capability required by a modeled mode. */
+type ShellOptionRequirement = "portable" | "bash";
+
+const SET_OPTION_SHELLS = new Map<string, ShellOptionRequirement>([
+  ["errexit", "portable"], ["nounset", "portable"], ["pipefail", "bash"],
+]);
+const LAUNCH_OPTION_SHELLS = new Map<string, ShellOptionRequirement>([
+  ["--noprofile", "bash"], ["--norc", "bash"],
+]);
+
+/** Unknown options refuse, and known shell requirements are enforced when supplied. */
+function shellOptionProblem(spelling: string, requiredShell: ShellOptionRequirement | undefined, evaluatorShell?: string): string | undefined {
+  if (!requiredShell) return spelling;
+  if (requiredShell !== "portable" && evaluatorShell !== undefined && evaluatorShell !== requiredShell) {
+    return spelling + " (requires " + requiredShell + ", evaluator shell is " + evaluatorShell + ")";
+  }
+  return undefined;
+}
+
+/** Check a long launch switch against the explicit evaluator shell. */
+export function unsupportedEvaluatorLaunchOption(flag: string, evaluatorShell: string): string | undefined {
+  return shellOptionProblem(flag, LAUNCH_OPTION_SHELLS.get(flag), evaluatorShell);
+}
+
+/** Find the first switch the hook grammar or known evaluator shell cannot support. */
+function unsupportedSetSwitch(args: readonly { value: string; unresolved?: boolean }[], evaluatorShell?: string): string | undefined {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag.unresolved) return "set " + flag.value;
@@ -161,14 +189,19 @@ function unsupportedSetSwitch(args: readonly { value: string; unresolved?: boole
     if (!/^[+-][eu]*o[eu]*$/.test(flag.value)) return "set " + flag.value;
     const option = args[++i];
     if (option?.unresolved) return "set " + flag.value;
-    if (option && !/^(?:errexit|nounset|pipefail)$/.test(option.value)) return "set " + flag.value + " " + option.value;
+    if (option) {
+      const problem = shellOptionProblem("set " + flag.value + " " + option.value, SET_OPTION_SHELLS.get(option.value), evaluatorShell);
+      if (problem) return problem;
+    }
   }
   return undefined;
 }
 
 /** Unsupported modes change parsing, builtin lookup, or pipeline isolation. */
-export function unsupportedReleaseShellMode([program, ...args]: readonly { value: string; unresolved?: boolean }[]): string | undefined {
-  if (program.value === "set") return unsupportedSetSwitch(args);
+export function unsupportedReleaseShellMode(
+  [program, ...args]: readonly { value: string; unresolved?: boolean }[], evaluatorShell?: string,
+): string | undefined {
+  if (program.value === "set") return unsupportedSetSwitch(args, evaluatorShell);
   return /^(?:shopt|enable|alias|source|\.)$/.test(program.value) ? program.value : undefined;
 }
 
@@ -182,11 +215,12 @@ export const RELEASE_SHELL_SUBSET = {
   scalar: { syntax: "Plain variables and scalar parameter expansions", policy: "Supported as data in operands with a provable boundary. Release selectors and control options stay literal." },
   invocation: { syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation", policy: "Supported with literal executable and script selection and the modeled argument separators." },
   control: { syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages", policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output." },
-  evaluator: { syntax: "Literal eval or shell -c bodies", policy: "Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused." },
+  conditional: { syntax: "Bash [[ expression ]] tests, including the =~ regex operand", policy: "Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries." },
+  evaluator: { syntax: "Literal eval or shell -c bodies", policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused." },
   braceExpansion: { syntax: "Unquoted brace expansion, including nested groups or empty alternatives", policy: "Refused. Quote brace text when it is data." },
   arrayExpansion: { syntax: "Shell arrays and array parameter expansions, including quoted operands", policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags." },
   groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Refused. Put the stage and its redirects into a committed script." },
-  shellMode: { syntax: "Unmodeled shell modes and builtin changes", policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too." },
+  shellMode: { syntax: "Shell modes and builtin changes", policy: "Unmodeled changes are refused. Bash-only launch flags and named options such as pipefail require an explicit Bash evaluator. Top-level npm hook options still use the npm shell probe." },
   opaque: { syntax: "Background execution, malformed tokens, process substitution and other opaque syntax", policy: "Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models." },
 } as const;
 

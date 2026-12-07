@@ -5,14 +5,14 @@
  */
 import { basename } from "node:path";
 import {
-  commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection,
+  commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection,
   hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin,
   type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 
 import {
-  hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK,
-  ReleaseShellSubsetError, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState,
+  hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK,
+  ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState,
 } from "./release-shell-constructs.ts";
 
 const shellArrays = new WeakMap<ShellToken, string>();
@@ -158,6 +158,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   const loops: Array<{ head: ShellToken; condition: boolean }> = [];
   let subshellDepth = 0;
   let inSubshell = false;
+  let conditional: ShellToken | undefined;
   const delimiters: Array<{ value: string; stripTabs: boolean; expand: boolean; opener: ShellCommand; commandIndex: number }> = [];
 
   /** Retain unsupported subshell commands for inspection without propagating their edits. */
@@ -206,7 +207,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       i += armEnd;
       continue;
     }
-    if (/^[;&|\n]$/.test(ch) && !isCombinedOutputRedirect(text, i)) {
+    if (!conditional && /^[;&|\n]$/.test(ch) && !isCombinedOutputRedirect(text, i)) {
       const next = i + 1;
       const operator = ch + (text[next] ?? "");
       const opener = words;
@@ -260,6 +261,11 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       continue;
     }
     const start = i;
+    const opensConditional = !conditional && !inPattern && isShellConditionalToken(text, start, "[[")
+      && isReleaseCompoundStart(words);
+    const closesConditional = conditional !== undefined && isShellConditionalToken(text, start, "]]");
+    const inConditional = conditional !== undefined || opensConditional;
+    const wordEnd = opensConditional || closesConditional ? start + 2 : text.length;
     const previous = words.at(-1);
     const destination = previous && shellRedirection(previous)?.joined === false;
     const startsQuoted = ch === "'" || ch === '"';
@@ -277,20 +283,20 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     let escapedDelimiter = false;
     let fixedName: string | undefined;
     const references: string[] = [];
-    while (i < text.length) {
+    while (i < wordEnd) {
       const char = text[i];
       if (!quote && inPattern && char === ")") break;
       // Redirection operators can contain characters that otherwise end a command.
       if (!quote && /[\s;&|]/.test(char)
-        && !(i === start && isCombinedOutputRedirect(text, i))
-        && !isRedirectionSuffix(text, start, i)) break;
-      if (!quote && text.startsWith("<<", i) && !/^[0-9<]*$/.test(value)) break;
+        && (inConditional ? /\s/.test(char)
+          : !(i === start && isCombinedOutputRedirect(text, i)) && !isRedirectionSuffix(text, start, i))) break;
+      if (!inConditional && !quote && text.startsWith("<<", i) && !/^[0-9<]*$/.test(value)) break;
       // A new operator ends an attached or separate destination. Keep the
       // characters of >>, <>, << and <<< together until the operand starts.
-      if (!quote && i > start && (char === ">" || char === "<")
+      if (!inConditional && !quote && i > start && (char === ">" || char === "<")
         && (destination || /^(?:\d*[<>]|&>)/.test(unquoted))
         && !(char === ">" ? /^(?:\d*[<>]|&>)$/.test(unquoted) : /^\d*<{1,2}$/.test(unquoted))) break;
-      if (!quote && /[<>]/.test(char) && !/^\d*$/.test(unquoted) && !/^(?:\d*[<>]|&(?:>|$))/.test(unquoted)) {
+      if (!inConditional && !quote && /[<>]/.test(char) && !/^\d*$/.test(unquoted) && !/^(?:\d*[<>]|&(?:>|$))/.test(unquoted)) {
         break;
       }
       i++;
@@ -308,21 +314,21 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
         if (reference) references.push(reference[1]);
         if (!unresolved) fixedName = /^(-[\w-]+)=/.exec(value)?.[1];
         unresolved = true;
-        if (shellExpansionSplits(text.slice(i), Boolean(quote))) splits = true;
+        if (!inConditional && shellExpansionSplits(text.slice(i), Boolean(quote))) splits = true;
         if (char === "`" || text[i] === "(") problem = "Shell command substitution";
       }
       if (quote !== "'" && char === "$" && /^\{[!#]?[A-Za-z_]\w*\[/.test(text.slice(i))) {
         arrayConstruct = "Shell array expansion";
         problem = arrayConstruct;
       }
-      if (!quote && "*?[".includes(char)) { unresolved = true; splits = true; }
+      if (!inConditional && !quote && "*?[".includes(char)) { unresolved = true; splits = true; }
       if (!quote && char === "$" && text[i] === "'") opaque = "ANSI-C quoted shell word";
       if (!quote && char === "(") {
         if (unquoted.endsWith("<") || unquoted.endsWith(">")) opaque = "Shell grouping or substitution (process substitution)";
-        if (unquoted === "" && text[i] === "(") opaque = "Shell arithmetic command";
-        if (/^[A-Za-z_]\w*\+?=$/.test(unquoted)) arrayConstruct = "Shell array assignment";
+        if (!inConditional && unquoted === "" && text[i] === "(") opaque = "Shell arithmetic command";
+        if (!inConditional && /^[A-Za-z_]\w*\+?=$/.test(unquoted)) arrayConstruct = "Shell array assignment";
       }
-      if (!quote && /[()]/.test(char)) {
+      if (!inConditional && !quote && /[()]/.test(char)) {
         problem ??= "Shell grouping or substitution";
         if (subshellDepth > 0 || (char === "(" && i === start + 1
           && words.every(word => !word.quoted && /^(?:if|then|elif|else|do|\{|!)$/.test(word.value)))) {
@@ -335,14 +341,16 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       if (!quote) unquoted += char;
     }
     if (quote) problem = "malformed shell arguments (unterminated quote)";
-    const caseWord = readCases && readShellCaseWord(cases, value,
+    const caseWord = readCases && !inConditional && readShellCaseWord(cases, value,
       !quoted && !unresolved && !escapedDelimiter,
       (value === "case" || value === "esac")
         && words.every(word => !word.quoted && /^(?:if|then|elif|else|do|\{|!)$/.test(word.value)));
     if (caseWord === "open" || caseWord === "close") finishCommand();
     if (caseWord && problem !== "Shell command substitution") continue;
     const token: ShellToken = { value, startsQuoted, quoted, unresolved };
-    recordShellRedirection(token, text, start, i);
+    if (opensConditional) conditional = token;
+    if (closesConditional) conditional = undefined;
+    if (!inConditional) recordShellRedirection(token, text, start, i);
     recordReleaseShellWord(token, text.slice(start, i));
     const redirect = shellRedirection(token);
     const input = redirect?.joined ? redirect : previous && shellRedirection(previous);
@@ -350,13 +358,13 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       delimiters.push({ value: redirect ? value.slice(input.operator.length) : value,
         stripTabs: input.operator.endsWith("-"), expand: !quoted && !escapedDelimiter, opener: words, commandIndex: commands.length });
     }
-    recordBraceExpansion(token, unquoted);
+    if (!inConditional) recordBraceExpansion(token, unquoted);
     if (arrayConstruct) shellArrays.set(token, arrayConstruct);
     if (opaque) unknownSyntax.set(token, opaque);
     if (edges.length) parenthesisEdges.set(token, edges);
     if (references.length) variableReferences.set(token, references);
     if (inheritedVariable(token, bindings)) possibleGeneratorTargets.add(token);
-    if (!startsQuoted && mentionsGenerator(token)) {
+    if (!inConditional && !startsQuoted && mentionsGenerator(token)) {
       const binding = /^([A-Za-z_][A-Za-z_0-9]*)=/.exec(value);
       if (binding) bindings.add(binding[1]);
     }
@@ -368,6 +376,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     if (caseWord) commands.push([token]);
     else words.push(token);
   }
+  if (conditional) problems.set(conditional, "malformed shell conditional (missing ]])");
   finishCommand();
   // A pipe to an interpreter can turn printed generator text into a command.
   // Keep the ordinary output-filter pipeline used by release workflows.
@@ -424,7 +433,7 @@ function groupedPipelineRedirect(commands: readonly ShellCommand[]) {
 }
 
 /** Collect the exact literal evaluator payload instead of treating its argv as independent shell strings. */
-function literalEvaluator(words: ShellCommand) {
+function literalEvaluator(words: ShellCommand, enclosingShell?: string) {
   const command = unwrapShellBuiltin(words);
   if (!command) return undefined;
   const [program, ...args] = command;
@@ -433,6 +442,7 @@ function literalEvaluator(words: ShellCommand) {
     const body = args[0]?.value === "--" ? args.slice(1) : args;
     return {
       anchor: body[0] ?? program,
+      shell: enclosingShell ?? "an unverified caller",
       body: body.some(word => word.unresolved || hasBraceExpansion(word)) || body[0]?.value.startsWith("-")
         ? undefined : body.map(word => word.value).join(" "),
     };
@@ -448,18 +458,20 @@ function literalEvaluator(words: ShellCommand) {
     const short = /^-([A-Za-z]+)$/.exec(flag.value)?.[1];
     if (short?.includes("c")) {
       const mode = short.replace("c", "");
-      const modeProblem = mode && unsupportedReleaseShellMode([{ value: "set" }, { value: "-" + mode }]);
+      const modeProblem = mode && unsupportedReleaseShellMode([{ value: "set" }, { value: "-" + mode }], name);
       const body = args[index + 1];
       return {
         anchor: body ?? flag,
+        shell: name,
         body: !unsupported && !modeProblem && !flag.unresolved && body && !body.unresolved ? body.value : undefined,
         mode: unsupported || modeProblem || undefined,
       };
     }
-    if (!/^(?:--noprofile|--norc)$/.test(flag.value)) {
+    if (flag.value.startsWith("--")) unsupported ??= unsupportedEvaluatorLaunchOption(flag.value, name);
+    else {
       const setArgs = [{ value: "set" }, flag];
       if (/^[+-][eu]*[oO]$/.test(flag.value) && args[index + 1]) setArgs.push(args[++index]);
-      unsupported ??= unsupportedReleaseShellMode(setArgs);
+      unsupported ??= unsupportedReleaseShellMode(setArgs, name);
     }
   }
 }
@@ -484,7 +496,7 @@ interface ReleaseForwardedWords {
 /** The one decision point for the supported release-shell subset. */
 export function inspectReleaseHookSubset(
   parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit,
-  relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0,
+  relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0, evaluatorShell?: string,
 ): { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError } | undefined {
   const { commands, spans } = parsed;
   const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
@@ -512,14 +524,14 @@ export function inspectReleaseHookSubset(
       if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }
     const command = effective(words);
-    const mode = unsupportedShellSemantics(command);
+    const mode = unsupportedShellSemantics(command, evaluatorShell);
     if (mode) return refuse("shellMode", mode, words, unwrapShellBuiltin(command)?.[0]);
-    const evaluator = literalEvaluator(command);
+    const evaluator = literalEvaluator(command, evaluatorShell);
     if (!evaluator) continue;
     if (evaluator.mode) return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
     const body = evaluator.body;
     if (body === undefined || depth >= 8) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
-    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1);
+    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell);
     if (nested) return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
   }
   return undefined;

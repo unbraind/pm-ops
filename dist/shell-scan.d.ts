@@ -78,6 +78,8 @@ export declare function shellRedirection(token: ShellToken): {
 export declare function fixedOptionName(token: ShellToken): string | undefined;
 /** Whether this program's shell text is scanned recursively. */
 export declare function isShellEvaluator(program: string): boolean;
+/** Whether a conditional marker is a complete, unquoted shell word at this boundary. */
+export declare function isShellConditionalToken(source: string, index: number, marker: "[[" | "]]"): boolean;
 /** A lexical child region, before any parent binding is expanded. */
 interface ShellChildRegion {
     /** First character of the opening delimiter. */
@@ -143,7 +145,7 @@ export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
 /** Whether the command sends standard output to a separately named destination. */
 export declare function redirectsShellStdout(words: ShellCommand): boolean;
 /** Read the shell mode from an executable command, including shell builtin wrappers. */
-export declare function unsupportedShellSemantics(words: ShellCommand): string | undefined;
+export declare function unsupportedShellSemantics(words: ShellCommand, evaluatorShell?: string): string | undefined;
 /** Check for a literal pipefail operand at a set option boundary. */
 export declare function releaseCommandUsesPipefail(words: ShellCommand): boolean;
 /** Identify the first out-of-corpus form in a participating release body. */

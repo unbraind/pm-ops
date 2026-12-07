@@ -4566,24 +4566,36 @@ const subsetSpellings = {
   invocation: { allows: ["node dist/cli.js --stdout", "npm run relay -- --stdout", "pnpm run relay", "bun run relay"] },
   control: { allows: ["if test -f marker; then node notes.mjs; fi", "while test -f marker; do break; done",
     "for x in a b; do echo \"$x\"; done", "{ echo ready; }"] },
+  conditional: { allows: [
+    "[[ v12 =~ ^v[0-9]{1,3}$ ]] && true",
+    "[[ v12 =~ ^(v|r)[0-9]{1,3}$ ]]&&true",
+    "[[ draft == {draft,final} ]]>preview.log", "[[ draft == {draft,final} ]]<preview.log",
+    "if [[ ( draft == {draft,final} || 2 > 1 ) && 1 < 2 ]]; then echo ready; fi",
+    '[[ "$VALUE" == draft-{a,b} &&\n    "$OTHER" != preview-* ]] || true',
+  ] },
   evaluator: { allows: ["bash -c 'set -eu; echo ready'", "sh -euc 'echo ready' fixture", "eval -- 'echo' 'ready'", "eval", "sh notes.sh", "sh -- notes.sh", "bash --norc -o errexit -c 'echo ready'"],
     refuses: ['bash -c "$BODY"', 'bash "$SWITCH" -c "echo ready"', 'eval "$BODY"', "bash -c", "eval '-bad-option'",
       Array.from({ length: 9 }).reduce<string>(body => "eval '" + body.replaceAll("'", "'\\''") + "'", "echo ready")] },
   braceExpansion: { allows: ["echo {plain}", "echo {word..other}", "echo {abc}", 'echo "${TITLE:-draft,ready}"'],
     refuses: ["node notes.mjs --{include-empty,{preview},quiet}", "pm-changelog {,draft}--include-empty",
-      "node notes.mjs --title=Release-{01..03}", "node notes.mjs --title=Release-{draft,}"] },
+      "node notes.mjs --title=Release-{01..03}", "node notes.mjs --title=Release-{draft,}",
+      'echo "[[" draft-{a,b} ]]', "echo [[ draft-{a,b} ]]", "[[ v12 =~ ^v[0-9]{1,3}$ ]] && echo draft-{a,b}"] },
   arrayExpansion: { allows: ["echo '${items[0]}'"], refuses: ['node notes.mjs --title "${items[@]}"',
     'node notes.mjs --title="${items[*]}"', 'node notes.mjs --title "${items[0]}"', 'node notes.mjs --title ${#items[@]}', 'items=(draft ready)'] },
   groupedPipelineRedirect: { allows: ["{ echo ready | head; } > preview.md"],
     refuses: ["pm-changelog --stdout | { head; } > preview.md", "pm-changelog --stdout | (head) > preview.md",
       "pm-changelog --stdout | { head > preview.md; }", "{ { head; } > preview.md; } | head",
       "echo ready | { head 2>diagnostics.log; }", "echo ready | if true; then head; fi > preview.md"] },
-  shellMode: { allows: ["set -euo pipefail", "set -- -f", "echo 'set -f'", "bash -c 'echo \"set -f\"'"],
+  shellMode: { allows: ["set -euo pipefail", "set -- -f", "echo 'set -f'", "bash -c 'echo \"set -f\"'",
+    "bash -c 'set -eo pipefail'", "bash -o pipefail -c 'echo ready'", "sh -o errexit -c 'set -u'",
+    "bash -c 'eval \"set -o pipefail\"'"],
     refuses: ["set -f; echo ready", "bash -c 'set -f; echo ready'", "sh -c 'set -o noglob; echo ready'",
       "eval 'builtin set -o noglob; echo ready'", "bash -f -c 'echo ready'", "bash -fc 'echo ready'",
-      "bash -O extglob -c 'echo ready'", "bash --unmodeled -c 'echo ready'", "bash --rcfile preview.sh -c 'echo ready'"] },
+      "bash -O extglob -c 'echo ready'", "bash --unmodeled -c 'echo ready'", "bash --rcfile preview.sh -c 'echo ready'",
+      "sh -c 'set -o pipefail'", "dash -c 'set -euo pipefail'", "sh -o pipefail -c 'echo ready'",
+      "sh -c 'eval \"set +o pipefail\"'", "eval 'set -o pipefail'", "sh --norc -c 'echo ready'"] },
   opaque: { allows: ["echo ordinary"], refuses: ["echo ready & wait", "echo 'unfinished", "echo trailing\\", "time echo ready",
-      "node notes.mjs --title $'draft'", "node notes.mjs <(echo draft)", "(( counter++ )); echo ready",
+      "node notes.mjs --title $'draft'", "node notes.mjs <(echo draft)", "(( counter++ )); echo ready", "[[ draft == {draft,final}",
       'bash -c \'echo "$(echo child)"\'', "bash -c 'eval \"echo ready & wait\"'", "bash -c '(echo ready)'", "bash -c 'echo ready | node notes.mjs'"] },
 } satisfies Record<ReleaseShellClass, { allows: string[]; refuses?: string[] }>;
 
@@ -4695,4 +4707,32 @@ test("literal evaluator bodies are checked after npm attaches forwarded words", 
   }
   assert.throws(() => resolveChangelogHooks({ hook: "npm run helper" + notes, helper: "sh -c" }, ["hook"]),
     error => error instanceof ReleaseShellSubsetError && error.kind === "evaluator" && error.offset === 3);
+});
+
+test("round 2 publish guards keep Bash regex quantifiers out of brace expansion", () => {
+  const guard = "[[ v12 =~ ^v[0-9]{1,3}$ ]]";
+  const publish = "npm publish --provenance";
+  for (const expression of [guard, "[[ v12 =~ ^(v|r)[0-9]{1,3}$ && 1 < 2 ]]"]) {
+    const source = expression + " && " + publish;
+    assert.deepEqual(auditPublishAttestation([workflow(source)]).failures, [], source);
+    const { commands } = parseReleaseHook(source, "workflow");
+    assert.equal(commands.length, 2, source);
+    assert.deepEqual(commands[1].map(word => word.value), ["npm", "publish", "--provenance"], source);
+    assert.ok(commands[0].every(word => !shellRedirection(word)), source);
+  }
+  assert.match(auditPublishAttestation([workflow(guard + " && " + publish + " --tag={preview,stable}")]).failures[0] ?? "",
+    /release_hook_unsupported_construct: unquoted brace expansion/);
+});
+
+test("round 2 Bash-only modes require the evaluator shell that runs them", () => {
+  const hook = "release:notes";
+  const options = "set -o pipefail";
+  const script = (shell: string) => shell + " -c '" + options + "' && pm-changelog --stdout";
+  const inspect = (body: string) => resolveChangelogHooks({ [hook]: body }, [hook]);
+  assert.equal(inspect(script("bash")).get(hook), script("bash"));
+  assert.throws(() => inspect(script("sh")), error => error instanceof ReleaseShellSubsetError
+    && error.kind === "shellMode" && /pipefail.*sh.*shell evaluator body/.test(error.message));
+  const top = new Map([[hook, options + "; pm-changelog --stdout"]]);
+  assert.equal(releaseHookUsingPipefail(top, [hook], false), hook);
+  assert.equal(releaseHookUsingPipefail(new Map([[hook, script("bash")]]), [hook], false), undefined);
 });

@@ -24,6 +24,8 @@ export declare function inShellCasePattern(state: ShellCaseState | undefined): b
 export declare function readShellCaseWord(stack: ShellCaseState[], value: string, literal: boolean, commandStart: boolean): "open" | "header" | "pattern" | "close" | undefined;
 /** Recognize a standalone brace reserved word at a command boundary. */
 export declare function isReleaseGroupBrace(brace: string, words: readonly object[]): boolean;
+/** Recognize a compound-command boundary from literal shell prefixes. */
+export declare function isReleaseCompoundStart(words: readonly object[]): boolean;
 /** Preserve lexical spelling before quote removal, including words inside an evaluator. */
 export declare function recordReleaseShellWord(word: object, raw: string): void;
 /** Classify lexical command prefixes without tracking their execution scopes. */
@@ -40,11 +42,13 @@ export declare function readShellLogicalLine(text: string, start: number, joins:
 };
 /** An odd final backslash escapes the newline after the literal pairs. */
 export declare function hasShellContinuation(line: string): boolean;
+/** Check a long launch switch against the explicit evaluator shell. */
+export declare function unsupportedEvaluatorLaunchOption(flag: string, evaluatorShell: string): string | undefined;
 /** Unsupported modes change parsing, builtin lookup, or pipeline isolation. */
 export declare function unsupportedReleaseShellMode([program, ...args]: readonly {
     value: string;
     unresolved?: boolean;
-}[]): string | undefined;
+}[], evaluatorShell?: string): string | undefined;
 /** One contract for the lexer, the generated reference and cross-audit tests. */
 export declare const RELEASE_SHELL_SUBSET: {
     readonly command: {
@@ -79,9 +83,13 @@ export declare const RELEASE_SHELL_SUBSET: {
         readonly syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages";
         readonly policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output.";
     };
+    readonly conditional: {
+        readonly syntax: "Bash [[ expression ]] tests, including the =~ regex operand";
+        readonly policy: "Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries.";
+    };
     readonly evaluator: {
         readonly syntax: "Literal eval or shell -c bodies";
-        readonly policy: "Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused.";
+        readonly policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused.";
     };
     readonly braceExpansion: {
         readonly syntax: "Unquoted brace expansion, including nested groups or empty alternatives";
@@ -96,8 +104,8 @@ export declare const RELEASE_SHELL_SUBSET: {
         readonly policy: "Refused. Put the stage and its redirects into a committed script.";
     };
     readonly shellMode: {
-        readonly syntax: "Unmodeled shell modes and builtin changes";
-        readonly policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too.";
+        readonly syntax: "Shell modes and builtin changes";
+        readonly policy: "Unmodeled changes are refused. Bash-only launch flags and named options such as pipefail require an explicit Bash evaluator. Top-level npm hook options still use the npm shell probe.";
     };
     readonly opaque: {
         readonly syntax: "Background execution, malformed tokens, process substitution and other opaque syntax";

@@ -15,9 +15,10 @@ A refusal identifies the construct, owning hook, and its character offset. This 
 | `scalar` | Plain variables and scalar parameter expansions | Supported as data in operands with a provable boundary. Release selectors and control options stay literal. |
 | `invocation` | Direct generator or modeled Node, npm, pnpm and Bun invocation | Supported with literal executable and script selection and the modeled argument separators. |
 | `control` | Modeled conditionals, loop lists and unredirected compound pipeline stages | Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output. |
-| `evaluator` | Literal eval or shell -c bodies | Checked recursively against the same shell subset and mode checks. Unresolved or unsupported evaluator arguments are refused. |
+| `conditional` | Bash [[ expression ]] tests, including the =~ regex operand | Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries. |
+| `evaluator` | Literal eval or shell -c bodies | Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused. |
 | `braceExpansion` | Unquoted brace expansion, including nested groups or empty alternatives | Refused. Quote brace text when it is data. |
 | `arrayExpansion` | Shell arrays and array parameter expansions, including quoted operands | Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags. |
 | `groupedPipelineRedirect` | Redirects in or on a compound pipeline stage | Refused. Put the stage and its redirects into a committed script. |
-| `shellMode` | Unmodeled shell modes and builtin changes | Refused. Shell-mode checks apply inside literal evaluator bodies too. |
+| `shellMode` | Shell modes and builtin changes | Unmodeled changes are refused. Bash-only launch flags and named options such as pipefail require an explicit Bash evaluator. Top-level npm hook options still use the npm shell probe. |
 | `opaque` | Background execution, malformed tokens, process substitution and other opaque syntax | Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models. |
