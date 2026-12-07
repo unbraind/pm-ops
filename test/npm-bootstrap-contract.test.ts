@@ -170,6 +170,33 @@ test("the npm exec usage refusal requires a resolved argument boundary", () => {
   assertNoNpmInstalls("npm exec --call='npm ci' '{a,b}'");
 });
 
+const bootstrapWordCases = [
+  ["glob operand", "unquoted star", "npm exec --call='npm ci' [-]*", true],
+  ["glob operand", "unquoted question mark", "npm exec --call='npm ci' ?-offline", true],
+  ["glob operand", "unquoted bracket", "npm exec --call='npm ci' [-]-offline", true],
+  ["glob operand", "single and double quoted", "npm exec --call='npm ci' '[-]*' \"--offlin?\"", false],
+  ["glob operand", "escaped", String.raw`npm exec --call='npm ci' \[-]\* --offlin\?`, false],
+  ["glob operand", "partially quoted, literal glob", "npm exec --call='npm ci' offlin'[e]'", false],
+  ["glob operand", "partially quoted, active glob", "npm exec --call='npm ci' [-]'*'", true],
+  ["protected call", "single quoted braces", "npm exec --call='echo {a,b}/npm'", false],
+  ["protected call", "double quoted glob", 'npm exec --call="echo [ab]*/npm"', false],
+  ["protected call", "separate option operand", "npm exec --call 'echo {a,b}/npm'", false],
+  ["protected call", "escaped", String.raw`npm exec --call=echo\ \{a,b\}/npm`, false],
+  ["protected call", "partially quoted", "npm exec --call=echo' {a,b}'/npm", false],
+  ["protected call", "unquoted braces", "npm exec --call='echo '{a,b}/npm", true],
+  ["protected call", "unquoted glob", "npm exec --call='echo '*/npm", true],
+  ["protected call", "real nested install", "npm exec --call='npm ci {a,b}/npm'", true],
+] as const;
+
+for (const [family, spelling, source, installs] of bootstrapWordCases) {
+  test(`#390 ${family}: ${spelling}`, () => {
+    const literal = "'" + source.replaceAll("'", "'\\''") + "'";
+    for (const script of [source, "bash -c " + literal, "eval " + literal]) {
+      assert.equal(npmInstalls(script).length > 0, installs, script);
+    }
+  });
+}
+
 test("npx --no-install=false is not an acquisition veto", () => {
   assert.deepEqual(upstreamNpx(["--no-install=false", "fixture"]), ["exec", "--yes=false", "--", "fixture"]);
   assert.deepEqual(npmInstalls("npx --no-install=false fixture"), [["npx", "--no-install=false", "fixture"]]);
