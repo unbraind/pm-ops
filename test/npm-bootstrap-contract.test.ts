@@ -186,6 +186,13 @@ const bootstrapWordCases = [
   ["glob operand", "quoted extglob", "npm exec --call='npm ci' '@(--offline|--no-audit)'", false],
   ["glob operand", "escaped extglob", String.raw`npm exec --call='npm ci' \@\(--offline\|--no-audit\)`, false],
   ["glob operand", "bare parentheses in a bracket pattern", "npm exec --call='npm ci' @([-()]offline)", true],
+  ["glob operand", "negated extglob before the call option", "npm exec --no-yes !(--no-audit) --call='npm ci'", true],
+  ["negated subshell", "at command start", "!(npm ci)", true],
+  ["negated subshell", "at condition start", "if !(npm ci); then :; fi", true],
+  ["negated subshell", "after a timing prefix", "time -p -- !(npm ci)", true],
+  ["negated subshell", "inside a case arm", "case release in release) !(npm ci);; esac", true],
+  ["negated subshell", "quoted as data", "echo '!(npm ci)'", false],
+  ["negated subshell", "escaped as data", String.raw`echo \!\(npm\ ci\)`, false],
   ["protected call", "single quoted braces", "npm exec --call='echo {a,b}/npm'", false],
   ["protected call", "double quoted glob", 'npm exec --call="echo [ab]*/npm"', false],
   ["protected call", "separate option operand", "npm exec --call 'echo {a,b}/npm'", false],
@@ -199,7 +206,8 @@ const bootstrapWordCases = [
 for (const [family, spelling, source, installs] of bootstrapWordCases) {
   test(`#390 ${family}: ${spelling}`, () => {
     const literal = "'" + source.replaceAll("'", "'\\''") + "'";
-    for (const script of [source, "bash -O extglob -c " + literal, "eval " + literal]) {
+    const mode = family === "negated subshell" ? "+O" : "-O";
+    for (const script of [source, "bash " + mode + " extglob -c " + literal, "eval " + literal]) {
       assert.equal(npmInstalls(script).length > 0, installs, script);
     }
   });

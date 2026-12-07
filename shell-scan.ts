@@ -32,7 +32,7 @@
  * @packageDocumentation
  */
 
-import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState } from "./release-shell-constructs.ts";
+import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseCompoundStart, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, releaseShellWordSource, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState } from "./release-shell-constructs.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -845,7 +845,8 @@ function scanShellCommands(
       multipleWords = true;
     }
     if (pathnamePatterns && !conditional && !inShellCasePattern(cases.at(-1))
-      && /[?*+@!]/.test(character) && text[index + 1] === "(") {
+      && /[?*+@!]/.test(character) && text[index + 1] === "("
+      && (character !== "!" || started || !couldStartNegatedSubshell(command))) {
       pathnamePatternDepth++;
       value += character + "(";
       started = true;
@@ -1013,6 +1014,19 @@ function scanShellCommands(
     }
   }
   return commands;
+}
+
+/** Keep ! followed by a subshell readable as shell control when extglob may be off. */
+function couldStartNegatedSubshell(command: ShellCommand): boolean {
+  let timeOptions = false;
+  const prefix = command.filter(word => {
+    const raw = releaseShellWordSource(word);
+    if (raw === "time") { timeOptions = true; return false; }
+    if (timeOptions && (raw === "-p" || raw === "--")) return false;
+    timeOptions = false;
+    return true;
+  });
+  return isReleaseCompoundStart(prefix);
 }
 
 /**

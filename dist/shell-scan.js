@@ -31,7 +31,7 @@
  *
  * @packageDocumentation
  */
-import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, unsupportedReleaseShellMode } from "./release-shell-constructs.js";
+import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseCompoundStart, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, releaseShellWordSource, unsupportedReleaseShellMode } from "./release-shell-constructs.js";
 const fixedOptionNames = new WeakMap();
 const redirections = new WeakMap();
 const REDIRECTION = /^(?:[0-9]*(?:>>|>\||<>|<<<|<<-?|[<>])&?|&>>?)/;
@@ -800,7 +800,8 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0,
             multipleWords = true;
         }
         if (pathnamePatterns && !conditional && !inShellCasePattern(cases.at(-1))
-            && /[?*+@!]/.test(character) && text[index + 1] === "(") {
+            && /[?*+@!]/.test(character) && text[index + 1] === "("
+            && (character !== "!" || started || !couldStartNegatedSubshell(command))) {
             pathnamePatternDepth++;
             value += character + "(";
             started = true;
@@ -981,6 +982,22 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0,
         }
     }
     return commands;
+}
+/** Keep ! followed by a subshell readable as shell control when extglob may be off. */
+function couldStartNegatedSubshell(command) {
+    let timeOptions = false;
+    const prefix = command.filter(word => {
+        const raw = releaseShellWordSource(word);
+        if (raw === "time") {
+            timeOptions = true;
+            return false;
+        }
+        if (timeOptions && (raw === "-p" || raw === "--"))
+            return false;
+        timeOptions = false;
+        return true;
+    });
+    return isReleaseCompoundStart(prefix);
 }
 /**
  * Protect lexical child state from parent structural scans and expansion.
