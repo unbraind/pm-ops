@@ -40,6 +40,11 @@ function checkMergedLinks(markdown: string, args: readonly string[], positions: 
 /** Generate once, then use identical normalized bytes for writes, checks and notes. */
 export function runChangelog(args: readonly string[], cwd = process.cwd(), env = process.env): number {
   const { output: { value: output }, invalidOption, check, stdout, consumed, positions } = changelogOutputTarget(args.map(value => ({ value })));
+  const generator = createRequire(import.meta.url).resolve("pm-changelog/cli");
+  if (positions.some(index => /^(?:--help|-h)$/.test(args[index]))) {
+    process.stdout.write(execFileSync(process.execPath, [generator, "--help"], { cwd, env, encoding: "utf8" }));
+    return 0;
+  }
   if (invalidOption) throw new Error(`${invalidOption} requires a value`);
   let mode = "replace";
   let format: string | undefined;
@@ -84,11 +89,11 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
     throw new Error("Changelog release windows need a git repository; the current directory is not inside one. Generate from tracker items without tag flags instead.");
   }
   if (summary && !env.GITHUB_STEP_SUMMARY) throw new Error("--github-step-summary requires GITHUB_STEP_SUMMARY");
-  const generator = createRequire(import.meta.url).resolve("pm-changelog/cli");
   // Keep raw path components until the receipt preflight has inspected them.
   const inProject = (path: string) => isAbsolute(path) ? path : cwd + sep + path;
   const requested = inProject(output);
   const destination = resolve(cwd, output);
+  if (stepOutput && /[\r\n]/.test(destination)) throw new Error("--github-output requires an output path without line breaks: " + JSON.stringify(destination));
   const textSummary = stdout && compactReport && !jsonFormat && !auditReport;
   const summaryPath = summary && (!separateReport || textSummary) ? inProject(env.GITHUB_STEP_SUMMARY!) : undefined;
   const outputPath = stepOutput ? inProject(env.GITHUB_OUTPUT!) : undefined;
@@ -105,9 +110,9 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
     markdown: string; itemCount: number; excluded_non_change_count: number;
   } : undefined;
   const original = !report && existsSync(destination) ? readFileSync(destination, "utf8") : "";
-  const existing = original.replaceAll("\r\n", "\n");
-  const markdown = report ? rendered : describeEmptyReleases(generation?.markdown ?? rendered);
-  const merged = !report && mode === "prepend" ? mergeChangelog(existing, markdown, { title }) : undefined;
+  const existing = separateReport ? original : original.replaceAll("\r\n", "\n");
+  const markdown = report || separateReport ? rendered : describeEmptyReleases(generation?.markdown ?? rendered);
+  const merged = !report && !separateReport && mode === "prepend" ? mergeChangelog(existing, markdown, { title }) : undefined;
   const result = merged?.markdown ?? markdown;
   if (checkMerged) {
     checkMergedLinks(result, args, positions, cwd, env);

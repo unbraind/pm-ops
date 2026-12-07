@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { npmCli } from "../scripts/release-runtime.ts";
 
 /** An argument and its origin in the shell scanner's input. */
 export interface NpmArgument {
   value: string;
   argumentIndex: number;
+  unresolved?: boolean;
 }
 
 type Types = Record<string, unknown>;
@@ -26,23 +28,43 @@ interface Nopt {
   };
 }
 
-/** Locate the distribution already installed by the npm bootstrap, including Windows .bin shims. */
+/** Accept only an npm-cli.js in a distribution with the exact package identity. */
+function npmRootForCli(candidate: string | undefined, packageManager: string): string | undefined {
+  if (!candidate || !existsSync(candidate)) return undefined;
+  const cli = realpathSync(candidate);
+  if (!/[\\/]bin[\\/]npm-cli\.js$/.test(cli)) return undefined;
+  const root = resolve(dirname(cli), "..");
+  const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name: string; version: string };
+  return name + "@" + version === packageManager ? root : undefined;
+}
+
+/** Locate the distribution already installed by the npm bootstrap. */
 function pinnedNpmRoot(): string {
   const { packageManager } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { packageManager: string };
-  const path = (process.env.PATH ?? "").split(delimiter);
-  const candidates = [
-    process.env.npm_execpath,
-    ...path.flatMap(dir => [join(dir, "npm"), join(dir, "../npm/bin/npm-cli.js"), join(dir, "node_modules/npm/bin/npm-cli.js")]),
-  ];
-  for (const candidate of candidates) {
-    if (!candidate || !existsSync(candidate)) continue;
-    const cli = realpathSync(candidate);
-    if (!/[\\/]bin[\\/]npm-cli\.js$/.test(cli)) continue;
-    const root = resolve(dirname(cli), "..");
-    const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name: string; version: string };
-    if (name + "@" + version === packageManager) return root;
+  const override = process.env.PM_OPS_TEST_NPM_CLI;
+  if (override !== undefined) {
+    const pinned = npmRootForCli(override, packageManager);
+    assert.ok(pinned, `PM_OPS_TEST_NPM_CLI must point to ${packageManager}'s bin/npm-cli.js`);
+    return pinned;
   }
-  assert.fail(`Bootstrap contract tests require ${packageManager} on PATH or in npm_execpath`);
+  const active = npmRootForCli(process.env.npm_execpath, packageManager);
+  if (active) return active;
+
+  if (process.platform === "win32") {
+    // The verified stock launcher can select a configured prefix outside PATH.
+    let launcherCli: string | undefined;
+    try { launcherCli = npmCli(true); } catch { /* Continue with the directly discoverable installations. */ }
+    const pinned = npmRootForCli(launcherCli, packageManager);
+    if (pinned) return pinned;
+  }
+
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    for (const candidate of [join(dir, "npm"), join(dir, "../npm/bin/npm-cli.js"), join(dir, "node_modules/npm/bin/npm-cli.js")]) {
+      const pinned = npmRootForCli(candidate, packageManager);
+      if (pinned) return pinned;
+    }
+  }
+  assert.fail(`Bootstrap contract tests require ${packageManager} on PATH, in npm_execpath, or in PM_OPS_TEST_NPM_CLI`);
 }
 
 export const npmRoot = pinnedNpmRoot();

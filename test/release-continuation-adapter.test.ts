@@ -103,8 +103,9 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     PREPARED_NPM_LIFECYCLE: "unknown", PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
   const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "SUPERSEDED_PR_HEADS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH",
-    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
+    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "PREPARED_NPM_LIFECYCLE_EVIDENCE", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
   delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
+  delete process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE;
   Object.assign(process.env, values);
   process.env.GITHUB_REF = "refs/heads/main";
   const refresh = () => {
@@ -3571,12 +3572,16 @@ test("entry point captures npm and GitHub-only manifests without executing packa
     assert.equal(prepared.packageSha256, f.c.packageSha256);
     assert.equal(prepared.npmLifecycle, "unknown");
     assert.equal(prepared.npmLifecycleConfigured, undefined);
+    assert.equal(prepared.npmLifecycleEvidence, undefined);
     process.env.PREPARED_NPM_LIFECYCLE = "false";
     process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED = "true";
+    process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE = releaseDigest("fixture policy");
     await runReleaseContinuation("manifest");
     const nested = JSON.parse(readFileSync(join(f.handoff, "candidate.json"), "utf8"));
     assert.equal(nested.npmLifecycle, false);
     assert.equal(nested.npmLifecycleConfigured, true);
+    assert.equal(nested.npmLifecycleEvidence, releaseDigest("fixture policy"));
+    delete process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE;
     delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
     process.env.IS_RUST = "true"; process.env.NPM_PUBLISH = "false"; process.env.PACKAGE_NAME = ""; delete process.env.CLI_VERSION;
     await runReleaseContinuation("manifest");

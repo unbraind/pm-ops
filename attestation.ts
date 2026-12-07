@@ -18,7 +18,7 @@
  * @packageDocumentation
  */
 import { describeUnsupportedReleaseHook, unsupportedReleaseConstruct } from "./release-shell-constructs.ts";
-import { parseReleaseHook } from "./release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook } from "./release-hook-grammar.ts";
 import { readRegularText } from "./regular-input.ts";
 import { execFileSync } from "./subprocess.ts";
 import { closeSync, constants, fstatSync, statSync, openSync, readSync } from "node:fs";
@@ -38,7 +38,7 @@ import {
   heredocBodyLines,
   heredocExpansionLines,
   isolateShellChildren,
-  releaseHookConstructProblem,
+  joinContinuations,
   scalarAssignmentEvents,
   segmentShellLine,
   type ShellCommand,
@@ -962,7 +962,7 @@ function writtenIgnoreScripts(
   let uncertainShellOptions = false;
   const branches: Array<{ incomingNounset: boolean; nounset: boolean; incomingErrexit: boolean; errexit: boolean; failed: boolean }> = [];
   let mayFailAtEnd = false;
-  const lines = text.split(/\r?\n/);
+  const lines = joinContinuations(text).split(/\r?\n/);
   const bodies = heredocBodyLines(lines);
   for (const [index, part] of lines.entries()) {
     const line = part.trim();
@@ -1275,7 +1275,7 @@ export function publishInvocationsIn(source: SourceFile): PublishInvocation[] {
       if (body.containerJob !== undefined) constructProblem = describeUnsupportedReleaseHook("container job", hook);
       else {
         const parsed = parseReleaseHook(body.text, "workflow");
-        constructProblem = releaseHookConstructProblem(parsed.commands, body.text, parsed.spans, hook, "workflow")?.problem;
+        constructProblem = inspectReleaseHookSubset(parsed, body.text, hook, "publish")?.problem;
       }
     }
     return invocations.map((invocation) => ({

@@ -159,3 +159,16 @@ test("Round HA candidate refuses an indexed symlink represented by a regular fil
   mirrorTrackedSnapshot(source, candidate, env);
   assert.equal(readFileSync(join(candidate, "link.txt"), "utf8"), "target.txt");
 });
+
+
+test("candidate preserves staged executable modes when source filemode is disabled", t => {
+  const { source, candidate, env, git } = snapshotFixture(t, ["ordinary.sh"]);
+  git(source, "config", "--local", "core.filemode", "false");
+  writeFileSync(join(source, "new.sh"), "new content\n", { mode: 0o644 });
+  git(source, "add", "--", "new.sh");
+  git(source, "update-index", "--chmod=+x", "--", "new.sh");
+  mirrorTrackedSnapshot(source, candidate, env);
+  assert.match(git(candidate, "ls-files", "--stage", "--", "new.sh").toString(), /^100755 /);
+  assert.match(git(candidate, "ls-files", "--stage", "--", "ordinary.sh").toString(), /^100644 /);
+  assert.equal(readFileSync(join(candidate, "new.sh"), "utf8"), "new content\n");
+});
