@@ -244,6 +244,14 @@ export function isShellConditionalToken(source, index, marker) {
     const next = source[index + marker.length];
     return source.startsWith(marker, index) && (isBraceBoundary(next) || next === "<" || next === ">");
 }
+/** Update the current pattern depth, or return -1 for a conditional grouping delimiter. */
+export function conditionalPatternDepth(depth, character, previous, regexOperand) {
+    if (character === "(")
+        return regexOperand || depth > 0 || /[?*+@!$<>]/.test(previous ?? "") ? depth + 1 : -1;
+    if (character === ")")
+        return depth - 1;
+    return depth;
+}
 /**
  * Read a command/process substitution or backtick and return its inner text.
  *
@@ -490,6 +498,7 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
     let conditional = false;
     /** The word following an unquoted =~ retains a literal regex end anchor. */
     let regexOperand = false;
+    let patternDepth = 0;
     /** Compound assignments keep element words out of command position. */
     let arrayAssignment = false;
     /** Case subjects and patterns expand words, while each arm body runs commands. */
@@ -519,7 +528,8 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
         readShellCaseWord(cases, token.value, keyword, controlWord && keyword && commandName(command) === undefined);
         if (!inPattern)
             command.push(token);
-        regexOperand = conditional && !token.quoted && token.value === "=~";
+        regexOperand = conditional && text.slice(wordStart, end) === "=~";
+        patternDepth = 0;
         value = "";
         quoted = false;
         unresolvedAt = undefined;
@@ -540,6 +550,11 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
         if (!started && isShellConditionalToken(text, index, "[[")
             && commandName(command) === undefined) {
             conditional = true;
+            value = "[[";
+            started = true;
+            endWord(index + 2);
+            index += 1;
+            continue;
         }
         if (conditional && !started && isShellConditionalToken(text, index, "]]")) {
             value = "]]";
@@ -710,13 +725,24 @@ function scanShellCommands(text, depth, arithmetic, children, spans, offset = 0)
             unresolvedAt ??= value.length;
             multipleWords = true;
         }
-        if (character === " " || character === "\t" || character === "\r") {
+        if (conditional) {
+            patternDepth = conditionalPatternDepth(patternDepth, character, started ? text[index - 1] : undefined, regexOperand);
+            if (patternDepth < 0) {
+                endWord(index);
+                wordStart = index;
+                value = character;
+                started = true;
+                endWord(index + 1);
+                continue;
+            }
+        }
+        if ((character === " " || character === "\t" || character === "\r") && patternDepth === 0) {
             endWord(index);
             continue;
         }
         if (conditional && isOperatorStart(character)) {
             // Conditional control operators separate operands, never commands.
-            if (!regexOperand && (character === "&" || character === "|")) {
+            if (!regexOperand && patternDepth === 0 && (character === "&" || character === "|")) {
                 endWord(index);
                 continue;
             }

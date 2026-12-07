@@ -4,7 +4,7 @@
  * construct retained on its command. Source spans always refer to the input.
  */
 import { basename } from "node:path";
-import { commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
+import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
 import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
@@ -289,13 +289,24 @@ export function parseReleaseHook(source, scope = "hook") {
         let escapedDelimiter = false;
         let fixedName;
         const references = [];
+        let patternDepth = 0;
         while (i < wordEnd) {
             const char = text[i];
             if (!quote && inPattern && char === ")")
                 break;
+            if (inConditional && !quote) {
+                patternDepth = conditionalPatternDepth(patternDepth, char, unquoted.at(-1), conditional?.regex === true);
+                if (patternDepth < 0) {
+                    if (i === start) {
+                        value = char;
+                        i++;
+                    }
+                    break;
+                }
+            }
             // Redirection operators can contain characters that otherwise end a command.
             if (!quote && /[\s;&|]/.test(char)
-                && (inConditional ? /\s/.test(char)
+                && (inConditional ? /\s/.test(char) && patternDepth === 0
                     : !(i === start && isCombinedOutputRedirect(text, i)) && !isRedirectionSuffix(text, start, i)))
                 break;
             if (!inConditional && !quote && text.startsWith("<<", i) && !/^[0-9<]*$/.test(value))
@@ -384,9 +395,11 @@ export function parseReleaseHook(source, scope = "hook") {
             continue;
         const token = { value, startsQuoted, quoted, unresolved };
         if (opensConditional)
-            conditional = token;
-        if (closesConditional)
+            conditional = { opener: token, regex: false };
+        else if (closesConditional)
             conditional = undefined;
+        else if (conditional)
+            conditional.regex = unquoted === "=~";
         if (!inConditional)
             recordShellRedirection(token, text, start, i);
         recordReleaseShellWord(token, text.slice(start, i));
@@ -427,7 +440,7 @@ export function parseReleaseHook(source, scope = "hook") {
             words.push(token);
     }
     if (conditional)
-        problems.set(conditional, "malformed shell conditional (missing ]])");
+        problems.set(conditional.opener, "malformed shell conditional (missing ]])");
     finishCommand();
     // A pipe to an interpreter can turn printed generator text into a command.
     // Keep the ordinary output-filter pipeline used by release workflows.

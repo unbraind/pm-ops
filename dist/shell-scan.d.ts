@@ -80,6 +80,8 @@ export declare function fixedOptionName(token: ShellToken): string | undefined;
 export declare function isShellEvaluator(program: string): boolean;
 /** Whether a conditional marker is a complete, unquoted shell word at this boundary. */
 export declare function isShellConditionalToken(source: string, index: number, marker: "[[" | "]]"): boolean;
+/** Update the current pattern depth, or return -1 for a conditional grouping delimiter. */
+export declare function conditionalPatternDepth(depth: number, character: string, previous: string | undefined, regexOperand: boolean): number;
 /** A lexical child region, before any parent binding is expanded. */
 interface ShellChildRegion {
     /** First character of the opening delimiter. */

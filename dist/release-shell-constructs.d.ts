@@ -85,7 +85,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly conditional: {
         readonly syntax: "Bash [[ expression ]] tests, including the =~ regex operand";
-        readonly policy: "Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries.";
+        readonly policy: "Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries. Grouping parentheses may touch neighboring words without splitting regex or glob patterns.";
     };
     readonly evaluator: {
         readonly syntax: "Literal eval or shell -c bodies";

@@ -4569,6 +4569,7 @@ const subsetSpellings = {
   conditional: { allows: [
     "[[ v12 =~ ^v[0-9]{1,3}$ ]] && true",
     "[[ v12 =~ ^(v|r)[0-9]{1,3}$ ]]&&true",
+    "[[ (draft == draft)]] && true", "[[ ( v12 =~ ^(v|r)[0-9]{1,3}$)]] && true",
     "[[ draft == {draft,final} ]]>preview.log", "[[ draft == {draft,final} ]]<preview.log",
     "if [[ ( draft == {draft,final} || 2 > 1 ) && 1 < 2 ]]; then echo ready; fi",
     '[[ "$VALUE" == draft-{a,b} &&\n    "$OTHER" != preview-* ]] || true',
@@ -4735,4 +4736,22 @@ test("round 2 Bash-only modes require the evaluator shell that runs them", () =>
   const top = new Map([[hook, options + "; pm-changelog --stdout"]]);
   assert.equal(releaseHookUsingPipefail(top, [hook], false), hook);
   assert.equal(releaseHookUsingPipefail(new Map([[hook, script("bash")]]), [hook], false), undefined);
+});
+
+test("round 2 compact conditional groups retain the following command", () => {
+  const conditions = [
+    "[[ ( x == x )]]",
+    "[[ (x == x)]]",
+    "[[ ( v12 =~ ^(v|r)[0-9]{1,3}$)]]",
+    "[[ ( x =~ [()] || x == @(x|y))]]",
+    "[[ ( x =~ (a b) || x == @(x|@(y|z)))]]",
+    "[[ ( x =~ [[:alpha:]\\(] )]]",
+  ];
+  for (const guard of conditions) {
+    const source = guard + " && pm-changelog --stdout";
+    assert.equal(resolveChangelogHooks({ notes: source }, ["notes"]).get("notes"), source);
+    const publish = auditPublishAttestation([workflow(guard + " && npm publish --provenance")]);
+    assert.deepEqual(publish.failures, [], guard);
+    assert.equal(publish.recognition.kind, "recognized", guard);
+  }
 });
