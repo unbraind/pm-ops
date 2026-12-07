@@ -1091,9 +1091,14 @@ test("actual protected-PR request shell exits while CI is pending and never read
 });
 
 test("initial PR creation resumes only the exact owned head after an interrupted push", async () => {
-  for (const defect of ["", "older closed PR", "foreign head", "missing stamp", "foreign committer", "existing PR", "ref moved", "ref missing", "published tag"]) await withAdapter(async f => {
+  for (const defect of [
+    "", "older closed PR", "foreign head", "missing stamp", "foreign committer", "existing PR", "ref moved", "ref missing", "published tag",
+    "earlier retirement", "later retirement for another tag", "later retirement",
+  ]) await withAdapter(async f => {
     const { c, root } = f;
-    const priorPrs = defect === "existing PR" ? [f.pr] : defect === "older closed PR" ? [{ ...f.pr, head: { ...f.pr.head, sha: "d".repeat(40) } }] : [];
+    const olderPr = { ...f.pr, number: 31, body: "Prior release PR", merged: false, merge_commit_sha: null,
+      head: { ...f.pr.head, sha: "d".repeat(40) } };
+    const priorPrs = defect === "existing PR" ? [f.pr] : defect === "older closed PR" || defect.includes("retirement") ? [olderPr] : [];
     await runReleaseContinuation("stamp");
     const branch = f.pr.head.ref, ref = "refs/heads/" + branch;
     const shared = parse(readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8"));
@@ -1106,7 +1111,20 @@ test("initial PR creation resumes only the exact owned head after an interrupted
       sha: c.headSha, parents: [{ sha: c.baseSha }], author: { login: bot }, committer: { login: defect === "foreign committer" ? "human" : bot },
       commit: { author: identity, committer: identity, message: `Release package ${c.tag}` },
     }] };
+    const previous = { ...f.receipt, candidate: { ...c, headSha: olderPr.head.sha,
+      ...(defect === "later retirement for another tag" ? { version: "2026.11.5", tag: "v2026.11.05" } : {}) } };
+    const journal = defect.includes("retirement") ? [{
+      user: { login: bot },
+      created_at: defect === "earlier retirement" ? "2026-11-06T02:59:59Z" : "2026-11-06T03:00:01Z",
+      body: retiredCandidateBody(previous, `Retired unpublished release ${previous.candidate.tag} at the operator's explicit request.`),
+    }] : [];
+    const failedOperator = { ...f.run, id: 87, event: "workflow_dispatch", conclusion: "failure", run_started_at: "2026-11-06T03:30:00Z" };
     const responses = {
+      "pulls/31": olderPr,
+      "issues/31/comments?per_page=100&page=1": journal,
+      "actions/runs/87/artifacts?per_page=100&page=1": { artifacts: [{
+        name: "pm-ops-release-retirement-v1-1", expired: false, workflow_run: { id: 87, head_sha: c.baseSha },
+      }] },
       [`compare/${c.baseSha}...${c.headSha}?per_page=100&page=1`]: comparison,
       [`compare/${c.baseSha}...${"d".repeat(40)}?per_page=100&page=1`]: null,
       [`contents/.github/pm-release-candidate.json?ref=${c.headSha}`]: defect === "missing stamp" ? null : { encoding: "base64", content: stamp },
@@ -1128,7 +1146,7 @@ test("initial PR creation resumes only the exact owned head after an interrupted
         if (init.method !== "GET") throw new Error("Unexpected synthetic write");
         const path = String(input).replace("https://api.github.com/repos/${c.repository}/", "");
         const data = path.startsWith("pulls?") ? ${JSON.stringify(priorPrs)}
-          : path.startsWith("actions/workflows/") ? { workflow_runs: [] }
+          : path.startsWith("actions/workflows/") ? { workflow_runs: ${JSON.stringify(defect.includes("retirement") ? [failedOperator] : [])} }
           : path.startsWith("git/ref/tags/") ? responses[path] ?? null : responses[path];
         if (data === undefined) throw new Error("Unexpected synthetic read: " + path);
         return new Response(JSON.stringify(data), { status: data === null ? 404 : 200 });
@@ -1174,9 +1192,11 @@ exec "$FIXTURE_NODE" --import "$RELEASE_FIXTURE/transport.mjs" "$@"
     writeFileSync(join(root, "allow-create"), "");
     process.env.GITHUB_RUN_ATTEMPT = "2";
     const second = run();
-    if (defect && defect !== "older closed PR") {
+    if (!["", "older closed PR", "earlier retirement", "later retirement for another tag"].includes(defect)) {
       assert.notEqual(second.status, 0, defect);
-      assert.match(second.stderr, /Unverified retired release branch/, defect);
+      assert.match(second.stderr, defect === "later retirement"
+        ? /Initial release preparation predates a verified retirement for this release tag/
+        : /Unverified retired release branch/, defect);
       assert.equal(readFileSync(join(root, "pushes"), "utf8").trim().split("\n").length, 1, defect);
       assert.equal(readFileSync(join(root, "creates"), "utf8").trim().split("\n").length, 1, defect);
       assert.equal(readFileSync(join(root, "output"), "utf8"), "", defect);
@@ -2376,6 +2396,7 @@ test("receipt transition matrix enumerates exact initial PR resumption", () => {
         const expected = JSON.stringify(eligible) === JSON.stringify([head, head, base, true, false, false, false]);
         const decision = decideReceiptTransition([], request);
         assert.equal(decision.kind, expected ? "allow" : "refuse", JSON.stringify(request));
+        if (decision.kind === "refuse") assert.equal(decision.code, beforeRetirement ? "later-retirement" : undefined, JSON.stringify(request));
         if (decision.kind === "allow") admitted++;
       }
   assert.equal(admitted, 1);

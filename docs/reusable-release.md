@@ -487,7 +487,8 @@ can reuse a retired branch only under its exact head lease. If the initial
 push succeeded but creating the PR failed, rerun the failed request job against
 the same prepared artifact. The branch must still point to the exact prepared
 head, with its matching preparation stamp and release commit, and no open PR
-on the ref or historical PR at that head.
+on the ref or historical PR at that head. A verified retirement for the
+same release tag that postdates the prepared commit still blocks the retry.
 
 | Release action | Required evidence |
 | --- | --- |

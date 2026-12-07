@@ -471,13 +471,19 @@ export interface ReceiptTransitionFacts {
 
 const retirementNotConfirmed = "Release receipt retirement was not confirmed before closure";
 
+type InitialBranchRequest = { operation: "initial-branch"; head: string; expectedHead: string; liveHead: string | undefined;
+  preparedBase: string; liveBase: string | undefined; preparationMatches: boolean; hasPullRequest: boolean;
+  tagExists: boolean; beforeRetirement: boolean };
+
+type InitialBranchTransition =
+  | { kind: "allow" }
+  | { kind: "refuse"; reason: string; code?: "later-retirement" };
+
 type ReceiptTransitionRequest =
   | { operation: "probe"; operator: boolean }
   | { operation: "retired-branch"; branch: string; head: string; verifiedRetirement: boolean;
       botReleaseCommits: boolean; commitCount: number; mainAncestor: boolean; tagExists: boolean; beforeRetirement: boolean }
-  | { operation: "initial-branch"; head: string; expectedHead: string; liveHead: string | undefined;
-      preparedBase: string; liveBase: string | undefined; preparationMatches: boolean; hasPullRequest: boolean;
-      tagExists: boolean; beforeRetirement: boolean }
+  | InitialBranchRequest
   | { operation: "diagnose-squash"; state: string; checks: readonly string[]; squashAllowed: boolean | undefined }
   | { operation: "recover-expired-artifact"; currentMain: boolean; reason: string }
   | { operation: "retire"; reason: string; requireExpiredLease?: boolean; mainAdvanced?: boolean }
@@ -488,22 +494,27 @@ type ReceiptTransitionRequest =
 
 type ReceiptTransition =
   | { kind: "leader"; number: number }
-  | { kind: "allow" }
+  | InitialBranchTransition
   | { kind: "archive"; branch: string; head: string }
   | { kind: "retire"; targets: { number: number; reason: string; expiredLease: boolean }[] }
-  | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push" | "settling"; freshPreparation?: boolean }
-  | { kind: "refuse"; reason: string };
+  | { kind: "hold"; reason: "no-receipt" | "stale-trigger" | "staged-push" | "settling"; freshPreparation?: boolean };
 
 /** An open or merged intent still owns its exact release head. */
 function hasActiveReceiptAtHead(receipts: readonly ReceiptTransitionFacts[], head: string): boolean {
   return receipts.some(receipt => receipt.head === head && (receipt.state === "open" || receipt.state === "merged"));
 }
 
+/** Narrow initial-branch decisions to admission or a typed refusal. */
+export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: InitialBranchRequest): InitialBranchTransition;
 /** Apply the receipt transition matrix without remote reads or mutations. */
+export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition;
 export function decideReceiptTransition(receipts: readonly ReceiptTransitionFacts[], request: ReceiptTransitionRequest): ReceiptTransition {
   if (request.operation === "initial-branch") {
+    if (request.beforeRetirement) {
+      return { kind: "refuse", code: "later-retirement", reason: "Initial release preparation predates a verified retirement for this release tag" };
+    }
     return request.head === request.expectedHead && request.liveHead === request.head && request.liveBase === request.preparedBase
-      && request.preparationMatches && !request.hasPullRequest && !request.tagExists && !request.beforeRetirement
+      && request.preparationMatches && !request.hasPullRequest && !request.tagExists
       ? { kind: "allow" } : { kind: "refuse", reason: "Initial release branch does not match an unretired preparation without a PR" };
   }
 
@@ -728,8 +739,9 @@ async function retiredBranchBody(pr: RestPr, repository: string, api: ReleaseApi
 }
 
 /** Read the full state of each owned PR for this branch, including merged PRs. */
-async function releaseBranchPrs(repository: string, branch: string, api: ReleaseApi, head?: string): Promise<RestPr[]> {
-  const summaries = await pages<RestPr>(api, `repos/${repository}/pulls?state=all&base=main&head=${repository.split("/")[0]}:${branch}`);
+async function releaseBranchPrs(repository: string, branch: string, api: ReleaseApi,
+  { head, inventory }: { head?: string; inventory?: readonly RestPr[] } = {}): Promise<RestPr[]> {
+  const summaries = inventory ?? await pages<RestPr>(api, `repos/${repository}/pulls?state=all&base=main&head=${repository.split("/")[0]}:${branch}`);
   const prs: RestPr[] = [];
   for (const summary of summaries) {
     if (!ownsContinuationPr(identity(summary), repository, "main") || summary.head.ref !== branch || (head && summary.head.sha !== head)) continue;
@@ -968,11 +980,12 @@ async function admitInitialBranch(repository: string, workflow: string, branch: 
   const hasPullRequest = prs.some(pr => pr.state !== "closed" || pr.head?.sha === head || typeof pr.head?.sha !== "string");
   const tagExists = await releaseTagExists(repository, candidate.tag, api);
   const beforeRetirement = preparationMatches && !hasPullRequest && !tagExists
-    && await hasLaterBranchRetirement([], repository, workflow, candidate.tag, { branch, head }, history.newestCommit, api);
+    && await hasLaterBranchRetirement(await releaseBranchPrs(repository, branch, api, { inventory: prs }),
+      repository, workflow, candidate.tag, { branch, head }, history.newestCommit, api);
   const liveRef = async (ref: string) => (await api(`${repo}/git/ref/heads/${ref}`) as { object?: { sha: string } } | null)?.object?.sha;
   const decision = decideReceiptTransition([], { operation: "initial-branch", head, expectedHead, preparedBase: main,
     liveHead: await liveRef(branch), liveBase: await liveRef("main"), preparationMatches, hasPullRequest, tagExists, beforeRetirement });
-  if (decision.kind !== "allow") throw new Error("Initial release branch resumption was not admitted");
+  if (decision.kind === "refuse") throw new Error(decision.reason, { cause: decision });
   return decision.kind;
 }
 
@@ -992,7 +1005,7 @@ async function admitRetiredBranch(repository: string, workflow: string, branch: 
         || (await readRef("refs/heads/main"))?.object?.sha !== main) {
         throw new Error("Release branch, main or publication evidence changed before removal");
       }
-      const live = await releaseBranchPrs(repository, branch, api, head);
+      const live = await releaseBranchPrs(repository, branch, api, { head });
       if (hasActiveReceiptAtHead(live.map(receiptTransitionFacts), head)) {
         throw new Error("An owned open or merged release PR points to the archived head");
       }
