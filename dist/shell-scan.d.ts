@@ -136,6 +136,8 @@ export declare function tokenizeCommandsWithSpans(text: string, depth?: number):
 export declare function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefined;
 /** Read literal shell builtins with their own arguments through shell-only wrappers. */
 export declare function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Classify exec before peeling the wrapper or interpreting the program it would run. */
+export declare function releaseShellExec(words: ShellCommand): "replace" | "redirects" | undefined;
 /** Recognize commands that can stop the current shell or script. */
 export declare function releaseShellTerminator(words: ShellCommand): "exit" | "return" | "exec" | undefined;
 /** Whether the shell performs redirects without invoking an executable. */
@@ -148,10 +150,16 @@ export declare function recordBraceExpansion(word: ShellToken, unquoted: string)
 export declare function hasBraceExpansion(word: ShellToken): boolean;
 /** Whether the shell may expand one option operand into several argv entries. */
 export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
-/** Whether the command no longer writes to inherited stdout. */
-export declare function redirectsShellStdout(words: ShellCommand): boolean;
-/** Whether the command no longer reads from inherited stdin. */
-export declare function redirectsShellStdin(words: ShellCommand): boolean;
+/** Destination of a descriptor relative to the shell's original streams. */
+type ShellStream = number | "file" | "unavailable" | "unknown";
+/** Descriptor edits relative to the streams inherited by the shell. */
+export type ShellDescriptors = ReadonlyMap<number, ShellStream>;
+/** Read a descriptor, assuming only the three standard streams begin open. */
+export declare function shellStream(descriptors: ShellDescriptors, fd: number): ShellStream;
+/** Apply redirections left to right, or return no state if a redirect may fail. */
+export declare function redirectShellDescriptors(words: ShellCommand, inherited: ShellDescriptors): ShellDescriptors | undefined;
+/** Keep only descriptor facts that agree on both paths of a conditional exec. */
+export declare function joinShellDescriptors(before: ShellDescriptors, after: ShellDescriptors): ShellDescriptors;
 /** Read the shell mode from an executable command, including shell builtin wrappers. */
 export declare function unsupportedShellSemantics(words: ShellCommand, evaluatorShell?: string): string | undefined;
 /** Check for a literal pipefail operand at a set option boundary. */

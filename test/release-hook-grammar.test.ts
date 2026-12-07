@@ -4573,6 +4573,94 @@ function assertOptionalNotes(prefix: string, accepted: boolean): void {
     && error.offset === source.lastIndexOf("npm") && /missing optional renderer/.test(error.message));
 }
 
+const releaseEffectCases = [
+  ["redirect", "unquoted file destination", '>$DEST', false],
+  ["redirect", "double quoted expansion", '>"$DEST"', false],
+  ["redirect", "single quoted destination", ">'$DEST'", true],
+  ["redirect", "escaped destination", String.raw`>\$DEST`, true],
+  ["redirect", "partially quoted expansion", '>prefix"$DEST"', false],
+  ["redirect", "unquoted glob destination", '>[ab]*', false],
+  ["redirect", "quoted glob destination", '> "[ab]*"', true],
+  ["redirect", "empty file destination", '> ""', false],
+  ["replace", "unquoted wrapper with no child", "builtin exec env MODE=1", false],
+  ["replace", "quoted builtin and wrapper", 'builtin "exec" -- "env" MODE=1', false],
+  ["replace", "escaped exec and partially quoted wrapper", String.raw`command -p \exec e"n"v MODE=1`, false],
+  ["replace", "exec option with an attached operand", "exec -aalias env MODE=1", false],
+  ["replace", "exec option with a separate operand", "exec -la alias env MODE=1", false],
+  ["replace", "exec with an empty command name", 'exec ""', false],
+  ["replace", "unresolved exec argv", "exec $EXEC_OPTIONS", false],
+  ["replace", "invalid exec option", "exec -z", false],
+  ["replace", "missing exec name operand", "exec -a", false],
+  ["replace", "name operand may split", "exec -a $NAME", false],
+  ["replace", "wrapper that does not invoke a shell builtin", "env exec", true],
+  ["persist", "unquoted", "exec >/dev/null", false],
+  ["persist", "quoted", 'command -- "exec" >"/dev/null"', false],
+  ["persist", "escaped", String.raw`\exec > /dev/nu\ll`, false],
+  ["persist", "partially quoted, no command", 'e"x"ec -- >/dev/nu"ll"', false],
+  ["persist", "option with name but no command", 'exec -la "name" >/dev/null', false],
+  ["persist", "unrelated descriptor", "exec 3>/dev/null", true],
+  ["persist", "local redirect on builtin wrapper", "builtin exec >/dev/null", true],
+  ["persist", "restore saved stdout in a later exec", "exec 3>&1 >/dev/null; exec 1>&3-", true],
+  ["persist", "hidden stdout restored for one command", "exec 3>&1 >/dev/null; " + visibleGenerator + " 1>&3", true],
+] as const;
+
+/** Place a literal script in an evaluator without changing its inner quoting. */
+function releaseEffectEvaluator(name: string, body: string): string {
+  return name + " '" + body.replaceAll("'", "'\\''") + "'";
+}
+
+for (const [effect, spelling, snippet, visible] of releaseEffectCases) {
+  test(`#391 ${effect}: ${spelling}`, () => {
+    if (effect === "redirect") {
+      const generator = visibleGenerator + " 3>&1 " + snippet + " 1>&3";
+      assertOptionalNotes(generator, visible);
+      assertOptionalNotes(releaseEffectEvaluator("bash -c", "true 3>&1 " + snippet + " 1>&3") + "; " + visibleGenerator, true);
+      return;
+    }
+    if (effect === "replace") {
+      const source = snippet + "; node notes.mjs";
+      if (visible) assert.equal(includeEmptyCustomHook(source, new Map()), source + " --include-empty");
+      else assert.throws(() => includeEmptyCustomHook(source, new Map()), /exec replaces the shell/);
+      assertOptionalNotes(releaseEffectEvaluator("bash -c", snippet) + "; " + visibleGenerator, true);
+      return;
+    }
+    const rendersInsideSnippet = snippet.includes(visibleGenerator);
+    const tail = rendersInsideSnippet ? "" : "; " + visibleGenerator;
+    const relay = "if " + snippet + tail + "; then :; fi";
+    const source = "npm run relay; " + missingOptional;
+    const prepare = () => includeEmptyCustomHook(source, new Map([["relay", relay]]), true);
+    if (visible) assert.equal(prepare(), source);
+    else assert.throws(prepare, error => error instanceof ReleaseShellSubsetError && error.kind === "control"
+      && /missing optional renderer/.test(error.message));
+    if (!rendersInsideSnippet) assertOptionalNotes(releaseEffectEvaluator("bash -c", snippet) + "; " + visibleGenerator, true);
+  });
+}
+
+test("#391 same-shell evaluator cannot hide persistent exec effects", () => {
+  for (const [snippet, kind] of [["exec >/dev/null", "redirect"], ["builtin exec env MODE=1", "control"]] as const) {
+    const prefix = releaseEffectEvaluator("eval", releaseEffectEvaluator("eval", snippet));
+    const source = prefix + "; " + visibleGenerator + "; " + missingOptional;
+    assert.throws(() => includeEmptyCustomHook(source, new Map(), true), error => error instanceof ReleaseShellSubsetError
+      && error.kind === kind && /shell evaluator body/.test(error.message));
+  }
+});
+
+test("#391 persistent exec accounts for skipped paths and shell boundaries", () => {
+  for (const prefix of ["test -f marker && exec >/dev/null", "if test -f marker; then exec >/dev/null; fi",
+    "exec >\"$DEST\"", "exec 1>&-"]) assertOptionalNotes(prefix + "; " + visibleGenerator, false);
+  for (const prefix of ["test -f marker && exec 3>/dev/null", "(exec >/dev/null)",
+    "bash -c 'eval \"exec >/dev/null\"'", "command exec -a name 3>/dev/null",
+    'exec -a "$NAME" 3>/dev/null']) assertOptionalNotes(prefix + "; " + visibleGenerator, true);
+  assertOptionalNotes("exec 3>&1; test -f marker && exec >/dev/null; " + visibleGenerator + " 1>&3", true);
+  assertOptionalNotes("exec 3>&1 >/dev/null; " + visibleGenerator + " | head 1>&3", true);
+  assertOptionalNotes("exec >/dev/null; " + visibleGenerator + " | head", false);
+  assert.throws(() => includeEmptyCustomHook("(exec >/dev/null; " + visibleGenerator + "; :); " + missingOptional,
+    new Map(), true), /Shell grouping or substitution/);
+  const group = "{ { exec 3>&1; }; } >/dev/null; " + visibleGenerator + " 1>&3; " + missingOptional;
+  assert.throws(() => includeEmptyCustomHook(group, new Map(), true), error => error instanceof ReleaseShellSubsetError
+    && error.kind === "redirect" && /persistent exec inside a redirected group/.test(error.message));
+});
+
 const subsetSpellings = {
   command: { allows: ["true", "LEVEL=info command -v node"] },
   list: { allows: ["test -f marker && echo ready || echo pending; true", "echo rea\\\ndy\ntrue"] },

@@ -65,7 +65,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly redirect: {
         readonly syntax: "Simple file and descriptor redirects";
-        readonly policy: "Supported with a classified destination. Descriptor duplications follow earlier redirects. A move onto itself preserves the stream. A copy from a closed or unproved descriptor cannot prove notes output. A hook cannot rely on an unresolved redirect-only command.";
+        readonly policy: "Supported with a classified destination. An unresolved file destination or a copy from a closed or unproved descriptor prevents notes output proof even if a later redirect restores stdout. Duplications follow earlier redirects. A move onto itself preserves the stream. An unresolved redirect-only command and persistent exec inside a redirected group are refused.";
     };
     readonly word: {
         readonly syntax: "Literal, escaped, single-quoted and double-quoted words";
@@ -81,7 +81,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly control: {
         readonly syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages";
-        readonly policy: "Supported where the release reader can establish control flow. The initial if condition runs before branch selection. Exit, return and exec with a command can stop later commands in the same shell. A notes renderer that may be skipped is not proof of output.";
+        readonly policy: "Supported where the release reader can establish control flow. The initial if condition runs before branch selection. Exit, return and exec with a command can stop later commands in the same shell, even when the exec operand is a wrapper with no child. Commandless exec changes descriptors for subsequent commands in the same shell. A notes renderer that may be skipped is not proof of output.";
     };
     readonly conditional: {
         readonly syntax: "Bash [[ expression ]] tests, including the =~ regex operand";
@@ -89,7 +89,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly evaluator: {
         readonly syntax: "Literal eval or shell -c bodies";
-        readonly policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused.";
+        readonly policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. An eval body in the hook shell cannot replace that shell with exec or change its persistent descriptors. Unresolved or unsupported evaluator arguments are refused.";
     };
     readonly braceExpansion: {
         readonly syntax: "Unquoted brace expansion, including nested groups or empty alternatives";

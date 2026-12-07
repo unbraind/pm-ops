@@ -6,8 +6,9 @@
 import { basename } from "node:path";
 import {
   commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection,
-  hasBraceExpansion, recordBraceExpansion, redirectsShellStdin, redirectsShellStdout, releaseHookConstructProblem, releaseShellTerminator, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin,
-  type ShellCommand, type ShellToken, type ShellTokenSpan,
+  hasBraceExpansion, joinShellDescriptors, recordBraceExpansion, redirectShellDescriptors, releaseHookConstructProblem, releaseShellBuiltin, releaseShellExec, releaseShellTerminator,
+  shellExpansionSplits, shellStream, unsupportedShellSemantics, unwrapShellBuiltin,
+  type ShellCommand, type ShellDescriptors, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 
 import {
@@ -52,22 +53,52 @@ const compoundCloser = new Map([
 ]);
 const compoundEndings = new Set(compoundCloser.values());
 
+/** Apply local and persistent redirects in execution order before tracing pipeline output. */
+function releaseDescriptorStates(commands: readonly ShellCommand[], unconditional?: ReadonlySet<ShellCommand>) {
+  const states = new Map<ShellCommand, ShellDescriptors | undefined>();
+  let inherited: ShellDescriptors | undefined = new Map();
+  let incomingPipe = false;
+  for (const words of commands) {
+    const outgoingPipe = followingReleaseOperator(words) === "pipe";
+    let before: ShellDescriptors | undefined = inherited;
+    if (before && (incomingPipe || outgoingPipe)) {
+      const stage: Map<number, ReturnType<typeof shellStream>> = new Map(before);
+      if (incomingPipe) stage.set(0, 0);
+      if (outgoingPipe) stage.set(1, 1);
+      before = stage;
+    }
+    const hasRedirect = words.some(shellRedirection);
+    const after: ShellDescriptors | undefined = before && hasRedirect ? redirectShellDescriptors(words, before) : before;
+    states.set(words, after);
+    if (inherited && hasRedirect && !isIsolatedReleaseCommand(words) && releaseShellExec(words) === "redirects") {
+      unconditional ??= unconditionalReleaseCommands(commands);
+      inherited = !after || unconditional.has(words) ? after : joinShellDescriptors(inherited, after);
+    }
+    incomingPipe = outgoingPipe;
+  }
+  return states;
+}
+
 /** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
-export function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand> {
+export function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[], unconditional?: ReadonlySet<ShellCommand>): ReadonlySet<ShellCommand> {
+  const states = releaseDescriptorStates(commands, unconditional);
   const hidden = new Set<ShellCommand>();
   const compounds: Array<{ end: string; hidden: boolean }> = [];
   let hiddenPipeline = false;
   let inputRedirected = false;
   for (let index = commands.length - 1; index >= 0; index--) {
     const words = commands[index];
-    hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && (hiddenPipeline || inputRedirected));
-    inputRedirected = redirectsShellStdin(words);
+    const descriptors = states.get(words);
+    const disconnectedPipe: boolean = followingReleaseOperator(words) === "pipe" && (hiddenPipeline || inputRedirected);
+    hiddenPipeline = !descriptors || shellStream(descriptors, 1) !== 1 || disconnectedPipe;
+    inputRedirected = !descriptors || shellStream(descriptors, 0) !== 0;
     const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
       .map(word => word.value).reverse();
     if (hiddenPipeline || compounds.at(-1)?.hidden) hidden.add(words);
     for (const control of controls) {
       if (compoundEndings.has(control)) {
-        compounds.push({ end: control, hidden: hiddenPipeline || compounds.at(-1)?.hidden === true });
+        const redirected = hiddenPipeline && words.some(shellRedirection);
+        compounds.push({ end: control, hidden: redirected || disconnectedPipe || compounds.at(-1)?.hidden === true });
       } else if (compounds.length > 0 && compoundCloser.get(control) === compounds.at(-1)!.end) compounds.pop();
     }
   }
@@ -418,13 +449,14 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   return { commands, spans, heredocBodies };
 }
 
-/** Find a redirect anywhere inside or attached to a compound pipeline stage. */
-function groupedPipelineRedirect(commands: readonly ShellCommand[]) {
-  const groups: { closes: string; downstream: boolean; redirect?: ShellToken }[] = [];
+/** Find compound redirects whose interaction with a pipeline or persistent exec needs a script. */
+function groupedRedirectProblem(commands: readonly ShellCommand[]) {
+  const groups: { closes: string; downstream: boolean; redirect?: ShellToken; persistent?: ShellToken }[] = [];
   let previousPipe = false;
   for (const words of commands) {
     const pipe = followingReleaseOperator(words) === "pipe";
     const redirect = words.find(shellRedirection);
+    const persistent = redirect && !isIsolatedReleaseCommand(words) && releaseShellExec(words) === "redirects" ? redirect : undefined;
     if (groups.length && redirect) groups.at(-1)!.redirect ??= redirect;
     for (const word of words) {
       const edges = parenthesisEdges.get(word) ?? (word.releaseKeyword || word === words[0] && isReleaseIterationHeader(words) ? [word.value] : []);
@@ -435,11 +467,19 @@ function groupedPipelineRedirect(commands: readonly ShellCommand[]) {
           const closed = groups.pop()!;
           const target = closed.redirect ?? redirect;
           if (!target) continue;
-          if (pipe || closed.downstream) return { words, target };
-          if (groups.length) groups.at(-1)!.redirect ??= target;
+          if (pipe || closed.downstream) return { kind: "groupedPipelineRedirect", construct: "redirect in a grouped pipeline stage", words, target } as const;
+          if (redirect && closed.persistent) {
+            return { kind: "redirect", construct: "persistent exec inside a redirected group", words, target: redirect } as const;
+          }
+          const enclosing = groups.at(-1);
+          if (enclosing) {
+            enclosing.redirect ??= target;
+            enclosing.persistent ??= closed.persistent;
+          }
         }
       }
     }
+    if (persistent && groups.length) groups.at(-1)!.persistent ??= persistent;
     previousPipe = pipe;
   }
 }
@@ -455,6 +495,7 @@ function literalEvaluator(words: ShellCommand, enclosingShell?: string) {
     return {
       anchor: body[0] ?? program,
       shell: enclosingShell ?? "an unverified caller",
+      inline: releaseShellBuiltin(words)?.[0].value === "eval",
       body: body.some(word => word.unresolved || hasBraceExpansion(word)) || body[0]?.value.startsWith("-")
         ? undefined : body.map(word => word.value).join(" "),
     };
@@ -509,6 +550,7 @@ interface ReleaseForwardedWords {
 export function inspectReleaseHookSubset(
   parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit,
   relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0, evaluatorShell?: string,
+  sharesHookShell = true,
 ): { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError } | undefined {
   const { commands, spans } = parsed;
   const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
@@ -523,8 +565,8 @@ export function inspectReleaseHookSubset(
   const existing = audit !== "manifest" && releaseHookConstructProblem(commands, source, spans, hook, scope, participates);
   if (existing) return refuse(existing.kind, existing.construct, existing.words);
   if (!commands.some(participates)) return undefined;
-  const grouped = groupedPipelineRedirect(commands);
-  if (grouped) return refuse("groupedPipelineRedirect", "redirect in a grouped pipeline stage", grouped.words, grouped.target);
+  const grouped = groupedRedirectProblem(commands);
+  if (grouped) return refuse(grouped.kind, grouped.construct, grouped.words, grouped.target);
   for (const words of commands) {
     for (const token of words) {
       if (hasBraceExpansion(token)) return refuse("braceExpansion", "unquoted brace expansion in shell options or operands", words, token);
@@ -536,6 +578,11 @@ export function inspectReleaseHookSubset(
       if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }
     const command = effective(words);
+    if (audit === "hook" && depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
+      const exec = releaseShellExec(command);
+      if (exec === "replace") return refuse("control", "exec replaces the shell", words);
+      if (exec === "redirects" && command.some(shellRedirection)) return refuse("redirect", "persistent exec redirection", words);
+    }
     const mode = unsupportedShellSemantics(command, evaluatorShell);
     if (mode) return refuse("shellMode", mode, words, unwrapShellBuiltin(command)?.[0]);
     const evaluator = literalEvaluator(command, evaluatorShell);
@@ -543,7 +590,8 @@ export function inspectReleaseHookSubset(
     if (evaluator.mode) return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
     const body = evaluator.body;
     if (body === undefined || depth >= 8) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
-    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell);
+    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell,
+      sharesHookShell && evaluator.inline === true && !isIsolatedReleaseCommand(words));
     if (nested) return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
   }
   return undefined;

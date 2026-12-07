@@ -5,7 +5,7 @@ export declare function releaseOutputProducer(command: ShellCommand): ShellComma
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
 export declare function followingReleaseOperator(command: ShellCommand): "and" | "or" | "pipe" | undefined;
 /** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
-export declare function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
+export declare function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[], unconditional?: ReadonlySet<ShellCommand>): ReadonlySet<ShellCommand>;
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export declare function isIsolatedReleaseCommand(words: ShellCommand): boolean;
 /** Whether the command belongs to the condition list of a while or until loop. */
@@ -44,7 +44,7 @@ interface ReleaseForwardedWords {
     args: readonly ShellToken[];
 }
 /** The one decision point for the supported release-shell subset. */
-export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number, evaluatorShell?: string): {
+export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number, evaluatorShell?: string, sharesHookShell?: boolean): {
     words: ShellCommand;
     problem: string;
     refusal: ReleaseShellSubsetError;
