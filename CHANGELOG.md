@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Fixed
-
-- Retire unused lightweight release tags at the protected merge and retry tag reads after creation ([#400](https://github.com/unbraind/pm-ops/issues/400)).
-
 ### Dependencies
 
 - Bump the dependencies group with 2 updates ([#385](https://github.com/unbraind/pm-ops/pull/385))
