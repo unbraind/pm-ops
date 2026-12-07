@@ -1,8 +1,116 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { compileFunction } from "node:vm";
 import test from "node:test";
 import { parse } from "yaml";
+import { npmNopt, npmOptionTypes, npmRoot, npmShorthands, npxFrontend, parseNpmArgv } from "./npm-argv.ts";
 import { assertNoNpmInstalls, assertPinnedNpmBootstrap, npmInstalls } from "./npm-bootstrap-contract.ts";
+
+const indexed = (words: string[]) => words.map((value, argumentIndex) => ({ value, argumentIndex }));
+
+/** Read the actual npx frontend without starting npm, touching config files or installing packages. */
+const npxFile = join(npmRoot, "bin/npx-cli.js");
+const runNpx = compileFunction(readFileSync(npxFile, "utf8"), ["require", "process", "console"]);
+const fromNpx = createRequire(npxFile);
+function upstreamNpx(args: string[]): string[] {
+  const proc = { argv: ["node", npxFile, ...args] };
+  const requireStub = (name: string) => {
+    if (name === "../lib/cli.js") return () => {};
+    assert.equal(name, "@npmcli/config/lib/definitions");
+    return fromNpx(name) as unknown;
+  };
+  runNpx(Object.assign(requireStub, { resolve: fromNpx.resolve }), proc, { error: () => {} });
+  return proc.argv.slice(2);
+}
+
+test("generated npm options, aliases and groups agree with the pinned CLI across the npx boundary", context => {
+  // Any config option can change which word becomes the acquisition target.
+  // Include all definitions, not only the flags read directly by npm exec.
+  const canonical = Object.keys(npmOptionTypes).flatMap(name => ["--" + name, "--no-" + name]);
+  const aliases = Object.keys(npmShorthands);
+  const singles = aliases.filter(name => name.length === 1);
+  const groups = singles.flatMap(left => singles.map(right => "-" + left + right));
+  const options = new Set([
+    ...canonical, ...aliases.map(name => (name.length === 1 ? "-" : "--") + name), ...groups,
+    "--no-install", "--node-arg", "--npm", "--always-spawn", "--ignore-existing", "--shell-auto-fallback",
+  ]);
+  let cases = 0;
+  for (const option of options) {
+    for (const form of [[option], ...["true", "false", "null", "fixture"].flatMap(value =>
+      [[option + "=" + value], [option, value]])]) {
+      for (const [program, args, frontend] of [
+        ["npm", [...form, "exec", "fixture"], false],
+        ["npm", ["exec", "fixture", ...form], false],
+        ["npx", [...form, "fixture", "child"], true],
+        ["npx", ["fixture", ...form], false],
+        ["npx", ["--no-install", "--", "fixture", ...form], false],
+      ] as const) {
+        const input = [...args];
+        const expectedArgv = program === "npx" ? upstreamNpx(input) : input;
+        if (frontend && form[0] === "--no-install=false") {
+          // Keep the conservative contract exception explicit in the oracle.
+          assert.equal(expectedArgv[1], "--yes=false");
+          expectedArgv[1] = "--yes=true";
+        }
+        const forwarded = program === "npx" ? npxFrontend(indexed(input)) : indexed(input);
+        const description = JSON.stringify([program, ...input]);
+        if (program === "npx") assert.deepEqual(forwarded.map(arg => arg.value), expectedArgv.slice(1), description);
+        const upstream = npmNopt(npmOptionTypes, npmShorthands, expectedArgv, 0);
+        const parsed = parseNpmArgv(forwarded);
+        assert.deepEqual({
+          positional: parsed.positional.map(arg => arg.value),
+          yes: parsed.yes,
+          packages: parsed.packages,
+          call: parsed.call?.value ?? "",
+        }, {
+          positional: program === "npx" ? upstream.argv.remain.slice(1) : upstream.argv.remain,
+          yes: upstream.yes,
+          packages: upstream.package ?? [],
+          call: upstream.call ?? "",
+        }, description);
+        const acquiring = upstream.argv.remain[0] === "exec" && upstream.yes !== false &&
+          (upstream.argv.remain.length > 1 || (upstream.package?.length ?? 0) > 0);
+        const script = [program, ...input.map(word => JSON.stringify(word))].join(" ");
+        assert.deepEqual(npmInstalls(script), acquiring ? [[program, ...input]] : [], description);
+        cases++;
+      }
+    }
+  }
+  assert.equal(cases, options.size * 45);
+  context.diagnostic(`checked ${cases} argv cases`);
+});
+
+test("npx --no-install=false is not an acquisition veto", () => {
+  assert.deepEqual(upstreamNpx(["--no-install=false", "fixture"]), ["exec", "--yes=false", "--", "fixture"]);
+  assert.deepEqual(npmInstalls("npx --no-install=false fixture"), [["npx", "--no-install=false", "fixture"]]);
+  assertNoNpmInstalls("npx --no-install fixture");
+  assertNoNpmInstalls("npx --no-install=true fixture");
+  assertNoNpmInstalls("npx --no-install fixture --no-install=false");
+});
+
+test("npx leaves grouped -lp for npm rather than requesting a package", () => {
+  assert.deepEqual(npmInstalls("npx --no-install -lp npm ci"), [["npm", "ci"]]);
+  assertNoNpmInstalls("npx --no-install -p fixture");
+  assertNoNpmInstalls("npx --no-install node -lp npm ci");
+});
+
+test("npm exec nullable no-yes aliases do not veto acquisition", () => {
+  for (const alias of ["-n", "--no", "--no-yes"]) {
+    assert.equal(npmInstalls(`npm exec ${alias}=null --package=fixture -- node`).length, 1, alias);
+    assertNoNpmInstalls(`npm exec ${alias} --package=fixture -- node`);
+  }
+});
+
+test("bare npm exec and x install aliases are package targets", () => {
+  for (const verb of ["exec", "x"]) for (const alias of ["ci", "install", "i", "clean-install", "installTest"]) {
+    const script = `npm ${verb} ${alias}`;
+    assert.deepEqual(npmInstalls(script), [["npm", verb, alias]], script);
+    assertNoNpmInstalls(`npm ${verb} --no-yes ${alias}`);
+    assertNoNpmInstalls(`npm run ${alias}`);
+  }
+});
 
 test("npm config options consume operands in long, inline and short forms", () => {
   for (const flag of [
@@ -114,7 +222,7 @@ test("positional package acquisition does not require the exec delimiter", () =>
     }
   }
   for (const verb of ["exec", "x"]) {
-    assertNoNpmInstalls(`npm ${verb} ci`);
+    assertNoNpmInstalls(`npm ${verb} --no-yes ci`);
     for (const args of ["--yes ci", "ci --yes", "ci@latest", "-- ci", "ci arbitrary"]) {
       assert.throws(() => assertNoNpmInstalls(`npm ${verb} ${args}`), /must not install/, args);
     }
@@ -135,7 +243,7 @@ test("npx inserts its child boundary before separate optional values", () => {
     const script = `npx --no-install ${option} ${target} npm ci`;
     assert.deepEqual(npmInstalls(script), [], script);
   }
-  for (const option of ["--no-install", "--no-install=false", "--no-install=true"]) {
+  for (const option of ["--no-install", "--no-install=true"]) {
     assertNoNpmInstalls(`npx ${option} fixture`);
     assert.deepEqual(npmInstalls(`npx ${option} npm ci`), [["npm", "ci"]]);
   }
@@ -237,7 +345,7 @@ test("negated switches preserve attached operands outside their boolean type", (
 test("explicit package requests respect the disabled prompt gate", () => {
   // npm's exec gate refuses every missing spec, explicitly requested or
   // positional, once prompts are disabled; only directory targets stay
-  // acquired because the exec cache links local directories unconditionally.
+  // acquired because exec opts in when it resolves a positional directory.
   for (const runner of ["npm exec", "npm x", "npm --cache=fixture exec"]) {
     for (const option of ["--package fixture", "--package=fixture"]) {
       assertNoNpmInstalls(`${runner} ${option} --no-yes -- node --version`);
@@ -249,6 +357,7 @@ test("explicit package requests respect the disabled prompt gate", () => {
     assertNoNpmInstalls(`npx --no-install ${option} node --version`);
     assertNoNpmInstalls(`npx --no-install ${option}`);
   }
+  assertNoNpmInstalls("npm exec --no-yes --package=./fixture -- node");
   // The gate refuses the request without ever running the child, so an
   // explicit request wrapping a real install still fails the child scan.
   assert.deepEqual(npmInstalls("npm exec --package fixture --no-yes -- npm ci"), [["npm", "ci"]]);
@@ -256,7 +365,7 @@ test("explicit package requests respect the disabled prompt gate", () => {
 });
 
 test("disabling prompts still permits acquisition of npm directory specs", () => {
-  for (const runner of ["npm exec --no-yes --", "npm x --yes=false", "npx --no-install", "npx --no-install=false --"]) {
+  for (const runner of ["npm exec --no-yes --", "npm x --yes=false", "npx --no-install", "npx --no-install=true --"]) {
     for (const target of [".", "..", "./fixture", "../fixture", "fixture/", "nested/path/fixture", "file:fixture", "fixture@./local", "@scope/pkg@file:local"]) {
       const script = `${runner} ${target}`;
       assert.throws(() => assertNoNpmInstalls(script), /must not install/, script);

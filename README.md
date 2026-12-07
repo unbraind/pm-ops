@@ -484,6 +484,12 @@ real Bun verification; missing Bun is an error and the tests are never skipped.
 Install Bun using its [official installation instructions](https://bun.sh/docs/installation).
 Repository CI installs Bun before running these gates.
 
+The bootstrap contract tests also require the npm distribution pinned in
+`package.json#packageManager`. They read its bundled config definitions and
+compare with its real argv parser and npx frontend without installing any
+fixture packages. Use that npm on `PATH` for direct `node --test` runs, or
+invoke the test script through the pinned npm.
+
 `npm run coverage` discovers this repository's executable `.ts` files from
 `coverageGate.sources`, including operational scripts and the launcher template.
 Overlapping roots form a sorted, unique file set, which supplies both the c8

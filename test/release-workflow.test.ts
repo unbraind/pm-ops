@@ -931,16 +931,20 @@ test("npm install and retry guards distinguish every install alias from script a
     const installing = `${prefix} ${alias} pkg`;
     assert.equal(npmInstalls(installing).length, 1, installing);
     assert.equal(vacuousRetryLoops(`for attempt in 1 2; do ${installing}; done`).length, 1, installing);
-    for (const verb of ["run", "run-script", "exec", "x", "view", "help", "config get"]) {
+    for (const verb of ["run", "run-script", "exec --no-yes", "x --no-yes", "view", "help", "config get"]) {
       const script = `${prefix} ${verb} ${alias}`;
       assert.deepEqual(npmInstalls(script), [], script);
       assert.doesNotThrow(() => assertNoNpmInstalls(script), script);
       assert.equal(vacuousRetryLoops(`for attempt in 1 2; do ${script}; done`).length, 0, script);
     }
+    for (const verb of ["exec", "x"]) {
+      const acquiring = `${prefix} ${verb} ${alias}`;
+      assert.throws(() => assertNoNpmInstalls(acquiring), /must not install/, acquiring);
+      assert.equal(vacuousRetryLoops(`for attempt in 1 2; do ${acquiring}; done`).length, 1, acquiring);
+    }
     assert.deepEqual(npmInstalls(`npm --prefix ${alias} run ci`), [], alias);
   }
-  // Package-acquiring exec and x are installs; the same verbs without --package
-  // stay allowed above.
+  // Explicit package requests also count as installs.
   for (const verb of ["exec", "x"]) for (const flag of ["--package", "-p", "--package=pkg", "-p=pkg"]) for (const prefix of ["npm", "npm --location global", "npm -L user", "npm --prefix fixture"]) {
     const acquiring = `${prefix} ${verb} ${flag} pkg`;
     assert.equal(npmInstalls(acquiring).length, 1, acquiring);
