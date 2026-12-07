@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { parse } from "yaml";
 import { auditPublishAttestation } from "../attestation.ts";
+import type { inspectCandidate } from "../scripts/release-continuation.ts";
 import { assertNoNpmInstalls, assertPinnedNpmBootstrap } from "./npm-bootstrap-contract.ts";
 import { requiredFixtureCases } from "./fixture-contracts.ts";
 
@@ -635,9 +636,61 @@ test("release guides describe the executable caller refs and scoped credential",
   }
 });
 
+test("continuation workflow gates use explicit action allowlists", () => {
+  type Action = Awaited<ReturnType<typeof inspectCandidate>>["action"] | "";
+  // Exhaust the runtime's action type, plus the missing output from a no-receipt probe.
+  const auditDecisions = {
+    "": true, pending: true, refresh: true, "wait-refresh": true, publish: true,
+    recover: true, complete: true, stranded: true, retire: true, occupied: true, resume: false,
+  } satisfies Record<Action, boolean>;
+  const verified = "steps.continue.outputs.action";
+  const probed = "needs.reconcile.outputs.action";
+  const publish = `${verified} == 'publish'`;
+  const complete = `${verified} == 'complete'`;
+  const publishOrRecover = `(${publish} || ${verified} == 'recover')`;
+  const published = `(${complete} || (${publishOrRecover} && steps.github_release.outcome == 'success'))`;
+  const resume = `inputs.release-enabled && github.ref == 'refs/heads/main' && ${probed} == 'resume'`;
+  const auditActions = Object.entries(auditDecisions).filter(([, admit]) => admit).map(([action]) => action);
+  const expected = new Map([
+    ["check_resume_heading", resume],
+    ["resume_merged", resume],
+    ["release", "inputs.release-enabled && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v')))"
+      + ` && contains(fromJSON('["publish","recover","complete"]'), ${probed})`],
+    ["release / Check prepared heading day before publication", `${publish} && !inputs.rust`],
+    ["release / Verify npm will accept this workflow's OIDC identity", `${publish} && inputs.npm-publish`],
+    ["release / Publish npm package", `${publishOrRecover} && inputs.npm-publish`],
+    ["release / Install optional hook dependencies", `(${publishOrRecover} && inputs.publish-script != '') || (contains(fromJSON('["publish","recover","complete"]'), ${verified}) && inputs.post-release-script != '')`],
+    ["release / Publish extra targets", `${publishOrRecover} && (!inputs.npm-publish || steps.publish.outcome == 'success')`],
+    ["release / Push release tag", `${publishOrRecover} && steps.extra_publish.outcome == 'success'`],
+    ["release / Post release hook", `success() && ${published} && inputs.post-release-script != ''`],
+    ["release / Complete durable release intent", `!cancelled() && ${published} && (inputs.post-release-script == '' || steps.post_hook.outcome == 'success')`],
+    ["audit", `!cancelled() && inputs.audit-script != '' && contains(fromJSON('${JSON.stringify(auditActions)}'), ${probed})`
+      + " && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success') && (!inputs.reconcile-only || needs.release.result == 'success')"],
+  ]);
+  const observed = new Map<string, string>();
+  for (const [id, job] of Object.entries(workflow.jobs)) {
+    for (const [name, condition] of [[id, job.if] as const, ...job.steps.map(s => [`${id} / ${s.name ?? s.id}`, s.if] as const)]) {
+      if (!condition?.includes(verified) && !condition?.includes(probed)) continue;
+      assert.ok(!observed.has(name), `duplicate continuation gate: ${name}`);
+      observed.set(name, condition.trim().replace(/\s+/g, " "));
+    }
+  }
+  assert.deepEqual([...observed.keys()].sort(), [...expected.keys()].sort());
+  for (const [name, condition] of expected) assert.equal(observed.get(name), condition, name);
+
+  // Simulate the publisher's actual equality predicates with npm publishing on and off.
+  const publisher = observed.get("release / Publish npm package")!;
+  const admitted = [...publisher.matchAll(/steps\.continue\.outputs\.action == '([^']+)'/g)].map(([, action]) => action);
+  for (const action of [...Object.keys(auditDecisions), "unexpected-action"]) {
+    for (const npmPublish of [false, true]) {
+      assert.equal(npmPublish && admitted.includes(action), npmPublish && (action === "publish" || action === "recover"),
+        `publisher with action=${JSON.stringify(action)} and npm-publish=${npmPublish}`);
+    }
+  }
+});
+
 test("publication continues only when trigger, merged main, package version, provenance and tag agree", () => {
   assert.match(step("Revalidate trusted merged candidate").run, /node "\$CONTINUATION_SCRIPT" verify/);
-  for (const name of ["Publish npm package", "Publish extra targets", "Push release tag"]) assert.match(step(name).if!, /steps.continue.outputs.action != 'complete'/);
   assert.equal(workflow.jobs.release.env.TRIGGER_SHA, "${{ github.sha }}");
   assert.deepEqual(workflow.jobs.verify_bun.permissions, { contents: "read" });
   assert.deepEqual(workflow.jobs.recover.permissions, { contents: "write", actions: "read" });
@@ -1055,7 +1108,6 @@ test("completed release recovery executes the journaled hook before retiring int
   assert.match(step("Post release hook").if!, /steps.continue.outputs.action == 'complete'/);
   assert.match(step("Post release hook").run!, /node "\$CONTINUATION_SCRIPT" post-hook/);
   assert.match(step("Complete durable release intent").if!, /steps.post_hook.outcome == 'success'/);
-  assert.match(step("Install optional hook dependencies").if!, /\|\| inputs.post-release-script != ''/);
 });
 
 test("OIDC migration guidance scopes trusted publisher requirements to npm callers", () => {
@@ -1671,7 +1723,6 @@ test("moved-main handoff runs only for an admitted merge and automatic merged re
   assert.equal(workflow.jobs.reconcile.if, reportGate);
   assert.equal(workflow.jobs.alert.if, "failure() && inputs.alert-script != '' && " + reportGate);
   assert.ok(workflow.jobs.alert.needs.includes("resume_merged"));
-  assert.match(workflow.jobs.audit.if, /needs.reconcile.outputs.action != 'resume'/);
   const approval = step("Require caller approval for tag continuation");
   assert.equal(approval.if, "${{ !inputs.release-enabled }}");
   assert.equal(spawnSync("bash", ["-c", approval.run]).status, 1);
