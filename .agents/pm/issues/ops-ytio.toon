@@ -1,0 +1,33 @@
+id: ops-ytio
+title: Classify npm bootstrap glob words and preserve cloned source spans
+description: ""
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#390"
+created_at: "2026-12-07T16:00:57.879Z"
+updated_at: "2026-12-07T16:35:34.694Z"
+author: codex-sol-ops-390
+repro_steps: Scan npm exec calls with an unquoted positional glob or a quoted echo payload ending in /npm.
+expected_result: Treat expandable argv as unresolved and inspect quoted payloads as child shell source.
+comments[7]{created_at,author,text}:
+  "2026-12-07T16:01:23.856Z",codex-sol-ops-390,No imported item matched the issue URL. Add a table covering source-aware expansion and protected argv tokens before changing the scanner.
+  "2026-12-07T16:11:30.458Z",codex-sol-ops-390,Confirmed both issue examples on origin/main at 55353ad. The 15-row quote and evaluator matrix passes with npm 11.21.0. Removing only glob detection fails five rows; losing only clone provenance fails the inline and separate quoted brace-call rows. In both cases the independent revert exits 1 and restoring the fix passes.
+  "2026-12-07T16:12:35.664Z",codex-sol-ops-390,"The linked command using npm 11.21.0 passed all 566 tests with no failures or skips. Build, lint, typecheck and changelog:check passed. The item stays open for exact-head CI and maintainer review."
+  "2026-12-07T16:20:46.512Z",codex-sol-ops-390,"The exact-head review reported two valid follow-ups. A Bash extglob split the call option away from npm argv, and an unmatched opening bracket alone was treated as expansion. Keep extglobs intact in this scanner and require a closing bracket for bracket-only patterns."
+  "2026-12-07T16:24:42.916Z",codex-sol-ops-390,"Both review fixes have independent revert proofs. Disabling extglob token preservation fails three call and evaluator cases. Counting an unmatched or quoted closing bracket as expansion fails two literal cases. The final linked runs passed 574 tests across the workflow and bootstrap files plus 33 scanner tests, with no failures or skips. Build, lint, typecheck and changelog:check passed."
+  "2026-12-07T16:30:35.165Z",codex-sol-ops-390,"The next exact-head review caught a valid mode ambiguity. Bash with extglob off parses command-position ! followed by parentheses as negation of a subshell. Keep the executable body visible in command position, while still keeping negated extglob operands intact within argv."
+  "2026-12-07T16:35:31.646Z",codex-sol-ops-390,"The mode-ambiguity fix passed all 30 spelling cases. Reverting only the command-position distinction fails four negated-subshell cases. The final linked runs passed 581 workflow and bootstrap tests and 33 shared-scanner tests, with no failures or skips. Build, lint and typecheck passed."
+files[4]{path,scope}:
+  release-shell-constructs.ts,project
+  shell-scan.ts,project
+  test/npm-bootstrap-contract.test.ts,project
+  test/npm-bootstrap-contract.ts,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/npm-bootstrap-contract.test.ts test/release-continuation-adapter.test.ts test/release-workflow.test.ts,project,420,codex-sol-ops-390,"2026-12-07T16:08:28.134Z",local_mutation,fix/npm-bootstrap-word-expansion-390
+  node --test test/shell-command-scan.test.ts,project,300,codex-sol-ops-390,"2026-12-07T16:21:27.585Z",local_mutation,fix/npm-bootstrap-word-expansion-390
+docs[1]{path,scope,note}:
+  README.md,project,Pinned npm contract test prerequisites
+github_number: 390
+github_url: "https://github.com/unbraind/pm-ops/issues/390"
+body: ""

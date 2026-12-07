@@ -28,6 +28,8 @@ export declare function isReleaseGroupBrace(brace: string, words: readonly objec
 export declare function isReleaseCompoundStart(words: readonly object[]): boolean;
 /** Preserve lexical spelling before quote removal, including words inside an evaluator. */
 export declare function recordReleaseShellWord(word: object, raw: string): void;
+/** Read the lexical spelling, even when a reconstructed evaluator word has no outer source span. */
+export declare function releaseShellWordSource(word: object): string | undefined;
 /** Classify lexical command prefixes without tracking their execution scopes. */
 export declare function releaseCommandConstructs<Command extends ReadonlyArray<{
     releaseKeyword?: boolean;
