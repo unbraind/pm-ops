@@ -410,13 +410,13 @@ export interface ShellTokenSpan {
  * Words reconstructed from evaluator arguments or decoded escapes may have no
  * direct source span. The commands are still returned for verification.
  */
-export function tokenizeCommandsWithSpans(text: string): {
+export function tokenizeCommandsWithSpans(text: string, depth = 0): {
   commands: ShellCommand[];
   spans: WeakMap<ShellToken, ShellTokenSpan>;
 } {
   const spans = new WeakMap<ShellToken, ShellTokenSpan>();
   const logical = logicalShellSource(text);
-  const commands = scanShellCommands(logical.text, 0, false, undefined, spans);
+  const commands = scanShellCommands(logical.text, depth, false, undefined, spans);
   if (logical.offsets) for (const word of commands.flat()) {
     const span = spans.get(word);
     if (span) spans.set(word, { start: logical.offsets[span.start], end: logical.offsets[span.end] });

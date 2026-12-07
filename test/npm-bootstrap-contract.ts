@@ -1,6 +1,6 @@
 /** Inspect every command in bootstrap steps rather than exempting the whole script. */
 import assert from "node:assert/strict";
-import { commandArguments, commandName, tokenizeCommands, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
+import { commandArguments, commandName, hasBraceExpansion, recordBraceExpansion, shellWordMayExpandToMultiple, tokenizeCommandsWithSpans, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
 
 import { npxFrontend, parseNpmArgv, type NpmArgument } from "./npm-argv.ts";
 
@@ -34,13 +34,53 @@ function isDirectorySpec(target: string): boolean {
     !/^[^/\\]+\/[^/\\]+$/.test(spec);
 }
 
+/**
+ * Mask quoted and escaped text, so only braces the shell can expand remain.
+ * `'echo {a,b}'` masks to `x`, whereas `{echo,npm}' ci'` keeps its brace group.
+ */
+function braceSkeleton(raw: string): string {
+  let skeleton = "";
+  for (let index = 0; index < raw.length; index++) {
+    const character = raw[index];
+    if (character === "\\") { skeleton += "x"; index++; }
+    else if (character === "'") {
+      const close = raw.indexOf("'", index + 1);
+      skeleton += "x"; index = close < 0 ? raw.length : close;
+    } else if (character === '"') {
+      let close = index + 1;
+      while (close < raw.length && raw[close] !== '"') close += raw[close] === "\\" ? 2 : 1;
+      skeleton += "x"; index = close;
+    } else skeleton += character;
+  }
+  return skeleton;
+}
+
+/**
+ * The shared tokenizer dequotes words without recording brace expansion, so
+ * re-check the word's source with quoted text masked. A word without a source
+ * span (rebuilt from an evaluator argument) is checked as if it were unquoted.
+ */
+function mayBraceExpand(token: ShellToken, raw: string | undefined): boolean {
+  if (shellWordMayExpandToMultiple(token)) return true;
+  const probe: ShellToken = { ...token };
+  recordBraceExpansion(probe, raw === undefined ? token.value : braceSkeleton(raw));
+  return hasBraceExpansion(probe);
+}
+
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
-function classifyNpm(program: "npm" | "npx", args: string[]): NpmInvocation {
-  const words = args.map((value, argumentIndex) => ({ value, argumentIndex }));
+function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocation {
   const { positional, yes, packages, call } = parseNpmArgv(program === "npx" ? npxFrontend(words) : words);
   const subcommand = program === "npx" ? "exec" : normalizeSubcommand(positional.shift()?.value ?? "");
   if (subcommand !== "exec" && subcommand !== "x") {
     return { installs: INSTALL_SUBCOMMANDS.has(subcommand) || UPDATE_SUBCOMMANDS.has(subcommand) };
+  }
+
+  // The parsed call is a usage conflict before acquisition or child execution.
+  // An expanded option can consume an otherwise positional word, and a brace
+  // expansion can turn an apparent positional into options, so only a fully
+  // resolved argv with one argument per word proves an early refusal.
+  if (call?.value && positional.length && words.every(word => !word.unresolved)) {
+    return { installs: false };
   }
 
   // npm refuses missing packages only for a literal false. Null (including
@@ -66,7 +106,9 @@ function protectProgram(token: ShellToken, originalWords: Map<ShellToken, string
 }
 
 /** Follow shell wrappers and installed runners to an install or an exec shell payload. */
-function installingCommand(command: ShellCommand, originalWords: Map<ShellToken, string>, depth: number): string[][] {
+function installingCommand(
+  command: ShellCommand, originalWords: Map<ShellToken, string>, depth: number, source: (token: ShellToken) => string | undefined,
+): string[][] {
   let executing = command;
   while (executing.length > 0) {
     const name = commandName(executing);
@@ -85,12 +127,16 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
     if (name !== "npm-check-npm" && name !== "npm-check-npx") return [];
     const program = name === "npm-check-npm" ? "npm" : "npx";
     const words = args.map(token => originalWords.get(token) ?? token.value);
-    const classification = classifyNpm(program, words);
+    // Bash can turn an unquoted `{--a,--b}` into several words, so such a word
+    // is unresolved: it cannot prove the argument boundary or a readable call.
+    const classification = classifyNpm(program, args.map((token, argumentIndex) => ({
+      value: words[argumentIndex], argumentIndex, unresolved: token.unresolved || mayBraceExpand(token, source(token)) || undefined,
+    })));
     if (classification.installs) return [[program, ...words]];
     if (classification.call !== undefined) {
       // The shared shell tokenizer stops after eight evaluation levels.
       // Refuse an unreadable call rather than treating it as install-free.
-      if (args[classification.call.argumentIndex]?.unresolved) return [[program, ...words]];
+      if (classification.call.unresolved) return [[program, ...words]];
       if (classification.call.value) {
         return depth >= 8 ? [[program, ...words]] : scanNpmInstalls(classification.call.value, depth + 1);
       }
@@ -107,14 +153,19 @@ function installingCommand(command: ShellCommand, originalWords: Map<ShellToken,
 /** Inspect top-level and exec shell payloads with the shell scanner's depth budget. */
 function scanNpmInstalls(script: string, depth: number): string[][] {
   const installs: string[][] = [];
-  for (const tokens of tokenizeCommands(script, depth)) {
+  const { commands, spans } = tokenizeCommandsWithSpans(script, depth);
+  const source = (token: ShellToken): string | undefined => {
+    const span = spans.get(token);
+    return span && script.slice(span.start, span.end);
+  };
+  for (const tokens of commands) {
     // Redirection words are not npm arguments (`npm run x > notes.md`).
     const command = withoutRedirections(tokens);
     // Keep npm and npx in command position instead of letting the shared
     // shell scanner consume their runner prefixes. Printed arguments stay inert.
     const originalWords = new Map<ShellToken, string>();
     const protectedCommand = command.map(token => protectProgram(token, originalWords));
-    installs.push(...installingCommand(protectedCommand, originalWords, depth));
+    installs.push(...installingCommand(protectedCommand, originalWords, depth, source));
   }
   return installs;
 }
