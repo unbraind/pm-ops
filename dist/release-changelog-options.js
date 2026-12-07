@@ -1736,6 +1736,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
     const names = new Set(scripts.keys());
     let count = 0;
     let blockedTarget;
+    const sources = [{ hook, spans: locations }];
     for (let depth = 0; depth <= MAX_SCRIPT_FORWARDS; depth++) {
         const program = basename(invocation[0].value);
         const forward = scriptForward(program, invocation.slice(1), names);
@@ -1753,8 +1754,14 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
         if (isImplicitNpmEnv(forward, text))
             refuseHook(describeUnsupportedReleaseHook("npm's implicit env", hook));
         if (forward.optional && !text) {
-            if (!allowStatusOnly && !rendersNotes())
-                throw new ReleaseShellSubsetError("control", "missing optional renderer " + forward.target + " without an unconditional notes generator", hook, locations.get(invocation[0]).start);
+            if (!allowStatusOnly && !rendersNotes()) {
+                // A wrapper can consume its own program and run a token that came
+                // from the caller's forwarded argv. Report the source that owns it.
+                const token = invocation[0];
+                const source = sources.find(({ spans }) => spans.has(token));
+                throw new ReleaseShellSubsetError("control", "missing optional renderer " + forward.target +
+                    " without an unconditional notes generator", source.hook, source.spans.get(token).start);
+            }
             return undefined;
         }
         if (forward.unsupported) {
@@ -1766,7 +1773,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
             refuseHook(describeUnsupportedReleaseHook("missing renderer " + forward.target, hook));
         hook = forward.target;
         const { commands, spans, recipient: attached } = parseSupportedReleaseHook(text, hook, forward.args);
-        locations = spans;
+        sources.push({ hook, spans });
         const recipient = attached ?? commandReceivingArguments(text, commands, spans);
         const terminal = finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
         if (!terminal)

@@ -4,7 +4,7 @@
  * construct retained on its command. Source spans always refer to the input.
  */
 import { basename } from "node:path";
-import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
+import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdin, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
 import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
@@ -44,9 +44,11 @@ export function releaseCommandsWithHiddenStdout(commands) {
     const hidden = new Set();
     const compounds = [];
     let hiddenPipeline = false;
+    let inputRedirected = false;
     for (let index = commands.length - 1; index >= 0; index--) {
         const words = commands[index];
-        hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && hiddenPipeline);
+        hiddenPipeline = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && (hiddenPipeline || inputRedirected));
+        inputRedirected = redirectsShellStdin(words);
         const controls = words.filter((word, position) => word.releaseKeyword || position === 0 && isReleaseIterationHeader(words))
             .map(word => word.value).reverse();
         if (hiddenPipeline || compounds.at(-1)?.hidden)
@@ -624,10 +626,14 @@ export function unconditionalReleaseCommands(commands) {
             if (!word.releaseKeyword && !(word === words[0] && isReleaseIterationHeader(words)))
                 break;
             const closes = compoundCloser.get(word.value);
+            const enclosing = compounds.at(-1);
             if (closes)
-                compounds.push({ closes, conditional: word.value !== "{" || afterConditional || compounds.at(-1)?.conditional === true });
-            else if (compounds.at(-1)?.closes === word.value)
+                compounds.push({ opens: word.value, closes,
+                    conditional: afterConditional || enclosing?.conditional === true || (word.value !== "{" && word.value !== "if") });
+            else if (enclosing?.closes === word.value)
                 compounds.pop();
+            else if (word.value === "then" && enclosing?.opens === "if")
+                enclosing.conditional = true;
         }
         if (!afterConditional && compounds.at(-1)?.conditional !== true)
             guaranteed.add(words);

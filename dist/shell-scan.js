@@ -406,9 +406,33 @@ export function hasBraceExpansion(word) {
 export function shellWordMayExpandToMultiple(word) {
     return word.multipleWords === true || hasBraceExpansion(word);
 }
-/** Whether the command sends standard output to a separately named destination. */
+/** Whether the command replaces a standard descriptor instead of duplicating it onto itself. */
+function replacesShellDescriptor(words, descriptor) {
+    return words.some((word, index) => {
+        const redirect = shellRedirection(word);
+        if (!redirect)
+            return false;
+        const { operator, joined } = redirect;
+        if (operator.startsWith("&>"))
+            return descriptor === 1;
+        const source = /^\d*/.exec(operator)[0];
+        const operation = operator.slice(source.length);
+        if ((source ? Number(source) : operation.startsWith("<") ? 0 : 1) !== descriptor)
+            return false;
+        const destination = joined ? word.value.slice(operator.length) : words[index + 1]?.value;
+        // A redirect to a file named "1" still moves stdout. Only descriptor
+        // duplication preserves the destination, and only for a literal operand.
+        return !((operation === ">&" || operation === "<&") && !(joined ? word : words[index + 1])?.unresolved
+            && /^\d+$/.test(destination ?? "") && Number(destination) === descriptor);
+    });
+}
+/** Whether the command no longer writes to inherited stdout. */
 export function redirectsShellStdout(words) {
-    return words.some(word => /^(?:1?(?:>|<>)|&>)/.test(shellRedirection(word)?.operator ?? ""));
+    return replacesShellDescriptor(words, 1);
+}
+/** Whether the command no longer reads from inherited stdin. */
+export function redirectsShellStdin(words) {
+    return replacesShellDescriptor(words, 0);
 }
 /** Detect a redirect-only command whose destination can expand at runtime. */
 function unresolvedRedirectOnly(words) {

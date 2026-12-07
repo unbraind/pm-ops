@@ -144,8 +144,10 @@ export declare function recordBraceExpansion(word: ShellToken, unquoted: string)
 export declare function hasBraceExpansion(word: ShellToken): boolean;
 /** Whether the shell may expand one option operand into several argv entries. */
 export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
-/** Whether the command sends standard output to a separately named destination. */
+/** Whether the command no longer writes to inherited stdout. */
 export declare function redirectsShellStdout(words: ShellCommand): boolean;
+/** Whether the command no longer reads from inherited stdin. */
+export declare function redirectsShellStdin(words: ShellCommand): boolean;
 /** Read the shell mode from an executable command, including shell builtin wrappers. */
 export declare function unsupportedShellSemantics(words: ShellCommand, evaluatorShell?: string): string | undefined;
 /** Check for a literal pipefail operand at a set option boundary. */
