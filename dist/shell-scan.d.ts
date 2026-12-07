@@ -134,6 +134,10 @@ export declare function tokenizeCommandsWithSpans(text: string): {
 };
 /** Expose the shell command beneath command and builtin prefixes. */
 export declare function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export declare function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined;
+/** Recognize commands that can stop the current shell or script. */
+export declare function releaseShellTerminator(words: ShellCommand): "exit" | "return" | "exec" | undefined;
 /** Whether the shell performs redirects without invoking an executable. */
 export declare function redirectOnly(words: ShellCommand): boolean;
 /** Classify a shell command's parameter and brace expansions before option decisions. */

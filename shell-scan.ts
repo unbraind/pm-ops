@@ -433,6 +433,28 @@ export function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefine
   return command;
 }
 
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
+  if (!releaseHookCommand(words)) return undefined;
+  const argv = withoutRedirections(words);
+  let index = argv.findIndex(word => !word.releaseKeyword && !isShellAssignment(word));
+  while (argv[index]?.value === "command" || argv[index]?.value === "builtin") {
+    const command = argv[index].value === "command";
+    index++;
+    if (command && argv[index]?.value === "-p") index++;
+    if (argv[index]?.value === "--") index++;
+  }
+  return argv[index] && !argv[index].unresolved ? argv.slice(index) : undefined;
+}
+
+/** Recognize commands that can stop the current shell or script. */
+export function releaseShellTerminator(words: ShellCommand): "exit" | "return" | "exec" | undefined {
+  const argv = releaseShellBuiltin(words);
+  const name = argv?.[0].value;
+  if (name === "exit" || name === "return") return name;
+  return name === "exec" && releaseHookCommand(argv!) ? name : undefined;
+}
+
 /** Whether the shell performs redirects without invoking an executable. */
 export function redirectOnly(words: ShellCommand): boolean {
   return words.some(word => shellRedirection(word)) &&
@@ -478,10 +500,8 @@ export function shellWordMayExpandToMultiple(word: ShellToken): boolean {
 
 /** Trace each right-hand descriptor to the stream inherited before any redirects. */
 function replacesShellDescriptor(words: ShellCommand, descriptor: 0 | 1): boolean {
-  const streams = new Map<number, number>();
-  const inherited = (fd: number) => streams.get(fd) ?? fd;
-  // A file, closed descriptor or unresolved target is not a known inherited stream.
-  const unknown = -1;
+  const streams = new Map<number, number | "file" | "unavailable">();
+  const inherited = (fd: number) => streams.get(fd) ?? (fd <= 2 ? fd : "unavailable");
   for (const [index, word] of words.entries()) {
     const redirect = shellRedirection(word);
     if (!redirect) continue;
@@ -491,16 +511,25 @@ function replacesShellDescriptor(words: ShellCommand, descriptor: 0 | 1): boolea
     const fd = source ? Number(source) : operation.startsWith("<") ? 0 : 1;
     const target = joined ? word : words[index + 1];
     const destination = joined ? word.value.slice(operator.length) : target?.value;
-    const duplicate = (operation === ">&" || operation === "<&") && !target?.unresolved
-      ? /^(\d+)(-?)$/.exec(destination ?? "") : null;
+    const copying = operation === ">&" || operation === "<&";
+    const duplicate = copying && !target?.unresolved ? /^(\d+)(-?)$/.exec(destination ?? "") : null;
     if (duplicate) {
       const from = Number(duplicate[1]);
-      streams.set(fd, inherited(from));
-      if (duplicate[2]) streams.set(from, unknown);
+      const stream = inherited(from);
+      // A failed copy prevents command execution, even if a later redirect
+      // would restore the stream we were looking for.
+      if (stream === "unavailable") return true;
+      streams.set(fd, stream);
+      if (duplicate[2] && from !== fd) streams.set(from, "unavailable");
+    } else if (copying && destination === "-" && !target?.unresolved) {
+      streams.set(fd, "unavailable");
     } else {
-      streams.set(fd, unknown);
-      // Bash's 1>&file (including implicit 1) and &>file also redirect stderr.
-      if (operation.startsWith("&>") || (operation === ">&" && fd === 1 && destination !== "-")) streams.set(2, unknown);
+      // Only stdout accepts a file operand to descriptor duplication in Bash.
+      // An unresolved duplication operand cannot prove that the command runs.
+      const combined = operation.startsWith("&>") || (operation === ">&" && fd === 1);
+      if (copying && (!combined || !destination || target?.unresolved)) return true;
+      streams.set(fd, "file");
+      if (combined) streams.set(2, "file");
     }
   }
   return inherited(descriptor) !== descriptor;

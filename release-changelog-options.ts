@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct, type ReleaseShellScope } from "./release-shell-constructs.ts";
 import { basename, posix } from "node:path";
 import {
-  hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections,
+  hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections,
   type ReleaseContextChange, type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 import {
@@ -1493,7 +1493,7 @@ function literalRedirectOnly(words: ShellCommand): boolean {
 
 /** Find possible final renderers, including those retained when an OR fallback masks a failed AND-list. */
 function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; skippedByLoopControl: ReadonlySet<ShellCommand> } {
-  type ShellTerminator = "exec" | "exit" | undefined;
+  type ShellTerminator = ReturnType<typeof releaseShellTerminator>;
   const alternatives: Array<{
     before: ShellCommand[]; branches: ShellCommand[]; skipped: ShellCommand[];
     hasElse: boolean; beforeExit: ShellTerminator; branchExit: ShellTerminator;
@@ -1546,10 +1546,11 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
     }
     if (isReleaseIterationHeader(words)) continue;
     if (terminated && releaseHookCommand(words)) {
-      const effect = terminated === "exec" ? "exec replaces" : "exit terminates";
-      refuseHook("Cannot select a later renderer after " + effect + " the shell. Use a single script entry point");
+      const effect = terminated === "exec" ? "exec replaces the shell"
+        : terminated === "return" ? "return leaves the script" : "exit terminates the shell";
+      refuseHook("Cannot select a later renderer after " + effect + ". Use a single script entry point");
     }
-    const terminator = rendererShellTerminator(words);
+    const terminator = isIsolatedReleaseCommand(words) ? undefined : releaseShellTerminator(words);
     terminated ??= terminator;
     if (terminator === "exit" && !afterAnd && overridesFailureWithSuccess(words)) {
       last = [...new Set([...last, ...skippedInPreviousList])];
@@ -1559,7 +1560,7 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
     const producer = releaseOutputProducer(words);
     const status = rendererStatusName(producer);
     if ((status === "break" || status === "continue") && !isIsolatedReleaseCommand(producer)) {
-      const level = Number(rendererBuiltin(producer)?.[1]?.value ?? 1);
+      const level = Number(releaseShellBuiltin(producer)?.[1]?.value ?? 1);
       const scopes = Number.isInteger(level) && level > 0 ? loopEntries.slice(-level) : loopEntries;
       for (const loop of scopes) loop.maySkipRenderer = true;
     } else if (!status && releaseHookCommand(producer) && loopEntries.some(loop => loop.maySkipRenderer)) {
@@ -1580,7 +1581,7 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
       && loopEntries.length === 0 && alternatives.length === 0 && last.length > 0;
     if (preservesEarlierRenderers) last = [...new Set([...last, ...skippedInPreviousList])];
     if ((!words[0].releaseKeyword || words.length > 1)
-      && terminator !== "exit"
+      && terminator !== "exit" && terminator !== "return"
       && !redirectOnly
       && !preservesEarlierRenderers && !masksPreviousFailure
       && !((alternatives.length > 0 || loopEntries.length > 0 || isReleaseLoopCondition(words)
@@ -1680,7 +1681,7 @@ const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "fal
 
 /** Read the actual status command name through its wrappers. */
 function rendererStatusName(words: ShellCommand): string | undefined {
-  const builtin = rendererBuiltin(words)?.[0].value;
+  const builtin = releaseShellBuiltin(words)?.[0].value;
   if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isIsolatedReleaseCommand(words))) return builtin;
   const command = releaseHookCommand(words);
   const name = command && basename(command[0].value);
@@ -1716,32 +1717,9 @@ function rendererStatusCommand(words: ShellCommand): boolean {
   return rendererStatusName(words) !== undefined;
 }
 
-/** Read literal shell builtins with their own arguments through shell-only wrappers. */
-function rendererBuiltin(words: ShellCommand): ShellCommand | undefined {
-  if (!releaseHookCommand(words)) return undefined;
-  const argv = withoutRedirections(words);
-  let index = argv.findIndex(word => !word.releaseKeyword && !isShellAssignment(word));
-  while (argv[index]?.value === "command" || argv[index]?.value === "builtin") {
-    const command = argv[index].value === "command";
-    index++;
-    if (command && argv[index]?.value === "-p") index++;
-    if (argv[index]?.value === "--") index++;
-  }
-  return argv[index] && !argv[index].unresolved ? argv.slice(index) : undefined;
-}
-
-/** Identify a builtin that can prevent the rest of the current shell from running. */
-function rendererShellTerminator(words: ShellCommand): "exec" | "exit" | undefined {
-  if (isIsolatedReleaseCommand(words)) return undefined;
-  const builtin = rendererBuiltin(words);
-  if (builtin?.[0].value === "exit") return "exit";
-  if (builtin?.[0].value === "exec" && builtin.length > 1) return "exec";
-  return undefined;
-}
-
 /** An explicit exit operand can turn a failed preceding list into a successful hook. */
 function overridesFailureWithSuccess(words: ShellCommand): boolean {
-  const args = rendererBuiltin(words)!;
+  const args = releaseShellBuiltin(words)!;
   const operand = args[args[1]?.value === "--" ? 2 : 1];
   return operand !== undefined && (Boolean(operand.unresolved)
     || (/^[+-]?\d+$/.test(operand.value) && BigInt(operand.value) % 256n === 0n));

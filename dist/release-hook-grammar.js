@@ -4,7 +4,7 @@
  * construct retained on its command. Source spans always refer to the input.
  */
 import { basename } from "node:path";
-import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdin, redirectsShellStdout, releaseHookConstructProblem, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
+import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, recordBraceExpansion, redirectsShellStdin, redirectsShellStdout, releaseHookConstructProblem, releaseShellTerminator, shellExpansionSplits, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
 import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
@@ -13,7 +13,8 @@ const unknownSyntax = new WeakMap();
 const possibleGeneratorTargets = new WeakSet();
 const variableReferences = new WeakMap();
 const optionNames = new WeakMap();
-const isolatedCommands = new WeakSet();
+const pipelineStages = new WeakSet();
+const subshellCommands = new WeakSet();
 const pipelineProducers = new WeakMap();
 const followingOperators = new WeakMap();
 const loopConditions = new WeakSet();
@@ -65,7 +66,7 @@ export function releaseCommandsWithHiddenStdout(commands) {
 }
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export function isIsolatedReleaseCommand(words) {
-    return isolatedCommands.has(words[0]);
+    return pipelineStages.has(words[0]) || subshellCommands.has(words[0]);
 }
 /** Whether the command belongs to the condition list of a while or until loop. */
 export function isReleaseLoopCondition(words) {
@@ -174,7 +175,7 @@ export function parseReleaseHook(source, scope = "hook") {
             if (loops.length)
                 enclosingLoops.set(words[0], loops[0].head);
             if (inSubshell) {
-                isolatedCommands.add(words[0]);
+                subshellCommands.add(words[0]);
                 if (!hookSyntaxProblem(words))
                     problems.set(words[0], "Shell grouping or substitution");
             }
@@ -449,7 +450,7 @@ export function parseReleaseHook(source, scope = "hook") {
     let upstream = [];
     for (const command of commands) {
         if (upstream.length || piped.has(command))
-            isolatedCommands.add(command[0]);
+            pipelineStages.add(command[0]);
         if (upstream.length) {
             const sink = releaseHookCommand(command)?.[0];
             const name = sink ? basename(sink.value) : "";
@@ -620,25 +621,40 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
 export function unconditionalReleaseCommands(commands) {
     const guaranteed = new Set();
     const compounds = [];
+    const shell = { mayStop: false };
     let afterConditional = false;
+    let previousPipe = false;
     for (const words of commands) {
+        const following = followingReleaseOperator(words);
+        let incomingPipe = previousPipe;
         for (const word of words) {
             if (!word.releaseKeyword && !(word === words[0] && isReleaseIterationHeader(words)))
                 break;
             const closes = compoundCloser.get(word.value);
             const enclosing = compounds.at(-1);
-            if (closes)
-                compounds.push({ opens: word.value, closes,
+            if (closes) {
+                compounds.push({ opens: word.value, closes, incomingPipe, mayStop: (enclosing ?? shell).mayStop,
                     conditional: afterConditional || enclosing?.conditional === true || (word.value !== "{" && word.value !== "if") });
-            else if (enclosing?.closes === word.value)
+                incomingPipe = false;
+            }
+            else if (enclosing?.closes === word.value) {
                 compounds.pop();
+                if (enclosing.mayStop && !enclosing.incomingPipe && following !== "pipe")
+                    (compounds.at(-1) ?? shell).mayStop = true;
+            }
             else if (word.value === "then" && enclosing?.opens === "if")
                 enclosing.conditional = true;
         }
-        if (!afterConditional && compounds.at(-1)?.conditional !== true)
+        const enclosing = compounds.at(-1);
+        const scope = enclosing ?? shell;
+        if (!scope.mayStop && !afterConditional && enclosing?.conditional !== true)
             guaranteed.add(words);
-        const following = followingReleaseOperator(words);
+        // A terminator in a separate pipeline process cannot stop this list.
+        // In a compound stage it can still stop later commands within that stage.
+        if (!incomingPipe && following !== "pipe" && !subshellCommands.has(words[0]) && releaseShellTerminator(words))
+            scope.mayStop = true;
         afterConditional = following === "pipe" ? afterConditional : following !== undefined;
+        previousPipe = following === "pipe";
     }
     return guaranteed;
 }

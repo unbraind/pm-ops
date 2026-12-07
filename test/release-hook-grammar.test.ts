@@ -4603,6 +4603,19 @@ const subsetSpellings = {
         assertOptionalNotes(visibleGenerator + " | head 3<&0 <file 0<&3", true);
         assertOptionalNotes(visibleGenerator + " | head <file 3<&0 0<&3", false);
       },
+      "failed descriptor copies cannot prove notes output": () => {
+        for (const redirects of ["3>&1 1>&- 2>&1 1>&3", "3>&1 2>&9 1>&3", '3>&1 1>&"$FD" 2>&1 1>&3',
+          '3>&"$FD"', "2>&file", '>&"-$FD"']) {
+          assertOptionalNotes(visibleGenerator + " " + redirects, false);
+        }
+        // Copying a descriptor known to be open on a file is not a failed copy.
+        assertOptionalNotes(visibleGenerator + " 4>&1 3>file >file 2>&3 1>&4", true);
+      },
+      "moving a descriptor onto itself keeps its inherited stream": () => {
+        assertOptionalNotes(visibleGenerator + " | head 0<&0-", true);
+        assertOptionalNotes(visibleGenerator + " 1>&1-", true);
+        assertOptionalNotes(visibleGenerator + " 3>&1 >file 1>&3- 2>&3", false);
+      },
       "environment-file probe ignores caller startup": t => {
         if (process.platform === "win32") return t.skip("Requires Bash");
         const root = mkdtempSync(join(tmpdir(), "release env startup "));
@@ -4635,6 +4648,45 @@ const subsetSpellings = {
   } },
   control: { allows: ["if test -f marker; then node notes.mjs; fi", "while test -f marker; do break; done",
     "for x in a b; do echo \"$x\"; done", "{ echo ready; }"], decisions: {
+      "shell termination prevents later generators from proving output": () => {
+        const root = "npm run relay; " + missingOptional;
+        const prepare = (relay: string) => includeEmptyCustomHook(root, new Map([["relay", relay]]), true);
+        const generator = visibleGenerator;
+        for (const relay of [
+          "if exit 0; " + generator + "; then :; fi",
+          "{ builtin -- exit 0; " + generator + "; }",
+          "{ { command -p exit 0; }; " + generator + "; }",
+          "if return 0; " + generator + "; then :; fi",
+          "if exec true; " + generator + "; then :; fi",
+          "if exit 0 && :; " + generator + "; then :; fi",
+          "if test -f mark || exit 0; " + generator + "; then :; fi",
+          "if test -f mark; then exit 0; fi; " + generator,
+          "while test -f mark; do exit 0; done; " + generator,
+          "{ exit 0; " + generator + "; } | head",
+        ]) {
+          assert.throws(() => prepare(relay), error => error instanceof ReleaseShellSubsetError && error.kind === "control"
+            && /missing optional renderer/.test(error.message), relay);
+        }
+        for (const relay of [
+          generator + "; exit 0",
+          "if exec " + generator + "; then :; fi",
+          "if exec --; " + generator + "; then :; fi",
+          "if builtin exec --; " + generator + "; then :; fi",
+          "if exec 3>file; " + generator + "; then :; fi",
+          "env exit 0; " + generator,
+          "exit 0 | head; " + generator,
+          "echo ready | exit 0; " + generator,
+          "echo ready | head; " + generator,
+          "{ exit 0; } | head; " + generator,
+          "echo ready | { exit 0; }; " + generator,
+          "(exit 0); " + generator,
+          "while test -f mark; do break; done; " + generator,
+        ]) assert.equal(prepare(relay), root, relay);
+        for (const [command, diagnostic] of [["exit 0", /exit terminates the shell/], ["return 0", /return leaves the script/],
+          ["exec true", /exec replaces the shell/]] as const) {
+          assert.throws(() => includeEmptyCustomHook(command + "; node notes.mjs", new Map()), diagnostic);
+        }
+      },
       "first if condition runs before branch selection": () => {
         for (const condition of [visibleGenerator, ":; " + visibleGenerator, "if " + visibleGenerator + "; then :; fi"]) {
           assertOptionalNotes("if " + condition + "; then :; fi", true);
