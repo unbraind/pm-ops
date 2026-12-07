@@ -6,11 +6,11 @@ status: open
 priority: 3
 tags[2]: "area:release","gh:unbraind/pm-ops#359"
 created_at: "2026-12-02T11:55:55.370Z"
-updated_at: "2026-12-07T04:36:49.842Z"
+updated_at: "2026-12-07T04:43:49.747Z"
 author: codex-agent
 repro_steps: "Use the shell and npm fixture inputs linked from the GitHub issue. Exercise the audit, hook preparation, and diagnostic assertions."
 expected_result: "Audits preserve the release context and shell argument boundaries, and fixtures prove the intended execution path under a stable locale."
-comments[7]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-12-07T03:59:48.330Z",codex-sol,"Read the issue and all 39 linked review discussions with replies. Reused the existing exact-title item already tagged for #359. Base is 1977da2; the scanner and hook parser have not changed since #295. Start with shared shell facts and effective hook traversal, with fixture controls and red-first equivalent-spelling regressions."
   "2026-12-07T04:10:17.828Z",codex-sol,"The old POSIX comparison in discussion 4688723309 is already gone on the base: the Round HA test now independently asserts failure for an unconfigured shell and success for an explicit Bash shell under the durable shell-policy gate. Other equivalent-form positive controls remain. The scanner records brace cardinality, assignment only redirects, terminal lookups, and child quoting. The audit evaluates release participation and actual forwarded argv before applying policy."
   "2026-12-07T04:16:06.240Z",codex-sol,"Origin/main comparisons cover logical env exports, custom notes relays, loop exits, brace and indirect argument cardinality, assignment redirections, publish modes, forwarded pipefail and include-empty, implicit restart, here-doc ownership and quote state, nested npm reloads, brace groups, command lookups, and disabled reusable callers. The candidate tests detect the structured-output, help, receipt path, rollback-reporting, trusted-shell, project PATH, and indexed mode defects on the base as well. Focused hostile fixture controls turned four inherited environment failures and two symlink-root failures green; five targeted mutations independently detect weakened locale and read assertions, missing summary rollback, and inherited Git hooks."
@@ -18,6 +18,8 @@ comments[7]{created_at,author,text}:
   "2026-12-07T04:26:21.635Z",codex-sol,Preparing one review branch with all confirmed findings addressed and the superseded POSIX comparison documented. The linked affected-file run continues in parallel with exact-head CI. This item remains open for external verification.
   "2026-12-07T04:30:58.116Z",codex-sol,"The linked affected-file run reported 633 passes and five compatibility failures. Repairing the shared classifications before superseding the first pushed head: preserve unversioned generator brace handling, date diagnostic ordering, executable here-doc pipeline refusal, proven npm project fallback, and refusal of mixed alternative renderer kinds."
   "2026-12-07T04:36:44.689Z",codex-sol,"Restored all five existing compatibility controls. Also reproduced both exact-head Greptile findings: sliced positional expansions and outer compound-command redirects produced five red spellings at 55dd191. The corrected shared scanner refuses all five and keeps quoted scalar titles and stderr-only group redirects valid. The affected grammar file passed 291 tests before adding the review variants, and the final focused selection passed. Lint and both type checks passed. The linked affected-file rerun is in progress."
+  "2026-12-07T04:40:41.613Z",codex-sol,CodeQL alert 39 confirmed that the shared brace expansion recognizer can backtrack superlinearly. Replace it with one bounded lexical pass and retain the established argument cardinality semantics.
+  "2026-12-07T04:43:43.129Z",codex-sol,"On a9770fa both the CodeQL brace matcher alert and Greptile generator argv boundary finding were valid. Replaced the ambiguous matcher with a bounded single-pass scan, and added a scanner fact for option-shaped brace alternatives. Three benign option-boundary examples failed before the fix and now pass; ordinary unversioned output braces stay supported. The focused grammar and compatibility selection passed 67/67. The two subprocess warnings are already open on main as CodeQL alerts 20 and 27; subprocess.ts is unchanged in this PR."
 files[18]{path,scope}:
   .github/workflows/daily-release.yml,project
   attestation.ts,project

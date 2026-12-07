@@ -134,10 +134,12 @@ export declare function unwrapShellBuiltin(words: ShellCommand): ShellCommand | 
 export declare function redirectOnly(words: ShellCommand): boolean;
 /** Classify a shell command's parameter and brace expansions before option decisions. */
 export declare function shellExpansionSplits(parameter: string, quoted: boolean): boolean;
-/** Record brace expansion from the unquoted, unescaped portions of a word. */
+/** Record brace expansion in one pass over the unquoted, unescaped word. */
 export declare function recordBraceExpansion(word: ShellToken, unquoted: string): void;
 /** Whether this token has an unquoted shell brace expansion. */
 export declare function hasBraceExpansion(word: ShellToken): boolean;
+/** Whether brace alternatives could introduce option-shaped words rather than fixed values. */
+export declare function braceExpansionMayIntroduceOption(word: ShellToken): boolean;
 /** Whether the shell may expand one option operand into several argv entries. */
 export declare function shellWordMayExpandToMultiple(word: ShellToken): boolean;
 /** Whether the command sends standard output to a separately named destination. */

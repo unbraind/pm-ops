@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, unsupportedReleaseConstruct, type ReleaseShellScope } from "./release-shell-constructs.ts";
 import { basename, posix } from "node:path";
 import {
-  hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections,
+  braceExpansionMayIntroduceOption, hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections,
   type ReleaseContextChange, type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 import {
@@ -763,6 +763,9 @@ function changelogInvocation(words: ShellCommand, scriptNames?: ReadonlySet<stri
     const args = generator.slice(1);
     if (args.some(hasBraceExpansion) && (hasVersionInput(args) || args.some(({ value }) => /^--date(?:[-=]|$)/.test(value)))) {
       refuseHook("Unquoted brace expansion in versioned generator options" + SCRIPT_FILE_ADVICE);
+    }
+    if (args.some(braceExpansionMayIntroduceOption)) {
+      refuseHook("Unquoted brace expansion can introduce generator options" + SCRIPT_FILE_ADVICE);
     }
     assertSingleWordGeneratorOperands(args);
     return generator;

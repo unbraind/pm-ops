@@ -9,7 +9,7 @@
  */
 import { describeUnsupportedReleaseHook, isShellAssignment, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
-import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
+import { braceExpansionMayIntroduceOption, hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
 import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
@@ -764,6 +764,9 @@ function changelogInvocation(words, scriptNames, hook = "standalone", audit = fa
         const args = generator.slice(1);
         if (args.some(hasBraceExpansion) && (hasVersionInput(args) || args.some(({ value }) => /^--date(?:[-=]|$)/.test(value)))) {
             refuseHook("Unquoted brace expansion in versioned generator options" + SCRIPT_FILE_ADVICE);
+        }
+        if (args.some(braceExpansionMayIntroduceOption)) {
+            refuseHook("Unquoted brace expansion can introduce generator options" + SCRIPT_FILE_ADVICE);
         }
         assertSingleWordGeneratorOperands(args);
         return generator;

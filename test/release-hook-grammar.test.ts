@@ -4299,8 +4299,17 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
     },
   },
   {
+    name: "generator brace expansion changing option boundaries",
+    spellings: ["--title {Release,--stdout}", "--{check,stdout}", "{draft,--check}"],
+    check: flags => {
+      const known = "pm-changelog " + standing;
+      assert.match(auditInvocations([workflow(known, "pm-changelog " + flags)]).failures[0] ?? "", /brace expansion.*option/);
+      assert.deepEqual(auditInvocations([workflow(known, 'pm-changelog --title "{Release,--stdout}"')]).failures, []);
+    },
+  },
+  {
     name: "expanded renderer option names",
-    spellings: ["--{check,stdout}", "--{ch,bl}eck"],
+    spellings: ["--{check,stdout}", "--{ch,bl}eck", "--{check,stdout,debug}"],
     check: flags => {
       assert.throws(() => includeEmptyCustomHook("node notes.mjs " + flags, new Map()), /unsupported_construct:.*dynamic custom renderer option/);
       const scalar = 'node notes.mjs --title="$TITLE"';
@@ -4309,11 +4318,11 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
   },
   {
     name: "expanded renderer title",
-    spellings: ["Release-{draft,final}", "Release-{1..3}", '"${!RELEASE_NOTE_@}"', '"${@}"', '"${@:1}"', '"${@:2:3}"'],
+    spellings: ["Release-{draft,final}", "Release-{1..3}", "Release-{a..z..2}", '"${!RELEASE_NOTE_@}"', '"${@}"', '"${@:1}"', '"${@:2:3}"'],
     check: title => {
       const prefix = "node notes.mjs --title ";
       assert.throws(() => includeEmptyCustomHook(prefix + title, new Map()), /unsupported_construct:.*non-scalar custom renderer --title/);
-      for (const scalar of ["'Release-{draft,final}'", "--include-empty", '"${!RELEASE_NOTE_*}"']) {
+      for (const scalar of ["'Release-{draft,final}'", "Release-{raw}", "--include-empty", '"${!RELEASE_NOTE_*}"']) {
         assert.equal(includeEmptyCustomHook(prefix + scalar, new Map()), prefix + scalar + " --include-empty");
       }
     },

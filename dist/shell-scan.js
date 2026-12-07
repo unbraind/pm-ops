@@ -362,16 +362,37 @@ export function shellExpansionSplits(parameter, quoted) {
     return !quoted || /^(?:\{@|@|\{![A-Za-z_]\w*@\})/.test(parameter);
 }
 const braceExpansions = new WeakSet();
-const BRACE_EXPANSION = /(?<!\$)\{(?:[^{}]*,[^{}]*|(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?)\}/;
-/** Record brace expansion from the unquoted, unescaped portions of a word. */
+const BRACE_RANGE = /^(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?$/;
+/** Record brace expansion in one pass over the unquoted, unescaped word. */
 export function recordBraceExpansion(word, unquoted) {
-    if (!BRACE_EXPANSION.test(unquoted))
-        return;
-    braceExpansions.add(word);
+    let open = -1;
+    let comma = false;
+    for (let index = 0; index < unquoted.length; index++) {
+        const character = unquoted[index];
+        if (character === "{") {
+            open = unquoted[index - 1] === "$" ? -1 : index;
+            comma = false;
+        }
+        else if (open !== -1 && character === "}") {
+            if (comma || BRACE_RANGE.test(unquoted.slice(open + 1, index))) {
+                braceExpansions.add(word);
+                return;
+            }
+            open = -1;
+        }
+        else if (character === ",")
+            comma = true;
+    }
 }
 /** Whether this token has an unquoted shell brace expansion. */
 export function hasBraceExpansion(word) {
     return braceExpansions.has(word);
+}
+/** Whether brace alternatives could introduce option-shaped words rather than fixed values. */
+export function braceExpansionMayIntroduceOption(word) {
+    if (!hasBraceExpansion(word) || /^-{1,2}[A-Za-z0-9_][A-Za-z0-9_-]*=/.test(word.value))
+        return false;
+    return word.value.startsWith("-") || (word.value.startsWith("{") && /[{,]-/.test(word.value));
 }
 /** Whether the shell may expand one option operand into several argv entries. */
 export function shellWordMayExpandToMultiple(word) {
