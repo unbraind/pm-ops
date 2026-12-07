@@ -20,4 +20,4 @@ A refusal identifies the construct, owning hook, and its character offset. This 
 | `arrayExpansion` | Shell arrays and array parameter expansions, including quoted operands | Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags. |
 | `groupedPipelineRedirect` | Redirects in or on a compound pipeline stage | Refused. Put the stage and its redirects into a committed script. |
 | `shellMode` | Unmodeled shell modes and builtin changes | Refused. Shell-mode checks apply inside literal evaluator bodies too. |
-| `opaque` | Background execution, malformed tokens, process substitution and other opaque syntax | Refused when the release audit cannot classify their effect. Use a committed script. |
+| `opaque` | Background execution, malformed tokens, process substitution and other opaque syntax | Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models. |

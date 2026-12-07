@@ -101,7 +101,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly opaque: {
         readonly syntax: "Background execution, malformed tokens, process substitution and other opaque syntax";
-        readonly policy: "Refused when the release audit cannot classify their effect. Use a committed script.";
+        readonly policy: "Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models.";
     };
 };
 /** Stable category for a release-shell decision. */

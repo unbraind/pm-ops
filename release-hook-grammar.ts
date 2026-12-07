@@ -471,7 +471,7 @@ function unclassifiedSyntax(problem: string | undefined, recursive: boolean): bo
 }
 
 /** Publish workflows also have a binding-aware attestation reader for effective argv. */
-type ReleaseShellAudit = ReleaseShellScope | "publish";
+type ReleaseShellAudit = ReleaseShellScope | "publish" | "manifest";
 
 /** Argument words appended at the script runner's one lexical recipient. */
 interface ReleaseForwardedWords {
@@ -487,7 +487,7 @@ export function inspectReleaseHookSubset(
   relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0,
 ): { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError } | undefined {
   const { commands, spans } = parsed;
-  const scope = audit === "publish" ? "workflow" : audit;
+  const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
   const effective = (words: ShellCommand) => words === forward?.recipient ? [...words, ...forward.args] : words;
   const participates = (words: ShellCommand) => relevant(effective(words));
   // Forwarded argv retains the caller token, but a refusal in the callee points to its command.
@@ -495,7 +495,8 @@ export function inspectReleaseHookSubset(
     const refusal = new ReleaseShellSubsetError(kind, construct, hook, (spans.get(token) ?? spans.get(words[0]))!.start);
     return { words, problem: refusal.message, refusal };
   };
-  const existing = releaseHookConstructProblem(commands, source, spans, hook, scope, participates);
+  // The generic manifest audit does not impose release-entry-only policy on adjacent scripts.
+  const existing = audit !== "manifest" && releaseHookConstructProblem(commands, source, spans, hook, scope, participates);
   if (existing) return refuse(existing.kind, existing.construct, existing.words);
   if (!commands.some(participates)) return undefined;
   const grouped = groupedPipelineRedirect(commands);
@@ -506,7 +507,7 @@ export function inspectReleaseHookSubset(
       const array = shellArrays.get(token);
       if (array && audit !== "publish") return refuse("arrayExpansion", array.toLowerCase(), words, token);
       const opaque = unknownSyntax.get(token);
-      if (opaque) return refuse("opaque", opaque, words, token);
+      if (opaque && audit !== "publish") return refuse("opaque", opaque, words, token);
       const syntax = problems.get(token);
       if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }

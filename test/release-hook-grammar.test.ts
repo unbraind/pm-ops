@@ -12,7 +12,7 @@ import { execFileSync } from "../subprocess.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import {
-  assertReleaseHeadingDate, assertReleaseHookHeadingDate, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
+  assertReleaseHeadingDate, assertReleaseHookHeadingDate, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
 import { inspectReleaseHookSubset, parseReleaseHook } from "../release-hook-grammar.ts";
@@ -4637,6 +4637,16 @@ test("publish and changelog workflow steps share the evaluator mode refusal", ()
       assert.match(auditPublishAttestation([workflow(publisher)]).failures[0] ?? "", /unsupported_construct: set .* in shell evaluator body.*Shell offset/);
     }
     assert.deepEqual(auditPublishAttestation([workflow(wrap("set -eu; npm publish --provenance"))]).failures, []);
+  }
+});
+
+test("the nested workflow read guard locates sourced files without treating absent operands as paths", () => {
+  const written = new Set(["preview.sh"]);
+  for (const command of ["source -- preview.sh", ". ./preview.sh"]) {
+    assert.match(generatedWriterProblem(parseReleaseHook(command, "workflow").commands[0], written) ?? "", /generated release hook file "preview\.sh"/);
+  }
+  for (const command of ["source", ". --"]) {
+    assert.equal(generatedWriterProblem(parseReleaseHook(command, "workflow").commands[0], written), undefined);
   }
 });
 

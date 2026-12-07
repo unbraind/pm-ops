@@ -187,7 +187,7 @@ export const RELEASE_SHELL_SUBSET = {
   arrayExpansion: { syntax: "Shell arrays and array parameter expansions, including quoted operands", policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags." },
   groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Refused. Put the stage and its redirects into a committed script." },
   shellMode: { syntax: "Unmodeled shell modes and builtin changes", policy: "Refused. Shell-mode checks apply inside literal evaluator bodies too." },
-  opaque: { syntax: "Background execution, malformed tokens, process substitution and other opaque syntax", policy: "Refused when the release audit cannot classify their effect. Use a committed script." },
+  opaque: { syntax: "Background execution, malformed tokens, process substitution and other opaque syntax", policy: "Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models." },
 } as const;
 
 /** Stable category for a release-shell decision. */

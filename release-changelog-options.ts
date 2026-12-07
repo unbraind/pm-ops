@@ -1025,7 +1025,8 @@ export function visitChangelogScriptCommands(
       if (!recipients.has(name)) recipients.set(name, commandReceivingArguments(text, commands, spans));
       recipient = recipients.get(name);
     }
-    const shellConstruct = !unprovedLifecycle && inspectReleaseHookSubset(script, text, step?.label ?? name, scope, words => {
+    const audit = releasePath || scope === "workflow" ? scope : "manifest";
+    const shellConstruct = !unprovedLifecycle && inspectReleaseHookSubset(script, text, step?.label ?? name, audit, words => {
       if (releasePath) return true;
       return canReachGenerator(words, releasePaths);
     }, recipient ? { recipient, args } : undefined);

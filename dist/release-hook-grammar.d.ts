@@ -35,7 +35,7 @@ export declare function parseReleaseHook(source: string, scope?: ReleaseShellSco
     heredocBodies: Map<ShellCommand, ShellToken>;
 };
 /** Publish workflows also have a binding-aware attestation reader for effective argv. */
-type ReleaseShellAudit = ReleaseShellScope | "publish";
+type ReleaseShellAudit = ReleaseShellScope | "publish" | "manifest";
 /** Argument words appended at the script runner's one lexical recipient. */
 interface ReleaseForwardedWords {
     /** Command in the original shell body that receives the arguments. */
