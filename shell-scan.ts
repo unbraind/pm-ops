@@ -32,7 +32,7 @@
  * @packageDocumentation
  */
 
-import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, type ReleaseShellScope, type ShellCaseState } from "./release-shell-constructs.ts";
+import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState } from "./release-shell-constructs.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -288,6 +288,19 @@ function isBraceBoundary(character: string | undefined): boolean {
     || character === "\n" || character === "(" || character === ")";
 }
 
+/** Whether a conditional marker is a complete, unquoted shell word at this boundary. */
+export function isShellConditionalToken(source: string, index: number, marker: "[[" | "]]"): boolean {
+  const next = source[index + marker.length];
+  return source.startsWith(marker, index) && (isBraceBoundary(next) || next === "<" || next === ">");
+}
+
+/** Update the current pattern depth, or return -1 for a conditional grouping delimiter. */
+export function conditionalPatternDepth(depth: number, character: string, previous: string | undefined, regexOperand: boolean): number {
+  if (character === "(") return regexOperand || depth > 0 || /[?*+@!$<>]/.test(previous ?? "") ? depth + 1 : -1;
+  if (character === ")") return depth - 1;
+  return depth;
+}
+
 /**
  * Read a command/process substitution or backtick and return its inner text.
  *
@@ -420,25 +433,91 @@ export function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefine
   return command;
 }
 
+/** Whether the shell performs redirects without invoking an executable. */
+export function redirectOnly(words: ShellCommand): boolean {
+  return words.some(word => shellRedirection(word)) &&
+    withoutRedirections(words).every(word => word.releaseKeyword || isShellAssignment(word));
+}
+
+/** Classify a shell command's parameter and brace expansions before option decisions. */
+export function shellExpansionSplits(parameter: string, quoted: boolean): boolean {
+  return !quoted || /^(?:\{@|@|\{![A-Za-z_]\w*@\})/.test(parameter);
+}
+
+const braceExpansions = new WeakSet<ShellToken>();
+const BRACE_RANGE = /^(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?$/;
+
+/** Record brace expansion in one pass over the unquoted, unescaped word. */
+export function recordBraceExpansion(word: ShellToken, unquoted: string): void {
+  const groups: Array<{ open: number; comma: boolean; parameter: boolean; nested: boolean }> = [];
+  for (let index = 0; index < unquoted.length; index++) {
+    const character = unquoted[index];
+    const group = groups.at(-1);
+    if (character === "{") {
+      if (group) group.nested = true;
+      groups.push({ open: index, comma: false, parameter: group?.parameter === true || unquoted[index - 1] === "$", nested: false });
+    } else if (group && character === "}") {
+      groups.pop();
+      if (!group.parameter && (group.comma || !group.nested && BRACE_RANGE.test(unquoted.slice(group.open + 1, index)))) {
+        braceExpansions.add(word);
+        return;
+      }
+    } else if (group && character === ",") group.comma = true;
+  }
+}
+
+/** Whether this token has an unquoted shell brace expansion. */
+export function hasBraceExpansion(word: ShellToken): boolean {
+  return braceExpansions.has(word);
+}
+
+/** Whether the shell may expand one option operand into several argv entries. */
+export function shellWordMayExpandToMultiple(word: ShellToken): boolean {
+  return word.multipleWords === true || hasBraceExpansion(word);
+}
+
+/** Whether the command sends standard output to a separately named destination. */
+export function redirectsShellStdout(words: ShellCommand): boolean {
+  return words.some(word => /^(?:1?(?:>|<>)|&>)/.test(shellRedirection(word)?.operator ?? ""));
+}
+
 /** Detect a redirect-only command whose destination can expand at runtime. */
 function unresolvedRedirectOnly(words: ShellCommand): boolean {
-  return withoutRedirections(words).every(word => word.releaseKeyword)
-    && words.some((word, index) => {
-      const redirect = shellRedirection(word);
-      return redirect && (redirect.joined ? word : words[index + 1])?.unresolved;
-    });
+  return redirectOnly(words) && words.some((word, index) => {
+    const redirect = shellRedirection(word);
+    const target = redirect && (redirect.joined ? word : words[index + 1]);
+    return target && (target.unresolved || hasBraceExpansion(target));
+  });
+}
+
+/** Read the shell mode from an executable command, including shell builtin wrappers. */
+export function unsupportedShellSemantics(words: ShellCommand, evaluatorShell?: string): string | undefined {
+  const command = unwrapShellBuiltin(words);
+  return command && unsupportedReleaseShellMode(command, evaluatorShell);
+}
+
+/** Check for a literal pipefail operand at a set option boundary. */
+export function releaseCommandUsesPipefail(words: ShellCommand): boolean {
+  const command = unwrapShellBuiltin(words);
+  if (command?.[0].value !== "set") return false;
+  for (let index = 1; index < command.length; index++) {
+    const flag = command[index].value;
+    if (flag === "--" || !/^[+-]./.test(flag)) break;
+    if (/^[+-][eu]*o[eu]*$/.test(flag) && command[++index]?.value === "pipefail") return true;
+  }
+  return false;
 }
 
 /** Identify the first out-of-corpus form in a participating release body. */
 export function releaseHookConstructProblem(
   commands: readonly ShellCommand[], text: string, spans: WeakMap<ShellToken, ShellTokenSpan>, hook: string, scope: ReleaseShellScope,
   relevant: (words: ShellCommand) => boolean = () => true,
-): { words: ShellCommand; problem: string } | undefined {
+): { words: ShellCommand; construct: string; kind: ReleaseShellClass; problem: string } | undefined {
   for (const [words, construct] of releaseCommandConstructs(commands, scope)) {
-    if (commands.some(relevant)) return { words, problem: describeUnsupportedReleaseHook(construct, hook) };
+    if (commands.some(relevant)) return { words, construct, kind: "opaque", problem: describeUnsupportedReleaseHook(construct, hook) };
   }
   const redirect = scope === "hook" && commands.find(unresolvedRedirectOnly);
-  if (redirect) return { words: redirect, problem: describeUnsupportedReleaseHook("unresolved redirect-only command", hook) };
+  if (redirect) return { words: redirect, construct: "unresolved redirect-only command", kind: "redirect", problem: describeUnsupportedReleaseHook("unresolved redirect-only command", hook) };
   if (commands.every(words => words.every(word => spans.has(word)))) {
     const lines = text.split("\n");
     const bodies = heredocBodyLines(lines);
@@ -458,7 +537,7 @@ export function releaseHookConstructProblem(
         const span = scanned.spans.get(word);
         spans.set(word, span ?? { start: 0, end: text.length });
       }
-      return { words, problem: describeUnsupportedReleaseHook(construct, hook) };
+      return { words, construct, kind: "opaque", problem: describeUnsupportedReleaseHook(construct, hook) };
     }
   }
   return undefined;
@@ -495,6 +574,7 @@ function scanShellCommands(
   let conditional = false;
   /** The word following an unquoted =~ retains a literal regex end anchor. */
   let regexOperand = false;
+  let patternDepth = 0;
   /** Compound assignments keep element words out of command position. */
   let arrayAssignment = false;
   /** Case subjects and patterns expand words, while each arm body runs commands. */
@@ -521,7 +601,8 @@ function scanShellCommands(
       && text.slice(wordStart, end) === token.value;
     readShellCaseWord(cases, token.value, keyword, controlWord && keyword && commandName(command) === undefined);
     if (!inPattern) command.push(token);
-    regexOperand = conditional && !token.quoted && token.value === "=~";
+    regexOperand = conditional && text.slice(wordStart, end) === "=~";
+    patternDepth = 0;
     value = "";
     quoted = false;
     unresolvedAt = undefined;
@@ -538,11 +619,16 @@ function scanShellCommands(
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index]!;
     if (!started) wordStart = index;
-    if (!started && text.startsWith("[[", index) && isBraceBoundary(text[index + 2])
+    if (!started && isShellConditionalToken(text, index, "[[")
       && commandName(command) === undefined) {
       conditional = true;
+      value = "[[";
+      started = true;
+      endWord(index + 2);
+      index += 1;
+      continue;
     }
-    if (conditional && !started && text.startsWith("]]", index) && isBraceBoundary(text[index + 2])) {
+    if (conditional && !started && isShellConditionalToken(text, index, "]]")) {
       value = "]]";
       started = true;
       endCommand(index + 2);
@@ -655,7 +741,8 @@ function scanShellCommands(
         else if (!parameterSingle && (parameter === "`" || (parameter === "$" && text[end + 1] === "("))) {
           /** Consume a whole child before counting the parameter's own braces. */
           const substitution = readSubstitution(text, end);
-          nested.push({ start: end, end: substitution.end, text: substitution.inner, arithmetic: parameter !== "`" && text[end + 2] === "(" });
+          nested.push({ start: end, end: substitution.end, text: substitution.inner, arithmetic: parameter !== "`" && text[end + 2] === "(",
+            doubleQuoted: parameter === "$" && parameterDouble });
           end = substitution.end;
         }
         else {
@@ -689,13 +776,24 @@ function scanShellCommands(
       unresolvedAt ??= value.length;
       multipleWords = true;
     }
-    if (character === " " || character === "\t" || character === "\r") {
+    if (conditional) {
+      patternDepth = conditionalPatternDepth(patternDepth, character, started ? text[index - 1] : undefined, regexOperand);
+      if (patternDepth < 0) {
+        endWord(index);
+        wordStart = index;
+        value = character;
+        started = true;
+        endWord(index + 1);
+        continue;
+      }
+    }
+    if ((character === " " || character === "\t" || character === "\r") && patternDepth === 0) {
       endWord(index);
       continue;
     }
     if (conditional && isOperatorStart(character)) {
       // Conditional control operators separate operands, never commands.
-      if (!regexOperand && (character === "&" || character === "|")) {
+      if (!regexOperand && patternDepth === 0 && (character === "&" || character === "|")) {
         endWord(index);
         continue;
       }
@@ -883,6 +981,8 @@ interface PrefixScan {
   readonly index: number;
   /** True when a {@link SPAWNING_WRAPPERS} wrapper was consumed before the program. */
   readonly spawned: boolean;
+  /** Whether the remainder is lookup data, not candidate executable argv. */
+  readonly lookup?: true;
 }
 
 /**
@@ -945,7 +1045,7 @@ function scanCommandPrefix(command: ShellCommand, preserveBunRun = false): Prefi
     if (base === "command") {
       let option = index + 1;
       while (command[option]?.value === "-p") option += 1;
-      if (/^-p*[vV][pvV]*$/.test(command[option]?.value ?? "")) return { index, spawned };
+      if (/^-p*[vV][pvV]*$/.test(command[option]?.value ?? "")) return { index, spawned, lookup: true };
     }
     if (COMMAND_PREFIXES.has(base)) {
       sawPrefix = true;
@@ -1082,10 +1182,10 @@ export function commandName(input: ShellCommand): string | undefined {
  */
 export function commandCandidates(input: ShellCommand): ShellCommand[] {
   const command = withoutRedirections(input);
-  const start = skipCommandPrefix(command);
+  const { index: start, lookup } = scanCommandPrefix(command);
   const candidates: ShellCommand[] = [];
   if (start < command.length) candidates.push(command.slice(start));
-  if (start === 0) return candidates;
+  if (start === 0 || lookup) return candidates;
   for (let index = start + 1; index < command.length; index += 1) {
     const token = command[index]!;
     if (token.value.startsWith("-")) continue;

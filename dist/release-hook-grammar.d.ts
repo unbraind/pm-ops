@@ -1,9 +1,11 @@
 import { type ShellCommand, type ShellToken, type ShellTokenSpan } from "./shell-scan.ts";
-import { type ReleaseShellScope } from "./release-shell-constructs.ts";
+import { ReleaseShellSubsetError, type ReleaseShellScope } from "./release-shell-constructs.ts";
 /** Return the producing command upstream of a supported output filter. */
 export declare function releaseOutputProducer(command: ShellCommand): ShellCommand;
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
 export declare function followingReleaseOperator(command: ShellCommand): "and" | "or" | "pipe" | undefined;
+/** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
+export declare function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export declare function isIsolatedReleaseCommand(words: ShellCommand): boolean;
 /** Whether the command belongs to the condition list of a while or until loop. */
@@ -14,8 +16,6 @@ export declare function isReleaseIterationHeader(words: ShellCommand): boolean;
 export declare function releaseLoopScope(words: ShellCommand): ShellToken | undefined;
 /** Whether the shell joined source lines inside a descriptor redirection. */
 export declare function isContinuedDescriptor(word: ShellToken): boolean;
-/** Whether this word includes unquoted shell brace expansion. */
-export declare function hasBraceExpansion(word: ShellToken): boolean;
 /** Return the first unsupported construct in the command. */
 export declare function hookSyntaxProblem(words: ShellCommand): string | undefined;
 /** Literal or indirect generator references, including opaque shell input. */
@@ -34,4 +34,22 @@ export declare function parseReleaseHook(source: string, scope?: ReleaseShellSco
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;
 };
+/** Publish workflows also have a binding-aware attestation reader for effective argv. */
+type ReleaseShellAudit = ReleaseShellScope | "publish" | "manifest";
+/** Argument words appended at the script runner's one lexical recipient. */
+interface ReleaseForwardedWords {
+    /** Command in the original shell body that receives the arguments. */
+    recipient: ShellCommand;
+    /** Words parsed in the caller, including their quote and expansion facts. */
+    args: readonly ShellToken[];
+}
+/** The one decision point for the supported release-shell subset. */
+export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number, evaluatorShell?: string): {
+    words: ShellCommand;
+    problem: string;
+    refusal: ReleaseShellSubsetError;
+} | undefined;
+/** Commands on the unconditional path through the list, excluding branches and loop bodies. */
+export declare function unconditionalReleaseCommands(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
+export {};
 //# sourceMappingURL=release-hook-grammar.d.ts.map

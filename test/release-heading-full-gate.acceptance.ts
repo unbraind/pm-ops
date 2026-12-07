@@ -118,7 +118,8 @@ try {
     const fixture = join(root, "workflow-step.sh");
     writeFileSync(fixture, step.run, { mode: 0o600 });
     await runGateCommand("bash", ["--noprofile", "--norc", fixture], candidate, { ...releaseEnv, GITHUB_OUTPUT: outputs,
-      PREPARED_NPM_LIFECYCLE: policy.npm_lifecycle, PREPARED_NPM_LIFECYCLE_CONFIGURED: policy.npm_lifecycle_configured });
+      PREPARED_NPM_LIFECYCLE: policy.npm_lifecycle, PREPARED_NPM_LIFECYCLE_CONFIGURED: policy.npm_lifecycle_configured,
+      PREPARED_NPM_LIFECYCLE_EVIDENCE: policy.npm_lifecycle_evidence });
   }
   const rewritten = JSON.parse(readFileSync(join(candidate, "package.json"), "utf8")) as { version: string; scripts: Record<string, string> };
   assert.equal(rewritten.version, releaseEnv.NPM_VERSION);

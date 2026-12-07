@@ -4,7 +4,7 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -506,6 +506,7 @@ test("prepare rebuilds and checks the trusted planner before loading it", () => 
   assert.equal(build.if, undefined);
   assert.equal(build["continue-on-error"], undefined);
   assert.match(build.run, /cd "\$\{CONTINUATION_SCRIPT%\/scripts\/\*\}"/);
+  assert.match(build.run, /unset npm_config_script_shell NPM_CONFIG_SCRIPT_SHELL/);
   assert.match(build.run, /npm ci .*--ignore-scripts/);
   assert.match(build.run, /rm -rf -- dist\/\s+npm run build\s+git diff --exit-code -- dist\//);
   assert.match(build.run, /git status --porcelain=v1 --untracked-files=all --ignored=matching -- dist\//);
@@ -528,8 +529,16 @@ test("prepare rejects obsolete tracked tools and leaves the candidate checkout a
   }));
   writeFileSync(join(trusted, "build.cjs"), 'const fs = require("node:fs"); fs.mkdirSync("dist", { recursive: true }); fs.writeFileSync("dist/tool.js", "current");');
   writeFileSync(join(trusted, "dist/tool.js"), "current");
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: trusted, env: gitFixtureEnv() });
+  const hooks = join(candidate, "host-hooks");
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 79\n", { mode: 0o755 });
+  const global = join(candidate, "global-gitconfig");
+  execFileSync("git", ["config", "--file", global, "core.hooksPath", hooks]);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: trusted, env: { ...gitFixtureEnv(), GIT_CONFIG_GLOBAL: global } });
   git("init", "-q");
+  const noHooks = join(trusted, "no-hooks");
+  mkdirSync(noHooks);
+  git("config", "--local", "core.hooksPath", noHooks);
   const excludes = join(candidate, "global-excludes");
   writeFileSync(excludes, "dist/\n");
   git("config", "core.excludesFile", excludes);
@@ -539,8 +548,9 @@ test("prepare rejects obsolete tracked tools and leaves the candidate checkout a
   // npm exec exports its own project's allow-scripts setting. The Actions
   // step installs a separate checkout, where npm rejects that inherited flag.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "npm_config_allow_scripts"));
-  const check = () => runBashFixture(step("Verify trusted release tool build").run, {
-    cwd: candidate, encoding: "utf8", env: { ...env, CONTINUATION_SCRIPT: join(trusted, "scripts/release-continuation.ts") },
+  const build = step("Verify trusted release tool build");
+  const check = () => runBashFixture(build.run, {
+    cwd: candidate, encoding: "utf8", env: { ...env, npm_config_script_shell: "./caller-only-shell", CONTINUATION_SCRIPT: join(trusted, "scripts/release-continuation.ts") },
   });
   const clean = check();
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);
@@ -1510,6 +1520,7 @@ test("continuation enforces the merge day before publish and still tags after mi
   assert.equal(dispatchCheck.env?.RELEASE_NPM_SCRIPT_SHELL, "${{ inputs.npm-script-shell }}");
   assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycle) }}");
   assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE_CONFIGURED, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleConfigured) }}");
+  assert.equal(dispatchCheck.env?.PREPARED_NPM_LIFECYCLE_EVIDENCE, "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate.npmLifecycleEvidence) }}");
   const check = step("Check prepared heading day before publication");
   assert.ok(steps.includes(check));
   assert.equal(check["continue-on-error"], undefined);
@@ -1562,7 +1573,7 @@ test("continuation enforces the merge day before publish and still tags after mi
       assert.ok(Date.now() > Date.parse(`${mergeDay}T23:59:59+02:00`));
       if (action === "publish") {
         const predispatch = runBashFixture(dispatchCheck.run, { cwd: root, encoding: "utf8", env: {
-          ...env, GITHUB_WORKSPACE: root, NPM_PROJECT_DIR: ".", MERGED_SHA: verified, VERIFIED_TREE: git("rev-parse", "HEAD^{tree}"),
+          ...env, GITHUB_WORKSPACE: realpathSync(root), NPM_PROJECT_DIR: ".", MERGED_SHA: verified, VERIFIED_TREE: git("rev-parse", "HEAD^{tree}"),
         } });
         assert.equal(predispatch.status === 0, allowed, predispatch.stdout + predispatch.stderr);
         assert.equal(git("ls-remote", "--tags", "origin"), "");
@@ -1594,13 +1605,13 @@ test("continuation enforces the merge day before publish and still tags after mi
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.equal(git("rev-list", "-n", "1", env.RELEASE_TAG), verified);
       assert.match(git("ls-remote", "--tags", "origin"), new RegExp(`^${verified}\\s+refs/tags/${env.RELEASE_TAG}$`));
-      if (action === "recover") assert.match(result.stdout, /::warning::.*continuing to tag/);
+      if (action === "recover") assert.match(result.stdout, /::warning::Could not verify the published release heading.*preceding diagnostic.*Continuing to tag/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
   assert.equal(tagStep.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
 });
 
-test("both heading checks receive the active and configured lifecycle values recorded for the verified candidate", () => {
+test("heading checks receive the npm lifecycle evidence recorded for the verified candidate", () => {
   const generation = step("Generate changelog and release notes");
   const manifest = step("Record immutable release candidate");
   const policy = step("Prepare npm changelog hooks");
@@ -1616,10 +1627,13 @@ test("both heading checks receive the active and configured lifecycle values rec
   for (const [name, prepared, candidate] of [
     ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle", "npmLifecycle"],
     ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured", "npmLifecycleConfigured"],
+    ["PREPARED_NPM_LIFECYCLE_EVIDENCE", "npm_lifecycle_evidence", "npmLifecycleEvidence"],
   ]) {
     assert.equal(generation.env?.[name], "${{ steps." + policy.id + ".outputs." + prepared + " }}");
     assert.equal(manifest.env?.[name], "${{ steps." + policy.id + ".outputs." + prepared + " }}");
     for (const entry of checks) assert.equal(entry.env?.[name], "${{ steps.continue.outputs." + candidate + " }}");
+    assert.equal(step("Check prepared heading day before dispatch").env?.[name],
+      "${{ format('{0}', fromJSON(needs.reconcile.outputs.receipt).candidate." + candidate + ") }}");
   }
 });
 

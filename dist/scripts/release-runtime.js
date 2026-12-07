@@ -30,7 +30,7 @@ const DIRECT_WINDOWS_NPM = new RegExp([
     "$",
 ].join("\n"));
 /** Follow a stock Windows launcher using the same Node and configured prefix. */
-function windowsNpmCli(launcher) {
+function windowsNpmCli(launcher, cwd) {
     const directory = dirname(launcher);
     const launcherName = basename(launcher);
     if (!["npm", "npm.cmd"].includes(launcherName))
@@ -55,7 +55,7 @@ function windowsNpmCli(launcher) {
     const template = join(bin, launcherName);
     if (!existsSync(template) || source !== windowsLauncherText(template))
         return undefined;
-    const prefix = execFileSync(process.execPath, [join(bin, "npm-prefix.js")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const prefix = execFileSync(process.execPath, [join(bin, "npm-prefix.js")], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     if (!isAbsolute(prefix) || /[\r\n]/.test(prefix))
         return undefined;
     const configured = join(prefix, "node_modules/npm/bin/npm-cli.js");
@@ -77,16 +77,16 @@ export function npmCli(pathOnly = false) {
     return findNpmRuntime(pathOnly).cli;
 }
 /** Find npm as the project's shell sees it and identify the interpreter it uses. */
-export function npmLauncherRuntime() {
-    return findNpmRuntime(true);
+export function npmLauncherRuntime(cwd = process.cwd()) {
+    return findNpmRuntime(true, realpathSync.native(cwd));
 }
 /** Preserve POSIX symlink traversal through parent components in shell PATH lookups. */
-function posixPathCandidate(directory, name) {
-    const entry = directory.startsWith("/") ? directory : process.cwd() + "/" + (directory || ".");
+function posixPathCandidate(directory, name, cwd) {
+    const entry = directory.startsWith("/") ? directory : cwd + "/" + (directory || ".");
     return entry.replace(/\/?$/, "/") + name;
 }
 /** Search configured Node installations or resolve the shell's first npm launcher. */
-function findNpmRuntime(pathOnly) {
+function findNpmRuntime(pathOnly, cwd = process.cwd()) {
     const adjacent = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
     if (!pathOnly && existsSync(adjacent))
         return { cli: adjacent, node: process.execPath };
@@ -94,18 +94,18 @@ function findNpmRuntime(pathOnly) {
     const native = win && !process.env.MSYSTEM;
     const directories = (process.env.PATH?.split(delimiter) ?? []).map(directory => win ? directory.replace(/^"(.*)"$/, "$1") : directory);
     if (pathOnly && native && process.env.NoDefaultCurrentDirectoryInExePath === undefined)
-        directories.unshift(process.cwd());
+        directories.unshift(cwd);
     const names = native ? windowsNpmLauncherNames() : win ? ["npm", "npm.exe"] : ["npm"];
     for (const directory of directories) {
         if (!directory && (!pathOnly || win))
             continue;
         if (pathOnly) {
-            const launcher = names.map(name => win ? join(directory, name) : posixPathCandidate(directory, name))
+            const launcher = names.map(name => win ? resolve(cwd, directory, name) : posixPathCandidate(directory, name, cwd))
                 .find(file => isExecutableFile(file, process.platform));
             if (!launcher)
                 continue;
             if (win) {
-                const cli = windowsNpmCli(launcher);
+                const cli = windowsNpmCli(launcher, cwd);
                 if (cli)
                     return { cli, node: process.execPath };
             }
@@ -113,7 +113,7 @@ function findNpmRuntime(pathOnly) {
                 // The JavaScript realpath implementation normalizes away parent components.
                 const target = realpathSync.native(launcher);
                 if (basename(target) === "npm-cli.js" && readFileSync(target, "utf8").startsWith("#!/usr/bin/env node\n")) {
-                    const node = directories.map(directory => posixPathCandidate(directory, "node")).find(file => isExecutableFile(file, process.platform));
+                    const node = directories.map(directory => posixPathCandidate(directory, "node", cwd)).find(file => isExecutableFile(file, process.platform));
                     if (node)
                         return { cli: target, node: realpathSync.native(node) };
                 }

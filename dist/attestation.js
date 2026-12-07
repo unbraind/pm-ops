@@ -18,13 +18,13 @@
  * @packageDocumentation
  */
 import { describeUnsupportedReleaseHook, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
-import { parseReleaseHook } from "./release-hook-grammar.js";
+import { inspectReleaseHookSubset, parseReleaseHook } from "./release-hook-grammar.js";
 import { readRegularText } from "./regular-input.js";
 import { execFileSync } from "./subprocess.js";
 import { closeSync, constants, fstatSync, statSync, openSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 import { isNode, parse, parseDocument } from "yaml";
-import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, heredocBodyLines, heredocExpansionLines, isolateShellChildren, releaseHookConstructProblem, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
+import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
 import { tallyFlaggedInvocations } from "./invocation-audit.js";
 import { inspectReleaseCaller } from "./release-caller.js";
 /** The flag that attaches a build attestation to the published tarball. */
@@ -916,7 +916,7 @@ function writtenIgnoreScripts(text, conditionalStep, environment, errexit, windo
     let uncertainShellOptions = false;
     const branches = [];
     let mayFailAtEnd = false;
-    const lines = text.split(/\r?\n/);
+    const lines = joinContinuations(text).split(/\r?\n/);
     const bodies = heredocBodyLines(lines);
     for (const [index, part] of lines.entries()) {
         const line = part.trim();
@@ -1249,7 +1249,7 @@ export function publishInvocationsIn(source) {
                 constructProblem = describeUnsupportedReleaseHook("container job", hook);
             else {
                 const parsed = parseReleaseHook(body.text, "workflow");
-                constructProblem = releaseHookConstructProblem(parsed.commands, body.text, parsed.spans, hook, "workflow")?.problem;
+                constructProblem = inspectReleaseHookSubset(parsed, body.text, hook, "publish")?.problem;
             }
         }
         return invocations.map((invocation) => ({

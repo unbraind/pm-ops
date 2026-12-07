@@ -24,6 +24,8 @@ export declare function inShellCasePattern(state: ShellCaseState | undefined): b
 export declare function readShellCaseWord(stack: ShellCaseState[], value: string, literal: boolean, commandStart: boolean): "open" | "header" | "pattern" | "close" | undefined;
 /** Recognize a standalone brace reserved word at a command boundary. */
 export declare function isReleaseGroupBrace(brace: string, words: readonly object[]): boolean;
+/** Recognize a compound-command boundary from literal shell prefixes. */
+export declare function isReleaseCompoundStart(words: readonly object[]): boolean;
 /** Preserve lexical spelling before quote removal, including words inside an evaluator. */
 export declare function recordReleaseShellWord(word: object, raw: string): void;
 /** Classify lexical command prefixes without tracking their execution scopes. */
@@ -40,10 +42,93 @@ export declare function readShellLogicalLine(text: string, start: number, joins:
 };
 /** An odd final backslash escapes the newline after the literal pairs. */
 export declare function hasShellContinuation(line: string): boolean;
+/** Check a long launch switch against the explicit evaluator shell. */
+export declare function unsupportedEvaluatorLaunchOption(flag: string, evaluatorShell: string): string | undefined;
 /** Unsupported modes change parsing, builtin lookup, or pipeline isolation. */
 export declare function unsupportedReleaseShellMode([program, ...args]: readonly {
     value: string;
     unresolved?: boolean;
-}[]): string | undefined;
+}[], evaluatorShell?: string): string | undefined;
+/** One contract for the lexer, the generated reference and cross-audit tests. */
+export declare const RELEASE_SHELL_SUBSET: {
+    readonly command: {
+        readonly syntax: "Simple commands, leading scalar assignments and literal command names";
+        readonly policy: "Supported. Context-changing builtins and dynamic command selection require a committed script.";
+    };
+    readonly list: {
+        readonly syntax: "&&, ||, ; and logical newlines";
+        readonly policy: "Supported. An executable backslash-newline joins the commands' physical lines.";
+    };
+    readonly pipeline: {
+        readonly syntax: "Ordinary pipeline stages and modeled output filters";
+        readonly policy: "Supported. Redirected compound stages are refused.";
+    };
+    readonly redirect: {
+        readonly syntax: "Simple file and descriptor redirects";
+        readonly policy: "Supported with a classified destination. A hook cannot rely on an unresolved redirect-only command.";
+    };
+    readonly word: {
+        readonly syntax: "Literal, escaped, single-quoted and double-quoted words";
+        readonly policy: "Supported. Quoted braces and expansion text in single quotes are data.";
+    };
+    readonly scalar: {
+        readonly syntax: "Plain variables and scalar parameter expansions";
+        readonly policy: "Supported as data in operands with a provable boundary. Release selectors and control options stay literal.";
+    };
+    readonly invocation: {
+        readonly syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation";
+        readonly policy: "Supported with literal executable and script selection and the modeled argument separators.";
+    };
+    readonly control: {
+        readonly syntax: "Modeled conditionals, loop lists and unredirected compound pipeline stages";
+        readonly policy: "Supported where the release reader can establish control flow. A notes renderer that may be skipped is not proof of output.";
+    };
+    readonly conditional: {
+        readonly syntax: "Bash [[ expression ]] tests, including the =~ regex operand";
+        readonly policy: "Supported. Conditional operands do not undergo brace expansion, globbing, or word splitting. Internal operators are not shell command boundaries. Grouping parentheses may touch neighboring words without splitting regex or glob patterns.";
+    };
+    readonly evaluator: {
+        readonly syntax: "Literal eval or shell -c bodies";
+        readonly policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. Unresolved or unsupported evaluator arguments are refused.";
+    };
+    readonly braceExpansion: {
+        readonly syntax: "Unquoted brace expansion, including nested groups or empty alternatives";
+        readonly policy: "Refused. Quote brace text when it is data.";
+    };
+    readonly arrayExpansion: {
+        readonly syntax: "Shell arrays and array parameter expansions, including quoted operands";
+        readonly policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags.";
+    };
+    readonly groupedPipelineRedirect: {
+        readonly syntax: "Redirects in or on a compound pipeline stage";
+        readonly policy: "Refused. Put the stage and its redirects into a committed script.";
+    };
+    readonly shellMode: {
+        readonly syntax: "Shell modes and builtin changes";
+        readonly policy: "Unmodeled changes are refused. Bash-only launch flags and named options such as pipefail require an explicit Bash evaluator. Top-level npm hook options still use the npm shell probe.";
+    };
+    readonly opaque: {
+        readonly syntax: "Background execution, malformed tokens, process substitution and other opaque syntax";
+        readonly policy: "Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models.";
+    };
+};
+/** Stable category for a release-shell decision. */
+export type ReleaseShellClass = keyof typeof RELEASE_SHELL_SUBSET;
+/** Typed refusal preserving the originating hook and character offset. */
+export declare class ReleaseShellSubsetError extends Error {
+    /** Stable diagnostic type shared by auditing and preparation. */
+    readonly code = "release_hook_unsupported_construct";
+    /** Subset entry owning the refusal. */
+    readonly kind: ReleaseShellClass;
+    /** Human-readable syntax or shell mode that led the audit to refuse the hook. */
+    readonly construct: string;
+    /** Script name or workflow source location. */
+    readonly hook: string;
+    /** Zero-based source offset in the owning shell body. */
+    readonly offset: number;
+    constructor(kind: ReleaseShellClass, construct: string, hook: string, offset: number);
+}
+/** Render the checked-in shell reference from the same contract used by tests. */
+export declare function renderReleaseShellSubset(): string;
 export {};
 //# sourceMappingURL=release-shell-constructs.d.ts.map
