@@ -4592,6 +4592,17 @@ const subsetSpellings = {
         for (const redirect of ["1>&1", ">& 1", '1>&"1"', "1>&1 | head"]) assertOptionalNotes(visibleGenerator + " " + redirect, true);
         for (const redirect of ["1>&2", "1>&-", ">file 1>&1", ">1", "1>>&1", '1>&"$DESCRIPTOR"', "1>&"]) assertOptionalNotes(visibleGenerator + " " + redirect, false);
       },
+      "descriptor aliases preserve the destination in redirect order": () => {
+        for (const redirects of ["3>&1 >file 1>&3", "2>&1 1>&2", "3>&1 >file 1>&3-", "2>&1 >&- 1>&2"]) {
+          assertOptionalNotes(visibleGenerator + " " + redirects, true);
+        }
+        for (const redirects of [">file 3>&1 1>&3", "3>&1 3>&- >file 1>&3", "2>&1 &>file 1>&2", "2>&1 >&file 1>&2", "2>&1 1>&file 1>&2",
+          '2>&1 >&"$DESTINATION" 1>&2', "3>&1 >file 1>&3- 1>&3"]) {
+          assertOptionalNotes(visibleGenerator + " " + redirects, false);
+        }
+        assertOptionalNotes(visibleGenerator + " | head 3<&0 <file 0<&3", true);
+        assertOptionalNotes(visibleGenerator + " | head <file 3<&0 0<&3", false);
+      },
       "environment-file probe ignores caller startup": t => {
         if (process.platform === "win32") return t.skip("Requires Bash");
         const root = mkdtempSync(join(tmpdir(), "release env startup "));
@@ -4654,7 +4665,15 @@ const subsetSpellings = {
   groupedPipelineRedirect: { allows: ["{ echo ready | head; } > preview.md"],
     refuses: ["pm-changelog --stdout | { head; } > preview.md", "pm-changelog --stdout | (head) > preview.md",
       "pm-changelog --stdout | { head > preview.md; }", "{ { head; } > preview.md; } | head",
-      "echo ready | { head 2>diagnostics.log; }", "echo ready | if true; then head; fi > preview.md"] },
+      "echo ready | { head 2>diagnostics.log; }", "echo ready | if true; then head; fi > preview.md"], decisions: {
+      "compound stages cannot redirect incoming notes": () => {
+        for (const stage of ["{ head <file; }", "(head <file)", "if true; then head <file; fi", "{ { head <file; }; }"]) {
+          const source = visibleGenerator + " | " + stage + "; " + missingOptional;
+          assert.throws(() => includeEmptyCustomHook(source, new Map(), true), error => error instanceof ReleaseShellSubsetError
+            && error.kind === "groupedPipelineRedirect" && error.offset === source.indexOf("<file"));
+        }
+      },
+    } },
   shellMode: { allows: ["set -euo pipefail", "set -- -f", "echo 'set -f'", "bash -c 'echo \"set -f\"'",
     "bash -c 'set -eo pipefail'", "bash -o pipefail -c 'echo ready'", "sh -o errexit -c 'set -u'",
     "bash -c 'eval \"set -o pipefail\"'"],

@@ -210,7 +210,7 @@ export const RELEASE_SHELL_SUBSET = {
   command: { syntax: "Simple commands, leading scalar assignments and literal command names", policy: "Supported. Context-changing builtins and dynamic command selection require a committed script." },
   list: { syntax: "&&, ||, ; and logical newlines", policy: "Supported. An executable backslash-newline joins the commands' physical lines." },
   pipeline: { syntax: "Ordinary pipeline stages and modeled output filters", policy: "Supported. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused." },
-  redirect: { syntax: "Simple file and descriptor redirects", policy: "Supported with a classified destination. A descriptor duplicated onto itself keeps its destination. A hook cannot rely on an unresolved redirect-only command." },
+  redirect: { syntax: "Simple file and descriptor redirects", policy: "Supported with a classified destination. Descriptor duplications follow the destination established by earlier redirects. A hook cannot rely on an unresolved redirect-only command." },
   word: { syntax: "Literal, escaped, single-quoted and double-quoted words", policy: "Supported. Quoted braces and expansion text in single quotes are data." },
   scalar: { syntax: "Plain variables and scalar parameter expansions", policy: "Supported as data in operands with a provable boundary. Release selectors and control options stay literal." },
   invocation: { syntax: "Direct generator or modeled Node, npm, pnpm and Bun invocation", policy: "Supported with literal executable and script selection and the modeled argument separators. Diagnostics for forwarded commands identify the source of the command token." },

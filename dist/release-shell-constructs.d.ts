@@ -65,7 +65,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly redirect: {
         readonly syntax: "Simple file and descriptor redirects";
-        readonly policy: "Supported with a classified destination. A descriptor duplicated onto itself keeps its destination. A hook cannot rely on an unresolved redirect-only command.";
+        readonly policy: "Supported with a classified destination. Descriptor duplications follow the destination established by earlier redirects. A hook cannot rely on an unresolved redirect-only command.";
     };
     readonly word: {
         readonly syntax: "Literal, escaped, single-quoted and double-quoted words";

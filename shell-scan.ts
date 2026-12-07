@@ -476,22 +476,34 @@ export function shellWordMayExpandToMultiple(word: ShellToken): boolean {
   return word.multipleWords === true || hasBraceExpansion(word);
 }
 
-/** Whether the command replaces a standard descriptor instead of duplicating it onto itself. */
+/** Trace each right-hand descriptor to the stream inherited before any redirects. */
 function replacesShellDescriptor(words: ShellCommand, descriptor: 0 | 1): boolean {
-  return words.some((word, index) => {
+  const streams = new Map<number, number>();
+  const inherited = (fd: number) => streams.get(fd) ?? fd;
+  // A file, closed descriptor or unresolved target is not a known inherited stream.
+  const unknown = -1;
+  for (const [index, word] of words.entries()) {
     const redirect = shellRedirection(word);
-    if (!redirect) return false;
+    if (!redirect) continue;
     const { operator, joined } = redirect;
-    if (operator.startsWith("&>")) return descriptor === 1;
     const source = /^\d*/.exec(operator)![0];
     const operation = operator.slice(source.length);
-    if ((source ? Number(source) : operation.startsWith("<") ? 0 : 1) !== descriptor) return false;
-    const destination = joined ? word.value.slice(operator.length) : words[index + 1]?.value;
-    // A redirect to a file named "1" still moves stdout. Only descriptor
-    // duplication preserves the destination, and only for a literal operand.
-    return !((operation === ">&" || operation === "<&") && !(joined ? word : words[index + 1])?.unresolved
-      && /^\d+$/.test(destination ?? "") && Number(destination) === descriptor);
-  });
+    const fd = source ? Number(source) : operation.startsWith("<") ? 0 : 1;
+    const target = joined ? word : words[index + 1];
+    const destination = joined ? word.value.slice(operator.length) : target?.value;
+    const duplicate = (operation === ">&" || operation === "<&") && !target?.unresolved
+      ? /^(\d+)(-?)$/.exec(destination ?? "") : null;
+    if (duplicate) {
+      const from = Number(duplicate[1]);
+      streams.set(fd, inherited(from));
+      if (duplicate[2]) streams.set(from, unknown);
+    } else {
+      streams.set(fd, unknown);
+      // Bash's 1>&file (including implicit 1) and &>file also redirect stderr.
+      if (operation.startsWith("&>") || (operation === ">&" && fd === 1 && destination !== "-")) streams.set(2, unknown);
+    }
+  }
+  return inherited(descriptor) !== descriptor;
 }
 
 /** Whether the command no longer writes to inherited stdout. */

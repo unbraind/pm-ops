@@ -6,15 +6,17 @@ status: open
 priority: 3
 tags[1]: "gh:unbraind/pm-ops#386"
 created_at: "2026-12-07T09:00:16.945Z"
-updated_at: "2026-12-07T09:23:21.418Z"
+updated_at: "2026-12-07T09:38:42.294Z"
 author: codex-sol
 repro_steps: "Check optional renderer decisions with an env relay, an input-redirected filter, an initial if condition, and stdout self-duplication. Run the Bash fixture with an inherited startup file."
-comments[5]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-07T09:00:20.737Z",codex-sol,Read the full GitHub issue. No matching imported item exists at origin/main fed12d7. Establish red regressions and use the existing generated contract before running the targeted gates.
   "2026-12-07T09:04:00.721Z",codex-sol,"Confirmed all five reports on origin/main with six tests-only failures: forwarded env command loses its span, a redirected filter falsely proves output, the first if condition is treated as skipped, stdout self-duplication is treated as hidden, and the Bash probe fails separately for caller startup and the POSIX locale. Connect the fixes to the existing invocation, pipeline, redirect and control entries."
   "2026-12-07T09:11:23.092Z",codex-sol,"Independent revert proofs on the release shell subset table in test/release-hook-grammar.test.ts: removing each source-span lookup, stdin pipeline cut, first if condition decision, and stdout self-duplication decision failed its named test. Reverting the BASH_ENV clearing and POSIX locale acceptance separately each failed its fixture regression. Restored all six fixes. The generated reference matches the subset table."
   "2026-12-07T09:21:31.663Z",codex-sol,The broad local named run reached its twelve-minute timeout while changelog-sections.test.ts was still executing. The output shows no assertion failure. Run the nine remaining named files separately and the four directly affected changelog-sections integration cases by name. CI verifies the full suite.
   "2026-12-07T09:23:18.979Z",codex-sol,"The nine linked named suites passed under pm test with 790 passes. The filtered changelog-sections run passed all 4 selected integration cases. The exact subset run passed 22 checks including the generated reference and fixtures. Typecheck, lint and the changelog check passed. The full changelog-sections file did not finish within the local linked-run timeout."
+  "2026-12-07T09:35:08.578Z",codex-sol,"Review of 7e719fc reproduced an ordered descriptor-alias false refusal. The separate compound pipeline finding does not reproduce: brace groups, subshells, nested groups, and if stages with stdin redirects are already refused by groupedPipelineRedirect before renderer selection. Add explicit regressions for both review findings."
+  "2026-12-07T09:38:39.717Z",codex-sol,Descriptor-order regression failed on the first pushed head and passed after tracing inherited destinations left to right. Bash confirmed both implicit and explicit stdout file duplication redirect stderr too. The new compound-stage test passed before and after the fix because the existing groupedPipelineRedirect decision already rejects those stdin redirects. The updated named suites passed 792 tests and the selected changelog integration cases passed 4. Lint and typecheck passed.
 files[21]{path,scope}:
   dist/release-changelog-options.d.ts,project
   dist/release-changelog-options.d.ts.map,project

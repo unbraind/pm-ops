@@ -10,7 +10,7 @@ A refusal identifies the construct, owning hook, and its character offset. This 
 | `command` | Simple commands, leading scalar assignments and literal command names | Supported. Context-changing builtins and dynamic command selection require a committed script. |
 | `list` | &&, \|\|, ; and logical newlines | Supported. An executable backslash-newline joins the commands' physical lines. |
 | `pipeline` | Ordinary pipeline stages and modeled output filters | Supported. A stage redirecting stdin cuts off incoming notes output. Redirected compound stages are refused. |
-| `redirect` | Simple file and descriptor redirects | Supported with a classified destination. A descriptor duplicated onto itself keeps its destination. A hook cannot rely on an unresolved redirect-only command. |
+| `redirect` | Simple file and descriptor redirects | Supported with a classified destination. Descriptor duplications follow the destination established by earlier redirects. A hook cannot rely on an unresolved redirect-only command. |
 | `word` | Literal, escaped, single-quoted and double-quoted words | Supported. Quoted braces and expansion text in single quotes are data. |
 | `scalar` | Plain variables and scalar parameter expansions | Supported as data in operands with a provable boundary. Release selectors and control options stay literal. |
 | `invocation` | Direct generator or modeled Node, npm, pnpm and Bun invocation | Supported with literal executable and script selection and the modeled argument separators. Diagnostics for forwarded commands identify the source of the command token. |
