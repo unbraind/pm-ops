@@ -732,6 +732,11 @@ test("operator retirement snapshots only the exact observable release branch hea
     assert.equal(existsSync(removed), false);
     process.env.REMOVED_TAG_SHA = "not-a-sha";
     await assert.rejects(runReleaseContinuation("retirement-snapshot"), /Unreadable removed release tag receipt/);
+    delete process.env.RETIRED_TAG;
+    process.env.REMOVED_TAG_SHA = f.c.headSha;
+    await assert.rejects(runReleaseContinuation("retirement-snapshot"), /Unreadable removed release tag receipt/);
+    assert.equal(existsSync(removed), false);
+    assert.deepEqual(JSON.parse(readFileSync(snapshot, "utf8")), [first]);
     globalThis.fetch = async () => Response.json({});
     await assert.rejects(runReleaseContinuation("retirement-snapshot"), /Unreadable release branch inventory/);
   });
@@ -873,46 +878,90 @@ test("operator cancellation preserves all publication evidence and supports lega
 test("#400 operator retirement leases the exact orphan tag and puts its deletion in the retirement artifact", async t => {
   const cutoff = Date.parse("2026-11-06T04:00:00Z") + publicationSettleMs;
   t.mock.method(Date, "now", () => cutoff + 1);
-  for (const scenario of ["orphan", "foreign", "annotated", "draft", "npm", "settling", "active", "completed",
-    "PR reference", "main pin", "PR pin", "missing pin", "equivalent tag", "different tree", "detached merge", "changed tag", "lease rejected", "old delivery"]) {
+  const allowedScenarios = ["orphan", "completed", "merge is main", "no workflow directory", "unpinned workflow"];
+  const refusedEvidence = new Map([
+    ["unreadable releases", /Unreadable GitHub Release inventory/],
+    ["unreadable PR", /Unreadable pull request inventory/],
+    ["unreadable pin inventory", /Unreadable workflow pin inventory/],
+    ["truncated pin inventory", /Unreadable workflow pin inventory/],
+    ["unnamed workflow", /Unreadable workflow pin inventory/],
+    ["workflow symlink", /Unreadable workflow pin for orphan tag retirement/],
+    ["missing pin", /Unreadable workflow pin for orphan tag retirement/],
+    ["unreadable dispatch inventory", /Unreadable paginated release evidence/],
+    ["draft", /GitHub Release exists/],
+    ["lease rejected", /Command failed: git/],
+  ]);
+  const staleEvidence = ["tag disappeared", "main moved during replan", "main moved before push", "main unreadable before push"];
+  for (const scenario of [...allowedScenarios, ...refusedEvidence.keys(), ...staleEvidence,
+    "foreign", "annotated", "incomplete tag", "npm", "settling", "active", "merge still settling", "missing merge time",
+    "PR reference", "main pin", "PR pin", "equivalent tag", "different tree", "detached merge", "changed tag", "old delivery"]) {
     await t.test(scenario, async () => withAdapter(async f => {
       const sha = f.pr.merge_commit_sha!, tag = f.c.tag, ref = "refs/tags/" + tag;
-      f.state.main = "9".repeat(40);
+      f.state.main = scenario === "merge is main" ? sha : "9".repeat(40);
       if (scenario === "different tree") f.state.tree = "4".repeat(40);
+      if (scenario === "merge still settling") f.pr.merged_at = new Date(cutoff - publicationSettleMs + 1).toISOString();
+      if (scenario === "missing merge time") f.pr.merged_at = null;
       process.env.TRIGGER_SHA = scenario === "old delivery" ? sha : f.state.main;
       process.env.RETIRE_UNPUBLISHED = "true";
       const prHead = "7".repeat(40);
       const putativePin = { name: "consumer.yml", type: "file" };
       const transport = globalThis.fetch;
-      let tagReads = 0;
+      let tagReads = 0, mainReads = 0, dispatchReads = 0, compareReads = 0, pinReads = 0;
       globalThis.fetch = async (input, init) => {
         const path = String(input);
+        if (path.endsWith("/git/ref/heads/main")) {
+          mainReads++;
+          if ((scenario === "main moved during replan" && mainReads === 2) || (scenario === "main moved before push" && mainReads === 3)) {
+            return Response.json({ object: { sha: prHead } });
+          }
+          if (scenario === "main unreadable before push" && mainReads === 3) return new Response("{}", { status: 404 });
+        }
         if (path.endsWith("/git/ref/tags/" + tag)) {
           tagReads++;
+          if (scenario === "tag disappeared" && tagReads === 2) return new Response("{}", { status: 404 });
+          if (scenario === "incomplete tag") return Response.json({ ref, object: null });
           return Response.json({ ref, object: { type: scenario === "annotated" ? "tag" : "commit",
             sha: scenario === "foreign" || (scenario === "changed tag" && tagReads > 1) ? f.c.headSha : sha } });
         }
-        if (path.includes("/compare/") && scenario === "detached merge") return Response.json({ status: "diverged" });
+        if (path.includes("/compare/")) {
+          compareReads++;
+          if (scenario === "detached merge") return Response.json({ status: "diverged" });
+        }
         if (path.endsWith("/git/ref/tags/v2026.11.6") && scenario === "equivalent tag") return Response.json({ object: { sha } });
-        if (path.includes("/releases?")) return Response.json(scenario === "draft" ? [{ tag_name: tag, draft: true }] : []);
+        if (path.includes("/releases?")) {
+          if (scenario === "unreadable releases") return Response.json([{}]);
+          return Response.json(scenario === "draft" ? [{ tag_name: tag, draft: true }] : []);
+        }
         if (path.includes("/actions/runs?branch=" + tag)) {
+          dispatchReads++;
+          if (scenario === "unreadable dispatch inventory") return new Response("{}", { status: 404 });
           const status = scenario === "active" ? "in_progress" : "completed";
           const at = new Date(cutoff - publicationSettleMs + Number(scenario === "settling")).toISOString();
           return Response.json({ workflow_runs: ["active", "settling", "completed"].includes(scenario) ? [{ status, updated_at: at }] : [] });
         }
-        if (path.includes("/pulls?state=open&per_page")) return Response.json(
+        if (path.includes("/pulls?state=open&per_page")) {
+          if (scenario === "unreadable PR") return Response.json([{ title: "Test", body: null, head: { ref: "work" }, base: { ref: "main" } }]);
+          return Response.json(
           ["PR reference", "PR pin"].includes(scenario)
             ? [{ title: "Test", body: scenario === "PR reference" ? "Test " + ref : null, head: { ref: "work", sha: prHead }, base: { ref: "main" } }]
             : []);
+        }
         if (path.includes("/contents/.github/workflows?")) {
-          const pin = scenario === "main pin" || scenario === "missing pin" || (scenario === "PR pin" && path.endsWith(prHead));
+          if (scenario === "no workflow directory") return new Response("{}", { status: 404 });
+          if (scenario === "unreadable pin inventory") return Response.json({ entries: [] });
+          if (scenario === "truncated pin inventory") return Response.json(Array.from({ length: 1_000 }, () => putativePin));
+          if (scenario === "unnamed workflow") return Response.json([{}]);
+          if (scenario === "workflow symlink") return Response.json([{ ...putativePin, type: "symlink" }]);
+          const pin = ["main pin", "missing pin", "unpinned workflow"].includes(scenario) || (scenario === "PR pin" && path.endsWith(prHead));
           return Response.json(pin ? [putativePin] : []);
         }
         if (path.includes("/contents/.github/workflows/consumer.yml?")) {
+          pinReads++;
+          const pinnedTag = scenario === "unpinned workflow" ? tag + "-2" : tag;
           return scenario === "missing pin" ? new Response("{}", { status: 404 }) : Response.json({
             content: Buffer.from(`jobs:
   release:
-    uses: ${f.c.repository}/${f.c.workflow}@${tag}`).toString("base64"), encoding: "base64",
+    uses: ${f.c.repository}/${f.c.workflow}@${pinnedTag}`).toString("base64"), encoding: "base64",
           });
         }
         if (path.endsWith("/git/matching-refs/heads/release/")) return Response.json([
@@ -927,14 +976,18 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
 printf '%s\n' "$@" > "$RELEASE_FIXTURE/tag-push"
 exit ${scenario === "lease rejected" ? 1 : 0}
 `, { mode: 0o755 });
-      const allowed = scenario === "orphan" || scenario === "completed";
+      const allowed = allowedScenarios.includes(scenario);
       if (allowed || scenario === "old delivery") {
         assert.match(await probeOutput(f), allowed ? /action=retire\nretired=true/ : /action=retire\nretired=false/);
       } else {
-        const reason = scenario === "lease rejected" ? /Command failed: git/ : scenario === "draft" ? /GitHub Release exists/
-          : scenario === "missing pin" ? /Unreadable workflow pin/ : /Git tag exists/;
+        const reason = staleEvidence.includes(scenario) ? /retirement evidence changed before removal/
+          : refusedEvidence.get(scenario) ?? /Git tag exists/;
         await assert.rejects(runReleaseContinuation("probe"), reason);
       }
+      if (staleEvidence.includes(scenario)) assert.equal(tagReads, 2, "plan and replan must read the live tag separately");
+      if (scenario === "merge is main") assert.equal(compareReads, 0, "the current main SHA already proves ancestry");
+      if (["merge still settling", "missing merge time"].includes(scenario)) assert.equal(dispatchReads, 0, "no later dispatch can prove an unsettled merge");
+      if (scenario === "unpinned workflow") assert.equal(pinReads, 2, "a different tag in a workflow does not block retirement");
       const push = join(f.root, "tag-push");
       assert.equal(existsSync(push), allowed || scenario === "lease rejected");
       if (existsSync(push)) {

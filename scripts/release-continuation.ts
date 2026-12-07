@@ -1526,7 +1526,7 @@ async function removeRetirementTag(tag: RemovedReleaseTag, receipt: CandidateRec
   const repository = options.repository;
   const main = await githubApi(`repos/${repository}/git/ref/heads/main`) as { object?: { sha: string } } | null;
   if (current.mainSha !== options.triggerSha || main?.object?.sha !== options.triggerSha
-    || current.removeTag?.tag !== tag.tag || current.removeTag.sha !== tag.sha) {
+    || current.removeTag?.sha !== tag.sha) {
     throw new Error("Orphan release tag retirement evidence changed before removal. Retry reconciliation on current main.");
   }
   const ref = publicationTagRef(tag.tag);
