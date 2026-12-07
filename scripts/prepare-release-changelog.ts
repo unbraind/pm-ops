@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  changelogArguments, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, resolveChangelogHooks, rewriteReleaseHookDates,
+  changelogArguments, includeEmptyCustomHook, includeEmptyForwardedGenerators, resolveChangelogHooks, rewriteReleaseHookDates,
   visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { assertProjectNpmScriptShell, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
@@ -19,8 +19,7 @@ try {
   const hooks = [process.env.CHANGELOG_SCRIPT!, process.env.CHANGELOG_CHECK_SCRIPT!, process.env.NOTES_SCRIPT!];
   const lifecycle = projectNpmLifecyclePolicy(".");
   const resolved = resolveChangelogHooks(pkg.scripts, hooks, lifecycle);
-  assertProjectNpmScriptShell(".", resolved);
-  const scriptNames = new Set(resolved.keys());
+  assertProjectNpmScriptShell(".", resolved, hooks, lifecycle);
   const allScripts = new Map(Object.entries(pkg.scripts).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   const datedHooks = rewriteReleaseHookDates(allScripts, hooks, headingDate, lifecycle, pkg.version);
   // The date visitor has no commands to edit in a comment-only hook.
@@ -32,7 +31,7 @@ try {
       const policy = headingDate ? "pins the heading to " + headingDate : "restores the version-derived heading policy";
       console.log(`::notice::Release commit ${policy} in package.json script "${name}".`);
     }
-    const prepared = includeEmptyReleaseSections(forwardedHooks.get(name) ?? dated, scriptNames);
+    const prepared = forwardedHooks.get(name) ?? dated;
     if (prepared !== dated) {
       console.log(`::notice::Release commit adds --include-empty to generator invocations in package.json script "${name}" so later changelog checks agree with this dependency-only release.`);
     }

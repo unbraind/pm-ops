@@ -167,7 +167,7 @@ function addConfiguredHooks(
   if (document.errors[0]) throw document.errors[0];
   const workflow = document.toJS() as { jobs?: Record<string, { if?: unknown; uses?: string; with?: Record<string, unknown> } | null> } | null;
   for (const [id, job] of Object.entries(workflow?.jobs ?? {})) {
-    if (job?.if === false) continue;
+    if (job?.if === false || (typeof job?.if === "string" && /^\s*\$\{\{\s*false\s*\}\}\s*$/i.test(job.if))) continue;
     if (typeof job?.uses !== "string" || !/(?:^|\/)\.github\/workflows\/daily-release\.ya?ml(?:@[^\s]+)?$/.test(job.uses)) continue;
     if (job.with?.rust === true || job.with?.["release-enabled"] === false) continue;
     if (!maySelectRootProject(job.with?.["npm-project-dir"])) continue;

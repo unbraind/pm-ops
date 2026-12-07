@@ -14,8 +14,6 @@ export declare function isReleaseIterationHeader(words: ShellCommand): boolean;
 export declare function releaseLoopScope(words: ShellCommand): ShellToken | undefined;
 /** Whether the shell joined source lines inside a descriptor redirection. */
 export declare function isContinuedDescriptor(word: ShellToken): boolean;
-/** Whether this word includes unquoted shell brace expansion. */
-export declare function hasBraceExpansion(word: ShellToken): boolean;
 /** Return the first unsupported construct in the command. */
 export declare function hookSyntaxProblem(words: ShellCommand): string | undefined;
 /** Literal or indirect generator references, including opaque shell input. */

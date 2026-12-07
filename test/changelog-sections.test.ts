@@ -5,7 +5,7 @@ import { devNull, tmpdir } from "node:os";
 import path, { delimiter, dirname, join, resolve, sep, win32 } from "node:path";
 import test, { type TestContext } from "node:test";
 import { syncBuiltinESMExports } from "node:module";
-import { appendReleaseReceipts, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
+import { appendReleaseReceipts, assertDistinctReleaseReceipt, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
 import { createChangelog, resolveReleaseTagWindows, type PmItem } from "pm-changelog";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
@@ -1851,11 +1851,25 @@ test("Round HA a staging cleanup error cannot undo committed receipts", t => {
   assert.ok(injected, "the cleanup fault was injected");
   assert.equal(readFileSync(changelog, "utf8"), "new\n");
   for (const file of [summary, output]) assert.equal(readFileSync(file, "utf8"), "old\nnew\n");
-  assert.throws(() => writeFileWithReceipts(changelog, "retry\n", () => appendReleaseReceipts([
-    { path: summary, text: "retry\n" }, { path: root, text: "retry\n" },
-  ])), /expected regular file/);
+  const rename = fs.renameSync;
+  const failSecondReceipt = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (to === output && String(from).endsWith(sep + "next")) {
+      assert.equal(readFileSync(summary, "utf8"), "old\nnew\nretry\n");
+      throw new Error("second receipt rename refused");
+    }
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeFileWithReceipts(changelog, "retry\n", () => appendReleaseReceipts([
+      { path: summary, text: "retry\n" }, { path: output, text: "retry\n" },
+    ])), /second receipt rename refused/);
+  } finally {
+    failSecondReceipt.mock.restore();
+    syncBuiltinESMExports();
+  }
   assert.equal(readFileSync(changelog, "utf8"), "new\n");
-  assert.equal(readFileSync(summary, "utf8"), "old\nnew\n");
+  for (const file of [summary, output]) assert.equal(readFileSync(file, "utf8"), "old\nnew\n");
 });
 
 test("Round HA preparation refuses shell pipefail before editing the manifest", t => {
@@ -2375,4 +2389,90 @@ test("Round HG workspace shell probes and shell changes fail closed with npm", {
   assert.equal(after.status, 2, after.stderr);
   assert.match(after.stderr, /pipefail unsupported/);
   assert.equal(npm(root, "run", "--silent", "steady").stdout.trim(), "notes");
+});
+
+
+test("#359 help bypasses the structured report decoder and file preparation", t => {
+  const root = mkdtempSync(join(temporaryRoot, "changelog-help-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cli = resolve("scripts/pm-changelog.ts");
+  for (const spelling of ["--help", "-h"]) {
+    const result = spawnSync(process.execPath, [cli, "--stdout", "--json", spelling], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Usage:/m);
+    assert.equal(existsSync(join(root, "CHANGELOG.md")), false);
+  }
+});
+
+test("#359 structured file output in prepend mode replaces stale bytes and checks the result", t => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, "preview.json");
+  const stale = '{"releases":[]}\n';
+  const base = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--version", "2026.10.22", "--include-empty", "--output", "preview.json"];
+  for (const mode of [["--mode=prepend"], ["--mode", "prepend"]]) {
+    const flags = [...base, ...mode, "--changelog-json"];
+    writeFileSync(output, stale);
+    assert.equal(runChangelog([...flags, "--check"], root, env), 1);
+    assert.equal(readFileSync(output, "utf8"), stale);
+    assert.equal(runChangelog(flags, root, env), 0);
+    const result = JSON.parse(readFileSync(output, "utf8"));
+    assert.notDeepEqual(result, JSON.parse(stale));
+    assert.equal(runChangelog([...flags, "--check"], root, env), 0);
+  }
+});
+
+test("#359 an output path with a line break is refused before any write", { skip: process.platform === "win32" }, t => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const receipt = join(root, "receipt");
+  writeFileSync(receipt, "old\n");
+  const flags = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--version", "2026.10.22", "--include-empty", "--github-output"];
+  for (const name of ["preview\nnotes.md", "preview\rnotes.md"]) {
+    assert.throws(() => runChangelog([...flags, "--output", name], root, { ...env, GITHUB_OUTPUT: receipt }), /output path without line breaks/);
+    assert.equal(existsSync(join(root, name)), false);
+    assert.equal(readFileSync(receipt, "utf8"), "old\n");
+  }
+  const ordinary = "preview=notes.md";
+  assert.equal(runChangelog([...flags, "--output", ordinary], root, { ...env, GITHUB_OUTPUT: receipt }), 0);
+  assert.match(readFileSync(receipt, "utf8"), /^output=.*preview=notes\.md$/m);
+});
+
+test("#359 receipt preflight refuses a second name for the same single-link file", t => {
+  const root = mkdtempSync(join(temporaryRoot, "receipt-alias-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const first = join(root, "release-output"), alias = join(root, "REL-OU~1");
+  writeFileSync(first, "old");
+  writeFileSync(alias, "old");
+  assert.doesNotThrow(() => assertDistinctReleaseReceipt(first, alias));
+  const lstat = fs.lstatSync;
+  const aliasStat = t.mock.method(fs, "lstatSync", (path: string, ...args: Parameters<typeof fs.lstatSync> extends [unknown, ...infer Rest] ? Rest : never) =>
+    lstat(path === alias ? first : path, ...args));
+  syncBuiltinESMExports();
+  try { assert.throws(() => assertDistinctReleaseReceipt(first, alias), /same file/); }
+  finally { aliasStat.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(first, "utf8"), "old");
+});
+
+test("#359 a failed receipt rollback names both failures and preserves previous bytes", t => {
+  const root = mkdtempSync(join(temporaryRoot, "receipt-recovery-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, "release-output");
+  writeFileSync(target, "old");
+  const rename = fs.renameSync;
+  let backup: string | undefined;
+  const restore = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (to === target && String(from).endsWith(sep + "previous")) {
+      backup = from;
+      throw new Error("restore fixture error");
+    }
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeFileWithReceipts(target, "new", () => { throw new Error("receipt fixture error"); }), (error: unknown) =>
+      error instanceof AggregateError && /receipt fixture error.*restore fixture error/.test(error.message) && error.message.includes(backup!));
+  } finally { restore.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readFileSync(backup!, "utf8"), "old");
+  assert.equal(readFileSync(target, "utf8"), "new");
 });

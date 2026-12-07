@@ -423,8 +423,32 @@ test("the fallback probe clears the same environment key as npm on each platform
   assert.equal(upper.NPM_CONFIG_IGNORE_SCRIPTS, "true");
 });
 
+test("the npm shell probe resolves empty and relative PATH entries from the project", { skip: process.platform === "win32" }, t => {
+  const root = mkdtempSync(join(tmpdir(), "project-npm-path-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cli = realpathSync(npmCli());
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const directory of [root, bin]) {
+    symlinkSync(cli, join(directory, "npm"));
+    symlinkSync(process.execPath, join(directory, "node"));
+  }
+  for (const entry of ["", "bin", "./bin"]) {
+    t.mock.method(process, "cwd", () => dirname(root));
+    const previous = process.env.PATH;
+    try {
+      process.env.PATH = entry + delimiter + "/usr/bin";
+      assert.deepEqual(npmLauncherRuntime(root), { cli, node: realpathSync(process.execPath) });
+    } finally {
+      if (previous === undefined) delete process.env.PATH;
+      else process.env.PATH = previous;
+      t.mock.restoreAll();
+    }
+  }
+});
+
 test("Windows lifecycle discovery follows the stock launcher prefix and refuses an unverified shim", t => {
-  const root = mkdtempSync(join(tmpdir(), "release-win-npm-discovery-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "release-win-npm-discovery-")));
   t.after(() => removeRuntimeFixture(root));
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
   const executable = Object.getOwnPropertyDescriptor(process, "execPath")!;

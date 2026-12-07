@@ -7,10 +7,10 @@
  * Source spans belong to the script that wrote each word. Shell evaluation,
  * unknown wrappers and ambiguous policies require a canonical invocation.
  */
-import { describeUnsupportedReleaseHook, isShellAssignment, unsupportedReleaseConstruct, unsupportedReleaseShellMode } from "./release-shell-constructs.js";
+import { describeUnsupportedReleaseHook, isShellAssignment, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
-import { isShellEvaluator, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hasBraceExpansion, hookSyntaxProblem, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseLoopScope, releaseOutputProducer, } from "./release-hook-grammar.js";
+import { hasBraceExpansion, isShellEvaluator, redirectOnly, redirectsShellStdout, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseHookConstructProblem, shellRedirection, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseLoopScope, releaseOutputProducer, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -45,6 +45,7 @@ export function hasVersionInput(args) {
     });
 }
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const NPM_DEFAULT_SCRIPTS = new Set(["start", "restart"]);
 const NPM_LIFECYCLE_COMMAND = /^(?:start|stop|restart|test)$/;
 const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "bun"]);
 /** Bun dispatches its own subcommands before package scripts with the same name. */
@@ -182,7 +183,7 @@ function scriptForward(program, parameters, scriptNames) {
     const flags = separator < 0 ? (legacyFlag ? tail.slice(0, -1) : tail)
         : tail.slice(0, separator).filter(token => token.value !== INCLUDE_EMPTY_FLAG);
     const settings = afterNpmRunOptions(flags, 0, entry.optional, entry.lifecycle);
-    return { target, runner: program, lifecycle: settings.lifecycle, optional: settings.optional && target !== "start" && target !== "restart", unsupported: flags[settings.index]?.value,
+    return { target, runner: program, lifecycle: settings.lifecycle, optional: settings.optional && !NPM_DEFAULT_SCRIPTS.has(target ?? ""), unsupported: flags[settings.index]?.value,
         args: separator < 0 ? [] : tail.slice(separator + 1), npmSeparator: tail[separator] };
 }
 /** Read the active setting from either a simple policy or the richer npm environment. */
@@ -251,7 +252,7 @@ function lifecycleEnvironment(assignments) {
 /** Resolve this npm command and the environment it exports to its scripts. */
 function forwardedLifecycle(override, inherited, inheritedFallback, environment) {
     // Some script shells drop environment names containing hyphens.
-    const clearsFallback = environment?.clearsAlias && (environment.clearsCanonical || environment.active === undefined);
+    const clearsFallback = environment?.clearsAlias;
     const fallback = clearsFallback ? "unknown" : inheritedFallback;
     const retained = environment?.alias ?? fallback;
     const portable = environment?.portableAlias ?? fallback;
@@ -610,34 +611,14 @@ function runnerProjectOption([program, ...args]) {
         return undefined;
     return flags.find(word => RELEASE_PROJECT_OPTION.test(word.value))?.value;
 }
-/** A release hook cannot change shell parsing, builtin lookup, or pipeline isolation. */
-function unsupportedShellSemantics(words) {
-    const first = shellCommandStart(words);
-    if (first < 0)
-        return undefined;
-    const command = unwrapShellBuiltin(words.slice(first));
-    if (!command)
-        return undefined;
-    return unsupportedReleaseShellMode(command);
-}
-/** Find the first resolved script that enables or disables the shell's pipefail option. */
-export function releaseHookUsingPipefail(hooks) {
-    for (const [name, text] of hooks) {
-        const { commands } = parseReleaseHook(text);
-        for (const words of commands) {
-            const command = unwrapShellBuiltin(words);
-            if (command?.[0].value !== "set")
-                continue;
-            for (let index = 1; index < command.length; index++) {
-                const flag = command[index].value;
-                if (flag === "--" || !/^[+-]./.test(flag))
-                    break;
-                if (/^[+-][eu]*o[eu]*$/.test(flag) && command[++index]?.value === "pipefail")
-                    return name;
-            }
-        }
-    }
-    return undefined;
+/** Find pipefail on the same effective argv used to validate the hook. */
+export function releaseHookUsingPipefail(scripts, hooks, lifecycle) {
+    let result;
+    visitChangelogScriptCommands(scripts, ({ name, effective }) => {
+        if (result === undefined && releaseCommandUsesPipefail(effective))
+            result = name;
+    }, hooks, undefined, undefined, { lifecycle });
+    return result;
 }
 /** Locate the command after any shell list introducers. */
 function shellCommandStart(words) {
@@ -931,7 +912,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
     const recipients = new Map();
     const forwardedSeparators = new WeakSet();
     /** Walk one invocation, preserving token identity back to each supplying script. */
-    function visit(name, args, parents, policy, releasePath, bindings = new Set(), uncertainLifecycle = false, config = { reloadable: activeNpmLifecycle(policy) !== false, mayHaveChanged: false }, written = new Set(), inheritedLoopReads, configuredHook = false) {
+    function visit(name, args, parents, policy, releasePath, bindings = new Set(), uncertainLifecycle = false, config = { reloadable: activeNpmLifecycle(policy) !== false, mayHaveChanged: false }, written = new Set(), inheritedLoopReads, configuredHook = false, inheritedStdout = true) {
         const lifecycle = activeNpmLifecycle(policy);
         const configured = configuredNpmLifecycle(policy);
         const chain = [...parents, name].join(" -> ");
@@ -980,14 +961,15 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
                 recipients.set(name, commandReceivingArguments(text, commands, spans));
             recipient = recipients.get(name);
         }
-        const checkContext = releasePath || knownWriters.canGenerate(name)
-            || (recipient !== undefined && canReachGenerator([...recipient, ...args], knownWriters));
+        const reachable = step ? releasePaths : knownWriters;
+        const checkContext = releasePath || reachable.canGenerate(name)
+            || (recipient !== undefined && canReachGenerator([...recipient, ...args], reachable));
         visited.add(name);
-        if (step && !checkContext && !commands.some(words => canReachGenerator(words, releasePaths)))
+        if (step && !checkContext)
             return;
         const writtenCount = written.size;
         const cacheKey = args.length === 0 && !inheritedLoopReads
-            ? JSON.stringify([checkContext, configuredHook, lifecycle, configured, uncertainLifecycle, config, name, [...bindings].sort(), [...written].sort()])
+            ? JSON.stringify([checkContext, configuredHook, inheritedStdout, lifecycle, configured, uncertainLifecycle, config, name, [...bindings].sort(), [...written].sort()])
             : undefined;
         let memo;
         if (cacheKey !== undefined) {
@@ -1016,6 +998,14 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
         let mayHaveChanged = config.mayHaveChanged;
         const branches = [];
         const loops = new Map();
+        const hiddenOutputs = new Set();
+        let hidden = false;
+        for (let index = commands.length - 1; index >= 0; index--) {
+            const words = commands[index];
+            hidden = redirectsShellStdout(words) || (followingReleaseOperator(words) === "pipe" && hidden);
+            if (hidden)
+                hiddenOutputs.add(words);
+        }
         for (const words of commands) {
             // Different branches can both run across separate loop iterations.
             const loopReads = checkContext ? inheritedLoopReads ?? repeatedHookReads(words, loops) : undefined;
@@ -1042,7 +1032,8 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
                 inspect({ parents, name, names, text, words, effective, spans, forwardedSeparators: separators, contextProblem });
                 return;
             }
-            inspect({ parents, name, names: invocationNames, text, words, effective, spans, forwardedSeparators: separators, configuredHook });
+            const stdoutVisible = inheritedStdout && !hiddenOutputs.has(words);
+            inspect({ parents, name, names: invocationNames, text, words, effective, spans, forwardedSeparators: separators, configuredHook, stdoutVisible });
             if (forward) {
                 if (forward.target === undefined) {
                     if (hooks)
@@ -1055,8 +1046,15 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
                 const clearsCanonical = forward.environment?.clearsCanonical;
                 const fallback = clearsCanonical && previouslyRan ? "unknown" : configured;
                 const policy = forwardedLifecycle(forward.lifecycle, lifecycle, fallback, forward.environment);
-                if (implicitEnv || (!names.has(forward.target) && (forward.optional || !hooks)))
+                if (implicitEnv)
                     continue;
+                if (!names.has(forward.target) && (forward.optional || !hooks)) {
+                    if (!forward.optional && checkContext && isNpm && NPM_DEFAULT_SCRIPTS.has(forward.target)) {
+                        const contextProblem = describeUnsupportedReleaseHook("missing npm " + forward.target + " script", step?.label ?? name);
+                        inspect({ parents, name, names, text, words, effective, spans, forwardedSeparators: separators, contextProblem });
+                    }
+                    continue;
+                }
                 const inheritsSetting = forward.lifecycle === undefined && forward.environment === undefined;
                 // An implicit reload can enable a sibling that preparation skipped.
                 if (isNpm && checkContext && !npm.mainOnly && lifecycle === false && config.reloadable && previouslyRan && inheritsSetting
@@ -1076,7 +1074,7 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
                 const reloadable = isNpm
                     ? clearsCanonical === true || (forward.lifecycle === true && ambient !== true) || (inheritsSetting && config.reloadable)
                     : config.reloadable;
-                visitSequence(forward.target, [...parents, name], policy, checkContext, isNpm, forward.args, isNpm && forward.bindings.length ? new Set([...bindings, ...forward.bindings]) : bindings, { reloadable, mayHaveChanged: previouslyRan }, written, loopReads, configuredHook || (scope === "workflow" && entryPoints.has(forward.target)));
+                visitSequence(forward.target, [...parents, name], policy, checkContext, isNpm, forward.args, isNpm && forward.bindings.length ? new Set([...bindings, ...forward.bindings]) : bindings, { reloadable, mayHaveChanged: previouslyRan }, written, loopReads, configuredHook || (scope === "workflow" && entryPoints.has(forward.target)), stdoutVisible);
             }
         }
         // A cached visit must still leave its possible writes visible to the caller.
@@ -1084,10 +1082,10 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
             memo.written = [...written];
     }
     /** Take the implicit siblings from this invocation, and pass its exported policy into their bodies. */
-    function visitSequence(target, parents, policy, releasePath, isNpm, args = [], bindings, config = { reloadable: policy.nested !== false, mayHaveChanged: false }, written = new Set(), loopReads, configuredHook = releasePath && parents.length === 0) {
+    function visitSequence(target, parents, policy, releasePath, isNpm, args = [], bindings, config = { reloadable: policy.nested !== false, mayHaveChanged: false }, written = new Set(), loopReads, configuredHook = releasePath && parents.length === 0, inheritedStdout = true) {
         for (const name of names.sequence(target, !npm.mainOnly && (!isNpm || policy.enabled !== false))) {
             const main = name === target;
-            visit(name, main ? args : [], parents, { active: policy.nested, configured: policy.configured }, releasePath, bindings, isNpm && !main && policy.enabled === "unknown", config, written, loopReads, configuredHook);
+            visit(name, main ? args : [], parents, { active: policy.nested, configured: policy.configured }, releasePath, bindings, isNpm && !main && policy.enabled === "unknown", config, written, loopReads, configuredHook, inheritedStdout);
             if ((main && args.length > 0) || parsed.get(name).commands.some(mayChangeNpmConfig))
                 config = { ...config, mayHaveChanged: true };
         }
@@ -1388,31 +1386,30 @@ export function includeEmptyReleaseSections(script, scriptNames) {
         const invocation = changelogInvocation(words, scriptNames);
         if (invocation === undefined || optionPositions(invocation.slice(1)).some(i => invocation[i + 1].value === INCLUDE_EMPTY_FLAG))
             continue;
-        const token = invocation.at(-1);
-        const last = spans.get(token);
-        // A caller can supply the operand of the final option. Insert before an
-        // open option so its operand remains adjacent across the script boundary.
-        const before = VALUE_OPTIONS.has(token.value) && optionPositions(invocation.slice(1)).includes(invocation.length - 2);
-        const offset = before ? last.start : last.end;
-        edits.set(offset, { start: offset, end: offset, text: before ? INCLUDE_EMPTY_FLAG + " " : " " + INCLUDE_EMPTY_FLAG });
+        const edit = generatorEmptyFlagEdit(invocation, spans);
+        edits.set(edit.start, edit);
     }
     return applyHookEdits(script, edits.values());
 }
+/** Insert before an open option so it can still receive a forwarded operand. */
+function generatorEmptyFlagEdit(invocation, spans) {
+    const local = invocation.filter(token => spans.has(token));
+    const tail = local.at(-1);
+    const span = spans.get(tail);
+    const args = invocation.slice(1);
+    const before = VALUE_OPTIONS.has(tail.value) && optionPositions(args).includes(args.indexOf(tail));
+    const offset = before ? span.start : span.end;
+    return { start: offset, end: offset, text: before ? INCLUDE_EMPTY_FLAG + " " : " " + INCLUDE_EMPTY_FLAG };
+}
 /** A standalone literal redirect has no executable that can render notes. */
 function literalRedirectOnly(words) {
-    let index = words.findIndex(word => !word.releaseKeyword);
-    if (index < 0 || hookSyntaxProblem(words))
-        return false;
-    for (; index < words.length; index++) {
-        const word = words[index];
+    return redirectOnly(words) && !hookSyntaxProblem(words) && words.every((word, index) => {
         const redirect = shellRedirection(word);
         if (!redirect)
-            return false;
-        const target = redirect.joined ? word : words[++index];
-        if (!target || (!redirect.joined && shellRedirection(target)) || target.unresolved || hasBraceExpansion(target))
-            return false;
-    }
-    return true;
+            return true;
+        const target = redirect.joined ? word : words[index + 1];
+        return target && (redirect.joined || !shellRedirection(target)) && !target.unresolved && !hasBraceExpansion(target);
+    });
 }
 /** Find possible final renderers, including those retained when an OR fallback masks a failed AND-list. */
 function finalHookCommands(commands) {
@@ -1436,7 +1433,7 @@ function finalHookCommands(commands) {
             if (!word.releaseKeyword)
                 break;
             if (word.value === "do")
-                loopEntries.push({ before: last });
+                loopEntries.push({ before: [...new Set([...last, ...skippedInPreviousList])] });
             if (word.value === "done") {
                 const loop = loopEntries.pop();
                 if (loop)
@@ -1559,7 +1556,7 @@ function allPreparedRenderers(last, scripts, names, hasGenerator, depth, hook, r
             return true;
         const forward = scriptForward(basename(command[0].value), command.slice(1), names);
         if (!forward)
-            return !hasGenerator && customRendererOptions(command, hook).options.length > 0;
+            return customRendererOptions(command, hook).options.length > 0;
         if (!forward.target)
             return false;
         const body = scripts.get(forward.target);
@@ -1582,8 +1579,9 @@ function customRendererOptions(invocation, hook) {
     const options = [];
     for (const index of optionPositions(args, true)) {
         const token = args[index];
-        if (token.unresolved && !literalOptionName(token))
+        if (hasBraceExpansion(token) || (token.unresolved && !literalOptionName(token))) {
             refuseHook(describeUnsupportedReleaseHook("dynamic custom renderer option", hook));
+        }
         if (token.value === "--")
             return { terminator: token, options };
         if (token.value === INCLUDE_EMPTY_FLAG)
@@ -1723,7 +1721,7 @@ function finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook
     refuseHook("Cannot identify one renderer before the trailing status command. Use a single script entry point");
 }
 /** Count npm option boundaries between a configured custom hook and its final executable. */
-function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, hook) {
+function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook) {
     const names = new Set(scripts.keys());
     let count = 0;
     let blockedTarget;
@@ -1744,7 +1742,7 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
         if (isImplicitNpmEnv(forward, text))
             refuseHook(describeUnsupportedReleaseHook("npm's implicit env", hook));
         if (forward.optional && !text) {
-            if (!hasGenerator && !allowStatusOnly)
+            if (!allowStatusOnly && !rendersNotes())
                 refuseHook(describeUnsupportedReleaseHook("missing optional renderer " + forward.target, hook));
             return undefined;
         }
@@ -1771,6 +1769,18 @@ function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusO
     }
     refuseHook("Custom script forward depth exceeds " + MAX_SCRIPT_FORWARDS);
 }
+/** A generator writing files or redirected stdout is not the notes renderer. */
+function hookGeneratorRendersNotes(script, scripts, hook) {
+    const inputs = new Map(scripts).set(hook, script);
+    let renders = false;
+    visitChangelogScriptCommands(inputs, ({ stdoutVisible, effective, names, name }) => {
+        const args = changelogArguments(effective, names, name);
+        if (stdoutVisible && args && changelogOutputTarget(args).stdout) {
+            renders = true;
+        }
+    }, [hook], undefined, undefined, { lifecycle: true, mainOnly: true });
+    return renders;
+}
 /** Save the flag and any npm delimiters on the root caller, preserving shared target scripts. */
 export function includeEmptyCustomHook(script, scripts, hasGenerator = false, allowStatusOnly = false, hook = "release:notes") {
     const { commands, spans } = parseSupportedReleaseHook(script, hook);
@@ -1781,7 +1791,8 @@ export function includeEmptyCustomHook(script, scripts, hasGenerator = false, al
     const [program, ...args] = invocation;
     const separator = scriptForward(basename(program.value), args)?.npmSeparator;
     const boundary = separator ? args.indexOf(separator) : -1;
-    const route = customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, hook);
+    const rendersNotes = () => hasGenerator && hookGeneratorRendersNotes(script, scripts, hook);
+    const route = customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook);
     if (!route)
         return script; // The generator receives the flag in its own script.
     const { count, terminator, options = [] } = route;
@@ -1826,25 +1837,53 @@ export function rewriteReleaseHeadingDate(script, headingDate, scriptNames) {
     rewriteDateOptions(options, headingDate, () => source);
     return applyHookEdits(script, source.edits.values());
 }
-/** Add the empty-section flag at the call site when it supplies the generator entrypoint. */
+/** Allocate a flag once per effective generator argv, including its npm arguments. */
 export function includeEmptyForwardedGenerators(scripts, hooks, lifecycle) {
     const sources = new Map();
     const owners = new WeakMap();
+    const invocations = new Map();
+    const usedAsOperand = new WeakSet();
     visitChangelogScriptCommands(scripts, ({ name, names, text, spans, words, effective }) => {
         const source = sources.get(name) ?? { text, spans, edits: new Map() };
         sources.set(name, source);
         for (const word of words)
             owners.set(word, source);
-        const invocation = changelogInvocation(effective, names, name);
-        if (!invocation)
+        const argv = changelogInvocation(effective, names, name);
+        if (!argv)
             return;
-        const [entry, ...args] = invocation;
-        const caller = owners.get(entry);
-        if (caller === source || optionPositions(args).some(index => args[index].value === INCLUDE_EMPTY_FLAG))
-            return;
-        const { end } = caller.spans.get(entry);
-        caller.edits.set(end, { start: end, end, text: " " + INCLUDE_EMPTY_FLAG });
+        const [entry, ...args] = argv;
+        const flags = new Set(optionPositions(args).map(index => args[index]).filter(word => word.value === INCLUDE_EMPTY_FLAG));
+        for (const word of args)
+            if (!flags.has(word))
+                usedAsOperand.add(word);
+        const cases = invocations.get(entry) ?? [];
+        cases.push({ argv, flags: [...flags], direct: source.spans.has(entry) });
+        invocations.set(entry, cases);
     }, hooks, undefined, undefined, { lifecycle });
+    for (const [entry, cases] of invocations) {
+        const owner = owners.get(entry);
+        const needsFlag = cases.find(call => call.flags.length === 0);
+        const retained = cases[0].flags.find(flag => owner.spans.has(flag) && cases.every(call => call.flags.includes(flag)));
+        if (!needsFlag && !retained)
+            continue;
+        if (needsFlag) {
+            const edit = needsFlag.direct ? generatorEmptyFlagEdit(needsFlag.argv, owner.spans) : {
+                start: owner.spans.get(entry).end, end: owner.spans.get(entry).end, text: " " + INCLUDE_EMPTY_FLAG,
+            };
+            owner.edits.set(edit.start, edit);
+        }
+        for (const { flags } of cases)
+            for (const flag of flags) {
+                if (flag === retained)
+                    continue;
+                if (usedAsOperand.has(flag))
+                    refuseHook("Cannot remove a shared --include-empty token that is also an operand");
+                const source = owners.get(flag);
+                const { start, end } = source.spans.get(flag);
+                const padding = /^[ \t]*/.exec(source.text.slice(end))[0].length;
+                source.edits.set(start, { start, end: end + padding, text: "" });
+            }
+    }
     return new Map([...sources].map(([name, { text, edits }]) => [name, applyHookEdits(text, edits.values())]));
 }
 /** Pin or restore the original words, even when a caller supplied the date operand. */

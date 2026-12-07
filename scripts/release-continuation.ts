@@ -1559,7 +1559,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const pkg = JSON.parse(readFileSync(join(project, "package.json"), "utf8")) as { version?: string; scripts: Record<string, string> };
     const hooks = ["CHANGELOG_SCRIPT", "CHANGELOG_CHECK_SCRIPT", "NOTES_SCRIPT"].map(required);
     const scripts = resolveChangelogHooks(pkg.scripts, hooks, lifecycle);
-    assertProjectNpmScriptShell(project, scripts);
+    assertProjectNpmScriptShell(project, scripts, hooks, lifecycle);
     // The workflow has detached HEAD at the tree-verified merge commit. The
     // generator dates tags by that commit's committer timestamp (%cI), never
     // by publication time or the time the tag ref is written.

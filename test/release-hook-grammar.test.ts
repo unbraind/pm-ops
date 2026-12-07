@@ -12,7 +12,7 @@ import { execFileSync } from "../subprocess.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import {
-  assertReleaseHeadingDate, assertReleaseHookHeadingDate, includeEmptyCustomHook, includeEmptyReleaseSections, npmLifecycle, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
+  assertReleaseHeadingDate, assertReleaseHookHeadingDate, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
 import { parseReleaseHook } from "../release-hook-grammar.ts";
@@ -41,6 +41,11 @@ test("the date audit skips only a literal false workflow step", () => {
   }
 });
 
+/** Remove inherited npm aliases before setting a fixture's lifecycle policy. */
+function withoutNpmLifecycleEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^npm_config_ignore[-_]scripts$/i.test(key)));
+}
+
 test("npm runs the prepared pre/main/post hooks with separate argument lists", t => {
   const root = mkdtempSync(join(tmpdir(), "release-hook-npm-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -65,9 +70,7 @@ test("npm runs the prepared pre/main/post hooks with separate argument lists", t
     'if (args.includes("--output")) fs.writeFileSync(args[args.indexOf("--output") + 1], "generated");',
   ].join("\n"));
   const hook = "changelog:full";
-  const env = { ...process.env, CHANGELOG_SCRIPT: hook, CHANGELOG_CHECK_SCRIPT: hook, NOTES_SCRIPT: hook, RELEASE_HEADING_DATE: day };
-  for (const name of Object.keys(env).filter(key => /^npm_config_ignore_scripts$/i.test(key))) delete (env as NodeJS.ProcessEnv)[name];
-  Object.assign(env, { npm_config_ignore_scripts: "false" });
+  const env = { ...withoutNpmLifecycleEnv({ ...process.env, "NPM_CONFIG_IGNORE-SCRIPTS": "true" }), CHANGELOG_SCRIPT: hook, CHANGELOG_CHECK_SCRIPT: hook, NOTES_SCRIPT: hook, RELEASE_HEADING_DATE: day, npm_config_ignore_scripts: "false" };
   execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], { cwd: root, env });
   execFileSync(process.execPath, [npmCli(), "run", "--ignore-scripts=false", hook], { cwd: root, env });
   const calls: string[][] = readFileSync(join(root, "calls"), "utf8").trim().split("\n").map(line => JSON.parse(line));
@@ -100,8 +103,7 @@ test("preparation and npm agree when the project disables lifecycle hooks", t =>
   writeFileSync(npmrc, "ignore-scripts=true\n");
   writeFileSync(join(root, "pm-changelog.ts"),
     'if (!process.argv.includes("--stdout")) require("node:fs").writeFileSync("CHANGELOG.md", "ran");');
-  const env = { ...process.env, CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook", RELEASE_HEADING_DATE: day };
-  for (const name of Object.keys(env).filter(key => /^npm_config_ignore_scripts$/i.test(key))) delete (env as NodeJS.ProcessEnv)[name];
+  const env = { ...withoutNpmLifecycleEnv({ ...process.env, "npm_config_ignore-scripts": "false" }), CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook", RELEASE_HEADING_DATE: day };
   for (const override of [false, true]) {
     writeFileSync(manifest, JSON.stringify({ name: "fixture", scripts }));
     const output = join(root, "outputs");
@@ -235,7 +237,7 @@ test("custom notes delimiters follow explicit forwards and refuse unreachable ar
     scripts.set("empty", text);
     assert.throws(() => includeEmptyCustomHook("npm run empty", scripts), /cannot receive forwarded arguments/);
   }
-  assert.equal(includeEmptyCustomHook("npm run --if-present missing", scripts, true), "npm run --if-present missing");
+  assert.equal(includeEmptyCustomHook("npm run --if-present missing", scripts, true, true), "npm run --if-present missing");
   scripts.set("generate", "pm-changelog --stdout; # done");
   assert.equal(includeEmptyCustomHook("npm run generate", scripts, true), "npm run generate");
   assert.throws(() => includeEmptyCustomHook("npm run comment", scripts, true), /cannot receive forwarded arguments/);
@@ -1787,10 +1789,10 @@ test("nounset preserves uncertainty about an overwrite for consumers that can ru
   })[1].environment);
   for (const flags of ["-e", "-u", "-eu"]) {
     if (process.platform !== "win32") {
-      const env = { ...process.env, GITHUB_ENV: file };
+      const env = { ...process.env, GITHUB_ENV: file, LC_ALL: "C", BASH_ENV: "" };
       delete (env as NodeJS.ProcessEnv).RECORD;
       writeFileSync(file, "");
-      const execute = () => execFileSync("bash", ["-c", "set " + flags + "\n" + run], { cwd: root, env, stdio: "pipe" });
+      const execute = () => execFileSync("bash", ["-c", 'test "${LC_ALL-}" = C || exit 78\n' + "set " + flags + "\n" + run], { cwd: root, env, stdio: "pipe" });
       if (flags.includes("u")) assert.throws(execute, /unbound variable/);
       else execute();
       assert.equal(readFileSync(file, "utf8"), "npm_config_ignore_scripts=" + !flags.includes("u") + "\n");
@@ -1919,15 +1921,17 @@ test("an unquoted runner environment read can stop a producer before it writes",
   const root = mkdtempSync(join(tmpdir(), "release-env-read-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "runner environment");
+  const startup = join(root, "bash-startup");
+  writeFileSync(startup, 'cat() { command cat "$@" 2>/dev/null || { echo "fixture read failure" >&2; return 66; }; }\n');
   const overwrite = 'echo npm_config_ignore_scripts=true > "$GITHUB_ENV"';
   for (const quoted of [false, true]) {
     const read = quoted ? '"$GITHUB_ENV"' : '$GITHUB_ENV';
     const run = "cat " + read + "\n" + overwrite;
     if (process.platform !== "win32") {
       writeFileSync(file, "");
-      const execute = () => execFileSync("bash", ["-ec", run], { cwd: root, env: { ...process.env, GITHUB_ENV: file }, stdio: "pipe" });
+      const execute = () => execFileSync("bash", ["-ec", run], { cwd: root, env: { ...process.env, GITHUB_ENV: file, BASH_ENV: startup }, stdio: "pipe" });
       if (quoted) assert.doesNotThrow(execute);
-      else assert.throws(execute, /No such file/);
+      else assert.throws(execute, (error: unknown) => Boolean((error as { status?: number }).status));
       assert.equal(readFileSync(file, "utf8"), quoted ? "npm_config_ignore_scripts=true\n" : "");
     }
     const audit = (condition: string, producer = run, shell = "bash") => auditInvocations([
@@ -2504,6 +2508,7 @@ test("continuation independently reloads the npm fallback with only a recorded a
     NPM_PROJECT_PATH: root, CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook", PREPARED_NPM_LIFECYCLE: "true",
     GIT_AUTHOR_DATE: day + "T12:00:00Z", GIT_COMMITTER_DATE: day + "T12:00:00Z",
   });
+  delete env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
   const options = { cwd: root, env, stdio: "pipe" as const };
   execFileSync("git", ["init", "-q"], options);
   execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Continuation"], options);
@@ -2570,7 +2575,7 @@ test("environment-file writes reflect redirect quoting and the producer's succes
     const run = setup + "\necho npm_config_ignore_scripts=true >> " + destination + "\ntrue";
     if (process.platform !== "win32") {
       writeFileSync(file, "");
-      const execute = () => execFileSync("bash", ["-c", run], { cwd: root, env: { ...process.env, GITHUB_ENV: file }, stdio: "pipe" });
+      const execute = () => execFileSync("bash", ["-c", 'test "${LC_ALL-}" = C || exit 78\n' + run], { cwd: root, env: { ...process.env, GITHUB_ENV: file, LC_ALL: "C" }, stdio: "pipe" });
       if (setup === "set -e") assert.throws(execute, /ambiguous redirect/);
       else assert.doesNotThrow(execute);
       assert.equal(readFileSync(file, "utf8"), enabled ? "npm_config_ignore_scripts=true\n" : "");
@@ -2754,7 +2759,7 @@ test("implicit member selection rejects root inclusion while allowing a member-o
   const source = JSON.stringify({ name: "member", scripts: { hook: "echo member" } });
   writeFileSync(manifest, source);
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "root", workspaces: ["member"], scripts: { hook: "echo root" } }));
-  const env = { ...isolatedNpmConfig(root), CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook" };
+  const env = { ...isolatedNpmConfig(root), CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook", RELEASE_HEADING_DATE: "" };
   const options = { cwd: member, env, encoding: "utf8" as const, stdio: "pipe" as const };
   const run = () => execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], options);
   const npm = () => execFileSync(process.execPath, [npmCli(true), "run", "--silent", "hook"], options).trim().split(/\r?\n/);
@@ -2775,7 +2780,7 @@ test("preparation uses npm's parsed lifecycle boolean for one environment spelli
   const scripts = { hook: "echo main", posthook: "cp draft.md CHANGELOG.md" };
   writeFileSync(manifest, JSON.stringify({ name: "fixture", scripts }));
   writeFileSync(join(root, "draft.md"), "post-hook output");
-  const env = { ...isolatedNpmConfig(root), CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook" };
+  const env = { ...isolatedNpmConfig(root), CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook", RELEASE_HEADING_DATE: "" };
   const output = join(root, "outputs");
   const prepare = [resolve("scripts/prepare-release-changelog.ts"), output];
   for (const [value, lifecycle] of [[" true ", false], [" false ", true]] as const) {
@@ -4251,4 +4256,223 @@ test("Round HG interpreter timing refusals still accept ordinary argument data",
   assert.match(audit("bash -c 'time npm publish --provenance'")[0] ?? "", diagnostic);
   assert.deepEqual(audit("bash -c 'npm publish --provenance'"), []);
   assert.deepEqual(audit("echo time; npm publish --provenance"), []);
+});
+
+/** One manifest and workflow boundary for the equivalent shell spellings below. */
+function auditFixtureScripts(scripts: Record<string, string>, ...steps: string[]): string[] {
+  return auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts }) }, workflow(...steps)]).failures;
+}
+
+/** Select the same POSIX job shell for every export spelling. */
+function auditFixtureEnvironment(body: string) {
+  return executableShellBodies({
+    file: ".github/workflows/release.yml",
+    text: stringify({ jobs: { release: { "runs-on": "ubuntu-latest", steps: [{ run: body }, { run: "true" }] } } }),
+  })[1].environment;
+}
+
+const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (body: string) => void }> = [
+  {
+    name: "logical environment export",
+    spellings: ["npm_config_ignore_scripts=true", "npm_config_ignore_\\\nscripts=true", '"npm_config_ignore_\\\nscripts=true"'],
+    check: record => {
+      assert.equal(npmLifecycle(undefined, auditFixtureEnvironment('echo ' + record + ' >> "$GITHUB_ENV"')), false);
+    },
+  },
+  {
+    name: "configured notes reached through npm",
+    spellings: ["npm run relay", "npm run-script relay", "command npm run relay"],
+    check: relay => {
+      const scripts = { relay: "npm run env; npm run release:notes", "release:notes": "node notes.mjs" };
+      assert.deepEqual(auditFixtureScripts(scripts, "npm run env", "npm run release:notes", "pm-changelog " + standing), []);
+      assert.match(auditFixtureScripts(scripts, "npm run env", relay, "pm-changelog " + standing)[0] ?? "", /unsupported_construct:.*implicit env.*relay/);
+    },
+  },
+  {
+    name: "loop condition renderer",
+    spellings: ["do\nbreak\ndone", "do break; done", "do node body.mjs --include-empty; done"],
+    check: body => {
+      const suffix = " && test -f marker && node secondary.mjs --include-empty; " + body;
+      assert.throws(() => includeEmptyCustomHook("while node primary.mjs" + suffix, new Map()), /alternative renderers/);
+      const ready = "while node primary.mjs --include-empty" + suffix;
+      assert.equal(includeEmptyCustomHook(ready, new Map()), ready);
+    },
+  },
+  {
+    name: "expanded renderer option names",
+    spellings: ["--{check,stdout}", "--{ch,bl}eck"],
+    check: flags => {
+      assert.throws(() => includeEmptyCustomHook("node notes.mjs " + flags, new Map()), /unsupported_construct:.*dynamic custom renderer option/);
+      const scalar = 'node notes.mjs --title="$TITLE"';
+      assert.equal(includeEmptyCustomHook(scalar, new Map()), scalar + " --include-empty");
+    },
+  },
+  {
+    name: "expanded renderer title",
+    spellings: ["Release-{draft,final}", "Release-{1..3}", '"${!RELEASE_NOTE_@}"', '"${@}"'],
+    check: title => {
+      const prefix = "node notes.mjs --title ";
+      assert.throws(() => includeEmptyCustomHook(prefix + title, new Map()), /unsupported_construct:.*non-scalar custom renderer --title/);
+      for (const scalar of ["'Release-{draft,final}'", "--include-empty", '"${!RELEASE_NOTE_*}"']) {
+        assert.equal(includeEmptyCustomHook(prefix + scalar, new Map()), prefix + scalar + " --include-empty");
+      }
+    },
+  },
+  {
+    name: "assignment-only redirect",
+    spellings: ['MARKER=1 >"$OUTPUT"', '> "$OUTPUT" MARKER="value"', 'MARKER=1 2>>"${OUTPUT}"'],
+    check: redirect => {
+      const run = (prefix: string) => resolveChangelogHooks({ "release:notes": prefix + "; pm-changelog " + standing }, ["release:notes"]);
+      assert.throws(() => run(redirect), /unsupported_construct:.*unresolved redirect-only command/);
+      assert.doesNotThrow(() => run(redirect.replace(/\$\{?OUTPUT\}?/, "notes.txt")));
+    },
+  },
+  {
+    name: "participating publish shell modes",
+    spellings: ["set -f", "builtin set -o noglob", "if true; then set -f; fi"],
+    check: mode => {
+      const publish = "npm publish --provenance";
+      assert.deepEqual(auditPublishAttestation([workflow(mode, publish)]).failures, []);
+      assert.match(auditPublishAttestation([workflow(mode + "; " + publish)]).failures[0] ?? "", /unsupported_construct:.*set/);
+    },
+  },
+  {
+    name: "forwarded shell mode",
+    spellings: ["set -o", "set -euo", "command set -o", "builtin set -o"],
+    check: mode => {
+      const scripts = new Map([["release:notes", "npm run shellopts -- pipefail; node notes.mjs"], ["shellopts", mode]]);
+      assert.equal(releaseHookUsingPipefail(scripts, ["release:notes"], false), "shellopts");
+      scripts.set("shellopts", "set -- -o");
+      assert.equal(releaseHookUsingPipefail(scripts, ["release:notes"], false), undefined);
+    },
+  },
+  {
+    name: "implicit restart",
+    spellings: ["npm run --if-present restart", "npm --if-present restart"],
+    check: missing => {
+      const scripts = { "release:notes": missing + "; pm-changelog " + standing };
+      assert.match(auditFixtureScripts(scripts)[0] ?? "", /missing.*restart|restart.*missing/);
+      assert.throws(() => resolveChangelogHooks(scripts, ["release:notes"]), /missing.*restart|restart.*missing/);
+      assert.deepEqual(auditFixtureScripts({ ...scripts, restart: "true" }), []);
+    },
+  },
+  {
+    name: "heredoc ownership",
+    spellings: ["", "; echo ready", "; cat <<'OTHER' >preview.txt"],
+    check: suffix => {
+      const body = "cat <<'END' >generate.sh" + suffix + "\npm-changelog --release-version-from-package\nEND\n"
+        + (suffix.includes("OTHER") ? "preview\nOTHER\n" : "") + "sh generate.sh";
+      assert.match(auditInvocations([workflow(body, "pm-changelog " + standing)]).failures[0] ?? "", /generated release hook file/);
+    },
+  },
+  {
+    name: "npm may reload after clearing an inherited alias",
+    spellings: ["NPM_CONFIG_IGNORE_SCRIPTS", "npm_config_ignore-scripts"],
+    check: alias => {
+      const relay = "env " + alias + "= npm_config_ignore_scripts=true npm --ignore-scripts=false run relay";
+      const scripts = { "release:notes": relay, relay: "npm run writer", writer: "pm-changelog " + standing,
+        prewriter: "pm-changelog " + standing };
+      const resolveHooks = (hook: string) => resolveChangelogHooks({ ...scripts, "release:notes": hook }, ["release:notes"],
+        { active: false, configured: false });
+      assert.throws(() => resolveHooks(relay), /Cannot determine npm ignore-scripts.*prewriter/);
+      assert.equal(resolveHooks(relay.replace(alias + "= ", "")).has("prewriter"), false);
+      const explicit = () => resolveHooks(relay.replace("= npm_config", "=false npm_config"));
+      if (alias.includes("-")) assert.throws(explicit, /Cannot determine npm ignore-scripts.*prewriter/);
+      else assert.equal(explicit().has("prewriter"), true);
+    },
+  },
+  {
+    name: "disabled reusable release caller",
+    spellings: ["false", "${{ false }}", "${{false}}"],
+    check: condition => {
+      const caller = { file: ".github/workflows/caller.yml", text: stringify({ jobs: { release: {
+        if: condition === "false" ? false : condition, uses: "example/tools/.github/workflows/daily-release.yml@main",
+        with: { "notes-script": "removed" },
+      } } }) };
+      assert.deepEqual(auditInvocations([caller, workflow("pm-changelog " + standing)]).failures, []);
+      const enabled = { ...caller, text: caller.text.replace(/if: [^\n]+/, "if: ${{ inputs.release }}") };
+      assert.match(auditInvocations([enabled, workflow("pm-changelog " + standing)]).failures[0] ?? "", /removed/);
+    },
+  },
+  {
+    name: "effective include-empty flag",
+    spellings: ["npm run writer -- --include-empty", "npm run-script writer -- '--include-empty'"],
+    check: relay => {
+      const writer = "pm-changelog " + standing;
+      const scripts = new Map([["changelog:full", relay], ["writer", writer], ["release:notes", "npm run writer"]]);
+      assert.equal(includeEmptyForwardedGenerators(scripts, ["changelog:full"], false).get("writer"), writer);
+      const saved = includeEmptyForwardedGenerators(scripts, ["changelog:full", "release:notes"], false);
+      assert.equal(saved.get("writer"), writer + " --include-empty");
+      assert.doesNotMatch(saved.get("changelog:full")!, /--include-empty/);
+      assert.deepEqual(includeEmptyForwardedGenerators(saved, ["changelog:full", "release:notes"], false), saved);
+      scripts.set("writer", writer + " --include-empty");
+      assert.doesNotMatch(includeEmptyForwardedGenerators(scripts, ["changelog:full"], false).get("changelog:full")!, /--include-empty/);
+    },
+  },
+  {
+    name: "renderer chosen independently of preview generator",
+    spellings: ["if test -f marker; then node first.mjs --include-empty; else node second.mjs --include-empty; fi",
+      "if test -f marker\nthen node first.mjs --include-empty\nelse node second.mjs --include-empty\nfi"],
+    check: alternatives => {
+      const hook = "pm-changelog --output preview.md; " + alternatives;
+      assert.equal(includeEmptyCustomHook(hook, new Map(), true), hook);
+      assert.throws(() => includeEmptyCustomHook(hook.replace("second.mjs --include-empty", "second.mjs"), new Map(), true), /alternative renderers/);
+    },
+  },
+  {
+    name: "missing optional renderer after a dry output",
+    spellings: ["pm-changelog %s --stdout >preview.md", "pm-changelog %s --output preview.md",
+      "pm-changelog %s --stdout | head >preview.md", "npm run preview >preview.md"],
+    check: spelling => {
+      const missing = "; npm run --if-present missing";
+      const hook = spelling.replace("%s", standing) + missing;
+      const scripts = new Map([["preview", "pm-changelog " + standing + " --stdout"]]);
+      assert.throws(() => includeEmptyCustomHook(hook, scripts, true), /unsupported_construct:.*missing optional renderer/);
+      const real = "pm-changelog " + standing + " --stdout" + missing;
+      assert.equal(includeEmptyCustomHook(real, new Map(), true), real);
+    },
+  },
+  {
+    name: "grouped generator",
+    spellings: ["{ pm-changelog %s; }", "{\npm-changelog %s\n}"],
+    check: group => {
+      assert.match(auditInvocations([workflow(group.replace("%s", "--release-version-from-package"))]).failures[0] ?? "", /neither --date-from-version/);
+      assert.deepEqual(auditInvocations([workflow(group.replace("%s", standing))]).failures, []);
+    },
+  },
+  {
+    name: "nested quoting in parameter defaults",
+    spellings: ['NOTE="${NOTE:-$(cat <<\'EOF\'\nnotes\nEOF\n)}"', 'NOTE=${NOTE:-"$(cat <<\'EOF\'\nnotes\nEOF\n)"}'],
+    check: prefix => {
+      const report = auditPublishAttestation([workflow(prefix + "\nnpm publish --provenance")]);
+      assert.match(report.failures[0] ?? "", /unsupported_construct:.*here-document in a double-quoted command substitution/);
+    },
+  },
+  {
+    name: "command lookup is not execution",
+    spellings: ["command -v", "if command -pv", "if command -p -V"],
+    check: lookup => {
+      const body = lookup + " npm publish >/dev/null" + (lookup.startsWith("if") ? "; then :; fi" : "");
+      assert.deepEqual(auditPublishAttestation([workflow(body + "; npm publish --provenance")]).failures, []);
+      assert.match(auditPublishAttestation([workflow("if command npm publish; then :; fi")]).failures[0] ?? "", /unattested artifact/);
+    },
+  },
+];
+
+for (const { name, spellings, check } of releaseAuditSpellings) {
+  for (const [index, spelling] of spellings.entries()) test(`#359 ${name} [${index + 1}]`, () => check(spelling));
+}
+
+test("#359 logical shell lines preserve quoted data and comment boundaries", () => {
+  const write = 'echo npm_config_ignore_scripts=true >> "$GITHUB_ENV"';
+  const inspect = (body: string) => npmLifecycle(undefined, auditFixtureEnvironment(body));
+  assert.notEqual(inspect("echo 'npm_config_ignore_\\\nscripts=true' >> \"$GITHUB_ENV\""), false);
+  assert.equal(inspect("# ignored\\\n" + write), false);
+});
+
+
+test("#359 nested lifecycle documentation describes npm's project reload", () => {
+  const section = readFileSync(resolve("README.md"), "utf8");
+  assert.match(section, /Nested npm calls use the exported\s+environment and reload project configuration when no environment override remains/);
+  assert.match(section, /override the setting explicitly, for example with\s+`--ignore-scripts=false`/);
 });

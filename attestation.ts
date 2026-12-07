@@ -38,6 +38,7 @@ import {
   heredocBodyLines,
   heredocExpansionLines,
   isolateShellChildren,
+  joinContinuations,
   releaseHookConstructProblem,
   scalarAssignmentEvents,
   segmentShellLine,
@@ -962,7 +963,7 @@ function writtenIgnoreScripts(
   let uncertainShellOptions = false;
   const branches: Array<{ incomingNounset: boolean; nounset: boolean; incomingErrexit: boolean; errexit: boolean; failed: boolean }> = [];
   let mayFailAtEnd = false;
-  const lines = text.split(/\r?\n/);
+  const lines = joinContinuations(text).split(/\r?\n/);
   const bodies = heredocBodyLines(lines);
   for (const [index, part] of lines.entries()) {
     const line = part.trim();

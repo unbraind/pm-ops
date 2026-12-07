@@ -20,13 +20,16 @@ export function mirrorTrackedSnapshot(source: string, candidate: string, inherit
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const tracked = (cwd: string, ...flags: string[]) =>
     decoder.decode(execFileSync("git", ["ls-files", "-z", ...flags], { cwd, env })).split("\0").filter(Boolean);
-  const sourceFiles = tracked(source, "-t", "--stage").map(record => {
+  const fileMode = execFileSync("git", ["config", "--type=bool", "--default=true", "--get", "core.filemode"],
+    { cwd: source, env, encoding: "utf8" }).trim() === "true";
+  const sourceFiles = new Map(tracked(source, "-t", "--stage").map(record => {
     const file = record.slice(record.indexOf("\t") + 1);
+    const mode = record.slice(2, 8);
     if (record.startsWith("S ")) throw new Error("Cannot mirror SKIP_WORKTREE path: " + file);
-    if (record.slice(2).startsWith("120000 ")) throw new Error("Cannot mirror tracked symbolic link: " + file);
-    return file;
-  });
-  const files = new Set(sourceFiles.filter(file => {
+    if (mode === "120000") throw new Error("Cannot mirror tracked symbolic link: " + file);
+    return [file, mode];
+  }));
+  const files = new Set([...sourceFiles.keys()].filter(file => {
     let path = "";
     let entry;
     for (const component of file.split("/")) {
@@ -52,5 +55,13 @@ export function mirrorTrackedSnapshot(source: string, candidate: string, inherit
     execFileSync("git", ["--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], {
       cwd: candidate, env, input: [...files].join("\0") + "\0",
     });
+    if (!fileMode) {
+      for (const [mode, chmod] of [["100755", "+x"], ["100644", "-x"]]) {
+        const paths = [...files].filter(file => sourceFiles.get(file) === mode);
+        if (paths.length) execFileSync("git", ["update-index", "--chmod=" + chmod, "-z", "--stdin"], {
+          cwd: candidate, env, input: paths.join("\0") + "\0",
+        });
+      }
+    }
   }
 }

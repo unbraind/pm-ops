@@ -520,6 +520,8 @@ jobs:
         run: node "${CONTINUATION_SCRIPT%/scripts/*}/dist/continuation-runtime.js"
       - name: Verify trusted release tool build
         shell: bash
+        env:
+          npm_config_script_shell: ""
         run: |
           set -euo pipefail
           cd "${CONTINUATION_SCRIPT%/scripts/*}"
@@ -2009,10 +2011,10 @@ jobs:
             echo "::notice::${release_tag} is already on origin at the verified commit; nothing to push."
             exit 0
           fi
-          # Publication is irreversible. A heading mismatch is advisory here,
-          # including recovery of an already published artifact; always tag it.
+          # Publication is irreversible. Failed heading verification is
+          # advisory after npm accepts the artifact; always tag it.
           if [[ "$IS_RUST" != true ]] && ! node "$CONTINUATION_SCRIPT" heading-date; then
-            echo "::warning::Published release heading differs from its verified merge day; continuing to tag the accepted artifact."
+            echo "::warning::Could not verify the published release heading. See the preceding diagnostic. Continuing to tag the accepted artifact."
           fi
           require_verified_head
           if git rev-parse --verify --quiet "refs/tags/${release_tag}" > /dev/null; then

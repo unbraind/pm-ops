@@ -6,6 +6,7 @@
 import { basename } from "node:path";
 import {
   commandName, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection,
+  hasBraceExpansion, recordBraceExpansion, shellExpansionSplits,
   type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 
@@ -25,10 +26,8 @@ const loopConditions = new WeakSet<ShellToken>();
 const iterationHeaders = new WeakSet<ShellToken>();
 const enclosingLoops = new WeakMap<ShellToken, ShellToken>();
 const continuedDescriptors = new WeakSet<ShellToken>();
-const braceExpansions = new WeakSet<ShellToken>();
 const BACKGROUND_OPERATOR = "Shell background or descriptor operator &";
 const OPAQUE_PIPELINE = "Pipeline to an opaque executable";
-const BRACE_EXPANSION = /(?<!\$)\{(?:[^{}]*,[^{}]*|(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?)\}/;
 const VARIABLE_REFERENCE = /^(?:\{[!#]?)?([A-Za-z_]\w*)/;
 
 /** Return the producing command upstream of a supported output filter. */
@@ -67,11 +66,6 @@ export function releaseLoopScope(words: ShellCommand): ShellToken | undefined {
 /** Whether the shell joined source lines inside a descriptor redirection. */
 export function isContinuedDescriptor(word: ShellToken): boolean {
   return continuedDescriptors.has(word);
-}
-
-/** Whether this word includes unquoted shell brace expansion. */
-export function hasBraceExpansion(word: ShellToken): boolean {
-  return braceExpansions.has(word);
 }
 
 /** Return the first unsupported construct in the command. */
@@ -136,9 +130,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   const loops: Array<{ head: ShellToken; condition: boolean }> = [];
   let subshellDepth = 0;
   let inSubshell = false;
-  let heredoc = -1;
-  const delimiters: Array<{ value: string; stripTabs: boolean; expand: boolean }> = [];
-  const heredocCommands = new Set<number>();
+  const delimiters: Array<{ value: string; stripTabs: boolean; expand: boolean; opener: ShellCommand; commandIndex: number }> = [];
 
   /** Retain unsupported subshell commands for inspection without propagating their edits. */
   function finishCommand(): void {
@@ -147,7 +139,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
         if (word.quoted || !/^(?:while|until|for|select|do|done|if|then|elif|else|fi|\}|\{|!)$/.test(word.value)) break;
         const span = spans.get(word)!;
         if (text.slice(span.start, span.end) !== word.value) break;
-        if (/^(?:if|then|elif|else|fi|do|done|while|until|\})$/.test(word.value)
+        if (/^(?:if|then|elif|else|fi|do|done|while|until|\{|\})$/.test(word.value)
           || (word.value === "!" && !unsupportedReleaseConstruct("shell negation", scope))) word.releaseKeyword = true;
         if (/^(?:while|until|for|select)$/.test(word.value)) {
           const condition = word.value === "while" || word.value === "until";
@@ -199,42 +191,34 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
         }
       }
       finishCommand();
-      if (ch === "\n" && heredoc >= 0) {
-        // Only an unquoted opener seen by this lexer can introduce data. A
-        // line resembling an opener inside a multiline title stays literal.
-        const start = i + 1;
-        let end = start;
-        const expandable: string[] = [];
-        for (const delimiter of delimiters) {
+      if (ch === "\n" && delimiters.length > 0) {
+        let end = i + 1;
+        for (const { value, stripTabs, expand, opener, commandIndex } of delimiters) {
+          const start = end;
+          const expandable: string[] = [];
           while (end < text.length) {
-            const line = readShellLogicalLine(text, end, value => delimiter.expand && hasShellContinuation(value));
+            const line = readShellLogicalLine(text, end, value => expand && hasShellContinuation(value));
             end = line.end;
-            if ((delimiter.stripTabs ? line.value.replace(/^\t+/, "") : line.value) === delimiter.value) break;
-            if (delimiter.expand) expandable.push(line.value);
+            if ((stripTabs ? line.value.replace(/^\t+/, "") : line.value) === value) break;
+            if (expand) expandable.push(line.value);
           }
-        }
-        delimiters.length = 0;
-        const body: ShellToken = { value: text.slice(start, end), quoted: true, startsQuoted: true };
-        const standalone = !text.slice(heredoc, spans.get(opener[0])?.start ?? i).trim();
-        for (const first of heredocCommands) {
-          for (let index = first; index < commands.length; index++) {
+          const body: ShellToken = { value: text.slice(start, end), quoted: true, startsQuoted: true };
+          for (let index = commandIndex; index < commands.length; index++) {
             const stage = commands[index];
             if (isShellEvaluator(commandName(stage) ?? "")) possibleGeneratorTargets.add(body);
             if (!piped.has(stage)) break;
           }
+          const evaluates = /\$\(|`/.test(expandable.join("\n").replace(/\\[\\$`]/g, "\0"));
+          if (evaluates) possibleGeneratorTargets.add(body);
+          const generatorText = mentionsGenerator(body) || /\b(?:npm|pnpm|bun)\s+run\b/.test(body.value);
+          if (generatorText && (evaluates || !isCatHeredoc(opener))) {
+            problems.set(body, "Here-document with a possible generator command");
+            spans.set(body, { start, end });
+            commands.push([body]);
+          } else heredocBodies.set(opener, body);
         }
-        // Logical lines already omit continued newlines. Escaped expansion markers are data.
-        const expanded = expandable.join("\n").replace(/\\[\\$`]/g, "\0");
-        const evaluates = /\$\(|`/.test(expanded);
-        if (evaluates) possibleGeneratorTargets.add(body);
-        heredocCommands.clear();
-        if ((mentionsGenerator(body) || /\b(?:npm|pnpm|bun)\s+run\b/.test(body.value)) && (evaluates || !standalone || !isCatHeredoc(opener))) {
-          problems.set(body, "Here-document with a possible generator command");
-          spans.set(body, { start, end });
-          commands.push([body]);
-        } else heredocBodies.set(opener, body);
+        delimiters.length = 0;
         i = end;
-        heredoc = -1;
         continue;
       }
       i = /^(?:&&|\|[|&])$/.test(operator) ? next + 1 : i + 1;
@@ -292,7 +276,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
         if (reference) references.push(reference[1]);
         if (!unresolved) fixedName = /^(-[\w-]+)=/.exec(value)?.[1];
         unresolved = true;
-        if (!quote || text[i] === "@" || text.startsWith("{@", i)) splits = true;
+        if (shellExpansionSplits(text.slice(i), Boolean(quote))) splits = true;
         if (char === "`" || text[i] === "(") problem = "Shell command substitution";
       }
       if (quote !== "'" && char === "$" && /^\{[^}]*\[@\]/.test(text.slice(i))) problem = "Shell array expansion";
@@ -319,16 +303,12 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     recordShellRedirection(token, text, start, i);
     recordReleaseShellWord(token, text.slice(start, i));
     const redirect = shellRedirection(token);
-    if (redirect && /^\d*<<-?$/.test(redirect.operator)) {
-      if (heredoc < 0) heredoc = text.lastIndexOf("\n", start - 1) + 1;
-      heredocCommands.add(commands.length);
-    }
     const input = redirect?.joined ? redirect : previous && shellRedirection(previous);
     if (input && /^\d*<<-?$/.test(input.operator) && (redirect?.joined || !input.joined && !redirect)) {
       delimiters.push({ value: redirect ? value.slice(input.operator.length) : value,
-        stripTabs: input.operator.endsWith("-"), expand: !quoted && !escapedDelimiter });
+        stripTabs: input.operator.endsWith("-"), expand: !quoted && !escapedDelimiter, opener: words, commandIndex: commands.length });
     }
-    if (BRACE_EXPANSION.test(unquoted)) braceExpansions.add(token);
+    recordBraceExpansion(token, unquoted);
     if (references.length) variableReferences.set(token, references);
     if (inheritedVariable(token, bindings)) possibleGeneratorTargets.add(token);
     if (!startsQuoted && mentionsGenerator(token)) {

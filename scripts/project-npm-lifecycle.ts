@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { npmLifecycle, npmLifecycleEnvironmentValues, releaseHookUsingPipefail, type NpmLifecycle } from "../release-changelog-options.ts";
+import { npmLifecycle, npmLifecycleEnvironmentValues, releaseHookUsingPipefail, type NpmLifecycle, type NpmLifecyclePolicy } from "../release-changelog-options.ts";
 import { spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 import { npmLauncherRuntime } from "./release-runtime.ts";
@@ -64,12 +64,14 @@ function durableNpmScriptShell(cwd: string, cli: string): string | undefined {
 }
 
 /** Prove that a hook requiring pipefail uses a shell available to both release jobs. */
-export function assertProjectNpmScriptShell(cwd: string, hooks: ReadonlyMap<string, string>): void {
-  const hook = releaseHookUsingPipefail(hooks);
+export function assertProjectNpmScriptShell(
+  cwd: string, scripts: ReadonlyMap<string, string>, hooks: readonly string[], lifecycle: NpmLifecyclePolicy,
+): void {
+  const hook = releaseHookUsingPipefail(scripts, hooks, lifecycle);
   if (hook === undefined) return;
   let supported = false;
   try {
-    const { node, cli } = npmLauncherRuntime();
+    const { node, cli } = npmLauncherRuntime(cwd);
     const config = spawnSync(node, [cli, "config", "get", "script-shell"], { cwd, encoding: "utf8", timeout: 10_000 });
     const shell = config.stdout?.trim();
     if (config.status === 0 && shell && !/[\r\n]/.test(shell) && shell === durableNpmScriptShell(cwd, cli)) {
