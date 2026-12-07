@@ -179,7 +179,7 @@ export class ReleaseShellSubsetError extends Error {
     code = UNSUPPORTED_RELEASE_HOOK;
     /** Subset entry owning the refusal. */
     kind;
-    /** Human-readable construct. */
+    /** Human-readable syntax or shell mode that led the audit to refuse the hook. */
     construct;
     /** Script name or workflow source location. */
     hook;

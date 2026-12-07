@@ -112,7 +112,7 @@ export declare class ReleaseShellSubsetError extends Error {
     readonly code = "release_hook_unsupported_construct";
     /** Subset entry owning the refusal. */
     readonly kind: ReleaseShellClass;
-    /** Human-readable construct. */
+    /** Human-readable syntax or shell mode that led the audit to refuse the hook. */
     readonly construct: string;
     /** Script name or workflow source location. */
     readonly hook: string;
