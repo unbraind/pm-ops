@@ -6,11 +6,11 @@ status: open
 priority: 3
 tags[2]: "area:release","gh:unbraind/pm-ops#359"
 created_at: "2026-12-02T11:55:55.370Z"
-updated_at: "2026-12-07T06:40:32.755Z"
+updated_at: "2026-12-07T06:55:05.388Z"
 author: codex-agent
 repro_steps: "Use the shell and npm fixture inputs linked from the GitHub issue. Exercise the audit, hook preparation, and diagnostic assertions."
 expected_result: "Audits preserve the release context and shell argument boundaries, and fixtures prove the intended execution path under a stable locale."
-comments[22]{created_at,author,text}:
+comments[23]{created_at,author,text}:
   "2026-12-07T03:59:48.330Z",codex-sol,"Read the issue and all 39 linked review discussions with replies. Reused the existing exact-title item already tagged for #359. Base is 1977da2; the scanner and hook parser have not changed since #295. Start with shared shell facts and effective hook traversal, with fixture controls and red-first equivalent-spelling regressions."
   "2026-12-07T04:10:17.828Z",codex-sol,"The old POSIX comparison in discussion 4688723309 is already gone on the base: the Round HA test now independently asserts failure for an unconfigured shell and success for an explicit Bash shell under the durable shell-policy gate. Other equivalent-form positive controls remain. The scanner records brace cardinality, assignment only redirects, terminal lookups, and child quoting. The audit evaluates release participation and actual forwarded argv before applying policy."
   "2026-12-07T04:16:06.240Z",codex-sol,"Origin/main comparisons cover logical env exports, custom notes relays, loop exits, brace and indirect argument cardinality, assignment redirections, publish modes, forwarded pipefail and include-empty, implicit restart, here-doc ownership and quote state, nested npm reloads, brace groups, command lookups, and disabled reusable callers. The candidate tests detect the structured-output, help, receipt path, rollback-reporting, trusted-shell, project PATH, and indexed mode defects on the base as well. Focused hostile fixture controls turned four inherited environment failures and two symlink-root failures green; five targeted mutations independently detect weakened locale and read assertions, missing summary rollback, and inherited Git hooks."
@@ -33,6 +33,7 @@ comments[22]{created_at,author,text}:
   "2026-12-07T06:30:54.000Z",codex-sol,"The two Greptile follow-up regressions passed through the linked tracker command. The three affected grammar and attestation files passed 427 tests after the fixes. Lint, typecheck, fixture typecheck, and build passed."
   "2026-12-07T06:39:39.484Z",codex-sol,"The preceding hosted run found two compatibility boundaries beyond the focused corpus. Generic manifest auditing must retain the existing unconfigured wrapper and argument rules. The binding-aware publisher must retain proof of sanctioned Bash syntax and locate actual unattested publishes rather than replacing that result with a changelog subset diagnostic. Keep release-hook refusals scoped, and cover the still-used sourced-file branch in nested workflow inspection."
   "2026-12-07T06:40:30.532Z",codex-sol,"The five focused regression files from hosted CI passed 657 tests. The tracker replay passed all 46 selected cases, including the canonical publish workflow. The sourced-file classification branch and subset controls passed a separate 20-case selection. Lint, source and fixture typecheck, and build passed."
+  "2026-12-07T06:54:55.720Z",codex-sol,"On 9859bf3 every executed Node 26 test passed (3384 passed, 2 skipped). The strict coverage gate found a duplicate shell-mode fallback after the now-authoritative effective-argv decision, and an uncalled source-location closure. Remove the duplicate and pass the actual spans through relay traversal. The nested missing-renderer fixture now asserts its owning hook and offset."
 files[25]{path,scope}:
   .github/workflows/daily-release.yml,project
   attestation.ts,project
@@ -59,7 +60,7 @@ files[25]{path,scope}:
   test/release-runtime.test.ts,project
   test/release-workflow.test.ts,project
   test/verify-release-changelog-date.test.ts,project
-tests[7]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[8]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/changelog-sections.test.ts test/release-runtime.test.ts test/daily-release-workflow.test.ts test/release-heading-snapshot.test.ts test/attestation-union.test.ts test/publish-indirection.test.ts,project,1800,codex-sol,"2026-12-07T04:10:55.278Z",local_mutation,fix/release-hook-audit-359
   node --test test/release-workflow.test.ts,project,180,codex-sol,"2026-12-07T04:50:57.427Z",local_mutation,fix/release-hook-audit-359
   node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/changelog-sections.test.ts test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/attestation-union.test.ts test/published-attestation.test.ts test/release-caller-attestation.test.ts test/shell-command-scan.test.ts,project,1800,codex-sol,"2026-12-07T06:14:39.397Z",local_mutation,fix/release-hook-audit-359
@@ -67,6 +68,7 @@ tests[7]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-name-pattern='publish workflow reader still|literal evaluator bodies are checked' test/release-hook-grammar.test.ts,project,180,codex-sol,"2026-12-07T06:29:53.403Z",local_mutation,fix/release-hook-audit-359
   node --test --test-concurrency=2 test/regex-array.test.ts test/multiline-quote.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-date.test.ts test/daily-release-workflow.test.ts,project,900,codex-sol,"2026-12-07T06:39:40.839Z",local_mutation,fix/release-hook-audit-359
   node --test --test-name-pattern='nested workflow read guard|sanctioned repository workflow|without exclusions|keeps prose|supported wrappers|array expansions cannot|decoded scripts retain|process substitution' test/release-hook-grammar.test.ts test/regex-array.test.ts test/multiline-quote.test.ts test/third-party-publish-wrappers.test.ts test/verify-release-changelog-date.test.ts test/daily-release-workflow.test.ts,project,180,codex-sol,"2026-12-07T06:39:42.051Z",local_mutation,fix/release-hook-audit-359
+  node --test --test-name-pattern='unconditional path|shell modes|literal evaluator bodies are checked|nested workflow read guard' test/release-hook-grammar.test.ts,project,180,codex-sol,"2026-12-07T06:54:57.505Z",local_mutation,fix/release-hook-audit-359
 docs[2]{path,scope}:
   docs/release-hook-shell-subset.md,project
   README.md,project

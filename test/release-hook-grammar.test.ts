@@ -4664,6 +4664,10 @@ test("a missing optional notes renderer needs a generator on the unconditional p
     assert.throws(() => includeEmptyCustomHook(source + optional, relays, true), error => error instanceof ReleaseShellSubsetError
       && error.kind === "control" && /missing optional renderer.*unconditional notes generator/.test(error.message), source);
   }
+  const relay = "echo ready; npm run --if-present missing";
+  assert.throws(() => includeEmptyCustomHook("npm run relay", new Map([["relay", relay]]), true),
+    error => error instanceof ReleaseShellSubsetError && error.kind === "control"
+      && error.hook === "relay" && error.offset === relay.indexOf("npm"));
   for (const source of [writer, "echo ready; " + writer, "npm run visible", "{ echo ready; " + writer + "; }", writer + " | head"]) {
     assert.equal(includeEmptyCustomHook(source + optional, relays, true), source + optional);
   }
