@@ -4361,6 +4361,7 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
     check: missing => {
       const scripts = { "release:notes": missing + "; pm-changelog " + standing };
       assert.match(auditFixtureScripts(scripts)[0] ?? "", /missing.*restart|restart.*missing/);
+      assert.match(auditInvocations([workflow(scripts["release:notes"])]).failures[0] ?? "", /missing npm restart script.*workflow/);
       assert.throws(() => resolveChangelogHooks(scripts, ["release:notes"]), /missing.*restart|restart.*missing/);
       assert.deepEqual(auditFixtureScripts({ ...scripts, restart: "true" }), []);
     },
@@ -4372,6 +4373,8 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
       const body = "cat <<'END' >generate.sh" + suffix + "\npm-changelog --release-version-from-package\nEND\n"
         + (suffix.includes("OTHER") ? "preview\nOTHER\n" : "") + "sh generate.sh";
       assert.match(auditInvocations([workflow(body, "pm-changelog " + standing)]).failures[0] ?? "", /generated release hook file/);
+      const opaque = "grep fixture <<'END'\npm-changelog --version\nEND";
+      assert.match(auditInvocations([workflow(opaque, "pm-changelog " + standing)]).failures[0] ?? "", /Here-document/);
     },
   },
   {
@@ -4420,6 +4423,9 @@ const releaseAuditSpellings: Array<{ name: string; spellings: string[]; check: (
       assert.deepEqual(includeEmptyForwardedGenerators(saved, ["changelog:full", "release:notes"], false), saved);
       scripts.set("writer", writer + " --include-empty");
       assert.doesNotMatch(includeEmptyForwardedGenerators(scripts, ["changelog:full"], false).get("changelog:full")!, /--include-empty/);
+      scripts.set("changelog:full", "npm run writer -- --pm-arg --include-empty");
+      const data = includeEmptyForwardedGenerators(scripts, ["changelog:full"], false);
+      assert.equal(data.get("changelog:full"), scripts.get("changelog:full"));
     },
   },
   {

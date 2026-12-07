@@ -1913,7 +1913,6 @@ export function includeEmptyForwardedGenerators(
   const sources = new Map<string, EditableScript>();
   const owners = new WeakMap<ShellToken, EditableScript>();
   const invocations = new Map<ShellToken, { argv: ShellCommand; flags: ShellToken[]; direct: boolean }[]>();
-  const usedAsOperand = new WeakSet<ShellToken>();
   visitChangelogScriptCommands(scripts, ({ name, names, text, spans, words, effective }) => {
     const source = sources.get(name) ?? { text, spans, edits: new Map<number, HookEdit>() };
     sources.set(name, source);
@@ -1921,10 +1920,9 @@ export function includeEmptyForwardedGenerators(
     const argv = changelogInvocation(effective, names, name);
     if (!argv) return;
     const [entry, ...args] = argv;
-    const flags = new Set(optionPositions(args).map(index => args[index]).filter(word => word.value === INCLUDE_EMPTY_FLAG));
-    for (const word of args) if (!flags.has(word)) usedAsOperand.add(word);
+    const flags = optionPositions(args).map(index => args[index]).filter(word => word.value === INCLUDE_EMPTY_FLAG);
     const cases = invocations.get(entry) ?? [];
-    cases.push({ argv, flags: [...flags], direct: source.spans.has(entry) });
+    cases.push({ argv, flags, direct: source.spans.has(entry) });
     invocations.set(entry, cases);
   }, hooks, undefined, undefined, { lifecycle });
   for (const [entry, cases] of invocations) {
@@ -1940,7 +1938,6 @@ export function includeEmptyForwardedGenerators(
     }
     for (const { flags } of cases) for (const flag of flags) {
       if (flag === retained) continue;
-      if (usedAsOperand.has(flag)) refuseHook("Cannot remove a shared --include-empty token that is also an operand");
       const source = owners.get(flag)!;
       const { start, end } = source.spans.get(flag)!;
       const padding = /^[ \t]*/.exec(source.text.slice(end))![0].length;
