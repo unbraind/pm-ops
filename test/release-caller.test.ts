@@ -507,17 +507,19 @@ esac
     assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.03": brokenSha }), /unavailable/);
     assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.04": unknownSha }), /Command failed/);
     // The public fallback forwards the same credential as the tag enumeration.
-    const previousToken = process.env.GH_TOKEN;
+    const previousToken = { GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
     try {
       process.env.GH_TOKEN = "synthetic-token";
       assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.05.01": fallbackSha }), [fallbackSha]);
       assert.equal(readFileSync(headers, "utf8"), "Authorization: Bearer synthetic-token\n");
-      delete process.env.GH_TOKEN;
+      for (const key of ["GH_TOKEN", "GITHUB_TOKEN"]) delete process.env[key];
       assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.05.01": fallbackSha }), [fallbackSha]);
       assert.equal(readFileSync(headers, "utf8"), "");
     } finally {
-      if (previousToken === undefined) delete process.env.GH_TOKEN;
-      else process.env.GH_TOKEN = previousToken;
+      for (const [key, value] of Object.entries(previousToken)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   } finally {
     process.env.PATH = previousPath;
