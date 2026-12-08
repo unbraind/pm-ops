@@ -4,8 +4,11 @@ import test from "node:test";
 import { spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
 import { cargoPackageVersion, decideReleaseContinuation, decideUnpublishedRetirement, ownsContinuationPr, publicationSettleMs, releaseConfigDigest, releaseDigest, releaseTagSpellings, sameReleaseTagCoordinate, validateReleaseCandidate,
-  verifyReleaseHandoff, type ReleaseCandidate, type ContinuationEvidence } from "../release-continuation.ts";
+  verifyReleaseHandoff, type ReleaseCandidate, type ContinuationEvidence, type RetirementEvidence } from "../release-continuation.ts";
 
+import { assertPublicationWorkflow, resumeMergedRelease } from "../scripts/resume-merged-release.ts";
+import type { ReleaseApi } from "../scripts/release-continuation.ts";
+import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
 
 test("release tag equivalence covers independent month, day and numeric suffix padding", () => {
@@ -87,6 +90,159 @@ test("the unpublished retirement table shares refusals across active and already
   }
   assert.deepEqual(decideUnpublishedRetirement(c, { ...base, pr: e.pr, receiptState: "retired" }), { kind: "no-op" });
 });
+
+const tagRefusal = /Git tag exists/;
+const releaseRefusal = /GitHub Release exists/;
+
+for (const workflowChanged of [false, true]) {
+  const workflowLabel = workflowChanged ? "workflow changed" : "workflow unchanged";
+  const c = candidateFixture(), e = evidenceFixture();
+  const sha = e.pr.mergedSha!;
+  const orphan = { ...e, tagSha: sha, orphanTag: { sha, settled: true, unreferenced: true } };
+  const expectedOrphan = { kind: "retire", removeTag: { tag: c.tag, sha } };
+  type MatrixEvidence = Partial<ContinuationEvidence & Pick<RetirementEvidence, "orphanTag">>;
+  const rows: readonly [string, MatrixEvidence, "retire" | "remove" | RegExp, "resume" | "recover" | RegExp][] = [
+    ["tag absent", {}, "retire", "resume"],
+    ["own orphan tag at merge", { tagSha: sha, orphanTag: orphan.orphanTag }, "remove", "resume"],
+    ["tag at another commit", { tagSha: c.headSha }, tagRefusal, /Live publication identity disagrees/],
+    ["tag with Release", { tagSha: sha, releaseSha: sha, orphanTag: orphan.orphanTag }, releaseRefusal, /Release exists without matching npm publication/],
+    ["tag with npm version", { tagSha: sha, registry: "verified", orphanTag: orphan.orphanTag }, tagRefusal, "recover"],
+    ["annotated tag at the merge", { tagSha: sha }, tagRefusal, "resume"],
+  ];
+  for (const [label, patch, retirement, reconciliation] of rows) {
+    test(`#400 ${label}, ${workflowLabel}`, async () => {
+      const current = { ...e, mainSha: "0".repeat(40), triggerSha: "0".repeat(40), mergeIsAncestorOfMain: true, ...patch };
+      const reconcile = async () => {
+        const action = decideReleaseContinuation(c, current);
+        if (action === "resume") await assertPublicationWorkflow(c.repository, c.workflow, sha, current.mainSha,
+          async path => ({ sha: workflowChanged && path.endsWith(current.mainSha) ? c.headSha : c.tree }));
+        return action;
+      };
+      if (reconciliation instanceof RegExp) await assert.rejects(reconcile(), reconciliation);
+      else if (reconciliation === "resume" && workflowChanged) await assert.rejects(reconcile(), /Release workflow changed since the merge/);
+      else assert.equal(await reconcile(), reconciliation);
+      const decision = decideUnpublishedRetirement(c, { ...current, retireUnpublished: true });
+      if (retirement instanceof RegExp) {
+        assert.equal(decision.kind, "refuse");
+        if (decision.kind === "refuse") assert.match(decision.reason, retirement);
+      } else assert.deepEqual(decision, retirement === "remove" ? expectedOrphan : { kind: "retire" });
+      // Keep every unchanged guard paired with the narrow exception on the same workflow.
+      assert.deepEqual(decideUnpublishedRetirement(c, { ...orphan, retireUnpublished: true }), expectedOrphan);
+    });
+  }
+}
+
+test("#400 2026-12-07 deadlock: changed workflow refuses reconcile while retirement removes the orphan tag", async () => {
+  const c = { ...candidateFixture(), repository: "unbraind/pm-ops", packageName: "pm-ops", version: "2026.12.7", tag: "v2026.12.07" };
+  const sha = "f873bfffe1bea423a8ede380fc143b74e8cc3bc4";
+  const e = evidenceFixture();
+  Object.assign(e, { repository: c.repository, version: c.version, tagSha: sha, mainSha: "0".repeat(40), triggerSha: "0".repeat(40), mergeIsAncestorOfMain: true });
+  Object.assign(e.run, { repository: c.repository });
+  Object.assign(e.pr, { number: 393, repository: c.repository, headRepository: c.repository, branch: "release/2026.12.07", mergedSha: sha });
+  assert.equal(decideReleaseContinuation(c, e), "resume");
+  await assert.rejects(assertPublicationWorkflow(c.repository, c.workflow, sha, e.mainSha,
+    async path => ({ sha: path.includes("/daily-release.yml?") && path.endsWith(e.mainSha) ? c.headSha : c.tree })),
+  /Release workflow changed since the merge/);
+  const retirement = { ...e, retireUnpublished: true };
+  assert.deepEqual(decideUnpublishedRetirement(c, retirement),
+    { kind: "refuse", reason: "Operator retirement refused because a Git tag exists. Reconcile publication for the existing tag." });
+  assert.deepEqual(decideUnpublishedRetirement(c, { ...retirement, orphanTag: { sha, settled: true, unreferenced: true } }),
+    { kind: "retire", removeTag: { tag: c.tag, sha } });
+});
+
+test("#400 orphan retirement still requires a settled attempt, unused tag and active exact merge", () => {
+  const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
+  const orphanTag = { sha, settled: true, unreferenced: true };
+  const evidence = { ...e, retireUnpublished: true, tagSha: sha, orphanTag };
+  for (const patch of [
+    { attempted: true },
+    { attempted: true, retirementTiming: { lastAttemptAt: 1, registryCheckedAt: 1 + publicationSettleMs } },
+    { orphanTag: { ...orphanTag, settled: false } },
+    { orphanTag: { ...orphanTag, unreferenced: false } },
+    { pr: { ...e.pr, merged: false } },
+    { pr: { ...e.pr, mergedSha: c.headSha } },
+    { registry: "unverified" as const },
+  ]) assert.equal(decideUnpublishedRetirement(c, { ...evidence, ...patch }).kind, "refuse");
+  assert.deepEqual(decideUnpublishedRetirement(c, { ...evidence, attempted: true,
+    retirementTiming: { lastAttemptAt: 1, registryCheckedAt: 2 + publicationSettleMs } }),
+  { kind: "retire", removeTag: { tag: c.tag, sha } });
+});
+
+test("#400 retirement table refuses unreadable fork pins and recovers only the planned, still-unpublished merge", () => {
+  const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
+  const plan = { ...e, tagSha: null, retireUnpublished: true, orphanTag: { sha, settled: true, unreferenced: false }, pendingTagRemoval: sha };
+  const unreadable = decideUnpublishedRetirement(c, { ...plan, tagSha: sha, orphanTag: { ...plan.orphanTag, unreadablePr: 55 } });
+  assert.equal(unreadable.kind, "refuse");
+  assert.match(JSON.stringify(unreadable), /open PR #55 is unreadable/);
+  assert.deepEqual(decideUnpublishedRetirement(c, plan), { kind: "retire", recoveredTag: { tag: c.tag, sha } });
+  for (const change of [{ pendingTagRemoval: c.headSha }, { registry: "present" as const },
+    { orphanTag: { ...plan.orphanTag, settled: false } }, { releaseSha: sha }]) {
+    assert.equal(decideUnpublishedRetirement(c, { ...plan, ...change }).kind, "refuse");
+  }
+});
+
+const readBackCommit = "1".repeat(40);
+const readBackTag = "v2026.12.07";
+const readBackRef = `refs/tags/${readBackTag}`;
+const matching = { ref: readBackRef, object: { type: "commit", sha: readBackCommit } };
+const different = { ...matching, object: { type: "commit", sha: "2".repeat(40) } };
+
+/** A FIFO GitHub ref read sequence that starts with an absent tag and one successful POST. */
+function readBackFixture(readBack: readonly (typeof matching | null)[]) {
+  const reads = [null, ...readBack];
+  const waits: number[] = [];
+  let creates = 0, dispatches = 0;
+  const api: ReleaseApi = async (path, method, body) => {
+    if (path.includes("/contents/")) return {
+      sha: readBackCommit, encoding: "base64", content: Buffer.from(releaseCallerFixture().caller).toString("base64"),
+    };
+    if (path.includes("/runs?")) return { total_count: 0, workflow_runs: [] };
+    if (path.endsWith("/git/ref/tags/" + readBackTag)) {
+      assert.ok(reads.length, "read-back must stay bounded");
+      return reads.shift();
+    }
+    assert.equal(method, "POST");
+    if (path.endsWith("/git/refs")) {
+      assert.deepEqual(body, { ref: readBackRef, sha: readBackCommit });
+      creates++;
+    } else {
+      assert.ok(path.endsWith("/dispatches"));
+      assert.deepEqual(body, { ref: readBackRef, inputs: { "publication-commit": readBackCommit } });
+      dispatches++;
+    }
+    return {};
+  };
+  return {
+    waits, reads, effects: () => ({ creates, dispatches }),
+    run: () => resumeMergedRelease("unbraind/pm-ops", ".github/workflows/release.yml", readBackCommit, "3".repeat(40),
+      readBackTag, api, async ms => { waits.push(ms); }),
+  };
+}
+
+for (const [label, reads, waits, error] of [
+  ["immediate match", [matching], [], null],
+  ["404 then match", [null, matching], [1_000], null],
+  ["persistent 404", [null, null, null, null, null], [1_000, 2_000, 4_000, 8_000], /tag not yet readable/],
+  ["present but different", [different], [], /ref disagrees with the protected merge/],
+] as const) {
+  test(`#400 tag read-back: ${label}`, async () => {
+    const f = readBackFixture(reads);
+    if (error) await assert.rejects(f.run(), error);
+    else assert.match(await f.run(), /Requested exact-commit publication/);
+    assert.deepEqual(f.effects(), { creates: 1, dispatches: error ? 0 : 1 });
+    assert.deepEqual(f.waits, waits);
+    assert.deepEqual(f.reads, []);
+    if (waits.length === 0) {
+      // The response must have the same meaning after the ref was temporarily invisible.
+      const delayed = readBackFixture([null, ...reads]);
+      if (error) await assert.rejects(delayed.run(), error);
+      else assert.match(await delayed.run(), /Requested exact-commit publication/);
+      assert.deepEqual(delayed.waits, [1_000]);
+      assert.deepEqual(delayed.reads, []);
+      assert.deepEqual(delayed.effects(), f.effects());
+    }
+  });
+}
 
 test("CI pending beyond 30 minutes releases preparation; suppressed bot push is recovered by a later hourly pass exactly once", () => {
   const c = candidateFixture(), e = evidenceFixture();

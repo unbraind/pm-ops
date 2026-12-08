@@ -45,7 +45,7 @@ function fixture(source = callerSource, ref: typeof reference | null = reference
     assert.equal(method, "POST"); assert.ok(path.endsWith("/actions/workflows/release.yml/dispatches"));
     assert.deepEqual(body, { ref: reference.ref, inputs: { "publication-commit": commit } }); return {};
   };
-  return { state, calls, api, tagObjects, resume: () => resumeMergedRelease(repo, workflow, commit, main, tag, api) };
+  return { state, calls, api, tagObjects, resume: () => resumeMergedRelease(repo, workflow, commit, main, tag, api, async () => {}) };
 }
 
 /** Require the handoff's diagnostic before any ref creation or dispatch. */
@@ -83,7 +83,7 @@ test("unpublishable dispatch fails with a remedy and preserves the original ref"
   f.state.blob = { sha: main };
   f.state.loseTag = true;
   for (const ref of [null, {}, { ...reference, object: null }, { ...reference, object: { type: "commit", sha: main } }]) {
-    f.state.ref = ref; await assert.rejects(f.resume(), /ref disagrees.*Inspect/);
+    f.state.ref = ref; await assert.rejects(f.resume(), ref === null ? /tag not yet readable/ : /ref disagrees.*Inspect/);
   }
   f.state.ref = { ...reference, object: { type: "tag", sha: annotation } };
   for (const tagObject of [null, {}, { object: { type: "tag", sha: annotation } }, { object: { type: "tree", sha: commit } }]) {

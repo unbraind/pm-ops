@@ -245,13 +245,15 @@ jobs:
         if: inputs.retire-unpublished && steps.probe.outputs.pending == 'false' && (steps.probe.outputs.action == '' || steps.probe.outputs.retired == 'true')
         env:
           RETIRED_TAG: ${{ steps.probe.outputs.tag }}
+          REMOVED_TAG: ${{ steps.probe.outputs.removed_tag }}
+          REMOVED_TAG_SHA: ${{ steps.probe.outputs.removed_tag_sha }}
         run: node "$CONTINUATION_SCRIPT" retirement-snapshot
       - name: Upload operator release retirement
         if: steps.retirement_snapshot.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: pm-ops-release-retirement-v1-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pm-ops-release-retirement.json
+          path: ${{ runner.temp }}/pm-ops-release-retirement*.json
           if-no-files-found: error
           retention-days: 90
       - name: Approve currently waiting release CI once

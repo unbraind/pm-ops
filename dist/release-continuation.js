@@ -92,16 +92,29 @@ export function decideUnpublishedRetirement(c, e) {
     validateReleaseCandidate(c);
     const retired = e.receiptState === "retired";
     const timing = e.retirementTiming;
+    const attemptSettled = !e.attempted || (!!timing && timing.registryCheckedAt > timing.lastAttemptAt + publicationSettleMs);
+    const orphan = e.orphanTag;
+    const eligible = !retired && c.npmPublish && e.pr.merged && e.pr.state === "closed" && !!orphan
+        && orphan.sha === e.pr.mergedSha && /^[a-f0-9]{40}$/.test(orphan.sha)
+        && e.registry === "absent" && attemptSettled && orphan.settled;
+    const deletion = eligible && e.tagSha === orphan.sha;
     const rows = [
         [!continuationIdentityMatches(c, e), { kind: "refuse", reason: "Release identity changed" }],
         [e.retireUnpublished !== true, { kind: "refuse", reason: "Operator retirement requires you to explicitly set retire-unpublished=true in a reconcile-only run." }],
         [retired && e.pr.state === "closed", { kind: "no-op" }],
         [e.releaseSha !== null, { kind: "refuse", reason: "Operator retirement refused because a GitHub Release exists. Reconcile the existing release." }],
+        [deletion && orphan.unreadablePr !== undefined, { kind: "refuse",
+                reason: "Operator retirement refused because the workflow inventory for open PR #" + orphan?.unreadablePr + " is unreadable. Verify its tag references before retrying." }],
+        [deletion && orphan.unreferenced, { kind: "retire", removeTag: orphan && { tag: c.tag, sha: orphan.sha } }],
+        [eligible && e.tagSha === null && e.pendingTagRemoval === orphan.sha,
+            { kind: "retire", recoveredTag: orphan && { tag: c.tag, sha: orphan.sha } }],
+        [e.tagSha === null && e.pendingTagRemoval !== undefined, { kind: "refuse",
+                reason: "Pending orphan tag retirement cannot be verified. Inspect publication evidence and retry retirement on main." }],
         [e.tagSha !== null, { kind: "refuse", reason: "Operator retirement refused because a Git tag exists. Reconcile publication for the existing tag." }],
         [e.registry === "unverified", { kind: "refuse", reason: "Operator retirement refused because npm registry evidence is unavailable. Retry retirement when the live version check succeeds." }],
         [e.registry !== "absent", { kind: "refuse", reason: "Operator retirement refused because the version exists on npm. Verify provenance and reconcile publication." }],
         [e.attempted && !timing, { kind: "refuse", reason: "Operator retirement refused because the attempt outcome is ambiguous. Verify the publication journal and exact npm version before retrying." }],
-        [e.attempted && !!timing && !(timing.registryCheckedAt > timing.lastAttemptAt + publicationSettleMs), {
+        [!attemptSettled, {
                 kind: "refuse", reason: "Operator retirement refused while the attempt is settling. Wait until more than 10 minutes after the latest publish attempt, then rerun retirement for a fresh npm check.",
             }],
         [retired, { kind: "resume-close" }],

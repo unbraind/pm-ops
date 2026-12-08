@@ -104,12 +104,31 @@ export declare function verifyReleaseHandoff(candidate: ReleaseCandidate, manife
 export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defaultBranch" | "workflow" | "pr" | "attempted" | "tagSha" | "releaseSha" | "retireUnpublished" | "retirementTiming"> & {
     registry: ContinuationEvidence["registry"] | "present";
     receiptState?: "active" | "retired";
+    /** Fresh evidence for a direct tag ref, independent of the current workflow blobs. */
+    orphanTag?: {
+        sha: string;
+        settled: boolean;
+        unreferenced: boolean;
+        unreadablePr?: number;
+    };
+    /** Exact merge SHA from the authenticated candidate's pre-delete record. */
+    pendingTagRemoval?: string;
 };
 /** Match the ten-minute npm visibility window in the daily publish workflow. */
 export declare const publicationSettleMs: number;
 /** The same planning result governs first-time retirement and an interrupted close. */
 export type RetirementDecision = {
-    kind: "retire" | "resume-close" | "no-op";
+    kind: "retire";
+    removeTag?: {
+        tag: string;
+        sha: string;
+    };
+    recoveredTag?: {
+        tag: string;
+        sha: string;
+    };
+} | {
+    kind: "resume-close" | "no-op";
 } | {
     kind: "refuse";
     reason: string;

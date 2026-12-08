@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type * as Yaml from "yaml";
 import { publicationDispatchErrors } from "../release-continuation.ts";
 import { ensureReleaseRuntime, workflowToolsRoot } from "./release-runtime.ts";
@@ -50,8 +51,22 @@ async function assertPublicationDispatch(api: ReleaseApi, repo: string, workflow
   if (errors.length) throw new Error(remedy + " " + errors.join(". "));
 }
 
+type TagRef = { ref?: string; object?: { type: string; sha: string } };
+
+/** Let a newly written ref settle without retrying any visible disagreement. */
+export async function readCreatedTag(api: ReleaseApi, path: string, wait: (ms: number) => Promise<void> = delay): Promise<TagRef> {
+  let ref = await api(path) as TagRef | null;
+  for (const backoff of [1_000, 2_000, 4_000, 8_000]) {
+    if (ref !== null) break;
+    await wait(backoff);
+    ref = await api(path) as TagRef | null;
+  }
+  if (ref === null) throw new Error("Release continuation tag not yet readable. Retry reconciliation on main.");
+  return ref;
+}
+
 /** Create the lightweight release tag once and read it back before dispatching its exact commit. */
-export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, tag: string, api: ReleaseApi): Promise<string> {
+export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, tag: string, api: ReleaseApi, wait: (ms: number) => Promise<void> = delay): Promise<string> {
   const fullRef = publicationTagRef(tag);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(workflow)
     || ![trigger, commit].every(sha => /^[a-f0-9]{40}$/.test(sha))) throw new Error("Invalid release continuation dispatch identity");
@@ -73,11 +88,12 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
     }
   }
   const refPath = `${repo}/git/ref/tags/${tag}`;
-  if (await api(refPath) === null) {
+  const created = await api(refPath) === null;
+  if (created) {
     if (active) throw new Error("Release tag disappeared while a dispatch was active. Inspect the caller run before retrying.");
     await api(repo + "/git/refs", "POST", { ref: fullRef, sha: commit });
   }
-  const ref = await api(refPath) as { ref?: string; object?: { type: string; sha: string } } | null;
+  const ref = created ? await readCreatedTag(api, refPath, wait) : await api(refPath) as TagRef | null;
   const resolved = ref?.ref === fullRef && ref.object ? await tagObjectCommit(api, repository, { object: ref.object }) : null;
   if (resolved !== commit) {
     throw new Error("Release continuation ref disagrees with the protected merge. Inspect the ref before retrying.");
