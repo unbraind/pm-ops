@@ -7,7 +7,9 @@ import test from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension from "../index.ts";
 import { checkReleaseCaller, fetchCanonicalReleaseTags, inspectReleaseCaller } from "../release-caller.ts";
-import { runReleaseCaller, releaseCallerMain, deriveLegacyWorkflowShas } from "../scripts/release-caller.ts";
+import { parseDocument } from "yaml";
+import { runReleaseCaller, releaseCallerMain } from "../scripts/release-caller.ts";
+import { deriveWorkflowCapabilities, workflowCapabilities } from "../canonical-workflow.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { CAPTURE_LIMIT, CaptureRefusal, spawnSync } from "../subprocess.ts";
@@ -15,10 +17,26 @@ import { runCmd } from "./command-test-helpers.ts";
 import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 
 const { releasedSha, canonical, caller, api } = releaseCallerFixture();
+const baseCallee = "on: { workflow_call: {} }\n";
+const noTagDispatch = { tagDispatch: false, checksRead: false, nativeNode: false };
+const nativeCallee = `${baseCallee}jobs:
+  reconcile:
+    permissions: { checks: read }
+    steps:
+      - run: node dist/continuation-runtime.js
+`;
+const dispatchBinding = '    env:\n      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}\n';
+const continuationCallee = nativeCallee + dispatchBinding + '  release:\n' + dispatchBinding;
+const movedMain = /moved-main continuation is unavailable.*declares no publication-commit/;
+const mainOnly = /tag continuation is disabled.*main-only release-enabled/;
+const mainGuard = "github.ref == 'refs/heads/main'";
+const approvalGuard = "vars.PM_RELEASE_APPROVED == 'true'";
+const repositoryGuard = "github.repository == 'example/package'";
+const fullMainGuard = "${{ " + [repositoryGuard, mainGuard, approvalGuard].join(" && ") + " }}";
 
 test("caller refuses Node selectors below the native floor while retaining audited legacy callers", () => {
   const sha = "c".repeat(40), tag = "v2026.11.07";
-  const current = caller.replace(releasedSha, sha).replace("v2026.10.19", tag);
+  const current = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
   for (const version of ["20", "22.17.0", "lts/iron", "lts/hydrogen"]) assert.ok(inspectReleaseCaller(withCallerInput(current, "node-version", version), () => ({ [tag]: sha })).errors.some(error => error.includes("22.18.0")));
   assert.deepEqual(inspectReleaseCaller(withCallerInput(current, "node-version", "24"), () => ({ [tag]: sha })).errors, []);
   assert.deepEqual(checkReleaseCaller(withCallerInput(caller, "node-version", "20")), []);
@@ -26,14 +44,14 @@ test("caller refuses Node selectors below the native floor while retaining audit
 
 test("caller provenance rejects fork-only pins, tag mismatches and a version comment on another YAML node", () => {
   const forkSha = "f".repeat(40);
-  const network = { canonical: { "v2026.10.19": releasedSha }, fork: { "v2026.10.19": forkSha } };
-  assert.notEqual(network.canonical["v2026.10.19"], network.fork["v2026.10.19"]);
+  const network = { canonical: { "v2026.10.21": releasedSha }, fork: { "v2026.10.21": forkSha } };
+  assert.notEqual(network.canonical["v2026.10.21"], network.fork["v2026.10.21"]);
   assert.ok(checkReleaseCaller(caller.replace(releasedSha, forkSha)).some(error => error.includes("canonical")));
-  assert.ok(checkReleaseCaller(caller.replace("v2026.10.19", "v2099.1.1")).some(error => error.includes("canonical")));
-  const spoofed = caller.replace(releasedSha, forkSha).replace("  release:", `  release:\n    name: |\n      uses: unbraind/pm-ops/.github/workflows/daily-release.yml@${releasedSha} # v2026.10.19`);
+  assert.ok(checkReleaseCaller(caller.replace("v2026.10.21", "v2099.1.1")).some(error => error.includes("canonical")));
+  const spoofed = caller.replace(releasedSha, forkSha).replace("  release:", `  release:\n    name: |\n      uses: unbraind/pm-ops/.github/workflows/daily-release.yml@${releasedSha} # v2026.10.21`);
   assert.ok(checkReleaseCaller(spoofed).length > 0);
-  assert.ok(checkReleaseCaller(caller.replace(" # v2026.10.19", " # not-a-version")).length > 0);
-  assert.ok(checkReleaseCaller(caller.replace(`uses: unbraind/pm-ops/.github/workflows/daily-release.yml@${releasedSha} # v2026.10.19`, "uses: {} # v2026.10.19")).length > 0);
+  assert.ok(checkReleaseCaller(caller.replace(" # v2026.10.21", " # not-a-version")).length > 0);
+  assert.ok(checkReleaseCaller(caller.replace(`uses: unbraind/pm-ops/.github/workflows/daily-release.yml@${releasedSha} # v2026.10.21`, "uses: {} # v2026.10.21")).length > 0);
 });
 
 test("caller requires the alert job issues-write permission even without an alert input", () => {
@@ -54,16 +72,16 @@ test("online provenance paginates canonical refs, peels nested annotated tags an
   const calls: string[][] = [];
   const tags = fetchCanonicalReleaseTags(args => {
     calls.push(args);
-    if (args.includes("--paginate")) return `refs/tags/payload\tcommit\t${sha}\nrefs/tags/v2026.10.19\ttag\t${tag}\nrefs/tags/v2026.10.18\tcommit\t${releasedSha}\n`;
+    if (args.includes("--paginate")) return `refs/tags/payload\tcommit\t${sha}\nrefs/tags/v2026.10.21\ttag\t${tag}\nrefs/tags/v2026.10.18\tcommit\t${releasedSha}\n`;
     return args[1].endsWith(tag) ? `tag\t${nested}\n` : `commit\t${sha}\n`;
   });
-  assert.deepEqual(tags, { "v2026.10.19": sha, "v2026.10.18": releasedSha });
+  assert.deepEqual(tags, { "v2026.10.21": sha, "v2026.10.18": releasedSha });
   assert.deepEqual(checkReleaseCaller(caller.replace(releasedSha, sha), tags), []);
   assert.deepEqual(calls[0], ["api", "--paginate", "repos/unbraind/pm-ops/git/refs/tags", "--jq", ".[] | [.ref, .object.type, .object.sha] | @tsv"]);
   assert.deepEqual(calls.slice(1).map(args => args[1]), [`repos/unbraind/pm-ops/git/tags/${tag}`, `repos/unbraind/pm-ops/git/tags/${nested}`]);
   assert.deepEqual(fetchCanonicalReleaseTags(() => ""), {});
   for (const response of ["blob\t" + sha, "commit\tinvalid", "tag\tinvalid", "tag\t" + tag]) {
-    assert.throws(() => fetchCanonicalReleaseTags(args => args.includes("--paginate") ? `refs/tags/v2026.10.19\ttag\t${tag}` : response), /Cannot verify/);
+    assert.throws(() => fetchCanonicalReleaseTags(args => args.includes("--paginate") ? `refs/tags/v2026.10.21\ttag\t${tag}` : response), /Cannot verify/);
   }
 });
 
@@ -84,7 +102,7 @@ esac
 `);
     chmodSync(gh, 0o755);
     process.env.PATH = `${root}:${previousPath}`;
-    const source = caller.replace("v2026.10.19", tag);
+    const source = caller.replace("v2026.10.21", tag);
     assert.deepEqual(inspectReleaseCaller(source), { status: "verified", errors: [] });
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map(line => line.split(" ").find(arg => arg.startsWith("repos/"))), [
       `repos/unbraind/pm-ops/git/matching-refs/tags/${tag}`,
@@ -100,7 +118,7 @@ esac
 
 test("caller diagnostics and documentation require the exact canonical tag spelling", () => {
   for (const tag of ["v2026.07.06", "v2026.07.06-2"]) {
-    const source = caller.replace("v2026.10.19", tag);
+    const source = caller.replace("v2026.10.21", tag);
     const tags = { [tag]: releasedSha };
     assert.deepEqual(checkReleaseCaller(source, tags), []);
     for (const changed of [tag.slice(1), tag.replace(".07.06", ".7.6"), tag + "-1"]) {
@@ -109,7 +127,7 @@ test("caller diagnostics and documentation require the exact canonical tag spell
       assert.match(errors[0], /exact canonical.*tag/);
     }
   }
-  const missing = checkReleaseCaller(caller.replace(" # v2026.10.19", ""));
+  const missing = checkReleaseCaller(caller.replace(" # v2026.10.21", ""));
   assert.match(missing[0], /exact canonical tag.*# v2026\.07\.06.*# v2026\.07\.06-2/);
   const guide = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
   assert.match(guide, /exact canonical release tag/);
@@ -121,7 +139,7 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
   const beforePath = process.env.PATH;
   try {
     const gh = join(root, "gh"), path = join(root, "release.yml"), output = join(root, "metadata.json");
-    writeFileSync(gh, `#!/bin/sh\ncase "$*" in\n  *contents/*) printf '%s\\n' 'bmFtZTogUmV1c2FibGUgZGFpbHkgcmVsZWFzZQ==' ;;\n  *) printf '%s\\n' 'refs/tags/v2026.10.19\tcommit\t${releasedSha}' ;;\nesac\n`);
+    writeFileSync(gh, `#!/bin/sh\ncase "$*" in\n  *contents/*) printf '%s\\n' '${Buffer.from(baseCallee).toString("base64")}' ;;\n  *) printf '%s\\n' 'refs/tags/v2026.10.21\tcommit\t${releasedSha}' ;;\nesac\n`);
     chmodSync(gh, 0o755);
     process.env.PATH = `${root}:${beforePath}`;
     writeFileSync(path, caller);
@@ -129,7 +147,7 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
     const moduleUrl = new URL("../scripts/release-caller.ts", import.meta.url).href;
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, path], moduleUrl);
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", output], moduleUrl);
-    assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.19": releasedSha }, legacyWorkflowShas: [releasedSha] });
+    assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.21": releasedSha }, workflows: { [releasedSha]: noTagDispatch } });
     writeFileSync(gh, "#!/bin/sh\nexit 7\n");
     assert.equal(runReleaseCaller(path, () => {}), true);
   } finally {
@@ -140,7 +158,7 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
 
 test("PM_OPS_OFFLINE defers the shared default resolver in the checker and CLI without fetching", () => {
   const sha = "a".repeat(40), tag = "v2099.12.25";
-  const newest = caller.replace(releasedSha, sha).replace("v2026.10.19", tag);
+  const newest = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
   const root = mkdtempSync(join(tmpdir(), "offline-deferral-"));
   const previous = process.env.PM_OPS_OFFLINE;
   api.setTags({ [tag]: sha });
@@ -168,7 +186,7 @@ test("PM_OPS_OFFLINE defers the shared default resolver in the checker and CLI w
 
 test("release caller accepts the rendered template and refuses embedded copies, malformed YAML and unsafe triggers", () => {
   assert.deepEqual(checkReleaseCaller(caller), []);
-  const bad = ["jobs: [", "null", "jobs: []", "jobs: null", "jobs: { release: null }", "jobs: { release: { uses: wrong } }", caller.replace("contents: write", "contents: read"), caller.replace("permissions: {}", "permissions: null"), caller.replace("permissions: {}", "permissions: write-all"), caller.replace("permissions: {}", "permissions: { contents: write }"), caller.replace("      contents: write", "      packages: write\n      contents: write"), caller.replace(releasedSha, "0".repeat(40)), caller + "env: { PRIVATE_LOGIC: true }\n", caller.replace("  schedule:", "  pull_request:\n  schedule:"), caller.replace("  workflow_dispatch:", ""), caller.replace("    permissions:", "    secrets: inherit\n    permissions:"), caller.replace("    permissions:", "    with: { pm-ops-version: 2026.10.19 }\n    permissions:"), caller.replace(" # v2026.10.19", ""), caller.replace("permissions: {}", "permissions: {}\npermissions: {}")];
+  const bad = ["jobs: [", "null", "jobs: []", "jobs: null", "jobs: { release: null }", "jobs: { release: { uses: wrong } }", caller.replace("contents: write", "contents: read"), caller.replace("permissions: {}", "permissions: null"), caller.replace("permissions: {}", "permissions: write-all"), caller.replace("permissions: {}", "permissions: { contents: write }"), caller.replace("      contents: write", "      packages: write\n      contents: write"), caller.replace(releasedSha, "0".repeat(40)), caller + "env: { PRIVATE_LOGIC: true }\n", caller.replace("  schedule:", "  pull_request:\n  schedule:"), caller.replace("  workflow_dispatch:", ""), caller.replace("    permissions:", "    secrets: inherit\n    permissions:"), caller.replace("    permissions:", "    with: { pm-ops-version: 2026.10.19 }\n    permissions:"), caller.replace(" # v2026.10.21", ""), caller.replace("permissions: {}", "permissions: {}\npermissions: {}")];
   for (const source of bad) assert.ok(checkReleaseCaller(source).length > 0, source);
   assert.ok(checkReleaseCaller(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8")).length > 0);
 });
@@ -217,7 +235,7 @@ test("release-caller CLI and pm-ops policy check report real package files", asy
 
 test("newest-release pins resolve online by default in the checker, CLI and real SDK policy; fork-only pins are refused", async () => {
   const sha = "e".repeat(40), tag = "v2099.10.19";
-  const newest = caller.replace(releasedSha, sha).replace("v2026.10.19", tag);
+  const newest = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
   const root = mkdtempSync(join(tmpdir(), "newest-release-"));
   api.setTags({ ...canonical, [tag]: sha });
   try {
@@ -266,7 +284,7 @@ test("public API fallback supports GITHUB_TOKEN and anonymous reads without gh a
     writeFileSync(api.curl, `#!/bin/sh
 cat > "$CANONICAL_TAG_FIXTURE.headers"
 case "$*" in
-  *matching-refs/tags/*) printf '%s' '[{"ref":"refs/tags/v2026.10.19","object":{"type":"tag","sha":"${tagSha}"}}]' ;;
+  *matching-refs/tags/*) printf '%s' '[{"ref":"refs/tags/v2026.10.21","object":{"type":"tag","sha":"${tagSha}"}}]' ;;
   *git/tags/${tagSha}*) printf '%s' '{"object":{"type":"commit","sha":"${releasedSha}"}}' ;;
   *) exit 8 ;;
 esac
@@ -313,18 +331,18 @@ test("canonical API capture overflow refuses without curl or bundled-metadata ap
 
 test("new canonical workflow pins require checks-read while audited legacy pins may omit it", () => {
   const sha = "e".repeat(40), tag = "v2099.01.01";
-  const source = caller.replace(releasedSha, sha).replace("v2026.10.19", tag);
+  const source = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
   const resolve = () => ({ [tag]: sha });
   assert.equal(inspectReleaseCaller(source, resolve).status, "verified");
   assert.match(inspectReleaseCaller(source.replace("      checks: read\n", ""), resolve).errors.join(" "), /checks: read/);
   assert.equal(inspectReleaseCaller(caller.replace("      checks: read\n", "")).status, "verified");
   const legacySha = "c282fa9d8297d431dc6366081bad59efb668b2be";
-  const legacy = caller.replace(releasedSha, legacySha).replace("v2026.10.19", "v2026.11.05").replace("      checks: read\n", "");
+  const legacy = caller.replace(releasedSha, legacySha).replace("v2026.10.21", "v2026.11.05").replace("      checks: read\n", "");
   assert.equal(inspectReleaseCaller(legacy, () => ({ "v2026.11.05": legacySha })).status, "verified");
 });
 
 test("missing checks-read refuses before offline provenance deferral without contacting the resolver", () => {
-  const source = caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.19", "v2099.01.01");
+  const source = caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.21", "v2099.01.01");
   let calls = 0;
   /** An unavailable transport must never conceal an independently invalid caller. */
   const offline = () => { calls++; throw new Error("synthetic offline transport"); };
@@ -340,7 +358,7 @@ test("offline CLI rejects missing checks-read while preserving valid deferral an
   const root = mkdtempSync(join(tmpdir(), "offline-caller-permissions-"));
   try {
     const path = join(root, "release.yml");
-    const current = caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.19", "v2099.01.01");
+    const current = caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.21", "v2099.01.01");
     for (const fixture of [
       { source: current.replace("      checks: read\n", ""), exit: 1, diagnostic: /checks: read/ },
       { source: current, exit: 0, diagnostic: /unverified-offline/ },
@@ -373,40 +391,31 @@ test("tag continuation callers preserve repository and approval gates and accept
   for (const optional of ["", "        default: ''"]) assert.deepEqual(checkReleaseCaller(replaceFixtureOnce(opted, "        required: false", optional), canonical), []);
   const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
   assert.deepEqual(checkReleaseCaller(withCallerInput(opted, "release-enabled", enabled.replace(" }}", " && " + tagGate + " }}")), canonical), []);
-  const mainOnly = withCallerInput(opted, "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
-  const narrowed = inspectReleaseCaller(mainOnly, () => canonical);
+  const guarded = withCallerInput(opted, "release-enabled", fullMainGuard);
+  const narrowed = inspectReleaseCaller(guarded, () => canonical);
   assert.equal(narrowed.status, "verified");
-  assert.deepEqual(narrowed.notes, ["tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard"]);
-  const githubOnly = withCallerInput(mainOnly, "npm-publish", false);
-  assert.deepEqual(checkReleaseCaller(githubOnly, canonical), []);
-  const legacy = replaceFixtureOnce(opted, [
-    "      publication-commit:",
-    "        description: Protected merge SHA supplied by automated tag continuation",
-    "        type: string",
-    "        required: false",
-    "",
-  ].join("\n"), "");
-  assert.deepEqual(checkReleaseCaller(withCallerInput(legacy, "release-enabled", "${{ github.ref == 'refs/heads/main' }}"), canonical), []);
+  assert.match(narrowed.notes?.join("\n") ?? "", mainOnly);
 });
 
 test("a missing publication-commit declaration keeps the pin valid and notes the lost capability", () => {
   const sha = "e".repeat(40), tag = "v2099.01.01";
-  const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.19", tag);
+  const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.21", tag);
   const resolveTags = () => ({ ...canonical, [tag]: sha });
   const githubOnly = withCallerInput(withCallerInput(current, "npm-publish", false),
-    "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
+    "release-enabled", fullMainGuard);
   for (const [name, source, expected, notes] of [
     ["new pin with dispatch input", current, "verified", []],
     ["new pin with missing dispatch input", replaceFixtureOnce(current, "      publication-commit:", "      other-input:"), "verified",
-      ["moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in"]],
-    ["GitHub-only caller with main-only approval", githubOnly, "verified", []],
+      [movedMain]],
+    ["GitHub-only caller with main-only approval", githubOnly, "verified", [mainOnly]],
     ["GitHub-only caller with a missing dispatch declaration", replaceFixtureOnce(githubOnly, "      publication-commit:", "      other-input:"), "verified",
-      ["moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in"]],
-    ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified", []],
+      [movedMain, mainOnly]],
+    ["audited pin with missing dispatch input", replaceFixtureOnce(caller, "      publication-commit:", "      other-input:"), "verified", [movedMain]],
   ] as const) {
     const result = inspectReleaseCaller(source, resolveTags);
     assert.equal(result.status, expected, name);
-    assert.deepEqual(result.notes ?? [], notes, name);
+    assert.equal(result.notes?.length ?? 0, notes.length, name);
+    notes.forEach((note, index) => assert.match(result.notes?.[index] ?? "", note, name));
   }
   for (const [name, source] of [
     ["a boolean publication-commit", replaceFixtureOnce(current, "type: string", "type: boolean")],
@@ -425,15 +434,87 @@ test("a missing publication-commit declaration keeps the pin valid and notes the
   }
 });
 
-test("metadata refresh derives legacy status from each canonical callee", () => {
-  const legacySha = "a".repeat(40), continuationSha = "b".repeat(40);
-  const tags = { "v2026.11.27": legacySha, "v2026.12.03": continuationSha, "v2026.12.03-2": continuationSha };
-  const callee = (sha: string) => sha === continuationSha
-    ? "      PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}\n"
-    : "name: Reusable daily release\n";
-  assert.deepEqual(deriveLegacyWorkflowShas(tags, callee), [legacySha]);
-  const snapshotShas = Object.values(metadata.tags);
-  assert.ok(metadata.legacyWorkflowShas.every(sha => snapshotShas.includes(sha)), "every derived legacy SHA is a canonical release the snapshot knows");
+test("metadata records the actual deployed workflow capabilities, not textual mentions", () => {
+  for (const [name, source, expected] of [
+    ["no reusable file", null, null],
+    ["old callee", baseCallee, noTagDispatch],
+    ["comment mentions the exact expression", nativeCallee + "    # PUBLICATION_COMMIT: ${{ github.event.inputs.publication-commit }}\n",
+      { ...noTagDispatch, checksRead: true, nativeNode: true }],
+    ["an unused call input and incidental text", "on: { workflow_call: { inputs: { publication-commit: {} } } }\nname: publication-commit\n", noTagDispatch],
+    ["workflow-level check permission alone", baseCallee + "permissions: { checks: read }\n", { ...noTagDispatch, checksRead: true }],
+    ["native runtime alone", baseCallee + "jobs: { release: { steps: [{ run: node dist/continuation-runtime.js }] } }\n", { ...noTagDispatch, nativeNode: true }],
+    ["expression bound only in an unrelated job", baseCallee + "jobs:\n  unrelated:\n" + dispatchBinding, noTagDispatch],
+    ["an unrelated publication value", nativeCallee + dispatchBinding + "  release: { env: { PUBLICATION_COMMIT: publication-commit } }\n",
+      { ...noTagDispatch, checksRead: true, nativeNode: true }],
+    ["a real dispatch read", continuationCallee, { tagDispatch: true, checksRead: true, nativeNode: true }],
+  ] as const) {
+    const sha = "a".repeat(40);
+    let reads = 0;
+    const deployed = deriveWorkflowCapabilities({ "v2026.12.03": sha, "v2026.12.03-2": sha }, () => { reads++; return source; });
+    assert.deepEqual(deployed, { [sha]: expected }, name);
+    assert.equal(reads, 1, name);
+  }
+  assert.throws(() => workflowCapabilities("jobs: ["), /invalid YAML/);
+  assert.throws(() => workflowCapabilities("on: push"), /not a reusable workflow/);
+});
+
+test("the bundled catalog covers every canonical tag and agrees with audited capability boundaries", () => {
+  const shas = Object.values(metadata.tags);
+  assert.deepEqual(Object.keys(metadata.workflows).sort(), [...new Set(shas)].sort());
+  // These are the first deployed SHA in each capability band, verified against
+  // daily-release.yml at the tagged commits rather than the generated catalog.
+  const boundaries = [
+    ["v2026.07.06", null],
+    ["v2026.10.21", noTagDispatch],
+    ["v2026.11.11", { ...noTagDispatch, checksRead: true, nativeNode: true }],
+    ["v2026.12.03", { tagDispatch: true, checksRead: true, nativeNode: true }],
+  ] as const;
+  const catalog: Record<string, unknown> = metadata.workflows;
+  const tags = Object.keys(metadata.tags);
+  assert.ok(boundaries.every(([tag]) => tags.includes(tag)));
+  for (const [index, [tag, expected]] of boundaries.entries()) {
+    const next = index + 1 < boundaries.length ? tags.indexOf(boundaries[index + 1][0]) : tags.length;
+    for (const sha of shas.slice(tags.indexOf(tag), next)) assert.deepEqual(catalog[sha], expected, sha);
+  }
+});
+
+test("dispatch syntax is checked before any legacy allowance", () => {
+  for (const [value, error] of [
+    [null, undefined], [{}, undefined], [{ inputs: {} }, undefined],
+    [true, /workflow_dispatch must be a mapping/], [[], /workflow_dispatch must be a mapping/],
+    [{ inputs: true }, /workflow_dispatch inputs must be a mapping/],
+    [{ inputs: [] }, /workflow_dispatch inputs must be a mapping/],
+    [{ inputs: null }, /workflow_dispatch inputs must be a mapping/],
+  ] as const) {
+    for (const pin of [caller, caller.replace(releasedSha, "dc317700e79eaf4865b98588a6004a6dd8395544").replace("v2026.10.21", "v2026.12.04")]) {
+      const tags = { ...canonical, "v2026.12.04": "dc317700e79eaf4865b98588a6004a6dd8395544" };
+      const doc = parseDocument(pin);
+      doc.setIn(["on", "workflow_dispatch"], value);
+      doc.deleteIn(["jobs", "release", "with"]);
+      const result = inspectReleaseCaller(doc.toString(), () => tags);
+      assert.equal(result.status, error ? "refused" : "verified", JSON.stringify(value));
+      if (error) assert.match(result.errors.join("\n"), error);
+    }
+  }
+});
+
+test("a main-only guard must keep both approval clauses on every caller path", () => {
+  const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
+  const modern = caller.replace(releasedSha, "dc317700e79eaf4865b98588a6004a6dd8395544").replace("v2026.10.21", "v2026.12.04");
+  const tags = { ...canonical, "v2026.12.04": "dc317700e79eaf4865b98588a6004a6dd8395544" };
+  for (const pin of [caller.replace("      publication-commit:", "      other-input:"), modern, withCallerInput(modern, "npm-publish", false)]) {
+    for (const [parts, allowed] of [
+      [[mainGuard], false], [[mainGuard, approvalGuard], false],
+      [[repositoryGuard, mainGuard], false], [[repositoryGuard, tagGate, mainGuard], false],
+      [[repositoryGuard, approvalGuard, tagGate, mainGuard], false],
+      [[repositoryGuard, mainGuard, approvalGuard], true],
+    ] as const) {
+      const source = withCallerInput(pin, "release-enabled", "${{ " + parts.join(" && ") + " }}");
+      const result = inspectReleaseCaller(source, () => tags);
+      assert.equal(result.status, allowed ? "verified" : "refused", parts.join(" && "));
+      if (!allowed) assert.match(result.errors.join("\n"), /main-only requires both repository and approval-variable checks/);
+    }
+  }
 });
 
 test("the caller contract accepts exactly the shapes the pinned callee runs", () => {
@@ -447,7 +528,14 @@ test("the caller contract accepts exactly the shapes the pinned callee runs", ()
   const movedMain = "moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in";
   const mainOnly = "tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard";
   for (const [name, source, status, notes, error] of [
-    ["legacy callee with the old caller shape", http, "verified", []],
+    ["legacy callee with the old caller shape", http, "verified", [movedMain, mainOnly]],
+    ["pre-tag native callee with missing checks-read", http.replace("      checks: read\n", ""), "refused", [], /must grant checks: read/],
+    ["pre-tag native callee with Node 20", withCallerInput(http, "node-version", "20"), "refused", [], /Node.js 22.18.0/],
+    ["pre-tag native callee with a case-variant Node input", withCallerInput(http, "Node-Version", "20"), "refused", [], /Node.js 22.18.0/],
+    ["pre-tag native callee with a null Node input", withCallerInput(http, "node-version", null), "refused", [], /node-version must be a string/],
+    ["pre-tag native callee with a dynamic Node input", withCallerInput(http, "node-version", "${{ inputs.node-version }}"), "refused", [], /node-version must be a literal selector/],
+    ["a canonical release without the reusable workflow", http.replace(httpSha, "c3af218f2f052cc4fddb3e84ef87974c58283be7").replace(httpTag, "v2026.10.19"),
+      "refused", [], /no reusable daily-release.yml/],
     ["continuation callee with the old caller shape", oldShapeAtContinuationPin, "verified", [movedMain, mainOnly]],
     ["continuation callee with the canonical caller shape", ado, "verified", []],
     ["publication-commit with a default value", replaceFixtureOnce(ado, "        required: false", "        required: false\n        default: main"), "refused", [], /publication-commit must be an optional string without a default value/],
@@ -473,11 +561,11 @@ test("metadata refresh reads each callee through the documented transport pair",
   const previousPath = process.env.PATH;
   try {
     const gh = join(root, "gh"), curl = join(root, "curl");
+    const content = [baseCallee, continuationCallee].map(source => JSON.stringify({ content: Buffer.from(source).toString("base64") }));
     writeFileSync(gh, `#!/bin/sh
 case "$*" in
   *\\?ref=${preWorkflowSha}*) printf '%s\\n' '{"message":"Not Found","status":404}'; exit 1 ;;
-  *contents*) printf '%s\\n' '{"message":"Server Error","status":500}'; exit 1 ;;
-  *) printf '%s\\n' 'UFVCTElDQVRJT05fQ09NTUlUOiBwdWJsaWNhdGlvbi1jb21taXQ=' ;;
+  *) printf '%s\\n' '{"message":"Server Error","status":500}'; exit 1 ;;
 esac
 `);
     writeFileSync(curl, `#!/bin/sh
@@ -485,8 +573,8 @@ cat > "$CALLEE_READ_HEADERS"
 case "$*" in
   *\\?ref=${curlMissingSha}*) printf '%s\\n' 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
   *\\?ref=${brokenSha}*) printf '%s\\n' '{"content":null}' ;;
-  *\\?ref=${continuationSha}*) printf '%s\\n' '{"content":"UFVCTElDQVRJT05fQ09NTUlUOiBwdWJsaWNhdGlvbi1jb21taXQ="}' ;;
-  *\\?ref=${fallbackSha}*) printf '%s\\n' '{"content":"bmFtZTogUmV1c2FibGUgZGFpbHkgcmVsZWFzZQ=="}' ;;
+  *\\?ref=${continuationSha}*) printf '%s\\n' '${content[1]}' ;;
+  *\\?ref=${fallbackSha}*) printf '%s\\n' '${content[0]}' ;;
   *) exit 7 ;;
 esac
 `);
@@ -495,25 +583,36 @@ esac
     process.env.PATH = `${root}:${previousPath}`;
     const headers = join(root, "headers");
     process.env.CALLEE_READ_HEADERS = headers;
-    // A 404 answer from the canonical API is an authoritative absent callee: legacy.
-    assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.10.01": preWorkflowSha }), [preWorkflowSha]);
-    // Any other gh failure falls back to the public API like the tag enumeration.
-    assert.deepEqual(deriveLegacyWorkflowShas({
-      "v2026.10.01": preWorkflowSha, "v2026.05.01": fallbackSha, "v2026.12.03": continuationSha,
-    }), [preWorkflowSha, fallbackSha]);
-    // The fallback sees the same 404 answer on its error stream.
-    assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.10.02": curlMissingSha }), [curlMissingSha]);
-    // A response without workflow content, and a failing fallback, stay hard failures.
-    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.03": brokenSha }), /unavailable/);
-    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.04": unknownSha }), /Command failed/);
+    assert.deepEqual(deriveWorkflowCapabilities({
+      "v2026.10.01": preWorkflowSha, "v2026.05.01": fallbackSha, "v2026.12.03": continuationSha, "v2026.10.02": curlMissingSha,
+    }), {
+      [preWorkflowSha]: null,
+      [fallbackSha]: noTagDispatch,
+      [curlMissingSha]: null,
+      [continuationSha]: { tagDispatch: true, checksRead: true, nativeNode: true },
+    });
+    const tag = "v2099.01.01";
+    for (const [sha, status, diagnostic] of [
+      [preWorkflowSha, "refused", /no reusable daily-release.yml/],
+      [curlMissingSha, "refused", /no reusable daily-release.yml/],
+      [unknownSha, "unverified-offline", /canonical daily-release.yml could not be read/],
+      [continuationSha, "verified", /^$/],
+    ] as const) {
+      const pin = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
+      const result = inspectReleaseCaller(pin, () => ({ [tag]: sha }));
+      assert.equal(result.status, status);
+      assert.match(result.errors.join("\n"), diagnostic);
+    }
+    assert.throws(() => deriveWorkflowCapabilities({ "v2026.10.03": brokenSha }), /unavailable/);
+    assert.throws(() => deriveWorkflowCapabilities({ "v2026.10.04": unknownSha }), /Command failed/);
     // The public fallback forwards the same credential as the tag enumeration.
     const previousToken = { GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
     try {
       process.env.GH_TOKEN = "synthetic-token";
-      assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.05.01": fallbackSha }), [fallbackSha]);
+      assert.deepEqual(deriveWorkflowCapabilities({ "v2026.05.01": fallbackSha }), { [fallbackSha]: noTagDispatch });
       assert.equal(readFileSync(headers, "utf8"), "Authorization: Bearer synthetic-token\n");
       for (const key of ["GH_TOKEN", "GITHUB_TOKEN"]) delete process.env[key];
-      assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.05.01": fallbackSha }), [fallbackSha]);
+      assert.deepEqual(deriveWorkflowCapabilities({ "v2026.05.01": fallbackSha }), { [fallbackSha]: noTagDispatch });
       assert.equal(readFileSync(headers, "utf8"), "");
     } finally {
       for (const [key, value] of Object.entries(previousToken)) {
@@ -535,7 +634,12 @@ test("metadata refresh refuses an overflowing callee read instead of retrying it
   try {
     writeOverflowingGh(root);
     process.env.PATH = `${root}:${previousPath}`;
-    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.01": "a".repeat(40) }), CaptureRefusal);
+    const sha = "a".repeat(40), tag = "v2099.01.01";
+    assert.throws(() => deriveWorkflowCapabilities({ [tag]: sha }), CaptureRefusal);
+    const pin = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
+    const result = inspectReleaseCaller(pin, () => ({ [tag]: sha }));
+    assert.equal(result.status, "refused");
+    assert.match(result.errors[0], /output_limit/);
   } finally {
     process.env.PATH = previousPath;
     rmSync(root, { recursive: true, force: true });
@@ -547,7 +651,7 @@ test("the caller CLI prints accepted legacy-shape notes as informational lines",
   const root = mkdtempSync(join(tmpdir(), "caller-cli-notes-"));
   api.setTags({ [tag]: sha });
   try {
-    const source = replaceFixtureOnce(caller.replace(releasedSha, sha).replace("v2026.10.19", tag), [
+    const source = replaceFixtureOnce(caller.replace(releasedSha, sha).replace("v2026.10.21", tag), [
       "      publication-commit:",
       "        description: Protected merge SHA supplied by automated tag continuation",
       "        type: string",
@@ -569,7 +673,7 @@ test("metadata refresh fails closed when the callee read cannot run at all", () 
   const previousPath = process.env.PATH;
   try {
     process.env.PATH = mkdtempSync(join(tmpdir(), "no-callee-reader-"));
-    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.01": "a".repeat(40) }), /ENOENT/);
+    assert.throws(() => deriveWorkflowCapabilities({ "v2026.10.01": "a".repeat(40) }), /ENOENT/);
   } finally {
     process.env.PATH = previousPath;
   }

@@ -118,7 +118,8 @@ const publicationGateForms = [
 const mainOnlyGateForm = /^github\.ref\s*==\s*'refs\/heads\/main'$/;
 const publicationGateGrammar = "omit release-enabled, set it to true, or use ${{ ... }} with any of "
     + "github.repository == 'OWNER/REPO', vars.PM_RELEASE_APPROVED == 'true', and "
-    + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once";
+    + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once; "
+    + "the static checker also accepts the exact main-only ref check with both repository and approval-variable checks";
 /** Return the first value outside the caller's tag-safe approval grammar, noting a main-only guard. */
 function invalidPublicationGateOperand(enabled, strict) {
     if (enabled === true)
@@ -149,6 +150,9 @@ function invalidPublicationGateOperand(enabled, strict) {
             continue;
         }
         return { invalid: operand, mainOnly };
+    }
+    if (mainOnly && !(seen.size === 2 && seen.has(publicationGateForms[0]) && seen.has(publicationGateForms[1]))) {
+        return { invalid: "main-only requires both repository and approval-variable checks and no other ref check", mainOnly };
     }
     return { mainOnly };
 }
@@ -184,17 +188,25 @@ const mainOnlyGuardNote = "tag continuation is disabled for this caller: its mai
  * so a continuation tag dispatch fails the caller approval step instead of publishing.
  * Every other shape is refused identically in both modes.
  *
- * @param dispatchInputs The caller's workflow_dispatch input declarations.
+ * @param trigger The caller's raw workflow_dispatch node.
  * @param withBlock The caller's reusable workflow `with` mapping.
  * @param strict Whether the caller must accept an automated tag dispatch now.
+ * @param tagDispatch Whether the callee supports tag dispatch and needs a compatible configuration.
  * @returns Refusals and accepted legacy-shape capability notes.
  */
-export function auditPublicationDispatch(dispatchInputs, withBlock, strict) {
+export function auditPublicationDispatch(trigger, withBlock, strict, tagDispatch = true) {
     const errors = [];
     const notes = [];
-    const declarations = inputMapping(dispatchInputs) ?? {};
-    if ("publication-commit" in declarations) {
-        const commit = inputMapping(declarations["publication-commit"]) ?? {};
+    // A valueless trigger is valid YAML for workflow_dispatch with no options.
+    const dispatch = inputMapping(trigger);
+    if (!dispatch && trigger !== null && trigger !== undefined)
+        errors.push("workflow_dispatch must be a mapping or an empty trigger");
+    const declarations = inputMapping(dispatch?.inputs);
+    if (dispatch && Object.hasOwn(dispatch, "inputs") && !declarations)
+        errors.push("workflow_dispatch inputs must be a mapping");
+    const declared = declarations ?? {};
+    if ("publication-commit" in declared) {
+        const commit = inputMapping(declared["publication-commit"]) ?? {};
         if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
             || (commit.default !== undefined && commit.default !== ""))
             errors.push("publication-commit must be an optional string without a default value");
@@ -202,30 +214,40 @@ export function auditPublicationDispatch(dispatchInputs, withBlock, strict) {
     else if (strict) {
         errors.push("publication-commit must be declared as an optional string workflow_dispatch input without a default value for automated tag continuation");
     }
-    else {
+    else if (errors.length === 0) {
         notes.push(movedMainContinuationNote);
     }
     const inputs = inputMapping(withBlock === undefined ? {} : withBlock);
     if (!inputs)
         return { errors: [...errors, "with must be a mapping of reusable workflow inputs"], notes };
-    for (const [label, entries] of [["workflow_dispatch inputs", declarations], ["with", inputs]]) {
+    for (const [label, entries] of [["workflow_dispatch inputs", declared], ["with", inputs]]) {
         const keys = Object.keys(entries);
         if (new Set(keys.map(key => key.toLowerCase())).size !== keys.length)
             errors.push(`${label} contains ambiguous input names that differ only by case`);
     }
-    if (inputs["npm-publish"] === false)
-        return { errors, notes };
-    for (const [name, declaration] of Object.entries(declarations)) {
-        if (name === "publication-commit")
-            continue;
-        const input = inputMapping(declaration);
-        if (!input || (input.required === true && (input.default === undefined || input.default === null))) {
-            errors.push(`workflow_dispatch input ${name} must be optional or have a default value`);
+    const requireTagInputs = (tagDispatch || Object.hasOwn(declared, "publication-commit")) && inputs["npm-publish"] !== false;
+    if (requireTagInputs)
+        for (const [name, declaration] of Object.entries(declared)) {
+            if (name === "publication-commit")
+                continue;
+            const input = inputMapping(declaration);
+            if (!input || (input.required === true && (input.default === undefined || input.default === null))) {
+                errors.push(`workflow_dispatch input ${name} must be optional or have a default value`);
+            }
         }
-    }
-    const retirement = inputMapping(declarations["retire-unpublished"]);
+    const retirement = inputMapping(declared["retire-unpublished"]);
     for (const [name, value] of Object.entries(inputs)) {
         const key = name.toLowerCase();
+        if (key === "release-enabled") {
+            const gate = invalidPublicationGateOperand(value, strict);
+            if (gate.invalid !== undefined)
+                errors.push(`${name} rejects operand ${JSON.stringify(gate.invalid)}. Accepted grammar: ${publicationGateGrammar}. Received: ${JSON.stringify(typeof value === "string" ? value : gate.invalid)}`);
+            else if (gate.mainOnly)
+                notes.push(mainOnlyGuardNote);
+            continue;
+        }
+        if (!requireTagInputs)
+            continue;
         const mode = publicationModeForms.get(key);
         if (mode) {
             if (value !== false && !(typeof value === "string" && mode.pattern.test(value)
@@ -233,13 +255,6 @@ export function auditPublicationDispatch(dispatchInputs, withBlock, strict) {
                 const received = typeof value === "object" ? "<non-scalar value>" : JSON.stringify(value);
                 errors.push(`${name} rejects ${received}. Accepted forms: omit the input, set it to false, or use ${mode.expression} with the boolean workflow_dispatch input retire-unpublished set to default: false`);
             }
-        }
-        else if (key === "release-enabled") {
-            const gate = invalidPublicationGateOperand(value, strict);
-            if (gate.invalid !== undefined)
-                errors.push(`${name} rejects operand ${JSON.stringify(gate.invalid)}. Accepted grammar: ${publicationGateGrammar}. Received: ${JSON.stringify(typeof value === "string" ? value : gate.invalid)}`);
-            else if (gate.mainOnly)
-                notes.push(mainOnlyGuardNote);
         }
         else if (!(typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
             || (typeof value === "string" && !value.includes("${{")))) {
@@ -254,8 +269,8 @@ export function auditPublicationDispatch(dispatchInputs, withBlock, strict) {
  * The approval operands have the same meaning on main and the release tag. The mode forms
  * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
  */
-export function publicationDispatchErrors(dispatchInputs, withBlock) {
-    return auditPublicationDispatch(dispatchInputs, withBlock, true).errors;
+export function publicationDispatchErrors(trigger, withBlock) {
+    return auditPublicationDispatch(trigger, withBlock, true).errors;
 }
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export function decideReleaseContinuation(c, e) {

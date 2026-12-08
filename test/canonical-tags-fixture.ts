@@ -11,7 +11,13 @@ export function canonicalTagsFixture(tags: Readonly<Record<string, string>>) {
   const previous = { PATH: process.env.PATH, CANONICAL_TAG_FIXTURE: process.env.CANONICAL_TAG_FIXTURE };
   const refs = join(root, "refs");
   const gh = join(root, "gh"), curl = join(root, "curl");
-  writeFileSync(gh, '#!/bin/sh\ncat "$CANONICAL_TAG_FIXTURE"\n');
+  const callee = Buffer.from("on: { workflow_call: {} }\n").toString("base64");
+  writeFileSync(gh, `#!/bin/sh
+case "$*" in
+  *contents/*) printf '%s\n' '${callee}' ;;
+  *) cat "$CANONICAL_TAG_FIXTURE" ;;
+esac
+`);
   writeFileSync(curl, "#!/bin/sh\nexit 7\n");
   chmodSync(gh, 0o755);
   chmodSync(curl, 0o755);
@@ -39,12 +45,12 @@ export function canonicalTagsFixture(tags: Readonly<Record<string, string>>) {
 
 /** Render the canonical caller and install deterministic transports until this file's tests finish. */
 export function releaseCallerFixture() {
-  const releasedSha = "c3af218f2f052cc4fddb3e84ef87974c58283be7";
-  const canonical = { "v2026.10.19": releasedSha };
+  const releasedSha = "eba7d5262fd75e67afce0caad29dae7dc7dfbaeb";
+  const canonical = { "v2026.10.21": releasedSha };
   const template = readFileSync(new URL("../templates/release-caller.yml", import.meta.url), "utf8");
   requireFixtureAnchor(template, "    with:\n");
-  requireFixtureAnchor(template, "# v2026.10.19");
-  const caller = replaceFixtureOnce(template, "0".repeat(40), releasedSha);
+  requireFixtureAnchor(template, "# v2026.12.03");
+  const caller = replaceFixtureOnce(replaceFixtureOnce(template, "0".repeat(40), releasedSha), "v2026.12.03", "v2026.10.21");
   const api = canonicalTagsFixture(canonical);
   after(() => api.restore());
   return { releasedSha, canonical, caller, api };

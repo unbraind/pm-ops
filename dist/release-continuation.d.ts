@@ -135,18 +135,19 @@ export interface PublicationDispatchAudit {
  * so a continuation tag dispatch fails the caller approval step instead of publishing.
  * Every other shape is refused identically in both modes.
  *
- * @param dispatchInputs The caller's workflow_dispatch input declarations.
+ * @param trigger The caller's raw workflow_dispatch node.
  * @param withBlock The caller's reusable workflow `with` mapping.
  * @param strict Whether the caller must accept an automated tag dispatch now.
+ * @param tagDispatch Whether the callee supports tag dispatch and needs a compatible configuration.
  * @returns Refusals and accepted legacy-shape capability notes.
  */
-export declare function auditPublicationDispatch(dispatchInputs: unknown, withBlock: unknown, strict: boolean): PublicationDispatchAudit;
+export declare function auditPublicationDispatch(trigger: unknown, withBlock: unknown, strict: boolean, tagDispatch?: boolean): PublicationDispatchAudit;
 /**
  * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
  * The approval operands have the same meaning on main and the release tag. The mode forms
  * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
  */
-export declare function publicationDispatchErrors(dispatchInputs: unknown, withBlock: unknown): string[];
+export declare function publicationDispatchErrors(trigger: unknown, withBlock: unknown): string[];
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
 //# sourceMappingURL=release-continuation.d.ts.map

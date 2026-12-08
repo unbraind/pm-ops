@@ -221,14 +221,11 @@ for (const [name, operand] of [
 test("the main-only guard stays narrower: the static contract accepts it with a note while the handoff refuses the dispatch", async () => {
   const operand = "github.ref == 'refs/heads/main'";
   const note = "tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard";
-  for (const enabled of ["${{ " + operand + " }}", "${{ " + repositoryGate + " && " + operand + " }}"]) {
-    const source = withCallerInput(callerSource, "release-enabled", enabled);
-    const result = inspectReleaseCaller(source, () => canonical);
-    assert.equal(result.status, "verified");
-    assert.deepEqual(result.notes, [note]);
-    const diagnostic = "release-enabled rejects operand " + JSON.stringify(operand) + ". Accepted grammar:";
-    await assertDispatchRefused(source, diagnostic);
-  }
+  const enabled = "${{ " + [repositoryGate, operand, approvalGate].join(" && ") + " }}";
+  const source = withCallerInput(callerSource, "release-enabled", enabled);
+  assert.deepEqual(inspectReleaseCaller(source, () => canonical), { status: "verified", errors: [], notes: [note] });
+  const diagnostic = "release-enabled rejects operand " + JSON.stringify(operand) + ". Accepted grammar:";
+  await assertDispatchRefused(source, diagnostic);
 });
 
 for (const [name, enabled] of [

@@ -1,6 +1,7 @@
 /** Structural and canonical tag provenance checks for shared release workflow callers. */
 import { isScalar, parseDocument } from "yaml";
 import { auditPublicationDispatch } from "./release-continuation.js";
+import { readCanonicalWorkflow, workflowCapabilities } from "./canonical-workflow.js";
 import { assertContinuationSelection } from "./continuation-runtime.js";
 import { CaptureRefusal, execFileSync } from "./subprocess.js";
 import metadata from "./release-metadata.json" with { type: "json" };
@@ -65,6 +66,7 @@ export function defaultCanonicalTagResolver(tag) {
         throw new Error("PM_OPS_OFFLINE is set: canonical release tags are not fetched");
     return fetchCanonicalReleaseTags(runCanonicalTagApi, tag);
 }
+const bundledWorkflows = metadata.workflows;
 /** Verify a SHA-pinned caller with no embedded jobs, private steps, or inherited secrets. */
 export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagResolver) {
     const document = parseDocument(source, { uniqueKeys: true });
@@ -75,7 +77,6 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
     const errors = [];
     const notes = [];
     let pin;
-    let checksRead = false;
     const trigger = mapping(workflow.on);
     if (jobs.length !== 1)
         errors.push("release.yml must contain exactly one reusable release job");
@@ -96,34 +97,36 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
             errors.push("release job contains private logic or secrets");
         }
         const permissions = mapping(job.permissions);
-        checksRead = permissions.checks === "read";
         if (["contents", "pull-requests", "actions", "id-token", "issues"].some(key => permissions[key] !== "write")
             || Object.keys(permissions).some(key => !["contents", "pull-requests", "actions", "id-token", "issues", "checks"].includes(key))
             || ("checks" in permissions && permissions.checks !== "read")) {
             errors.push("caller must grant only the reusable workflow permissions at job level");
         }
-        const inputs = mapping(job.with);
-        const dispatchInputs = mapping(mapping(trigger.workflow_dispatch).inputs);
-        const legacy = metadata.legacyWorkflowShas.includes(String(job.uses).split("@")[1]);
-        // A callee without continuation support never dispatches this caller, so its
-        // declarations stay exempt exactly as before; every other pin is audited
-        // against what its callee runs, with legacy shapes accepted and noted.
-        if (!legacy || "publication-commit" in dispatchInputs) {
-            const dispatch = auditPublicationDispatch(dispatchInputs, job.with, false);
-            errors.push(...dispatch.errors);
-            notes.push(...dispatch.notes);
-        }
-        // Audited legacy tools predate native continuation; retain their existing caller contract.
-        if (!legacy) {
-            try {
-                assertContinuationSelection(inputs["node-version"] ?? "22.18.0");
-            }
-            catch (error) {
-                errors.push(error.message);
+        const inputs = new Map(Object.entries(mapping(job.with)).map(([key, value]) => [key.toLowerCase(), value]));
+        const capabilities = pin === undefined ? undefined : bundledWorkflows[pin.sha];
+        const dispatch = auditPublicationDispatch(trigger.workflow_dispatch, job.with, false, capabilities?.tagDispatch !== false);
+        errors.push(...dispatch.errors);
+        notes.push(...dispatch.notes);
+        if (capabilities?.nativeNode !== false) {
+            const selector = inputs.has("node-version") ? inputs.get("node-version") : "22.18.0";
+            if (typeof selector === "string" && selector.includes("${{"))
+                errors.push("node-version must be a literal selector for the native continuation runtime");
+            else {
+                try {
+                    assertContinuationSelection(selector);
+                }
+                catch (error) {
+                    errors.push(error.message);
+                }
             }
         }
-        if ("pm-ops-version" in inputs)
+        if (inputs.has("pm-ops-version"))
             errors.push("pm-ops version must be derived from the workflow release tag");
+        if (capabilities === null)
+            errors.push("the canonical release commit has no reusable daily-release.yml");
+        else if (capabilities?.checksRead !== false && permissions.checks !== "read") {
+            errors.push("caller permissions must grant checks: read unless the pinned reusable workflow does not request it");
+        }
     }
     if (workflow.permissions === null || typeof workflow.permissions !== "object" || Object.keys(workflow.permissions).length !== 0) {
         errors.push("caller workflow permissions must be empty; grants belong to the call job");
@@ -137,9 +140,6 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
     if (errors.length > 0 || pin === undefined)
         return { status: "refused", errors };
     const observed = notes.length > 0 ? { notes } : {};
-    if (!checksRead && !metadata.legacyWorkflowShas.includes(pin.sha)) {
-        return { status: "refused", errors: ["caller permissions must grant checks: read for continuation workflow pins; only audited legacy workflow SHAs may omit it"] };
-    }
     let tags;
     try {
         tags = resolveTags(pin.tag);
@@ -151,9 +151,24 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         if (!(pin.tag in tags))
             return { status: "unverified-offline", errors: ["unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance"], ...observed };
     }
-    return tags[pin.tag] === pin.sha
-        ? { status: "verified", errors: [], ...observed }
-        : { status: "refused", errors: ["release SHA must match the exact canonical pm-ops release tag named in its comment (including v prefix, zero padding and any -N suffix)"] };
+    if (tags[pin.tag] !== pin.sha) {
+        return { status: "refused", errors: ["release SHA must match the exact canonical pm-ops release tag named in its comment (including v prefix, zero padding and any -N suffix)"] };
+    }
+    // A canonical tag is provenance, not proof it contains a reusable workflow.
+    if (bundledWorkflows[pin.sha] === undefined) {
+        try {
+            const source = readCanonicalWorkflow(pin.sha);
+            if (source === null)
+                return { status: "refused", errors: ["the canonical release commit has no reusable daily-release.yml"] };
+            workflowCapabilities(source);
+        }
+        catch (error) {
+            if (error instanceof CaptureRefusal)
+                return { status: "refused", errors: [error.message] };
+            return { status: "unverified-offline", errors: ["unverified-offline: canonical daily-release.yml could not be read; retry online to verify the callee"], ...observed };
+        }
+    }
+    return { status: "verified", errors: [], ...observed };
 }
 /** Compatibility diagnostics; use inspectReleaseCaller to distinguish offline deferral from refusal. */
 export function checkReleaseCaller(source, releaseTags) {

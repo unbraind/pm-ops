@@ -38,7 +38,7 @@ async function assertPublicationDispatch(api: ReleaseApi, repo: string, workflow
   const document = publicationYaml().parseDocument(Buffer.from(file.content, "base64").toString("utf8"), { uniqueKeys: true });
   if (document.errors.length) throw new Error(remedy + " Caller YAML is invalid.");
   const caller = document.toJS() as {
-    on?: { workflow_dispatch?: { inputs?: unknown } };
+    on?: { workflow_dispatch?: unknown };
     jobs?: Record<string, { if?: unknown; with?: unknown } | null>;
   } | null;
   const jobs = Object.values(caller?.jobs ?? {});
@@ -46,7 +46,7 @@ async function assertPublicationDispatch(api: ReleaseApi, repo: string, workflow
   if (jobs.length !== 1 || !job || job.if !== undefined) {
     throw new Error(remedy + " Expected one reusable job with approval in release-enabled and an explicit publication-commit input.");
   }
-  const errors = publicationDispatchErrors(caller?.on?.workflow_dispatch?.inputs, job.with);
+  const errors = publicationDispatchErrors(caller?.on?.workflow_dispatch, job.with);
   if (errors.length) throw new Error(remedy + " " + errors.join(". "));
 }
 
