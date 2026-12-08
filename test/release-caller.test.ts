@@ -406,6 +406,12 @@ test("a missing publication-commit declaration keeps the pin valid and notes the
     ["a boolean publication-commit", replaceFixtureOnce(current, "type: string", "type: boolean")],
     ["a required publication-commit", replaceFixtureOnce(current, "required: false", "required: true")],
     ["a publication-commit with a default value", replaceFixtureOnce(current, "required: false", "required: false\n        default: main")],
+    ["a non-mapping publication-commit declaration", replaceFixtureOnce(current, [
+      "      publication-commit:",
+      "        description: Protected merge SHA supplied by automated tag continuation",
+      "        type: string",
+      "        required: false",
+    ].join("\n"), "      publication-commit: null")],
   ] as const) {
     const result = inspectReleaseCaller(source, resolveTags);
     assert.equal(result.status, "refused", name);
@@ -451,5 +457,62 @@ test("the caller contract accepts exactly the shapes the pinned callee runs", ()
     assert.equal(result.status, status, name + ": " + result.errors.join("; "));
     assert.deepEqual(result.notes ?? [], notes, name);
     if (error !== undefined) assert.match(result.errors.join("\n"), error, name);
+  }
+});
+
+test("metadata refresh tolerates only a missing reusable workflow file when deriving legacy status", () => {
+  const preWorkflowSha = "a".repeat(40), brokenSha = "b".repeat(40), continuationSha = "c".repeat(40);
+  const root = mkdtempSync(join(tmpdir(), "legacy-callee-fetch-"));
+  const previousPath = process.env.PATH;
+  try {
+    const gh = join(root, "gh");
+    writeFileSync(gh, `#!/bin/sh
+case "$*" in
+  *\\?ref=${preWorkflowSha}*) printf '%s\\n' '{"message":"Not Found","status":404}'; exit 1 ;;
+  *\\?ref=${brokenSha}*) printf '%s\\n' '{"message":"Server Error","status":500}'; exit 1 ;;
+  *) printf '%s\\n' 'UFVCTElDQVRJT05fQ09NTUlUOiBwdWJsaWNhdGlvbi1jb21taXQ=' ;;
+esac
+`);
+    chmodSync(gh, 0o755);
+    process.env.PATH = `${root}:${previousPath}`;
+    const tags = { "v2026.10.01": preWorkflowSha, "v2026.12.03": continuationSha };
+    assert.deepEqual(deriveLegacyWorkflowShas(tags), [preWorkflowSha]);
+    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.02": brokenSha }), /Command failed/);
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the caller CLI prints accepted legacy-shape notes as informational lines", () => {
+  const sha = "dc317700e79eaf4865b98588a6004a6dd8395544", tag = "v2026.12.04";
+  const root = mkdtempSync(join(tmpdir(), "caller-cli-notes-"));
+  api.setTags({ [tag]: sha });
+  try {
+    const source = replaceFixtureOnce(caller.replace(releasedSha, sha).replace("v2026.10.19", tag), [
+      "      publication-commit:",
+      "        description: Protected merge SHA supplied by automated tag continuation",
+      "        type: string",
+      "        required: false",
+      "",
+    ].join("\n"), "");
+    const path = join(root, "release.yml");
+    writeFileSync(path, source);
+    const lines: string[] = [];
+    assert.equal(runReleaseCaller(path, line => lines.push(line)), true);
+    assert.deepEqual(lines, ["release-caller: moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in"]);
+  } finally {
+    api.setTags(canonical);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("metadata refresh fails closed when the callee read cannot run at all", () => {
+  const previousPath = process.env.PATH;
+  try {
+    process.env.PATH = mkdtempSync(join(tmpdir(), "no-callee-reader-"));
+    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.01": "a".repeat(40) }), /ENOENT/);
+  } finally {
+    process.env.PATH = previousPath;
   }
 });

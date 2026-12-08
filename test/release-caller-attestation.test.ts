@@ -8,6 +8,7 @@ import test from "node:test";
 import { auditPublishAttestation, verify, report } from "../attestation.ts";
 
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
+import { replaceFixtureOnce } from "./fixture-contracts.ts";
 
 const { releasedSha, canonical, caller, api } = releaseCallerFixture();
 const file = ".github/workflows/release.yml";
@@ -98,6 +99,27 @@ test("PM_OPS_OFFLINE defers the attestation audit's default resolver instead of 
   } finally {
     if (previous === undefined) delete process.env.PM_OPS_OFFLINE;
     else process.env.PM_OPS_OFFLINE = previous;
+    api.setTags(canonical);
+  }
+});
+
+test("a delegation with an accepted legacy shape appends the unavailable-capability note", () => {
+  const sha = "dc317700e79eaf4865b98588a6004a6dd8395544", tag = "v2026.12.04";
+  api.setTags({ [tag]: sha });
+  try {
+    const legacy = replaceFixtureOnce(caller.replace(releasedSha, sha).replace("v2026.10.19", tag), [
+      "      publication-commit:",
+      "        description: Protected merge SHA supplied by automated tag continuation",
+      "        type: string",
+      "        required: false",
+      "",
+    ].join("\n"), "");
+    const result = auditPublishAttestation([{ file, text: legacy }]);
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.recognition, { kind: "recognized", count: 1 });
+    assert.match(result.notes[0], /canonical release delegation/);
+    assert.match(result.notes[0], /moved-main continuation is unavailable for this caller/);
+  } finally {
     api.setTags(canonical);
   }
 });

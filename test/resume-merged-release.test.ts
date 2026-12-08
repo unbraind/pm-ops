@@ -200,6 +200,7 @@ for (const [name, operand] of [
   ["duplicate repository checks", repositoryGate],
   ["duplicate approval checks", approvalGate + " && " + approvalGate],
   ["duplicate tag guards", tagGate + " && " + tagGate],
+  ["duplicate main-only guards", "github.ref == 'refs/heads/main' && github.ref == 'refs/heads/main'"],
   ["an empty operand", ""],
 ]) {
   const enabled = "${{ " + repositoryGate + " && " + operand + " }}";
