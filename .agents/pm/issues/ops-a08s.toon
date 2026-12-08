@@ -2,13 +2,11 @@ id: ops-a08s
 title: Release caller contract accepts the legacy caller shapes the pinned workflow still runs
 description: ""
 type: Issue
-status: in_progress
+status: open
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#395;area:release"
 created_at: "2026-12-08T00:21:02.708Z"
-updated_at: "2026-12-08T03:09:08.312Z"
-assignee: pi-claude
-claim_principal: pi-claude
+updated_at: "2026-12-08T03:25:49.960Z"
 author: claude-orchestrator
 comments[11]{created_at,author,text}:
   "2026-12-08T00:21:11.029Z",claude-orchestrator,"Static release-caller contract refuses caller shapes the pinned reusable workflow still runs (unbraind/pm-ops#395). Verified reproduction inputs: the caller fixture copied from a fleet repository origin/main pins a release whose callee has no continuation support and is missing from the bundled legacy snapshot (stale at v2026.10.19); continuation-capable callees v2026.12.03/04 also run the old caller shape in five fleet repositories. Plan: derive legacy status from the callee in the metadata generator, accept legacy caller shapes with capability notes, keep every unsafe refusal, table test, consumer proofs, docs."
