@@ -18,7 +18,7 @@ import { replaceFixtureOnce, requiredFixtureCases, withCallerInput } from "./fix
 
 const { caller, releasedSha, canonical, api } = releaseCallerFixture();
 const sha = "e".repeat(40), tag = "v2099.01.01";
-const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.19", tag);
+const current = replaceFixtureOnce(replaceFixtureOnce(caller, releasedSha, sha), "v2026.10.21", tag);
 const cases = continuationSelectionCases();
 
 /** Render one caller without changing its immutable workflow identity. */

@@ -227,25 +227,53 @@ const publicationGateForms = [
   /^\(\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(\s*github\.ref\s*,\s*'refs\/tags\/v'\s*\)\s*\)$/,
 ];
 
+/** The fail-safe main-only guard a callee runs when no tag dispatch can reach publication. */
+const mainOnlyGateForm = /^github\.ref\s*==\s*'refs\/heads\/main'$/;
+
 const publicationGateGrammar = "omit release-enabled, set it to true, or use ${{ ... }} with any of "
   + "github.repository == 'OWNER/REPO', vars.PM_RELEASE_APPROVED == 'true', and "
-  + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once";
+  + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once; "
+  + "the static checker also accepts the exact main-only ref check with both repository and approval-variable checks";
 
-/** Return the first value outside the caller's tag-safe approval grammar. */
-function invalidPublicationGateOperand(enabled: unknown): string | undefined {
-  if (enabled === true) return undefined;
+/** Structured verdict on one release-enabled gate value. */
+interface PublicationGateOperand {
+  /** First operand outside the caller's tag-safe approval grammar. */
+  invalid?: string;
+  /** The operand set contains the narrower main-only ref guard exactly once. */
+  mainOnly: boolean;
+}
+
+/** Return the first value outside the caller's tag-safe approval grammar, noting a main-only guard. */
+function invalidPublicationGateOperand(enabled: unknown, strict: boolean): PublicationGateOperand {
+  if (enabled === true) return { mainOnly: false };
   const source = typeof enabled === "object" ? "<non-scalar value>" : String(enabled);
   const expression = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(source);
-  if (!expression) return source;
+  if (!expression) return { invalid: source, mainOnly: false };
   const seen = new Set<RegExp>();
+  let mainOnly = false;
   // The documented operands are complete matches and none contains &&.
   for (const part of expression[1].split("&&")) {
     const operand = part.trim();
     const form = publicationGateForms.find(pattern => pattern.test(operand));
-    if (!form || seen.has(form)) return operand;
-    seen.add(form);
+    if (form) {
+      if (seen.has(form)) return { invalid: operand, mainOnly };
+      seen.add(form);
+      continue;
+    }
+    // The main-only guard publishes only from main: a continuation tag dispatch
+    // fails the caller approval step instead of publishing, so the static
+    // contract accepts it as strictly narrower than the main-or-release-tag guard.
+    if (!strict && mainOnlyGateForm.test(operand)) {
+      if (mainOnly) return { invalid: operand, mainOnly };
+      mainOnly = true;
+      continue;
+    }
+    return { invalid: operand, mainOnly };
   }
-  return undefined;
+  if (mainOnly && !(seen.size === 2 && seen.has(publicationGateForms[0]) && seen.has(publicationGateForms[1]))) {
+    return { invalid: "main-only requires both repository and approval-variable checks and no other ref check", mainOnly };
+  }
+  return { mainOnly };
 }
 
 const publicationModeForms = new Map([
@@ -265,34 +293,80 @@ function inputMapping(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
+/** Verdict on a caller's dispatch declarations, including accepted legacy shapes. */
+export interface PublicationDispatchAudit {
+  /** Refusals for declarations no released callee runs or that weaken a publication guard. */
+  errors: string[];
+  /** Accepted legacy-shape observations, each naming an unavailable continuation capability. */
+  notes: string[];
+}
+
+/** The note for a caller that cannot receive an automated moved-main tag dispatch. */
+const movedMainContinuationNote = "moved-main continuation is unavailable for this caller: it declares no publication-commit workflow_dispatch input; adopting the released caller template opts in";
+
+/** The note for a caller whose narrower approval guard disables tag continuation. */
+const mainOnlyGuardNote = "tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard";
+
 /**
- * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
- * The approval operands have the same meaning on main and the release tag. The mode forms
- * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
+ * Audit the dispatch declarations and receipt-bound inputs one caller hands to its callee.
+ *
+ * The strict mode is the exact-ref handoff contract: the caller is about to receive a
+ * bot tag dispatch carrying only publication-commit, so both legacy shapes are refused
+ * before any tag is created. The static caller contract instead accepts exactly what the
+ * pinned callee still runs and records the unavailable capability as a note: a missing
+ * publication-commit input means moved-main continuation cannot reach this caller, and a
+ * main-only release-enabled guard is strictly narrower than the main-or-release-tag guard,
+ * so a continuation tag dispatch fails the caller approval step instead of publishing.
+ * Every other shape is refused identically in both modes.
+ *
+ * @param trigger The caller's raw workflow_dispatch node.
+ * @param withBlock The caller's reusable workflow `with` mapping.
+ * @param strict Whether the caller must accept an automated tag dispatch now.
+ * @param tagDispatch Whether the callee supports tag dispatch and needs a compatible configuration.
+ * @returns Refusals and accepted legacy-shape capability notes.
  */
-export function publicationDispatchErrors(dispatchInputs: unknown, withBlock: unknown): string[] {
+export function auditPublicationDispatch(trigger: unknown, withBlock: unknown, strict: boolean, tagDispatch = true): PublicationDispatchAudit {
   const errors: string[] = [];
-  const declarations = inputMapping(dispatchInputs) ?? {};
-  const commit = inputMapping(declarations["publication-commit"]) ?? {};
-  if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
-    || (commit.default !== undefined && commit.default !== "")) errors.push("publication-commit must be an optional string without a default value");
+  const notes: string[] = [];
+  // A valueless trigger is valid YAML for workflow_dispatch with no options.
+  const dispatch = inputMapping(trigger);
+  if (!dispatch && trigger !== null && trigger !== undefined) errors.push("workflow_dispatch must be a mapping or an empty trigger");
+  const declarations = inputMapping(dispatch?.inputs);
+  if (dispatch && Object.hasOwn(dispatch, "inputs") && !declarations) errors.push("workflow_dispatch inputs must be a mapping");
+  const declared = declarations ?? {};
+  if ("publication-commit" in declared) {
+    const commit = inputMapping(declared["publication-commit"]) ?? {};
+    if (commit.type !== "string" || (commit.required !== undefined && commit.required !== false)
+      || (commit.default !== undefined && commit.default !== "")) errors.push("publication-commit must be an optional string without a default value");
+  } else if (strict) {
+    errors.push("publication-commit must be declared as an optional string workflow_dispatch input without a default value for automated tag continuation");
+  } else if (errors.length === 0) {
+    notes.push(movedMainContinuationNote);
+  }
   const inputs = inputMapping(withBlock === undefined ? {} : withBlock);
-  if (!inputs) return [...errors, "with must be a mapping of reusable workflow inputs"];
-  for (const [label, entries] of [["workflow_dispatch inputs", declarations], ["with", inputs]] as const) {
+  if (!inputs) return { errors: [...errors, "with must be a mapping of reusable workflow inputs"], notes };
+  for (const [label, entries] of [["workflow_dispatch inputs", declared], ["with", inputs]] as const) {
     const keys = Object.keys(entries);
     if (new Set(keys.map(key => key.toLowerCase())).size !== keys.length) errors.push(`${label} contains ambiguous input names that differ only by case`);
   }
-  if (inputs["npm-publish"] === false) return errors;
-  for (const [name, declaration] of Object.entries(declarations)) {
+  const requireTagInputs = (tagDispatch || Object.hasOwn(declared, "publication-commit")) && inputs["npm-publish"] !== false;
+  if (requireTagInputs) for (const [name, declaration] of Object.entries(declared)) {
     if (name === "publication-commit") continue;
     const input = inputMapping(declaration);
     if (!input || (input.required === true && (input.default === undefined || input.default === null))) {
       errors.push(`workflow_dispatch input ${name} must be optional or have a default value`);
     }
   }
-  const retirement = inputMapping(declarations["retire-unpublished"]);
+  const retirement = inputMapping(declared["retire-unpublished"]);
   for (const [name, value] of Object.entries(inputs)) {
     const key = name.toLowerCase();
+    if (key === "release-enabled") {
+      const gate = invalidPublicationGateOperand(value, strict);
+      if (gate.invalid !== undefined) errors.push(`${name} rejects operand ${JSON.stringify(gate.invalid)}. Accepted grammar: ${publicationGateGrammar}. Received: ${JSON.stringify(typeof value === "string" ? value : gate.invalid)}`);
+      else if (gate.mainOnly) notes.push(mainOnlyGuardNote);
+      continue;
+    }
+    if (!requireTagInputs) continue;
     const mode = publicationModeForms.get(key);
     if (mode) {
       if (value !== false && !(typeof value === "string" && mode.pattern.test(value)
@@ -300,16 +374,22 @@ export function publicationDispatchErrors(dispatchInputs: unknown, withBlock: un
         const received = typeof value === "object" ? "<non-scalar value>" : JSON.stringify(value);
         errors.push(`${name} rejects ${received}. Accepted forms: omit the input, set it to false, or use ${mode.expression} with the boolean workflow_dispatch input retire-unpublished set to default: false`);
       }
-    } else if (key === "release-enabled") {
-      const invalid = invalidPublicationGateOperand(value);
-      if (invalid !== undefined) errors.push(`${name} rejects operand ${JSON.stringify(invalid)}. Accepted grammar: ${publicationGateGrammar}. Received: ${JSON.stringify(typeof value === "string" ? value : invalid)}`);
     } else if (!(typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
       || (typeof value === "string" && !value.includes("${{")))) {
       const received = typeof value === "object" ? "<non-scalar value>" : String(value);
       errors.push(`${name} must be a context-free literal for release tag dispatch (a string, boolean or finite number). Received: ${received}`);
     }
   }
-  return errors;
+  return { errors, notes };
+}
+
+/**
+ * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
+ * The approval operands have the same meaning on main and the release tag. The mode forms
+ * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
+ */
+export function publicationDispatchErrors(trigger: unknown, withBlock: unknown): string[] {
+  return auditPublicationDispatch(trigger, withBlock, true).errors;
 }
 
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */

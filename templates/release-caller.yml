@@ -1,4 +1,4 @@
-# Replace the zero SHA and version with the first released daily-release commit.
+# Replace the zero SHA and version with the first released daily-release commit supporting tag continuation.
 name: Daily Release
 on:
   schedule:
@@ -24,7 +24,7 @@ jobs:
       checks: read
       id-token: write
       issues: write
-    uses: unbraind/pm-ops/.github/workflows/daily-release.yml@0000000000000000000000000000000000000000 # v2026.10.19
+    uses: unbraind/pm-ops/.github/workflows/daily-release.yml@0000000000000000000000000000000000000000 # v2026.12.03
     with:
       # Keep this comparison in sync with the hourly cron above when staggering schedules.
       reconcile-only: ${{ (github.event_name == 'schedule' && github.event.schedule == '41 * * * *') || inputs.retire-unpublished == true }}

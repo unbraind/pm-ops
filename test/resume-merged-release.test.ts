@@ -183,7 +183,6 @@ const approvalGate = "vars.PM_RELEASE_APPROVED == 'true'";
 const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
 
 for (const [name, operand] of [
-  ["ref", "github.ref == 'refs/heads/main'"],
   ["ref_name", "github.ref_name == 'main'"],
   ["bracket ref", "github['ref'] == 'refs/heads/main'"],
   ["mixed-case bracket ref", "GitHub [ 'REF_NAME' ] == 'main'"],
@@ -201,6 +200,7 @@ for (const [name, operand] of [
   ["duplicate repository checks", repositoryGate],
   ["duplicate approval checks", approvalGate + " && " + approvalGate],
   ["duplicate tag guards", tagGate + " && " + tagGate],
+  ["duplicate main-only guards", "github.ref == 'refs/heads/main' && github.ref == 'refs/heads/main'"],
   ["an empty operand", ""],
 ]) {
   const enabled = "${{ " + repositoryGate + " && " + operand + " }}";
@@ -217,6 +217,16 @@ for (const [name, operand] of [
     await assertDispatchRefused(source, diagnostic);
   });
 }
+
+test("the main-only guard stays narrower: the static contract accepts it with a note while the handoff refuses the dispatch", async () => {
+  const operand = "github.ref == 'refs/heads/main'";
+  const note = "tag continuation is disabled for this caller: its main-only release-enabled guard refuses a bot tag dispatch, which is narrower than the main-or-release-tag guard";
+  const enabled = "${{ " + [repositoryGate, operand, approvalGate].join(" && ") + " }}";
+  const source = withCallerInput(callerSource, "release-enabled", enabled);
+  assert.deepEqual(inspectReleaseCaller(source, () => canonical), { status: "verified", errors: [], notes: [note] });
+  const diagnostic = "release-enabled rejects operand " + JSON.stringify(operand) + ". Accepted grammar:";
+  await assertDispatchRefused(source, diagnostic);
+});
 
 for (const [name, enabled] of [
   ["the shipped template default", undefined],
@@ -290,6 +300,9 @@ test("every reusable release input has an explicit tag-dispatch rule", () => {
 
 for (const name of Object.keys(reusableInputs)) {
   for (const [family, operand] of Object.entries(contextExpressions)) {
+    // The main-only ref guard is the one narrower legacy shape the static contract
+    // accepts with a note; it has its own test below alongside the handoff refusal.
+    if (name === "release-enabled" && family === "ref") continue;
     test(`tag dispatch rejects unsupported ${family} in ${name} in policy and before tag creation`, async () => {
       const expression = "${{ " + operand + " }}";
       const document = publicationYaml().parseDocument(callerSource);

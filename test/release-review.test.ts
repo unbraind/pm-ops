@@ -223,7 +223,7 @@ test("documented consumer release gate requires verified provenance while CLI de
     symlinkSync(new URL("..", import.meta.url), join(root, "node_modules/pm-ops"), "junction");
     for (const fixture of [
       { source: caller, status: "verified", exit: 0 },
-      { source: caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.19", "v2099.12.25"), status: "unverified-offline", exit: 1 },
+      { source: caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.21", "v2099.12.25"), status: "unverified-offline", exit: 1 },
       { source: caller.replace(releasedSha, "f".repeat(40)), status: "refused", exit: 1 },
     ]) {
       writeFileSync(join(root, ".github/workflows/release.yml"), fixture.source);

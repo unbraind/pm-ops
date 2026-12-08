@@ -8,6 +8,7 @@ import test from "node:test";
 import { auditPublishAttestation, verify, report } from "../attestation.ts";
 
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
+import { replaceFixtureOnce } from "./fixture-contracts.ts";
 
 const { releasedSha, canonical, caller, api } = releaseCallerFixture();
 const file = ".github/workflows/release.yml";
@@ -21,7 +22,7 @@ test("a canonical pinned caller is explicit delegated evidence, while empty or f
   const fork = auditPublishAttestation([{ file, text: caller.replace(releasedSha, "f".repeat(40)) }]);
   assert.ok(fork.failures.length > 0);
   assert.deepEqual(fork.recognition, { kind: "none" });
-  for (const text of [caller.replace(releasedSha, "main"), caller.replace(releasedSha, "0".repeat(40)), caller.replace("unbraind/pm-ops", "foreign/pm-ops"), caller.replace("daily-release.yml", "other.yml"), caller.replace(" # v2026.10.19", ""), caller.replace("  release:", "  release:\n    steps: []")]) {
+  for (const text of [caller.replace(releasedSha, "main"), caller.replace(releasedSha, "0".repeat(40)), caller.replace("unbraind/pm-ops", "foreign/pm-ops"), caller.replace("daily-release.yml", "other.yml"), caller.replace(" # v2026.10.21", ""), caller.replace("  release:", "  release:\n    steps: []")]) {
     const rejected = auditPublishAttestation([{ file, text }]);
     assert.ok(rejected.failures.length > 0, text);
     assert.deepEqual(rejected.recognition, { kind: "none" });
@@ -61,7 +62,7 @@ test("the real tracked-source verifier accepts a consumer migration and catches 
 
 test("attestation verifies newest release pins online and explicitly defers offline without certifying or hiding publishers", () => {
   const sha = "e".repeat(40), tag = "v2099.10.19";
-  const newest = caller.replace(releasedSha, sha).replace("v2026.10.19", tag);
+  const newest = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
   api.setTags({ [tag]: sha });
   try {
     const online = auditPublishAttestation([{ file, text: newest }]);
@@ -87,7 +88,7 @@ test("attestation verifies newest release pins online and explicitly defers offl
 
 test("PM_OPS_OFFLINE defers the attestation audit's default resolver instead of verifying against the network", () => {
   const sha = "d".repeat(40), tag = "v2099.12.25";
-  const newest = caller.replace(releasedSha, sha).replace("v2026.10.19", tag);
+  const newest = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
   const previous = process.env.PM_OPS_OFFLINE;
   api.setTags({ [tag]: sha });
   try {
@@ -98,6 +99,27 @@ test("PM_OPS_OFFLINE defers the attestation audit's default resolver instead of 
   } finally {
     if (previous === undefined) delete process.env.PM_OPS_OFFLINE;
     else process.env.PM_OPS_OFFLINE = previous;
+    api.setTags(canonical);
+  }
+});
+
+test("a delegation with an accepted legacy shape appends the unavailable-capability note", () => {
+  const sha = "dc317700e79eaf4865b98588a6004a6dd8395544", tag = "v2026.12.04";
+  api.setTags({ [tag]: sha });
+  try {
+    const legacy = replaceFixtureOnce(caller.replace(releasedSha, sha).replace("v2026.10.21", tag), [
+      "      publication-commit:",
+      "        description: Protected merge SHA supplied by automated tag continuation",
+      "        type: string",
+      "        required: false",
+      "",
+    ].join("\n"), "");
+    const result = auditPublishAttestation([{ file, text: legacy }]);
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.recognition, { kind: "recognized", count: 1 });
+    assert.match(result.notes[0], /canonical release delegation/);
+    assert.match(result.notes[0], /moved-main continuation is unavailable for this caller/);
+  } finally {
     api.setTags(canonical);
   }
 });

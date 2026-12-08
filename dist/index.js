@@ -979,9 +979,11 @@ function runPolicyCheck(def, ctx) {
             break;
         case "release-caller": {
             const path = join(ctx.repoPath, ".github/workflows/release.yml");
-            const caller = existsSync(path) ? inspectReleaseCaller(readRegularText(path), ctx.resolveCanonicalTags) : { status: "refused", errors: ["release.yml is missing"] };
+            const caller = existsSync(path) ? inspectReleaseCaller(readRegularText(path), ctx.resolveCanonicalTags) : { status: "refused", errors: ["release.yml is missing"], notes: [] };
             result = { id: "release-caller", severity: "error", status: caller.status, pass: caller.status === "verified",
-                message: caller.status === "verified" ? "SHA-pinned reusable release caller" : caller.errors.join("; ") };
+                message: caller.status === "verified"
+                    ? ["SHA-pinned reusable release caller", ...(caller.notes ?? [])].join("; ")
+                    : caller.errors.join("; ") };
             break;
         }
         case "private-no-runners":
