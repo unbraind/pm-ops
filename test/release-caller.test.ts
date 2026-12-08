@@ -460,24 +460,76 @@ test("the caller contract accepts exactly the shapes the pinned callee runs", ()
   }
 });
 
-test("metadata refresh tolerates only a missing reusable workflow file when deriving legacy status", () => {
-  const preWorkflowSha = "a".repeat(40), brokenSha = "b".repeat(40), continuationSha = "c".repeat(40);
+test("metadata refresh reads each callee through the documented transport pair", () => {
+  const preWorkflowSha = "a".repeat(40), fallbackSha = "b".repeat(40), curlMissingSha = "c".repeat(40);
+  const brokenSha = "d".repeat(40), unknownSha = "e".repeat(40), continuationSha = "f".repeat(40);
   const root = mkdtempSync(join(tmpdir(), "legacy-callee-fetch-"));
   const previousPath = process.env.PATH;
   try {
-    const gh = join(root, "gh");
+    const gh = join(root, "gh"), curl = join(root, "curl");
     writeFileSync(gh, `#!/bin/sh
 case "$*" in
   *\\?ref=${preWorkflowSha}*) printf '%s\\n' '{"message":"Not Found","status":404}'; exit 1 ;;
-  *\\?ref=${brokenSha}*) printf '%s\\n' '{"message":"Server Error","status":500}'; exit 1 ;;
+  *contents*) printf '%s\\n' '{"message":"Server Error","status":500}'; exit 1 ;;
   *) printf '%s\\n' 'UFVCTElDQVRJT05fQ09NTUlUOiBwdWJsaWNhdGlvbi1jb21taXQ=' ;;
 esac
 `);
+    writeFileSync(curl, `#!/bin/sh
+cat > "$CALLEE_READ_HEADERS"
+case "$*" in
+  *\\?ref=${curlMissingSha}*) printf '%s\\n' 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
+  *\\?ref=${brokenSha}*) printf '%s\\n' '{"content":null}' ;;
+  *\\?ref=${continuationSha}*) printf '%s\\n' '{"content":"UFVCTElDQVRJT05fQ09NTUlUOiBwdWJsaWNhdGlvbi1jb21taXQ="}' ;;
+  *\\?ref=${fallbackSha}*) printf '%s\\n' '{"content":"bmFtZTogUmV1c2FibGUgZGFpbHkgcmVsZWFzZQ=="}' ;;
+  *) exit 7 ;;
+esac
+`);
+    chmodSync(gh, 0o755);
+    chmodSync(curl, 0o755);
+    process.env.PATH = `${root}:${previousPath}`;
+    const headers = join(root, "headers");
+    process.env.CALLEE_READ_HEADERS = headers;
+    // A 404 answer from the canonical API is an authoritative absent callee: legacy.
+    assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.10.01": preWorkflowSha }), [preWorkflowSha]);
+    // Any other gh failure falls back to the public API like the tag enumeration.
+    assert.deepEqual(deriveLegacyWorkflowShas({
+      "v2026.10.01": preWorkflowSha, "v2026.05.01": fallbackSha, "v2026.12.03": continuationSha,
+    }), [preWorkflowSha, fallbackSha]);
+    // The fallback sees the same 404 answer on its error stream.
+    assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.10.02": curlMissingSha }), [curlMissingSha]);
+    // A response without workflow content, and a failing fallback, stay hard failures.
+    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.03": brokenSha }), /unavailable/);
+    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.04": unknownSha }), /Command failed/);
+    // The public fallback forwards the same credential as the tag enumeration.
+    const previousToken = process.env.GH_TOKEN;
+    try {
+      process.env.GH_TOKEN = "synthetic-token";
+      assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.05.01": fallbackSha }), [fallbackSha]);
+      assert.equal(readFileSync(headers, "utf8"), "Authorization: Bearer synthetic-token\n");
+      delete process.env.GH_TOKEN;
+      assert.deepEqual(deriveLegacyWorkflowShas({ "v2026.05.01": fallbackSha }), [fallbackSha]);
+      assert.equal(readFileSync(headers, "utf8"), "");
+    } finally {
+      if (previousToken === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = previousToken;
+    }
+  } finally {
+    process.env.PATH = previousPath;
+    delete process.env.CALLEE_READ_HEADERS;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("metadata refresh refuses an overflowing callee read instead of retrying it", () => {
+  const root = mkdtempSync(join(tmpdir(), "callee-overflow-"));
+  const previousPath = process.env.PATH;
+  try {
+    const gh = join(root, "gh");
+    writeFileSync(gh, `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write('x'.repeat(${CAPTURE_LIMIT + 1024 * 1024}))"\n`);
     chmodSync(gh, 0o755);
     process.env.PATH = `${root}:${previousPath}`;
-    const tags = { "v2026.10.01": preWorkflowSha, "v2026.12.03": continuationSha };
-    assert.deepEqual(deriveLegacyWorkflowShas(tags), [preWorkflowSha]);
-    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.02": brokenSha }), /Command failed/);
+    assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.01": "a".repeat(40) }), CaptureRefusal);
   } finally {
     process.env.PATH = previousPath;
     rmSync(root, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 /** Command-line entry for checking a consumer release.yml without running it. */
 import { readRegularText } from "../regular-input.ts";
-import { execFileSync } from "../subprocess.ts";
+import { CaptureRefusal, execFileSync } from "../subprocess.ts";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import metadata from "../release-metadata.json" with { type: "json" };
@@ -19,20 +19,47 @@ export function runReleaseCaller(path: string, write: (message: string) => void)
   return result.status === "unverified-offline" ? undefined : result.status === "verified";
 }
 
-/** Read the reusable workflow file a canonical release commit actually deploys. */
-function readCanonicalWorkflow(sha: string): string {
-  let content: string;
-  try {
-    content = execFileSync("gh", ["api", "--hostname", "github.com",
+/** Read one deployed workflow file through a single canonical transport. */
+function fetchCanonicalWorkflowContent(sha: string, transport: "gh" | "curl"): string {
+  if (transport === "gh") {
+    return execFileSync("gh", ["api", "--hostname", "github.com",
       `repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`, "--jq", ".content"],
     { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] });
+  }
+  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  const body = execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20",
+    "--header", "Accept: application/vnd.github+json", "--header", "@-",
+    `https://api.github.com/repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`],
+  { encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
+  const content = (JSON.parse(body) as { content?: unknown }).content;
+  if (typeof content !== "string") throw new Error("canonical workflow content is unavailable");
+  return content;
+}
+
+/** Decode one deployed workflow read, treating a missing file as no callee at all. */
+function decodeCanonicalWorkflow(sha: string, transport: "gh" | "curl"): string {
+  try {
+    return Buffer.from(fetchCanonicalWorkflowContent(sha, transport).trim(), "base64").toString("utf8");
   } catch (error) {
+    if (error instanceof CaptureRefusal) throw error;
     // A release predating the reusable workflow deploys no callee at all, so it
     // cannot consume the input; every other transport failure stays fatal.
-    if (String((error as { stdout?: string }).stdout ?? "").includes("404")) return "";
+    const failure = error as { stdout?: string; stderr?: string };
+    if ([failure.stdout, failure.stderr].some(stream => String(stream ?? "").includes("404"))) return "";
     throw error;
   }
-  return Buffer.from(content.trim(), "base64").toString("utf8");
+}
+
+/** Read the reusable workflow file a canonical release commit actually deploys. */
+function readCanonicalWorkflow(sha: string): string {
+  try {
+    return decodeCanonicalWorkflow(sha, "gh");
+  } catch (error) {
+    // Share the documented transport pair of the canonical tag enumeration, but
+    // never retry a refused capture: the input itself must change.
+    if (error instanceof CaptureRefusal) throw error;
+    return decodeCanonicalWorkflow(sha, "curl");
+  }
 }
 
 /** Derive the legacy callee set from the canonical tags themselves.
