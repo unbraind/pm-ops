@@ -290,13 +290,19 @@ esac
 });
 
 
+/** Install a gh stub whose response exceeds the subprocess capture ceiling. */
+function writeOverflowingGh(root: string): void {
+  const gh = join(root, "gh");
+  writeFileSync(gh, `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write('x'.repeat(${CAPTURE_LIMIT + 1024 * 1024}))"\n`);
+  chmodSync(gh, 0o755);
+}
+
 test("canonical API capture overflow refuses without curl or bundled-metadata approval", () => {
   const root = mkdtempSync(join(tmpdir(), "release-api-overflow-"));
   const beforePath = process.env.PATH;
   try {
-    const gh = join(root, "gh");
-    writeFileSync(gh, `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write('x'.repeat(${CAPTURE_LIMIT + 1024 * 1024}))"\n`);
-    chmodSync(gh, 0o755); process.env.PATH = `${root}:${beforePath}`;
+    writeOverflowingGh(root);
+    process.env.PATH = `${root}:${beforePath}`;
     assert.throws(() => fetchCanonicalReleaseTags(), CaptureRefusal);
     const result = inspectReleaseCaller(caller);
     assert.equal(result.status, "refused"); assert.match(result.errors[0], /output_limit:.*Reduce or paginate/);
@@ -525,9 +531,7 @@ test("metadata refresh refuses an overflowing callee read instead of retrying it
   const root = mkdtempSync(join(tmpdir(), "callee-overflow-"));
   const previousPath = process.env.PATH;
   try {
-    const gh = join(root, "gh");
-    writeFileSync(gh, `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write('x'.repeat(${CAPTURE_LIMIT + 1024 * 1024}))"\n`);
-    chmodSync(gh, 0o755);
+    writeOverflowingGh(root);
     process.env.PATH = `${root}:${previousPath}`;
     assert.throws(() => deriveLegacyWorkflowShas({ "v2026.10.01": "a".repeat(40) }), CaptureRefusal);
   } finally {
