@@ -1007,8 +1007,8 @@ export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, 
         let mayHaveChanged = config.mayHaveChanged;
         const branches = [];
         const loops = new Map();
-        const hiddenOutputs = releaseCommandsWithHiddenStdout(commands);
         const unconditional = npm.unconditionalOutput ? unconditionalReleaseCommands(commands) : undefined;
+        const hiddenOutputs = releaseCommandsWithHiddenStdout(commands, unconditional);
         for (const words of commands) {
             // Different branches can both run across separate loop iterations.
             const loopReads = checkContext ? inheritedLoopReads ?? repeatedHookReads(words, loops) : undefined;

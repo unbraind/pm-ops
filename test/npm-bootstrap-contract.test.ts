@@ -170,6 +170,49 @@ test("the npm exec usage refusal requires a resolved argument boundary", () => {
   assertNoNpmInstalls("npm exec --call='npm ci' '{a,b}'");
 });
 
+const bootstrapWordCases = [
+  ["glob operand", "unquoted star", "npm exec --call='npm ci' [-]*", true],
+  ["glob operand", "unquoted question mark", "npm exec --call='npm ci' ?-offline", true],
+  ["glob operand", "unquoted bracket", "npm exec --call='npm ci' [-]-offline", true],
+  ["glob operand", "unmatched bracket", "npm exec --call='npm ci' literal[", false],
+  ["glob operand", "quoted closing bracket", "npm exec --call='npm ci' literal[abc']'", false],
+  ["glob operand", "single and double quoted", "npm exec --call='npm ci' '[-]*' \"--offlin?\"", false],
+  ["glob operand", "escaped", String.raw`npm exec --call='npm ci' \[-]\* --offlin\?`, false],
+  ["glob operand", "partially quoted, literal glob", "npm exec --call='npm ci' offlin'[e]'", false],
+  ["glob operand", "partially quoted, active glob", "npm exec --call='npm ci' [-]'*'", true],
+  ["glob operand", "extglob alternation", "npm exec --call='npm ci' @(--offline|--no-audit)", true],
+  ["glob operand", "nested extglob before the call option", "npm exec --no-yes @(-+(-)offline|--no-audit) --call='npm ci'", true],
+  ["glob operand", "partly quoted extglob", "npm exec --no-yes @('--offline'|--no-audit) --call='npm ci'", true],
+  ["glob operand", "quoted extglob", "npm exec --call='npm ci' '@(--offline|--no-audit)'", false],
+  ["glob operand", "escaped extglob", String.raw`npm exec --call='npm ci' \@\(--offline\|--no-audit\)`, false],
+  ["glob operand", "bare parentheses in a bracket pattern", "npm exec --call='npm ci' @([-()]offline)", true],
+  ["glob operand", "negated extglob before the call option", "npm exec --no-yes !(--no-audit) --call='npm ci'", true],
+  ["negated subshell", "at command start", "!(npm ci)", true],
+  ["negated subshell", "at condition start", "if !(npm ci); then :; fi", true],
+  ["negated subshell", "after a timing prefix", "time -p -- !(npm ci)", true],
+  ["negated subshell", "inside a case arm", "case release in release) !(npm ci);; esac", true],
+  ["negated subshell", "quoted as data", "echo '!(npm ci)'", false],
+  ["negated subshell", "escaped as data", String.raw`echo \!\(npm\ ci\)`, false],
+  ["protected call", "single quoted braces", "npm exec --call='echo {a,b}/npm'", false],
+  ["protected call", "double quoted glob", 'npm exec --call="echo [ab]*/npm"', false],
+  ["protected call", "separate option operand", "npm exec --call 'echo {a,b}/npm'", false],
+  ["protected call", "escaped", String.raw`npm exec --call=echo\ \{a,b\}/npm`, false],
+  ["protected call", "partially quoted", "npm exec --call=echo' {a,b}'/npm", false],
+  ["protected call", "unquoted braces", "npm exec --call='echo '{a,b}/npm", true],
+  ["protected call", "unquoted glob", "npm exec --call='echo '*/npm", true],
+  ["protected call", "real nested install", "npm exec --call='npm ci {a,b}/npm'", true],
+] as const;
+
+for (const [family, spelling, source, installs] of bootstrapWordCases) {
+  test(`#390 ${family}: ${spelling}`, () => {
+    const literal = "'" + source.replaceAll("'", "'\\''") + "'";
+    const mode = family === "negated subshell" ? "+O" : "-O";
+    for (const script of [source, "bash " + mode + " extglob -c " + literal, "eval " + literal]) {
+      assert.equal(npmInstalls(script).length > 0, installs, script);
+    }
+  });
+}
+
 test("npx --no-install=false is not an acquisition veto", () => {
   assert.deepEqual(upstreamNpx(["--no-install=false", "fixture"]), ["exec", "--yes=false", "--", "fixture"]);
   assert.deepEqual(npmInstalls("npx --no-install=false fixture"), [["npx", "--no-install=false", "fixture"]]);

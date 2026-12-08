@@ -13,7 +13,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
-import { bashArrayDeclarations, bashArrays, commandArguments, commandName, dedentRunBlocks, expandArrays, heredocBodyLines, joinContinuations, packageScriptCommand, releaseHookCommand, shellRedirection, tokenizeCommands } from "../shell-scan.ts";
+import { bashArrayDeclarations, bashArrays, commandArguments, commandName, dedentRunBlocks, expandArrays, heredocBodyLines, joinContinuations, packageScriptCommand, redirectsShellStdin, redirectsShellStdout, releaseHookCommand, shellRedirection, tokenizeCommands } from "../shell-scan.ts";
+import * as publishedShellScan from "pm-ops/shell-scan";
 import { auditPublishAttestation, publishInvocationsIn } from "../attestation.ts";
 import { isShellAssignment } from "../release-shell-constructs.ts";
 import { parseReleaseHook } from "../release-hook-grammar.ts";
@@ -22,6 +23,18 @@ import { isMainInvocation } from "../scripts/main-invocation.ts";
 test("quoted YAML command values are recursively tokenized", () => {
   const commands = tokenizeCommands('run: "npm publish --access public"');
   assert.ok(commands.some((command) => command.map((token) => token.value).join(" ") === "npm publish --access public"));
+});
+
+test("#391 the published shell scanner retains both descriptor visibility helpers", () => {
+  const scan = (source: string) => tokenizeCommands(source)[0];
+  assert.equal(redirectsShellStdout(scan("head 3>&1 >preview 1>&3")), false);
+  assert.equal(redirectsShellStdout(scan("head >preview")), true);
+  assert.equal(redirectsShellStdin(scan("head <preview")), true);
+  assert.equal(redirectsShellStdin(scan("head 0<&0")), false);
+  const [publishedIn] = publishedShellScan.tokenizeCommands("head <preview");
+  assert.equal(publishedShellScan.redirectsShellStdin(publishedIn), true);
+  const [publishedOut] = publishedShellScan.tokenizeCommands("head >preview");
+  assert.equal(publishedShellScan.redirectsShellStdout(publishedOut), true);
 });
 
 test("the command prefix ends after each timeout's duration", () => {

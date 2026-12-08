@@ -103,11 +103,19 @@ export declare function verifyReleaseHandoff(candidate: ReleaseCandidate, manife
 /** Evidence for explicit retirement, where any visible npm version blocks cancellation. */
 export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defaultBranch" | "workflow" | "pr" | "attempted" | "tagSha" | "releaseSha" | "retireUnpublished" | "retirementTiming"> & {
     registry: ContinuationEvidence["registry"] | "present";
+    receiptState?: "active" | "retired";
 };
 /** Match the ten-minute npm visibility window in the daily publish workflow. */
 export declare const publicationSettleMs: number;
-/** Cancel owned unpublished intent even when its obsolete preparation evidence is unavailable. */
-export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): "retire";
+/** The same planning result governs first-time retirement and an interrupted close. */
+export type RetirementDecision = {
+    kind: "retire" | "resume-close" | "no-op";
+} | {
+    kind: "refuse";
+    reason: string;
+};
+/** Read the first matching row. An already-closed retired PR needs no publication check or write. */
+export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): RetirementDecision;
 /** Verdict on a caller's dispatch declarations, including accepted legacy shapes. */
 export interface PublicationDispatchAudit {
     /** Refusals for declarations no released callee runs or that weaken a publication guard. */

@@ -641,7 +641,7 @@ test("continuation workflow gates use explicit action allowlists", () => {
   // Exhaust the runtime's action type, plus the missing output from a no-receipt probe.
   const auditDecisions = {
     "": true, pending: true, refresh: true, "wait-refresh": true, publish: true,
-    recover: true, complete: true, stranded: true, retire: true, occupied: true, resume: false,
+    recover: true, complete: true, stranded: true, retire: true, occupied: true, "resume-close": true, resume: false, "no-op": false,
   } satisfies Record<Action, boolean>;
   const verified = "steps.continue.outputs.action";
   const probed = "needs.reconcile.outputs.action";
@@ -815,7 +815,11 @@ test("publish retries bind the local artifact and poll delayed attestations thro
   try {
     mkdirSync(join(root, "release-artifact"));
     writeFileSync(join(root, "provenance-boundary.ts"), "process.stdin.resume();\n");
-    writeFileSync(join(root, "attempt.ts"), "// Synthetic publication-attempt journal boundary.\n");
+    writeFileSync(join(root, "attempt.ts"), `import { appendFileSync } from "node:fs";
+      const mode = process.argv[2];
+      appendFileSync(process.env.RUNNER_TEMP + "/publication-events", mode + "\\n");
+      if (mode === "retry-attempt" && process.env.METADATA_MODE === "journal-error") process.exitCode = 1;
+    `);
     const artifact = Buffer.from("synthetic verified artifact");
     writeFileSync(join(root, "release-artifact/package.tgz"), artifact);
     writeFileSync(join(root, "package.json"), '{"name":"synthetic-package"}\n');
@@ -832,7 +836,7 @@ test("publish retries bind the local artifact and poll delayed attestations thro
 case "$1" in
   config) exit 0 ;;
   --version) echo 11.19.0 ;;
-  publish) echo publish >> "$RUNNER_TEMP/publishes"; exit "$PUBLISH_STATUS" ;;
+  publish) echo publish >> "$RUNNER_TEMP/publication-events"; exit "$PUBLISH_STATUS" ;;
   view)
     case "$3" in
       version) exit 0 ;;
@@ -852,12 +856,13 @@ esac
       { mode: "visible", integrity, visible: 25, publish: 1, status: 0, reads: 25, publishes: 3, sleeps: 22 },
       { mode: "visible", integrity: `sha512-${createHash("sha512").update("different artifact").digest("base64")}`, visible: 1, publish: 1, status: 1, reads: 26, publishes: 3, sleeps: 22 },
       { mode: "unavailable", integrity, visible: 1, publish: 1, status: 1, reads: 26, publishes: 3, sleeps: 22 },
+      { mode: "journal-error", integrity, visible: 25, publish: 1, status: 1, reads: 2, publishes: 1, sleeps: 1 },
     ];
     for (const fixture of fixtures) {
       const registryDigest = Buffer.from(fixture.integrity.slice(7), "base64").toString("hex");
       const statement = { subject: [{ digest: { sha512: registryDigest } }], predicate: { buildDefinition: { resolvedDependencies: [{ digest: { gitCommit: commit } }] } } };
       writeProvenance(root, "provenance.json", statement);
-      for (const file of ["publishes", "sleeps"]) writeFileSync(join(root, file), "");
+      for (const file of ["publication-events", "sleeps"]) writeFileSync(join(root, file), "");
       writeFileSync(join(root, "reads"), "0");
       const result = runBashFixture(step("Publish npm package").run, { cwd: root, encoding: "utf8", env: {
         ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: root, HOME: root, CONTINUATION_SCRIPT: join(root, "attempt.ts"), NPM_CONFIG_USERCONFIG: join(root, "absent-config"),
@@ -866,9 +871,11 @@ esac
       } });
       assert.equal(result.status, fixture.status, result.stdout + result.stderr);
       assert.equal(Number(readFileSync(join(root, "reads"), "utf8")), fixture.reads);
-      for (const [file, count] of [["publishes", fixture.publishes], ["sleeps", fixture.sleeps]] as const) {
-        assert.equal(readFileSync(join(root, file), "utf8").trim().split("\n").filter(Boolean).length, count);
-      }
+      const events = (file: string) => readFileSync(join(root, file), "utf8").trim().split("\n").filter(Boolean);
+      const expectedEvents = Array.from({ length: fixture.publishes }, (_, index) => [index === 0 ? "attempt" : "retry-attempt", "publish"]).flat();
+      if (fixture.mode === "journal-error") expectedEvents.push("retry-attempt");
+      assert.deepEqual(events("publication-events"), expectedEvents);
+      assert.equal(events("sleeps").length, fixture.sleeps);
       if (fixture.mode === "unavailable") assert.match(result.stdout, /registry read failure, NOT proof/);
       if (fixture.integrity !== integrity) assert.match(result.stdout, /without matching commit and artifact provenance/);
     }
