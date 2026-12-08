@@ -1462,7 +1462,7 @@ test("ops policy accepts additional repo paths after --repos", async () => {
   await ext.deactivate();
 });
 
-/** A structurally valid release caller whose pin matches the bundled v2026.10.19 snapshot entry. */
+/** A structurally valid release caller whose pin matches the bundled v2026.10.21 snapshot entry. */
 const RELEASE_CALLER_PINNED_TO_SNAPSHOT = `name: Release
 on:
   schedule:
@@ -1471,7 +1471,7 @@ on:
 permissions: {}
 jobs:
   release:
-    uses: unbraind/pm-ops/.github/workflows/daily-release.yml@c3af218f2f052cc4fddb3e84ef87974c58283be7 # v2026.10.19
+    uses: unbraind/pm-ops/.github/workflows/daily-release.yml@eba7d5262fd75e67afce0caad29dae7dc7dfbaeb # v2026.10.21
     permissions:
       contents: write
       pull-requests: write
@@ -1547,10 +1547,10 @@ test("ops policy resolves canonical release tags once per policy run", async () 
   const ext = await harness();
   const repos = ["pm-caller-a", "pm-caller-b", "pm-caller-c"].map((name) => writeReleaseCallerRepo(name, tmpRoot));
   const different = join(repos[2], ".github/workflows/release.yml");
-  writeFileSync(different, readFileSync(different, "utf8").replace("v2026.10.19", "v2026.07.06-2"));
+  writeFileSync(different, readFileSync(different, "utf8").replace("v2026.10.21", "v2026.07.06-2"));
   const policyFile = writeReleaseCallerPolicy(tmpRoot, "release-caller-policy.json");
-  const refs = "refs/tags/v2026.10.19\tcommit\tc3af218f2f052cc4fddb3e84ef87974c58283be7\n";
-  const allRefs = refs + "refs/tags/v2026.07.06-2\tcommit\tc3af218f2f052cc4fddb3e84ef87974c58283be7\nrefs/tags/v2026.07.06-20\ttag\tinvalid\n";
+  const refs = "refs/tags/v2026.10.21\tcommit\teba7d5262fd75e67afce0caad29dae7dc7dfbaeb\n";
+  const allRefs = refs + "refs/tags/v2026.07.06-2\tcommit\teba7d5262fd75e67afce0caad29dae7dc7dfbaeb\nrefs/tags/v2026.07.06-20\ttag\tinvalid\n";
   await withCanonicalTagBin("release-caller-policy-bin", allRefs, undefined, async (log) => {
     const result = await runCmd<PolicyResult>(ext, "ops policy", { repos, policy: policyFile });
     for (const repo of result.repos) {
@@ -1559,7 +1559,7 @@ test("ops policy resolves canonical release tags once per policy run", async () 
       assert.strictEqual(check.pass, true, check.message);
     }
     assert.deepStrictEqual(readToolCalls(log).map(line => line.split(" ").find(arg => arg.startsWith("repos/"))), [
-      "repos/unbraind/pm-ops/git/matching-refs/tags/v2026.10.19",
+      "repos/unbraind/pm-ops/git/matching-refs/tags/v2026.10.21",
       "repos/unbraind/pm-ops/git/matching-refs/tags/v2026.07.06-2",
     ], "only distinct pinned tags are fetched, without peeling unrelated tags");
   });
@@ -1570,7 +1570,7 @@ test("ops policy makes no canonical tag network calls while offline", async () =
   const ext = await harness();
   const repo = writeReleaseCallerRepo("pm-caller-offline", tmpRoot);
   const policyFile = writeReleaseCallerPolicy(tmpRoot, "release-caller-offline-policy.json");
-  const refs = "refs/tags/v2026.10.19\tcommit\tc3af218f2f052cc4fddb3e84ef87974c58283be7\n";
+  const refs = "refs/tags/v2026.10.21\tcommit\teba7d5262fd75e67afce0caad29dae7dc7dfbaeb\n";
   await withCanonicalTagBin("release-caller-offline-bin", refs, "1", async (log) => {
     const result = await runCmd<PolicyResult>(ext, "ops policy", { repos: [repo], policy: policyFile });
     const check = result.repos[0].checks.find((entry) => entry.id === "release-caller");

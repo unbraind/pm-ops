@@ -116,12 +116,38 @@ export type RetirementDecision = {
 };
 /** Read the first matching row. An already-closed retired PR needs no publication check or write. */
 export declare function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEvidence): RetirementDecision;
+/** Verdict on a caller's dispatch declarations, including accepted legacy shapes. */
+export interface PublicationDispatchAudit {
+    /** Refusals for declarations no released callee runs or that weaken a publication guard. */
+    errors: string[];
+    /** Accepted legacy-shape observations, each naming an unavailable continuation capability. */
+    notes: string[];
+}
+/**
+ * Audit the dispatch declarations and receipt-bound inputs one caller hands to its callee.
+ *
+ * The strict mode is the exact-ref handoff contract: the caller is about to receive a
+ * bot tag dispatch carrying only publication-commit, so both legacy shapes are refused
+ * before any tag is created. The static caller contract instead accepts exactly what the
+ * pinned callee still runs and records the unavailable capability as a note: a missing
+ * publication-commit input means moved-main continuation cannot reach this caller, and a
+ * main-only release-enabled guard is strictly narrower than the main-or-release-tag guard,
+ * so a continuation tag dispatch fails the caller approval step instead of publishing.
+ * Every other shape is refused identically in both modes.
+ *
+ * @param trigger The caller's raw workflow_dispatch node.
+ * @param withBlock The caller's reusable workflow `with` mapping.
+ * @param strict Whether the caller must accept an automated tag dispatch now.
+ * @param tagDispatch Whether the callee supports tag dispatch and needs a compatible configuration.
+ * @returns Refusals and accepted legacy-shape capability notes.
+ */
+export declare function auditPublicationDispatch(trigger: unknown, withBlock: unknown, strict: boolean, tagDispatch?: boolean): PublicationDispatchAudit;
 /**
  * Validate the entire caller contract for a tag dispatch that sends only publication-commit.
  * The approval operands have the same meaning on main and the release tag. The mode forms
  * evaluate false on the tag because it is a dispatch and the retirement input defaults to false.
  */
-export declare function publicationDispatchErrors(dispatchInputs: unknown, withBlock: unknown): string[];
+export declare function publicationDispatchErrors(trigger: unknown, withBlock: unknown): string[];
 /** Plan from authoritative metadata; verifyReleaseHandoff binds bytes before executing the plan. */
 export declare function decideReleaseContinuation(c: ReleaseCandidate, e: ContinuationEvidence): "pending" | "refresh" | "publish" | "recover" | "complete" | "stranded" | "retire" | "occupied" | "resume";
 //# sourceMappingURL=release-continuation.d.ts.map

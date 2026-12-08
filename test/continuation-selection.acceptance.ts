@@ -35,7 +35,7 @@ try {
   const selectors = continuationSelectionCases();
   const sha = "e".repeat(40), tag = "v2099.01.01";
   const template = fs.readFileSync(join(source, "templates/release-caller.yml"), "utf8");
-  const caller = replaceFixtureOnce(replaceFixtureOnce(template, "0".repeat(40), sha), "v2026.10.19", tag);
+  const caller = replaceFixtureOnce(replaceFixtureOnce(template, "0".repeat(40), sha), "v2026.12.03", tag);
   const rows = selectors.map(row => ({ ...row, source: withCallerInput(caller, "node-version", row.selection) }));
   const cliCases = continuationCliCases(rows);
   assert.equal(cliCases.length, 6);
@@ -104,11 +104,12 @@ for (let seed = 0; seed < 32; seed++) for (const npmPublish of [false, true]) {
   assert.throws(() => verifyReleaseHandoff(wrong, JSON.stringify(wrong), notes, bytes), /Stale package integrity/);
 }
 for (const row of JSON.parse(fs.readFileSync("cases.json", "utf8"))) {
-  const tags = { "${tag}": "${sha}" };
-  const inspected = inspectReleaseCaller(row.source, () => tags);
+  const tags = { "v2026.12.04": "dc317700e79eaf4865b98588a6004a6dd8395544" };
+  const pinned = row.source.replace("${sha}", tags["v2026.12.04"]).replace("${tag}", "v2026.12.04");
+  const inspected = inspectReleaseCaller(pinned, () => tags);
   assert.equal(inspected.status, row.supported ? "verified" : "refused", row.selection);
   if (!row.supported) assert.match(inspected.errors.join(" "), /22\\.18\\.0.*23\\.6\\.0/, row.selection);
-  assert.equal(checkReleaseCaller(row.source, tags).length === 0, row.supported, row.selection);
+  assert.equal(checkReleaseCaller(pinned, tags).length === 0, row.supported, row.selection);
   const audit = auditPublishAttestation([{ file: ".github/workflows/release.yml", text: row.source }]);
   assert.equal(audit.recognition.kind, row.supported ? "unverified-offline" : "none", row.selection);
   assert.equal(audit.failures.length === 0, row.supported, row.selection);

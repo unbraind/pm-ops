@@ -1276,7 +1276,7 @@ function canonicalReleaseDelegation(source) {
     if (result.status === "refused")
         return undefined;
     const workflow = parse(source.text);
-    return { reference: Object.values(workflow.jobs)[0].uses, status: result.status };
+    return { reference: Object.values(workflow.jobs)[0].uses, status: result.status, notes: result.notes ?? [] };
 }
 /**
  * Audit every publish invocation across the given files.
@@ -1341,9 +1341,9 @@ export function auditPublishAttestation(sources) {
         failures: [...(invocations.length === 0 && (parseFailures.length > 0 || delegations.length > 0) ? [] : failures), ...parseFailures],
         notes: parseFailures.length > 0 ? [] : [
             ...notes,
-            ...delegations.map(({ file, reference, status }) => status === "unverified-offline"
+            ...delegations.map(({ file, reference, status, notes }) => status === "unverified-offline"
                 ? `unverified-offline - ${file}: SHA provenance for ${reference} is not verified; attestation deferred until online verification`
-                : `ok - ${file}: canonical release delegation to ${reference}; publisher enforcement belongs to that pinned pm-ops workflow`),
+                : `ok - ${file}: canonical release delegation to ${reference}; publisher enforcement belongs to that pinned pm-ops workflow${notes.length > 0 ? "; " + notes.join("; ") : ""}`),
         ],
         recognition: delegations.some(delegation => delegation.status === "unverified-offline")
             ? { kind: "unverified-offline" }

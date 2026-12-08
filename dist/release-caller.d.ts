@@ -6,6 +6,8 @@ export interface ReleaseCallerResult {
     status: "verified" | "refused" | "unverified-offline";
     /** Structural or provenance diagnostics, including an explicit offline deferral. */
     errors: string[];
+    /** Accepted legacy-shape observations, each naming an unavailable continuation capability. */
+    notes?: string[];
 }
 /** Whether PM_OPS_OFFLINE disables every networked canonical tag lookup.
  *

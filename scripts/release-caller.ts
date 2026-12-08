@@ -1,18 +1,21 @@
 /** Command-line entry for checking a consumer release.yml without running it. */
 import { readRegularText } from "../regular-input.ts";
+import { deriveWorkflowCapabilities } from "../canonical-workflow.ts";
 import { writeFileSync } from "node:fs";
-import metadata from "../release-metadata.json" with { type: "json" };
 import { resolve } from "node:path";
+import metadata from "../release-metadata.json" with { type: "json" };
 import { inspectReleaseCaller, fetchCanonicalReleaseTags } from "../release-caller.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 
 /** Report structural drift; file errors propagate and make the command fail closed.
  *
  * The default resolver applies PM_OPS_OFFLINE, so the CLI shares the checker's offline rule.
+ * Accepted legacy shapes print their capability notes instead of failing.
  */
 export function runReleaseCaller(path: string, write: (message: string) => void): boolean | undefined {
   const result = inspectReleaseCaller(readRegularText(path));
   for (const error of result.errors) write(`release-caller: ${error}`);
+  for (const note of result.notes ?? []) write(`release-caller: ${note}`);
   return result.status === "unverified-offline" ? undefined : result.status === "verified";
 }
 
@@ -20,7 +23,8 @@ export function runReleaseCaller(path: string, write: (message: string) => void)
 export function releaseCallerMain(argv: string[], moduleUrl: string): void {
   if (!isMainInvocation(argv, moduleUrl)) return;
   if (argv[2] === "--write-metadata") {
-    writeFileSync(resolve(argv[3]), JSON.stringify({ repository: "unbraind/pm-ops", tags: fetchCanonicalReleaseTags(), legacyWorkflowShas: metadata.legacyWorkflowShas }, null, 2) + "\n");
+    const tags = fetchCanonicalReleaseTags();
+    writeFileSync(resolve(argv[3]), JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags) }, null, 2) + "\n");
     return;
   }
   const path = resolve(argv[2] ?? ".github/workflows/release.yml");

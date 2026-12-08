@@ -1,0 +1,31 @@
+# Shared release transaction pinned to a verified canonical release.
+# npm identity is derived from package.json: @unbrained/pm-http.
+name: Daily Release
+on:
+  workflow_dispatch:
+    inputs:
+      retire-unpublished:
+        description: Retire only owned untouched unpublished intent
+        type: boolean
+        default: false
+  schedule:
+    - cron: 23 3 * * *
+    - cron: 41 * * * *
+permissions: {}
+jobs:
+  release:
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+      id-token: write
+      issues: write
+    uses: unbraind/pm-ops/.github/workflows/daily-release.yml@e5c9fd92c1877e70a66f8c61eee467f825cce475 # v2026.11.27
+    with:
+      reconcile-only: ${{ (github.event_name == 'schedule' && github.event.schedule ==
+        '41 * * * *') || inputs.retire-unpublished == true }}
+      retire-unpublished: ${{ github.event_name == 'workflow_dispatch' &&
+        inputs.retire-unpublished == true }}
+      release-enabled: ${{ github.repository == 'unbraind/pm-http' && github.ref == 'refs/heads/main' &&
+        vars.PM_RELEASE_APPROVED == 'true' }}

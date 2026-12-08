@@ -1297,12 +1297,12 @@ export function renderCommand(command: ShellCommand): string {
 }
 
 /** Recognize only the canonical release caller; this never exempts adjacent executable sources. */
-function canonicalReleaseDelegation(source: SourceFile): { reference: string; status: ReleaseCallerResult["status"] } | undefined {
+function canonicalReleaseDelegation(source: SourceFile): { reference: string; status: ReleaseCallerResult["status"]; notes: string[] } | undefined {
   if (source.file !== ".github/workflows/release.yml") return undefined;
   const result = inspectReleaseCaller(source.text);
   if (result.status === "refused") return undefined;
   const workflow = parse(source.text) as { jobs: Record<string, { uses: string }> };
-  return { reference: Object.values(workflow.jobs)[0].uses, status: result.status };
+  return { reference: Object.values(workflow.jobs)[0].uses, status: result.status, notes: result.notes ?? [] };
 }
 
 /**
@@ -1327,7 +1327,7 @@ function canonicalReleaseDelegation(source: SourceFile): { reference: string; st
 export function auditPublishAttestation(sources: SourceFile[]): PublishAttestationResult {
   const invocations: PublishInvocation[] = [];
   const parseFailures: string[] = [];
-  const delegations: { file: string; reference: string; status: ReleaseCallerResult["status"] }[] = [];
+  const delegations: { file: string; reference: string; status: ReleaseCallerResult["status"]; notes: string[] }[] = [];
   for (const source of sources) {
     try {
       invocations.push(...publishInvocationsIn(source));
@@ -1369,9 +1369,9 @@ export function auditPublishAttestation(sources: SourceFile[]): PublishAttestati
     failures: [...(invocations.length === 0 && (parseFailures.length > 0 || delegations.length > 0) ? [] : failures), ...parseFailures],
     notes: parseFailures.length > 0 ? [] : [
       ...notes,
-      ...delegations.map(({ file, reference, status }) => status === "unverified-offline"
+      ...delegations.map(({ file, reference, status, notes }) => status === "unverified-offline"
         ? `unverified-offline - ${file}: SHA provenance for ${reference} is not verified; attestation deferred until online verification`
-        : `ok - ${file}: canonical release delegation to ${reference}; publisher enforcement belongs to that pinned pm-ops workflow`),
+        : `ok - ${file}: canonical release delegation to ${reference}; publisher enforcement belongs to that pinned pm-ops workflow${notes.length > 0 ? "; " + notes.join("; ") : ""}`),
     ],
     recognition: delegations.some(delegation => delegation.status === "unverified-offline")
       ? { kind: "unverified-offline" }
