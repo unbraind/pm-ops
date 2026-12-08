@@ -168,6 +168,19 @@ test("#400 orphan retirement still requires a settled attempt, unused tag and ac
   { kind: "retire", removeTag: { tag: c.tag, sha } });
 });
 
+test("#400 retirement table refuses unreadable fork pins and recovers only the planned, still-unpublished merge", () => {
+  const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
+  const plan = { ...e, tagSha: null, retireUnpublished: true, orphanTag: { sha, settled: true, unreferenced: false }, pendingTagRemoval: sha };
+  const unreadable = decideUnpublishedRetirement(c, { ...plan, tagSha: sha, orphanTag: { ...plan.orphanTag, unreadablePr: 55 } });
+  assert.equal(unreadable.kind, "refuse");
+  assert.match(JSON.stringify(unreadable), /open PR #55 is unreadable/);
+  assert.deepEqual(decideUnpublishedRetirement(c, plan), { kind: "retire", recoveredTag: { tag: c.tag, sha } });
+  for (const change of [{ pendingTagRemoval: c.headSha }, { registry: "present" as const },
+    { orphanTag: { ...plan.orphanTag, settled: false } }, { releaseSha: sha }]) {
+    assert.equal(decideUnpublishedRetirement(c, { ...plan, ...change }).kind, "refuse");
+  }
+});
+
 const readBackCommit = "1".repeat(40);
 const readBackTag = "v2026.12.07";
 const readBackRef = `refs/tags/${readBackTag}`;

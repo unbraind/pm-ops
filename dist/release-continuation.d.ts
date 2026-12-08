@@ -109,7 +109,10 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
         sha: string;
         settled: boolean;
         unreferenced: boolean;
+        unreadablePr?: number;
     };
+    /** Exact merge SHA from the authenticated candidate's pre-delete record. */
+    pendingTagRemoval?: string;
 };
 /** Match the ten-minute npm visibility window in the daily publish workflow. */
 export declare const publicationSettleMs: number;
@@ -117,6 +120,10 @@ export declare const publicationSettleMs: number;
 export type RetirementDecision = {
     kind: "retire";
     removeTag?: {
+        tag: string;
+        sha: string;
+    };
+    recoveredTag?: {
         tag: string;
         sha: string;
     };

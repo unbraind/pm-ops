@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { join } from "node:path";
 import { assertReleaseHookHeadingDate, releaseCommitDay, resolveChangelogHooks } from "../release-changelog-options.ts";
 import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy, verifiedNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
-import { assertPublicationWorkflow, resumeMergedRelease } from "./resume-merged-release.ts";
+import { assertPublicationWorkflow, readCreatedTag, resumeMergedRelease } from "./resume-merged-release.ts";
 import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./release-runtime.ts";
 import { originalPublicationSigner, publicationTagRef, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
 import { pathToFileURL } from "node:url";
@@ -35,6 +35,8 @@ const refreshMarker = "<!-- pm-ops-refresh-v1\n";
 const retiredMarker = "<!-- pm-ops-retired-candidate-v1\n";
 const retiredMergeMarker = "\n<!-- pm-ops-retired-merge-v1\n";
 const attemptMarker = "<!-- pm-ops-publication-v1\n";
+const removedTagPrefix = " Removed orphan tag ";
+const tagRemovalMarker = "<!-- pm-ops-orphan-tag-removal-v1\n";
 const postHookMarker = "<!-- pm-ops-post-hook-v1\n";
 
 /** Read a required workflow value without printing credentials or environment state. */
@@ -209,7 +211,7 @@ export async function discoverCandidatePrs(repository: string, base: string, api
     if (workflow && snapshot?.pr.state === "closed" &&
       (!participates(snapshot.pr) ||
         !ownsContinuationPr(identity(snapshot.pr), repository, base) ||
-        !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments.map(comment => comment.body), scope === "operator").receipt)) continue;
+        !selectFromJournal(snapshot.pr, repository, workflow, snapshot.comments.map(comment => comment.body), scope === "operator", scope === "operator", scope === "operator").receipt)) continue;
     const pr = await api(`repos/${repository}/pulls/${issue.number}`) as RestPr;
     if (participates(pr) && ownsContinuationPr(identity(pr), repository, base)) result.push(pr);
   }
@@ -343,6 +345,29 @@ function journalSelection(pr: RestPr, comments: string[], selected: CandidateSel
   return selected;
 }
 
+/** Bind a planned deletion to the complete receipt and the exact protected merge. */
+function tagRemovalIntent(receipt: CandidateReceipt, sha: string): string {
+  return tagRemovalMarker + JSON.stringify({ receipt: releaseDigest(JSON.stringify(receipt)), tag: receipt.candidate.tag, sha }) + "\n-->";
+}
+
+/** Recover only a byte-exact plan from the authenticated bot journal. */
+function plannedTagRemoval(pr: RestPr, receipt: CandidateReceipt, comments: string[]): string | undefined {
+  const sha = pr.merge_commit_sha ?? "";
+  return comments.includes(tagRemovalIntent(receipt, sha)) ? sha : undefined;
+}
+
+/** State the deletion in both the completed receipt and its artifact replay check. */
+function removedTagDescription(tag: string, sha: string): string {
+  return removedTagPrefix + tag + " at " + sha + ".";
+}
+
+/** Recover evidence for an artifact retry without admitting a retired PR as active work. */
+function completedTagRemoval(pr: RestPr, receipt: CandidateReceipt, retirement: string, comments: string[]): RemovedReleaseTag | undefined {
+  const sha = plannedTagRemoval(pr, receipt, comments);
+  const tag = receipt.candidate.tag;
+  if (sha && retirement.split("\n", 1)[0].endsWith(removedTagDescription(tag, sha))) return { tag, sha };
+}
+
 /** Classify exact-head evidence before applying the current caller binding to active work. */
 function selectFromJournal(pr: RestPr, repository: string, workflow: string, comments: string[], finishRetirement: boolean | string, includeLegacyRetirement = finishRetirement === true, includeClosedRetirement = false): CandidateSelection {
   const body = pr.body ?? "";
@@ -351,7 +376,8 @@ function selectFromJournal(pr: RestPr, repository: string, workflow: string, com
   if (!journal) {
     const { receipt, embedded } = descriptionEvidence(body);
     if (embedded) throw new Error("Unconfirmed candidate refresh journal");
-    if (includeLegacyRetirement && (pr.state === "open" || includeClosedRetirement) && !pr.merged && body.includes(retiredMarker)) {
+    if (includeLegacyRetirement && (pr.state === "open" || includeClosedRetirement) && body.includes(retiredMarker)
+      && (!pr.merged || body.includes(removedTagPrefix))) {
       const retired = parseCandidateReceipt(body, true)!;
       const reason = body.split("\n" + retiredMarker, 1)[0];
       if (!receipt && retired.candidate.workflow === workflow && comments.includes(reason)
@@ -378,7 +404,11 @@ function selectFromJournal(pr: RestPr, repository: string, workflow: string, com
   const finish = (selected: CandidateSelection) => {
     const active = journalSelection(pr, comments, selected, finishRetirement, includeClosedRetirement);
     if (!active.intent) return active;
-    if (active.intent.next.candidate.workflow !== workflow) throw new Error("Refresh receipt identity changed");
+    if (active.intent.next.candidate.workflow !== workflow) {
+      // A closed retirement from an earlier caller cannot become active or supply an artifact for this caller.
+      if (pr.state === "closed" && active.retirement) return noCandidate;
+      throw new Error("Refresh receipt identity changed");
+    }
     validateDescription();
     return active;
   };
@@ -1287,24 +1317,28 @@ async function retryPublicationAttempt(receipt: CandidateReceipt, options: {
   await recordPublicationAttempt(repository, pr, receipt);
 }
 
-/** Bound tag consumers to current main and the repository's open pull requests. */
-async function releaseTagReferenced(repo: string, tag: string, main: string, api: ReleaseApi): Promise<boolean> {
+/** Return whether a tag is referenced, or the PR number whose fork evidence is unreadable. */
+async function releaseTagReferenced(repo: string, tag: string, main: string, api: ReleaseApi): Promise<boolean | number> {
   const token = new RegExp(`(?<![\\w.-])${tag.replaceAll(".", "\\.")}(?![\\w.-])`);
-  type Pull = { title: string; body: string | null; head: { ref: string; sha: string }; base: { ref: string } };
+  type Pull = { number: number; title: string; body: string | null; head: RestPr["head"]; base: { ref: string } };
   const pulls = await pages<Pull>(api, `${repo}/pulls?state=open`);
-  const commits = new Set([main]);
+  const commits = new Map<string, number | undefined>([[main, undefined]]);
   for (const pr of pulls) {
     if (typeof pr?.title !== "string" || (pr.body !== null && typeof pr.body !== "string")
       || typeof pr.head?.ref !== "string" || typeof pr.base?.ref !== "string" || !/^[a-f0-9]{40}$/.test(pr.head.sha)) {
       throw new Error("Unreadable pull request inventory for orphan tag retirement");
     }
     if ([pr.title, pr.body ?? "", pr.head.ref, pr.base.ref].some(text => token.test(text))) return true;
-    commits.add(pr.head.sha);
+    if ("repos/" + pr.head.repo?.full_name !== repo) commits.set(pr.head.sha, releasePrNumber(pr.number));
+    else if (!commits.has(pr.head.sha)) commits.set(pr.head.sha, undefined);
   }
-  for (const commit of commits) {
+  for (const [commit, forkPr] of commits) {
     const directory = `${repo}/contents/.github/workflows`;
     const entries = await api(`${directory}?ref=${commit}`) as { name: string; type: string }[] | null;
-    if (entries === null) continue;
+    if (entries === null) {
+      if (forkPr !== undefined) return forkPr;
+      continue;
+    }
     if (!Array.isArray(entries) || entries.length >= 1_000 || entries.some(entry => typeof entry?.name !== "string")) {
       throw new Error("Unreadable workflow pin inventory for orphan tag retirement");
     }
@@ -1338,7 +1372,8 @@ async function tagDispatchSettled(repo: string, tag: string, mergedAt: string | 
 
 /** Check exact-head cancellation and live publication absence independently of the preparation artifact. */
 async function inspectUnpublishedRetirement(pr: RestPr, c: ReleaseCandidate, options: { repository: string; workflow: string },
-  defaultBranch: string, main: string, api: ReleaseApi, readRegistry: typeof registryJson, retirement?: string): Promise<Exclude<RetirementDecision, { kind: "refuse" }>> {
+  defaultBranch: string, main: string, api: ReleaseApi, readRegistry: typeof registryJson, retirement?: string,
+  pendingTagRemoval?: string): Promise<Exclude<RetirementDecision, { kind: "refuse" }>> {
   const repo = `repos/${options.repository}`;
   const ref = await readReleaseTag(api, options.repository, c.tag);
   const tagSha = ref ? ref.object?.sha ?? "present" : null;
@@ -1361,21 +1396,24 @@ async function inspectUnpublishedRetirement(pr: RestPr, c: ReleaseCandidate, opt
     if (lastAttemptAt !== undefined) retirementTiming = { lastAttemptAt, registryCheckedAt };
   }
   let orphanTag: RetirementEvidence["orphanTag"];
-  if (!retirement && c.npmPublish && pr.merged && pr.state === "closed" && tagSha && /^[a-f0-9]{40}$/.test(tagSha) && tagSha === pr.merge_commit_sha
-    && ref?.ref === publicationTagRef(c.tag) && ref.object.type === "commit" && registry === "absent" && !release) {
+  const possibleOrphan = tagSha === null ? pendingTagRemoval
+    : ref?.ref === publicationTagRef(c.tag) && ref.object?.type === "commit" ? tagSha : undefined;
+  if (!retirement && c.npmPublish && pr.merged && pr.state === "closed" && possibleOrphan
+    && /^[a-f0-9]{40}$/.test(possibleOrphan) && possibleOrphan === pr.merge_commit_sha && registry === "absent" && !release) {
     // The exact-tag endpoint can omit drafts. Retain the tag if any Release claims this coordinate.
-    const releases = await pages<{ tag_name: string }>(api, `${repo}/releases`);
+    const releases = await pages<{ tag_name: string }>(api, repo + "/releases");
     if (releases.some(entry => typeof entry?.tag_name !== "string")) throw new Error("Unreadable GitHub Release inventory for orphan tag retirement");
     release = releases.find(entry => sameReleaseTagCoordinate(c.tag, entry.tag_name)) ?? null;
     const settled = !release && await tagDispatchSettled(repo, c.tag, pr.merged_at, registryCheckedAt, api);
-    if (await isPreparedMergeOnMain(repo, c, tagSha, main, api)) {
-      const unreferenced = settled && !await releaseTagExists(options.repository, c.tag, api, c.tag)
-        && !await releaseTagReferenced(repo, c.tag, main, api);
-      orphanTag = { sha: tagSha, settled, unreferenced };
+    if (await isPreparedMergeOnMain(repo, c, possibleOrphan, main, api)) {
+      const references = settled && tagSha !== null && !await releaseTagExists(options.repository, c.tag, api, c.tag)
+        ? await releaseTagReferenced(repo, c.tag, main, api) : true;
+      orphanTag = { sha: possibleOrphan, settled, unreferenced: references === false,
+        unreadablePr: typeof references === "number" ? references : undefined };
     }
   }
   const decision = decideUnpublishedRetirement(c, { ...options, defaultBranch, retireUnpublished: true, pr: identity(pr),
-    receiptState: retirement ? "retired" : "active", registry, attempted: lastAttemptAt !== undefined, retirementTiming, tagSha, orphanTag,
+    receiptState: retirement ? "retired" : "active", registry, attempted: lastAttemptAt !== undefined, retirementTiming, tagSha, orphanTag, pendingTagRemoval,
     releaseSha: release ? tagSha ?? "present" : null });
   if (decision.kind === "refuse") throw new Error(decision.reason);
   return decision;
@@ -1386,7 +1424,7 @@ export async function inspectCandidate(receipt: CandidateReceipt, options: {
   repository: string; triggerSha: string; workflow: string; publishingWorkflowRef: string; configDigest: string; timezone: string; now: string; retireUnpublished?: boolean; recoverExpiredRefresh?: boolean; prNumber?: number;
 }, api: ReleaseApi = githubApi, readRegistry = registryJson,
 checks: (number: number, head: string) => { states: string[]; review: string } = requiredProtection,
-verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr: RestPr; mainSha: string; toolsSha: string; signerWorkflow: string; journal: string | null; expiredRefresh?: true; lease?: PushLease; retirement?: string; removeTag?: RemovedReleaseTag }> {
+verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr: RestPr; mainSha: string; toolsSha: string; signerWorkflow: string; journal: string | null; expiredRefresh?: true; lease?: PushLease; retirement?: string; removeTag?: RemovedReleaseTag; recoveredTag?: RemovedReleaseTag }> {
   const c = receipt.candidate;
   const configChanged = c.configDigest !== options.configDigest;
   validateReleaseCandidate(c);
@@ -1412,11 +1450,13 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr:
   const main = await api(`${repo}/git/ref/heads/${metadata.default_branch}`) as { object: { sha: string } };
   const isResumeRun = process.env.GITHUB_REF?.startsWith("refs/tags/");
   const recovery = { pr, mainSha: main.object.sha, toolsSha: c.toolsSha ?? c.baseSha, signerWorkflow: "", journal: selected.journal, retirement: selected.retirement };
+  const pendingRemoval = plannedTagRemoval(pr, receipt, commentsAtHead.map(comment => comment.body));
   if (options.retireUnpublished === true) {
     if (isResumeRun) throw new Error("Tag dispatch cannot retire intent. Retry reconciliation on main.");
-    const plan = await inspectUnpublishedRetirement(pr, c, options, metadata.default_branch, main.object.sha, api, readRegistry, selected.retirement);
-    return { ...recovery, action: plan.kind, removeTag: plan.kind === "retire" ? plan.removeTag : undefined };
+    const plan = await inspectUnpublishedRetirement(pr, c, options, metadata.default_branch, main.object.sha, api, readRegistry, selected.retirement, pendingRemoval);
+    return { ...recovery, action: plan.kind, ...(plan.kind === "retire" ? { removeTag: plan.removeTag, recoveredTag: plan.recoveredTag } : {}) };
   }
+  if (pendingRemoval) throw new Error("An orphan tag retirement is pending. Retry retire-unpublished on current main.");
   const readArtifact = async () => await api(`${repo}/actions/artifacts/${receipt.artifactId}`) as { expired: boolean; workflow_run: { id: number }; name: string } | null;
   let earlyArtifact: Awaited<ReturnType<typeof readArtifact>> | undefined;
   if (options.recoverExpiredRefresh && !isResumeRun && pr.state === "open" && !pr.merged && selected.intent && !selected.pushed
@@ -1529,11 +1569,34 @@ async function removeRetirementTag(tag: RemovedReleaseTag, receipt: CandidateRec
     || current.removeTag?.sha !== tag.sha) {
     throw new Error("Orphan release tag retirement evidence changed before removal. Retry reconciliation on current main.");
   }
+  await recordTerminalJournal(current.pr, repository, tagRemovalIntent(receipt, tag.sha), githubApi);
   const ref = publicationTagRef(tag.tag);
   execFileSync("git", ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push",
     `--force-with-lease=${ref}:${tag.sha}`, `https://github.com/${repository}.git`, `:${ref}`], {
     cwd: workflowToolsRoot, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, stdio: "pipe", timeout: 30_000,
   });
+}
+
+/** Compensate a successful or recovered deletion if its consumer or current-main proof no longer holds. */
+async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, repository: string, trigger: string, api: ReleaseApi): Promise<void> {
+  const repo = "repos/" + repository;
+  try {
+    const references = await releaseTagReferenced(repo, tag.tag, trigger, api);
+    if (references !== false) {
+      throw new Error(typeof references === "number" ? "Workflow inventory is unreadable for open PR #" + references
+        : "A reference to the orphan release tag appeared");
+    }
+    const main = await api(repo + "/git/ref/heads/main") as { object?: { sha: string } } | null;
+    if (main?.object?.sha !== trigger) throw new Error("Main changed or became unreadable during orphan tag retirement");
+  } catch (cause) {
+    const ref = publicationTagRef(tag.tag);
+    await api(repo + "/git/refs", "POST", { ref, sha: tag.sha });
+    const restored = await readCreatedTag(api, repo + "/git/ref/tags/" + tag.tag);
+    if (restored.ref !== ref || restored.object?.type !== "commit" || restored.object.sha !== tag.sha) {
+      throw new Error("Orphan tag restoration could not be verified. Inspect the ref before retrying.", { cause });
+    }
+    throw new Error(String(cause) + ". Restored " + tag.tag + " at " + tag.sha + ". Retry retirement on current main.", { cause });
+  }
 }
 
 /** Read package path as data; traversal and absolute paths are refused before API calls. */
@@ -1888,10 +1951,15 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
     const candidates = new Map<number, CandidateReceipt>();
     const facts: ReceiptTransitionFacts[] = [];
+    let artifactReplay: RemovedReleaseTag | undefined;
     for (const pr of prs) {
       if (pr.state === "open") open.add(pr.number);
       const comments = await workflowComments(pr, repository, githubApi);
-      const selected = selectFromJournal(pr, repository, workflow, comments, true, options.retireUnpublished);
+      const selected = selectFromJournal(pr, repository, workflow, comments, true, options.retireUnpublished, options.retireUnpublished);
+      if (selected.receipt && selected.retirement && pr.state === "closed") {
+        artifactReplay = completedTagRemoval(pr, selected.receipt, selected.retirement, comments) ?? artifactReplay;
+        continue;
+      }
       if (selected.journal) await checkCandidateState(pr, repository, githubApi);
       if (!selected.receipt) continue;
       const currentReceipt = JSON.stringify(selected.receipt);
@@ -1906,6 +1974,10 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     if (decision.kind === "refuse") throw new Error(decision.reason);
     if (decision.kind !== "leader") {
       if (process.env.GITHUB_REF?.startsWith("refs/tags/")) throw new Error("Tag dispatch has no owned active receipt. Inspect the release PR on main.");
+      if (artifactReplay) {
+        output("tag", artifactReplay.tag);
+        output("removed_tag_sha", artifactReplay.sha);
+      }
       output("pending", "false"); return;
     }
     receipt = candidates.get(decision.number)!;
@@ -1967,9 +2039,10 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
         const [target] = decision.targets;
         const leaseCheck = { checkedAt, requireExpiredLease: target.expiredLease, requireDisabled: live.state === "open" };
         const current = live.state === "open" ? await disableRetirementAutoMerge(live, repository, receipt.candidate.headSha, githubApi) : live;
-        const removedTag = result.removeTag;
-        if (removedTag) await removeRetirementTag(removedTag, receipt, options, current);
-        const reason = removedTag ? `${target.reason} Removed orphan tag ${removedTag.tag} at ${removedTag.sha}.` : target.reason;
+        if (result.removeTag) await removeRetirementTag(result.removeTag, receipt, options, current);
+        const removedTag = result.removeTag ?? result.recoveredTag;
+        if (removedTag) await confirmRetirementTagRemoval(removedTag, repository, options.triggerSha, githubApi);
+        const reason = target.reason + (removedTag ? removedTagDescription(removedTag.tag, removedTag.sha) : "");
         const retirement = result.retirement ?? await retireReceipt(current, repository, reason, githubApi, receipt, result.journal, leaseCheck);
         if (removedTag) output("removed_tag_sha", removedTag.sha);
         if (current.state === "open") await closeRetiredCandidate(current, repository, retirement, githubApi, result.journal, undefined, leaseCheck);

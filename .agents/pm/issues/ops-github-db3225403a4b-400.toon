@@ -6,12 +6,12 @@ status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#400","github_author:unbraind"
 created_at: "2026-12-07T20:32:47Z"
-updated_at: "2026-12-07T21:56:42.002Z"
+updated_at: "2026-12-08T05:56:58.000Z"
 author: pm-github
 repro_steps: "Create the lightweight handoff tag at the protected merge, then change the release workflow on main before the first tag read-back or a later publication succeeds. Reconcile and try explicit retirement on current main."
 expected_result: "A short read-back lag does not fail handoff. Explicit retirement can clear a verified, settled, unused lightweight tag at the exact merge."
 actual_result: "Reconcile refuses the changed workflow, while explicit retirement refuses the existing tag."
-comments[7]{created_at,author,text}:
+comments[10]{created_at,author,text}:
   "2026-12-07T20:36:37.601Z",codex-sol,"Read issue #400 and its hand recovery in full. The item was missing from current main and the gated exact-issue dry run found no existing match, so I imported just #400. Plan: use the existing retirement table to authorize an exact-SHA tag lease and preserve evidence in the operator artifact, then separately fix bounded tag read-back and prove the regressions with fixtures. No live release operations."
   "2026-12-07T20:42:45.691Z",codex-sol,"The retirement table now returns the exact ref lease only for an unused lightweight tag at the bot-owned merge. The adapter checks GitHub Releases (including drafts), npm, dispatch settlement, equivalent tags, open pull requests and workflow pins on main and PR heads twice before deletion. The operator artifact keeps the branch snapshot and adds the removed tag and SHA. Tag read-back retries only confirmed 404s after the POST."
   "2026-12-07T20:46:12.097Z",codex-sol,"Revert proof (independent scratch runs): node --test --test-name-pattern=\"#400\" test/release-continuation.test.ts. Fixed: 18 pass, 0 fail. Removing only the orphan-admission row: 14 fail, 4 pass, including every workflow/tag matrix row, the named 2026-12-07 deadlock and the settlement guard case. Restoring that row and reverting only the post-POST read-back: 4 fail, 14 pass. Unchanged refusal rows are paired with the orphan admission on the same workflow. Immediate match and present-but-different are each paired with the same response preceded by a 404, to prove the retry while still asserting immediate behavior."
@@ -19,6 +19,9 @@ comments[7]{created_at,author,text}:
   "2026-12-07T21:23:22.666Z",codex-sol,"Orchestrator follow-up: reproduce the Node 26 coverage misses, assert each reachable orphan-retirement guard, remove the draft Unreleased entry per repository policy, and rerun the release gate before the single follow-up push."
   "2026-12-07T21:28:15.969Z",codex-sol,"Node 26 focused coverage isolated the gaps in malformed PR, workflow and Release evidence, merge settlement and ancestry, and the final pre-delete checks. Removed the redundant tag-name comparison: both decisions use the same validated candidate receipt, so a present second plan cannot name a different tag. The exact-SHA comparison still rejects a missing or changed plan. Removed the draft changelog entry because open items are intentionally excluded."
   "2026-12-07T21:56:40.927Z",codex-sol,"Node 26.13.0 and npm 11.21.0 verification: 3,526 tests passed with 0 failures and 2 opt-in real-repository skips. The original reporter exhausted its default heap after the tests completed. Replayed the preserved, complete V8 counters with a larger heap through the same c8 per-file thresholds and coverage gate source inventory. All 59 files reached 100% statements, branches, functions and lines. scripts/release-continuation.ts reached 2,092/2,092 statements and lines, 1,894/1,894 branches and 106/106 functions. The 37 focused tracker tests also passed. Check, lint, duplication, docstring, both audits, pack dry-run, changelog check and all four release verifiers passed. The changelog matches main and the item stays nonterminal."
+  "2026-12-08T04:51:12.021Z",codex-sol,"Review plan: fork-head 404s cannot prove absence and will name the affected PR. Main is part of the proof because workflow pins are inspected at that SHA, so a change across deletion requires restoration too. The tag handoff writes no creator record, so matching lightweight tags still use the recorded protected merge and publication guards."
+  "2026-12-08T04:57:38.807Z",codex-sol,"Independent behavioral revert proof: removing only the fork 404 refusal breaks fork 404. Removing only the post-delete check breaks PR appeared after delete, pin appeared after delete and main moved after delete. Removing the pre-delete journal breaks unconfirmed delete plan and both crash cases. Removing either the recovered-tag table row or completed-artifact replay breaks crash legacy and crash journal. Restoring those functions passed all 52 selected cases. The fixtures use synthetic HTTP and Git boundaries only."
+  "2026-12-08T05:56:56.691Z",codex-sol,"Review verification: named continuation suites passed 964 tests and the focused linked run passed 71. The npm full suite passed 3,542 tests with two opt-in skips and no failures. It initially missed the branch where ordinary reconciliation skips a closed journaled retirement. Added an assertion and recombined its final named-run counters with the full counters at unchanged source and thresholds. Both coverage reports, including the fresh end-to-end Bun release gate, passed 100% of statements, branches, functions and lines across 59 files. The adapter covered 2,165 lines and statements, 1,948 branches and 111 functions. Both audits, pack dry-run, changelog check and release verifiers passed. The changelog was generated without hand edits. No review thread, bot, live tag, release or workflow run was changed."
 files[12]{path,scope}:
   .github/workflows/daily-release.yml,project
   CHANGELOG.md,project
@@ -32,9 +35,10 @@ files[12]{path,scope}:
   test/release-continuation-adapter.test.ts,project
   test/release-continuation.test.ts,project
   test/resume-merged-release.test.ts,project
-tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   npm exec --yes --package=npm@11.21.0 -- node --test --test-concurrency=2 test/release-continuation.test.ts test/resume-merged-release.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-07T20:42:44.718Z",local_mutation,fix/release-orphan-tag-retirement-400
   "npm exec --yes --package=npm@11.21.0 -- node --test --test-name-pattern=\"#400|snapshots only\" test/release-continuation-adapter.test.ts",project,codex-sol,"2026-12-07T21:28:17.989Z",local_mutation,fix/release-orphan-tag-retirement-400
+  "node --test --test-name-pattern=\"#400|snapshots only\" test/release-continuation.test.ts test/release-continuation-adapter.test.ts",project,codex-sol,"2026-12-08T04:55:43.043Z",local_mutation,fix/release-orphan-tag-retirement-400
 docs[1]{path,scope}:
   docs/release-migration.md,project
 github_close_reason: ""

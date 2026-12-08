@@ -51,6 +51,20 @@ async function assertPublicationDispatch(api: ReleaseApi, repo: string, workflow
   if (errors.length) throw new Error(remedy + " " + errors.join(". "));
 }
 
+type TagRef = { ref?: string; object?: { type: string; sha: string } };
+
+/** Let a newly written ref settle without retrying any visible disagreement. */
+export async function readCreatedTag(api: ReleaseApi, path: string, wait: (ms: number) => Promise<void> = delay): Promise<TagRef> {
+  let ref = await api(path) as TagRef | null;
+  for (const backoff of [1_000, 2_000, 4_000, 8_000]) {
+    if (ref !== null) break;
+    await wait(backoff);
+    ref = await api(path) as TagRef | null;
+  }
+  if (ref === null) throw new Error("Release continuation tag not yet readable. Retry reconciliation on main.");
+  return ref;
+}
+
 /** Create the lightweight release tag once and read it back before dispatching its exact commit. */
 export async function resumeMergedRelease(repository: string, workflow: string, commit: string, trigger: string, tag: string, api: ReleaseApi, wait: (ms: number) => Promise<void> = delay): Promise<string> {
   const fullRef = publicationTagRef(tag);
@@ -79,16 +93,7 @@ export async function resumeMergedRelease(repository: string, workflow: string, 
     if (active) throw new Error("Release tag disappeared while a dispatch was active. Inspect the caller run before retrying.");
     await api(repo + "/git/refs", "POST", { ref: fullRef, sha: commit });
   }
-  type TagRef = { ref?: string; object?: { type: string; sha: string } };
-  let ref = await api(refPath) as TagRef | null;
-  if (created) {
-    for (const backoff of [1_000, 2_000, 4_000, 8_000]) {
-      if (ref !== null) break;
-      await wait(backoff);
-      ref = await api(refPath) as TagRef | null;
-    }
-    if (ref === null) throw new Error("Release continuation tag not yet readable. Retry reconciliation on main.");
-  }
+  const ref = created ? await readCreatedTag(api, refPath, wait) : await api(refPath) as TagRef | null;
   const resolved = ref?.ref === fullRef && ref.object ? await tagObjectCommit(api, repository, { object: ref.object }) : null;
   if (resolved !== commit) {
     throw new Error("Release continuation ref disagrees with the protected merge. Inspect the ref before retrying.");
