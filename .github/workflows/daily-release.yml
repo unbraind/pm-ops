@@ -245,6 +245,7 @@ jobs:
         if: inputs.retire-unpublished && steps.probe.outputs.pending == 'false' && (steps.probe.outputs.action == '' || steps.probe.outputs.retired == 'true')
         env:
           RETIRED_TAG: ${{ steps.probe.outputs.tag }}
+          REMOVED_TAG: ${{ steps.probe.outputs.removed_tag }}
           REMOVED_TAG_SHA: ${{ steps.probe.outputs.removed_tag_sha }}
         run: node "$CONTINUATION_SCRIPT" retirement-snapshot
       - name: Upload operator release retirement
