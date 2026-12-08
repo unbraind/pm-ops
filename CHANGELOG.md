@@ -1,16 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2026.12.7 - 2026-12-08
 
 ### Dependencies
 
 - Bump the dependencies group with 2 updates ([#385](https://github.com/unbraind/pm-ops/pull/385))
 - Bump pm-changelog from 2026.11.20 to 2026.12.3 in the pm-toolchain group across 1 directory ([#371](https://github.com/unbraind/pm-ops/pull/371))
-
-## 2026.12.7 - 2026-12-07
-
-### Dependencies
-
 - Bump the codeql-actions group across 1 directory with 2 updates ([#325](https://github.com/unbraind/pm-ops/pull/325))
 - Bump the dependencies group across 1 directory with 2 updates ([#352](https://github.com/unbraind/pm-ops/pull/352))
 - Bump the pm-github-workflows group with 2 updates ([#374](https://github.com/unbraind/pm-ops/pull/374))
