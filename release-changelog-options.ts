@@ -1650,6 +1650,7 @@ function allPreparedRenderers(
 const RENDERER_SWITCHES = new Set([
   INCLUDE_EMPTY_FLAG, DATE_FLAG, PACKAGE_VERSION_FLAG, "--all-release-tags", "--check", "--github-step-summary",
   "--no-pending-release", "--respect-item-release", "--since-previous-tag", "--stdout", "--until-release-tag",
+  "--dependency-updates", // pm-changelog boolean switch
 ]);
 
 /** Find both the separator and actual flags with the same renderer operand rules. */

@@ -3455,6 +3455,23 @@ test("Round GW preserves option-shaped values supplied to custom renderers", () 
 });
 
 
+for (const [label, args, expected] of [
+  ["last", "--include-empty --dependency-updates", "--include-empty --dependency-updates"],
+  ["before --include-empty", "--dependency-updates --include-empty", "--dependency-updates --include-empty"],
+  ["before forwarded args", "--dependency-updates -- report.md", "--dependency-updates --include-empty -- report.md"],
+] as const) {
+  test("custom renderer accepts --dependency-updates " + label, () => {
+    const caller = "npm run writer -- ";
+    const scripts = new Map([["writer", "node notes.mjs"]]);
+    assert.equal(includeEmptyCustomHook(caller + args, scripts), caller + expected);
+  });
+}
+
+test("custom renderer still refuses --staged last", () => {
+  const scripts = new Map([["writer", "node notes.mjs"]]);
+  assert.throws(() => includeEmptyCustomHook("npm run writer -- --staged", scripts), /Ambiguous custom renderer operand for --staged/);
+});
+
 test("Round GW scanner treats reserved words inside a started case pattern as data", () => {
   const words = tokenizeCommands('case "$MODE" in (esac|fast) echo sample ;; esac');
   assert.equal(words.filter(command => commandName(command) === "echo").length, 1);
