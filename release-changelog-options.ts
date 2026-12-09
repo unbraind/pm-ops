@@ -254,14 +254,22 @@ export function npmLifecycle(
   if (projectConfig !== undefined && /[\u2028\u2029]/.test(projectConfig)) return "unknown";
   let setting: NpmLifecycle = "unknown";
   // Split lines exactly as npm's ini parser does (/[\r\n]+/); like ini, the last assignment wins.
+  let inSection = false;
   for (const line of projectConfig?.split(/[\r\n]+/) ?? []) {
     const text = line.trim();
     if (text === "" || text.startsWith(";") || text.startsWith("#")) continue;
-    // ini recognizes a section only at the very start of a line; later keys belong to it, so
-    // they no longer set the top-level key. A section that may be named after the key (ini
-    // then replaces the setting with an object) is not judged.
+    // ini recognizes a section only at the very start of a line, and the keys after it are
+    // nested in that section. Every section name is still a top-level key that npm expands
+    // `${VAR}` in and ini splits on dots, so one that may name ignore-scripts (ini then
+    // replaces the setting with an object) is not judged.
     const section = /^\[([^\]]*)\]\s*$/.exec(line);
-    if (section) return PLAIN_NPMRC_KEY.test(section[1]!.trim()) && !section[1]!.includes("ignore-scripts") ? setting : "unknown";
+    if (section) {
+      const name = section[1]!.trim();
+      if (!PLAIN_NPMRC_KEY.test(name) || name.includes("ignore-scripts")) return "unknown";
+      inSection = true;
+      continue;
+    }
+    if (inSection) continue;
     const certain = certainIgnoreScripts(text);
     if (certain !== undefined) {
       setting = certain;
@@ -269,12 +277,14 @@ export function npmLifecycle(
     }
     // Any other line is judged only when its key is plainly another key. ini JSON-unescapes
     // double-quoted keys and npm expands `${VAR}` in keys, so a key that is not plain may still
-    // be ignore-scripts, and once ini sees `ignore-scripts[]` it folds every later assignment
-    // into an array: refuse rather than guess (fail closed). A plain ignore-scripts line with
-    // any other value is unknown until a later certain line overrides it, as in ini.
+    // be ignore-scripts. ini also folds `ignore-scripts[]` and later assignments into an array,
+    // and a dotted `ignore-scripts.x=null` into an object after every line is read: refuse
+    // rather than guess (fail closed). A plain ignore-scripts line with any other value is
+    // unknown until a later certain line overrides it, as in ini.
     const key = text.split("=", 1)[0]!.split(/[;#]/, 1)[0]!.trim();
-    if (!PLAIN_NPMRC_KEY.test(key) || key === "ignore-scripts[]") return "unknown";
+    if (!PLAIN_NPMRC_KEY.test(key)) return "unknown";
     if (key === "ignore-scripts") setting = "unknown";
+    else if (key.includes("ignore-scripts")) return "unknown";
   }
   return setting;
 }

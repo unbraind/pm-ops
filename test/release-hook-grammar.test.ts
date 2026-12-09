@@ -396,8 +396,8 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
   // Lines whose reading under npm's ini parser is not certain are refused, never guessed:
   // U+2028/U+2029 (npm keeps them inside a line, but its value stops at them while a bare
   // key's comment does not), JSON-escaped or `${VAR}` keys (npm may resolve either to
-  // ignore-scripts), array forms (ini folds later assignments into the array), sections that
-  // may be named after the key, and a non-boolean value not overridden later.
+  // ignore-scripts), array and dotted forms (ini folds them into an array or object), any
+  // section that may be named after the key, and a non-boolean value not overridden later.
   for (const config of [
     "ignore-scripts=false\nignore-scripts=true\u2028# comment",
     "ignore-scripts=false\nignore-scripts # note\u2028continued",
@@ -407,6 +407,10 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     "ignore-scripts=false\n[ignore-scripts]",
     "ignore-scripts=false\nignore-scripts=maybe",
     "ignore-scripts=false\n'ignore-scripts' # quoted key with a comment",
+    // A later section name is still a top-level key that npm expands `${VAR}` in.
+    "ignore-scripts=false\n[other]\n[${KEY}]",
+    // ini folds a dotted `null` key into an object after every line is read.
+    "ignore-scripts=false\nignore-scripts.foo=null",
   ]) assert.equal(npmLifecycle(config), "unknown", JSON.stringify(config));
   // A long run of spaces before a character `.` cannot match (here U+2028, which npm keeps
   // inside a line) once made the setting regex backtrack quadratically: about 8 s for
