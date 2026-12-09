@@ -897,24 +897,27 @@ test("#415 the published export ignores a command that only mentions the generat
   assert.deepEqual(published.auditInvocations([{ file: "package.json", text: manifest(echo("--date-fallback 2026-12-09") + "\n" + direct) }]).failures, []);
 });
 
-test("#415 a deno-launched generator is audited like a direct pm-changelog call", () => {
+test("#415 a deno launch of the generator stays refused as an unsupported wrapper", () => {
   const direct = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
   const launch = (flags: string, policy: string) =>
     `deno run ${flags}./node_modules/pm-changelog/dist/cli.js --pm-root .agents/pm --release-version-from-package${policy}`;
-  // Each row runs against both the source module the suite imports and the
-  // resolved export, so the source keeps its measured coverage of the
-  // runtime adapter while the export proves the published copy.
+  // Deno is not a supported adapter: its executed-file and option-operand rules are not
+  // modelled, so every launch fails closed, even with a valid pin, and a file the hook
+  // generated cannot slip past the generated-executable check. Each row runs against the
+  // source module and the resolved export.
   const audits = [auditInvocations, published.auditInvocations];
-  for (const flags of ["", "--allow-read --allow-env "]) {
+  const unsupported = /Unrecognized wrapper or executable "deno"/;
+  for (const command of [
+    launch("", " --date-fallback 2026-12-09"),
+    launch("--allow-read --config deno.json ", " --date-fallback 2026-12-09"),
+    direct + "\n" + launch("", ""),
+    "echo 'console.log(1)' > dist/cli.js; deno run dist/cli.js --release-version-from-package " + DATE_FLAG,
+  ]) {
     for (const audit of audits) {
-      const result = audit([{ file: "package.json", text: manifest(launch(flags, " --date-fallback 2026-12-09")) }]);
-      assert.deepEqual(result.failures, [], flags);
+      const result = audit([{ file: "package.json", text: manifest(command) }]);
+      assert.equal(result.failures.length, 1, command);
+      assert.match(result.failures[0]!, unsupported, command);
     }
-  }
-  for (const audit of audits) {
-    const bare = audit([{ file: "package.json", text: manifest(direct + "\n" + launch("", "")) }]);
-    assert.equal(bare.failures.length, 1);
-    assert.match(bare.failures[0]!, /neither --date-from-version.*deno run /);
   }
   // A runtime banner check runs nothing, and a bare runtime word runs nothing
   // either; both stay ignored beside a compliant call.
@@ -922,11 +925,5 @@ test("#415 a deno-launched generator is audited like a direct pm-changelog call"
     for (const audit of audits) {
       assert.deepEqual(audit([{ file: "package.json", text: manifest(idle + "\n" + direct) }]).failures, []);
     }
-  }
-  // Fail closed on a deno-launched script the scan cannot resolve.
-  for (const audit of audits) {
-    const unresolved = audit([{ file: "package.json",
-      text: manifest('deno run "${DENO_PM_DIR}/pm-changelog" --pm-root .agents/pm --release-version-from-package') }]);
-    assert.match(unresolved.failures[0] ?? "", /Unrecognized wrapper or executable "deno"/);
   }
 });
