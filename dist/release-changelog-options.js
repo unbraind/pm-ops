@@ -238,7 +238,7 @@ export function npmLifecycle(projectConfig, environment = {}) {
         const section = /^\[([^\]]*)\]\s*$/.exec(line);
         if (section) {
             const name = section[1].trim();
-            if (!PLAIN_NPMRC_KEY.test(name) || name.includes("ignore-scripts"))
+            if (!PLAIN_NPMRC_KEY.test(name) || mentionsIgnoreScripts(name))
                 return "unknown";
             inSection = true;
             continue;
@@ -254,17 +254,23 @@ export function npmLifecycle(projectConfig, environment = {}) {
         // double-quoted keys and npm expands `${VAR}` in keys, so a key that is not plain may still
         // be ignore-scripts. ini also folds `ignore-scripts[]` and later assignments into an array,
         // and a dotted `ignore-scripts.x=null` into an object after every line is read: refuse
-        // rather than guess (fail closed). A plain ignore-scripts line with any other value is
-        // unknown until a later certain line overrides it, as in ini.
+        // rather than guess (fail closed). npm also exports every setting to the scripts it runs as
+        // `npm_config_<key with - as _, lowercased>`, so `ignore_scripts` or `IGNORE-SCRIPTS` sets
+        // the value a nested npm reads. A plain ignore-scripts line with any other value is unknown
+        // until a later certain line overrides it, as in ini.
         const key = text.split("=", 1)[0].split(/[;#]/, 1)[0].trim();
         if (!PLAIN_NPMRC_KEY.test(key))
             return "unknown";
         if (key === "ignore-scripts")
             setting = "unknown";
-        else if (key.includes("ignore-scripts"))
+        else if (mentionsIgnoreScripts(key))
             return "unknown";
     }
     return setting;
+}
+/** Whether a key may reach ignore-scripts, in any spelling npm's environment export merges. */
+function mentionsIgnoreScripts(key) {
+    return key.replace(/-/g, "_").toLowerCase().includes("ignore_scripts");
 }
 /** A key npm reads verbatim: no quotes, escapes, `${VAR}` references or comment characters. */
 const PLAIN_NPMRC_KEY = /^[\w@/:.~+-]+(?:\[\])?$/;

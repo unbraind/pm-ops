@@ -411,6 +411,9 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     "ignore-scripts=false\n[other]\n[${KEY}]",
     // ini folds a dotted `null` key into an object after every line is read.
     "ignore-scripts=false\nignore-scripts.foo=null",
+    // npm exports both spellings as npm_config_ignore_scripts to the scripts it runs.
+    "ignore-scripts=true\nignore_scripts=${VALUE}",
+    "ignore-scripts=true\nIGNORE-SCRIPTS=false",
   ]) assert.equal(npmLifecycle(config), "unknown", JSON.stringify(config));
   // A long run of spaces before a character `.` cannot match (here U+2028, which npm keeps
   // inside a line) once made the setting regex backtrack quadratically: about 8 s for
