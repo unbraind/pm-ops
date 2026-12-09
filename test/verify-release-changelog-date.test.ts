@@ -9,7 +9,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "../subprocess.ts";
+import { isolateFixtureGitEnv } from "./git-fixture.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -848,6 +849,9 @@ test("Round HG cat pipelines are workflow forms and refused in configured packag
 test("#415 tracked release files keep names Git would quote", () => {
   // Without -z, git ls-files prints "\303\251dition.yml" in quotes, the quoted name misses
   // existsSync, and the workflow silently leaves the audit.
+  // Inherited GIT_DIR/GIT_INDEX_FILE would aim both the fixture's git commands and the
+  // in-process listing at the caller's repository.
+  const restoreGitEnv = isolateFixtureGitEnv();
   const root = mkdtempSync(join(tmpdir(), "verify-tracked-"));
   try {
     mkdirSync(join(root, ".github/workflows"), { recursive: true });
@@ -862,6 +866,7 @@ test("#415 tracked release files keep names Git would quote", () => {
     ].sort());
   } finally {
     rmSync(root, { recursive: true, force: true });
+    restoreGitEnv();
   }
 });
 

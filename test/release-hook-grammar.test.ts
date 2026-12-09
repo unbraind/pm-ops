@@ -376,9 +376,7 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     // npm's ini parser splits on /[\r\n]+/, so a lone CR starts a new line and the last
     // override wins; it must not be folded into, or dropped with, the line before it.
     ["ignore-scripts=true\nignore-scripts=\rignore-scripts=false", {}, true],
-    // npm's ini value is `(.*)`, which stops at U+2028, so npm ignores this second line and
-    // the earlier `false` stands.
-    ["ignore-scripts=false\nignore-scripts=true\u2028# comment", {}, true],
+    ["ignore-scripts=false\nignore-scripts=maybe\nignore-scripts = 'true'", {}, false],
     ["ignore-scripts=false # comment\n[section]\nignore-scripts=true", {}, true],
     ["ignore-scripts", {}, false],
     ["# ignored\nignore-scripts=true", { npm_config_ignore_scripts: "false" }, true],
@@ -395,9 +393,24 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     assert.equal(rewritten.has("posttarget"), enabled);
     assert.doesNotThrow(() => assertReleaseHookHeadingDate(rewritten, ["hook"], day, undefined, lifecycle));
   }
+  // Lines whose reading under npm's ini parser is not certain are refused, never guessed:
+  // U+2028/U+2029 (npm keeps them inside a line, but its value stops at them while a bare
+  // key's comment does not), JSON-escaped or `${VAR}` keys (npm may resolve either to
+  // ignore-scripts), array forms (ini folds later assignments into the array), sections that
+  // may be named after the key, and a non-boolean value not overridden later.
+  for (const config of [
+    "ignore-scripts=false\nignore-scripts=true\u2028# comment",
+    "ignore-scripts=false\nignore-scripts # note\u2028continued",
+    "ignore-scripts=false\n\"ignore-scr\\u0069pts\"=true",
+    "ignore-scripts=false\nignore-${SUFFIX}=true",
+    "ignore-scripts[]=true\nignore-scripts=false",
+    "ignore-scripts=false\n[ignore-scripts]",
+    "ignore-scripts=false\nignore-scripts=maybe",
+    "ignore-scripts=false\n'ignore-scripts' # quoted key with a comment",
+  ]) assert.equal(npmLifecycle(config), "unknown", JSON.stringify(config));
   // A long run of spaces before a character `.` cannot match (here U+2028, which npm keeps
   // inside a line) once made the setting regex backtrack quadratically: about 8 s for
-  // 40,000 spaces. It must stay linear; npm ignores the line, so no setting is known.
+  // 40,000 spaces. It must stay linear; such a line is refused.
   const started = performance.now();
   assert.equal(npmLifecycle("ignore-scripts=" + " ".repeat(40_000) + "\u2028X\u2028X"), "unknown");
   assert.ok(performance.now() - started < 1_000, "the ignore-scripts setting regex must stay linear");
