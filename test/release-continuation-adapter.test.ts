@@ -900,6 +900,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
   ]);
   const publicationRaces = new Map([
     ["Release appeared after delete", /GitHub Release appeared.*Restored/],
+    ["Release appeared then main moved", /GitHub Release appeared.*Restored/],
     ["draft appeared after delete", /GitHub Release appeared.*Restored/],
     ["npm appeared after delete", /npm version appeared.*Restored/],
     ["Release read failed after delete", /GitHub API refused GET.*Restored/],
@@ -923,6 +924,8 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
     ["PR appeared after delete", /A reference.*Restored/],
     ["pin appeared after delete", /A reference.*Restored/],
     ["main moved after delete", /Main changed.*Restored/],
+    ["main moved between retirement reads", /Main advanced while the orphan tag retirement evidence was read.*was left alone/],
+    ["main unreadable between retirement reads", /Main advanced while the orphan tag retirement evidence was read.*was left alone/],
     ["fork became unreadable after delete", /unreadable for open PR #55.*Restored/],
     ["inventory unavailable after delete", /Unreadable paginated release evidence.*Restored/],
     ["restored ref differs", /restoration could not be verified/],
@@ -977,7 +980,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
       const transport = globalThis.fetch;
       const snapshotBranch = { branch: f.pr.head.ref, head: f.c.headSha };
       const branchHeads = [snapshotBranch];
-      let tagReads = 0, mainReads = 0, dispatchReads = 0, compareReads = 0, pinReads = 0, restores = 0;
+      let tagReads = 0, mainReads = 0, dispatchReads = 0, compareReads = 0, pinReads = 0, restores = 0, retireMainReads = 0;
       const push = join(f.root, "tag-push");
       let recovering = false, recoveryTagReads = 0;
       const interrupted = ["unsettled recovery", "tag recreated during recovery"].includes(scenario);
@@ -987,8 +990,11 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
       const postDelete = ["PR appeared after delete", "pin appeared after delete", "main moved after delete",
         "fork became unreadable after delete", "inventory unavailable after delete", "restored ref differs",
         "restored object is annotated", "restored SHA differs", "restore POST failed"].includes(scenario) || publicationRaces.has(scenario);
+      const staleAfterProbes = ["main moved between retirement reads", "main unreadable between retirement reads"].includes(scenario);
+      const mainAdvancesAfterProbes = staleAfterProbes || scenario === "Release appeared then main moved";
       const planMarker = "<!-- pm-ops-orphan-tag-removal-v1\n";
       const abortMarker = "<!-- pm-ops-orphan-tag-removal-abort-v1\n";
+      const absenceMarker = "<!-- pm-ops-orphan-tag-removal-absent-v1\n";
       if (crash || interrupted) f.control.failWriteAt = 2;
       if (scenario === "unconfirmed delete plan") f.control.ignoreComment = true;
       globalThis.fetch = async (input, init) => {
@@ -1000,7 +1006,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
           if (scenario === "npm read failed after delete") return new Response("{}", { status: 503 });
         }
         if (deleted && !restores && path.endsWith("/releases/tags/" + tag)) {
-          if (scenario === "Release appeared after delete") return Response.json({ tag_name: tag });
+          if (["Release appeared after delete", "Release appeared then main moved"].includes(scenario)) return Response.json({ tag_name: tag });
           if (scenario === "Release read failed after delete") return new Response("{}", { status: 503 });
         }
         if (path.endsWith("/git/refs") && init?.method === "POST") {
@@ -1016,6 +1022,9 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
           }
           if (scenario === "main moved after delete" && deleted && !restores) return Response.json({ object: { sha: prHead } });
           if (scenario === "main unreadable before push" && mainReads === 3) return new Response("{}", { status: 404 });
+          if (mainAdvancesAfterProbes && deleted && !restores && ++retireMainReads === 2) {
+            return scenario === "main unreadable between retirement reads" ? new Response("{}", { status: 404 }) : Response.json({ object: { sha: prHead } });
+          }
         }
         if (path.endsWith("/git/ref/tags/" + tag)) {
           tagReads++;
@@ -1092,6 +1101,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
         if (init?.method && init.method !== "GET") {
           const body = JSON.parse(String(init.body)) as { body?: string };
           if (body.body?.startsWith(planMarker)) assert.equal(attemptedDelete, false, "plan is persisted before deletion");
+          else if (body.body?.startsWith(absenceMarker)) assert.equal(deleted, true, "absence is recorded only after the delete");
           else if (body.body?.startsWith(abortMarker)) assert.equal(attemptedDelete, true, "only an attempted deletion can be aborted");
           else {
             assert.equal(deleted, true, "removal must precede receipt retirement");
@@ -1103,6 +1113,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
       f.state.registry = scenario === "npm";
       const git = join(f.root, "git");
       const mockPush = (status: number) => writeFileSync(git, `#!/bin/sh
+printf 'push\n' >> "$RELEASE_FIXTURE/tag-push-count"
 printf '%s\n' "$@" > "$RELEASE_FIXTURE/tag-push"
 ${status === 1 && definitiveRejections.has(scenario) ? "printf '!\\t:" + ref + "\\t[remote rejected] (ruleset)\\n'" : ""}
 exit ${status}
@@ -1131,7 +1142,7 @@ exit ${status}
       if (scenario === "merge is main") assert.equal(compareReads, 0, "the current main SHA already proves ancestry");
       if (["merge still settling", "missing merge time"].includes(scenario)) assert.equal(dispatchReads, 0, "no later dispatch can prove an unsettled merge");
       if (scenario === "unpinned workflow") assert.equal(pinReads, 3, "a different tag in a workflow does not block retirement");
-      assert.equal(existsSync(push), allowed || postDelete || interrupted || conflicts.has(scenario) || rejected);
+      assert.equal(existsSync(push), allowed || postDelete || interrupted || conflicts.has(scenario) || rejected || staleAfterProbes);
       assert.equal(restores, Number(postDelete));
       if (existsSync(push)) {
         const args = readFileSync(push, "utf8").trimEnd().split("\n");
@@ -1140,6 +1151,8 @@ exit ${status}
       if (allowed) {
         const probe = readFileSync(join(f.root, "output"), "utf8");
         assert.match(probe, new RegExp(`^removed_tag_sha=${sha}$`, "m"));
+        assert.equal(f.state.comments.filter(comment => comment.body.startsWith(absenceMarker)).length, 1,
+          "the confirmed absence is recorded once before the receipt retires");
         const retired = scenario === "crash journal" ? f.state.comments.at(-1)!.body : f.pr.body!;
         assert.ok(retired.includes(`Removed orphan tag ${tag} at ${sha}.`));
         await snapshotFromProbe(probe);
@@ -1168,13 +1181,14 @@ exit ${status}
           assert.match(replay, /^pending=false$/m);
           assert.equal(f.control.writes, writes, "artifact replay must not rewrite a completed receipt");
           assert.equal(f.state.comments.filter(comment => comment.body.startsWith(planMarker)).length, 1, "retry reuses the plan");
+          assert.equal(readFileSync(join(f.root, "tag-push-count"), "utf8"), "push\n", "the crash and its retry must delete the tag exactly once");
           process.env.RETIRE_UNPUBLISHED = "false";
           assert.equal(await probeOutput(f), "pending=false\n", "ordinary reconciliation must not replay the operator artifact");
           assert.equal(f.control.writes, writes);
         }
       } else {
         const aborted = ["rule rejected with intact tag", "replan after verified abort"].includes(scenario) || (postDelete && !scenario.startsWith("restored ") && scenario !== "restore POST failed");
-        const wrotePlan = postDelete || conflicts.has(scenario) || rejected || scenario === "unconfirmed delete plan";
+        const wrotePlan = postDelete || conflicts.has(scenario) || rejected || staleAfterProbes || scenario === "unconfirmed delete plan";
         assert.equal(f.control.writes, interrupted ? 2 : Number(wrotePlan) + Number(aborted));
         assert.doesNotMatch(readFileSync(join(f.root, "output"), "utf8"), /removed_tag/);
         assert.equal(parseCandidateReceipt(f.pr.body)?.artifactId, f.receipt.artifactId);
@@ -1206,10 +1220,50 @@ exit ${status}
           } else if (scenario !== "unconfirmed delete plan") {
             await assert.rejects(runReleaseContinuation("probe"), /orphan tag retirement is pending/);
           }
+          if (interrupted) assert.equal(readFileSync(join(f.root, "tag-push-count"), "utf8"), "push\n", "a recovery must not repeat the tag delete");
         }
       }
     }));
   }
+});
+
+test("#404 a verified manual restore clears the pending removal so ordinary reconciliation can resume", async () => {
+  await withAdapter(async f => {
+    const sha = f.pr.merge_commit_sha!, tag = f.c.tag, ref = "refs/tags/" + tag;
+    const identity = JSON.stringify({ receipt: releaseDigest(JSON.stringify(f.receipt)), tag, sha });
+    const plan = "<!-- pm-ops-orphan-tag-removal-v1\n" + identity + "\n-->";
+    const absence = "<!-- pm-ops-orphan-tag-removal-absent-v1\n" + identity + "\n-->";
+    const abortMarker = "<!-- pm-ops-orphan-tag-removal-abort-v1";
+    // The deleting run recorded its confirmed observation that the exact tag was absent.
+    f.state.comments.push({ user: { login: "github-actions[bot]" }, body: plan });
+    f.state.comments.push({ user: { login: "github-actions[bot]" }, body: absence });
+    process.env.RETIRE_UNPUBLISHED = "true";
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      // The operator recreated the exact lightweight ref at the journaled SHA.
+      if (path.endsWith("/git/ref/tags/" + tag)) return new Response(JSON.stringify({ ref, object: { type: "commit", sha } }), { status: 200 });
+      if (path.includes("/pulls?state=open&per_page")) return Response.json([]);
+      if (path.includes("/contents/.github/workflows?")) return Response.json([]);
+      return transport(input, init);
+    };
+    // An old delivery leaves the plan untouched for a current-main run.
+    process.env.TRIGGER_SHA = "9".repeat(40);
+    const writes = f.control.writes;
+    assert.match(await probeOutput(f), /action=abort-removal\n/);
+    assert.equal(f.control.writes, writes, "an old delivery must not record the abort");
+    assert.equal(f.state.comments.filter(comment => comment.body.startsWith(abortMarker)).length, 0,
+      "the pending removal survives an old delivery");
+    process.env.TRIGGER_SHA = f.e.triggerSha;
+    assert.match(await probeOutput(f), /action=abort-removal\n/);
+    assert.doesNotMatch(readFileSync(join(f.root, "output"), "utf8"), /^pending=false$/m, "the receipt stays active");
+    assert.equal(f.state.comments.filter(comment => comment.body.startsWith(abortMarker)).length, 1, "the run records the abort itself");
+    assert.equal(existsSync(join(f.root, "tag-push")), false, "a verified manual restore is never deleted again");
+    assert.equal(parseCandidateReceipt(f.pr.body ?? "")?.artifactId, f.receipt.artifactId, "the receipt is not retired");
+    process.env.RETIRE_UNPUBLISHED = "false";
+    assert.match(await probeOutput(f), /action=publish\n/);
+    assert.equal(f.state.comments.filter(comment => comment.body === plan).length, 1, "the durable plan record is preserved");
+  });
 });
 
 test("operator retirement refuses a publication journal with an incomplete closing marker", async () => {

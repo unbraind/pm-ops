@@ -170,6 +170,8 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
   orphanTag?: { sha: string; settled: boolean; unreferenced: boolean; unreadablePr?: number };
   /** Exact merge SHA from the authenticated candidate's pre-delete record. */
   pendingTagRemoval?: string;
+  /** Recorded post-delete observation that this plan's exact tag was confirmed absent. */
+  confirmedTagAbsence?: string;
 };
 
 /** Match the ten-minute npm visibility window in the daily publish workflow. */
@@ -181,8 +183,9 @@ function continuationIdentityMatches(c: ReleaseCandidate, e: RetirementEvidence)
     && ownsContinuationPr(e.pr, e.repository, e.defaultBranch) && e.pr.head === c.headSha;
 }
 
-/** The same planning result governs first-time retirement and an interrupted close. */
+/** The same planning result governs first-time retirement, an interrupted close and a restored-tag abort. */
 export type RetirementDecision = { kind: "retire"; removeTag?: { tag: string; sha: string }; recoveredTag?: { tag: string; sha: string } }
+  | { kind: "abort-removal" }
   | { kind: "resume-close" | "no-op" } | { kind: "refuse"; reason: string };
 
 /** Read the first matching row. An already-closed retired PR needs no publication check or write. */
@@ -203,6 +206,7 @@ export function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEv
     [e.releaseSha !== null, { kind: "refuse", reason: "Operator retirement refused because a GitHub Release exists. Reconcile the existing release." }],
     [deletion && orphan.unreadablePr !== undefined, { kind: "refuse",
       reason: "Operator retirement refused because the workflow inventory for open PR #" + orphan?.unreadablePr + " is unreadable. Verify its tag references before retrying." }],
+    [deletion && e.pendingTagRemoval === orphan.sha && e.confirmedTagAbsence === orphan.sha, { kind: "abort-removal" }],
     [deletion && orphan.unreferenced, { kind: "retire", removeTag: orphan && { tag: c.tag, sha: orphan.sha } }],
     [eligible && e.tagSha === null && e.pendingTagRemoval === orphan.sha,
       { kind: "retire", recoveredTag: orphan && { tag: c.tag, sha: orphan.sha } }],

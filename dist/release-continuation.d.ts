@@ -113,10 +113,12 @@ export type RetirementEvidence = Pick<ContinuationEvidence, "repository" | "defa
     };
     /** Exact merge SHA from the authenticated candidate's pre-delete record. */
     pendingTagRemoval?: string;
+    /** Recorded post-delete observation that this plan's exact tag was confirmed absent. */
+    confirmedTagAbsence?: string;
 };
 /** Match the ten-minute npm visibility window in the daily publish workflow. */
 export declare const publicationSettleMs: number;
-/** The same planning result governs first-time retirement and an interrupted close. */
+/** The same planning result governs first-time retirement, an interrupted close and a restored-tag abort. */
 export type RetirementDecision = {
     kind: "retire";
     removeTag?: {
@@ -127,6 +129,8 @@ export type RetirementDecision = {
         tag: string;
         sha: string;
     };
+} | {
+    kind: "abort-removal";
 } | {
     kind: "resume-close" | "no-op";
 } | {

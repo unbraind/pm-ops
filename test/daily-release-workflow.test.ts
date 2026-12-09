@@ -641,7 +641,7 @@ test("continuation workflow gates use explicit action allowlists", () => {
   // Exhaust the runtime's action type, plus the missing output from a no-receipt probe.
   const auditDecisions = {
     "": true, pending: true, refresh: true, "wait-refresh": true, publish: true,
-    recover: true, complete: true, stranded: true, retire: true, occupied: true, "resume-close": true, resume: false, "no-op": false,
+    recover: true, complete: true, stranded: true, retire: true, occupied: true, "resume-close": true, "abort-removal": true, resume: false, "no-op": false,
   } satisfies Record<Action, boolean>;
   const verified = "steps.continue.outputs.action";
   const probed = "needs.reconcile.outputs.action";

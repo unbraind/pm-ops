@@ -2107,7 +2107,7 @@ jobs:
     # No receipt leaves action empty. The audit still runs on ordinary no-release days.
     if: >-
       !cancelled() && inputs.audit-script != ''
-      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied","resume-close"]'), needs.reconcile.outputs.action)
+      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied","resume-close","abort-removal"]'), needs.reconcile.outputs.action)
       && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success')
       && (!inputs.reconcile-only || needs.release.result == 'success')
     runs-on: ubuntu-latest

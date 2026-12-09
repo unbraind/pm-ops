@@ -150,6 +150,35 @@ test("#400 2026-12-07 deadlock: changed workflow refuses reconcile while retirem
     { kind: "retire", removeTag: { tag: c.tag, sha } });
 });
 
+test("#404 a manual restore aborts its pending removal only after a confirmed delete", () => {
+  const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
+  const orphanTag = { sha, settled: true, unreferenced: true };
+  const restored = { ...e, retireUnpublished: true, tagSha: sha, orphanTag, pendingTagRemoval: sha, confirmedTagAbsence: sha };
+  // (a) confirmed absence recorded, then the tag is back at the journaled SHA.
+  assert.deepEqual(decideUnpublishedRetirement(c, restored), { kind: "abort-removal" });
+  for (const change of [
+    // (d) a confirmed restore with publication evidence never aborts.
+    { releaseSha: sha }, { registry: "present" as const },
+    // An unreadable fork inventory still refuses before the abort.
+    { orphanTag: { ...orphanTag, unreadablePr: 55 } },
+    // The plan or its confirmation must name this exact merge.
+    { pendingTagRemoval: c.headSha }, { confirmedTagAbsence: c.headSha },
+    // The dispatch settle window still applies to the restored merge.
+    { orphanTag: { ...orphanTag, settled: false } },
+  ]) assert.notEqual(decideUnpublishedRetirement(c, { ...restored, ...change }).kind, "abort-removal");
+  // (b) a delete whose outcome was never confirmed leaves a present tag ambiguous: no abort, the ordinary retry path.
+  assert.deepEqual(decideUnpublishedRetirement(c, { ...restored, confirmedTagAbsence: undefined }),
+    { kind: "retire", removeTag: { tag: c.tag, sha } });
+  assert.deepEqual(decideUnpublishedRetirement(c, { ...restored, pendingTagRemoval: undefined, confirmedTagAbsence: undefined }),
+    { kind: "retire", removeTag: { tag: c.tag, sha } });
+  // (c) a confirmed absence with the tag back at a different SHA refuses as today.
+  for (const foreign of [c.headSha, "3".repeat(40)]) {
+    const decision = decideUnpublishedRetirement(c, { ...restored, tagSha: foreign, orphanTag: undefined });
+    assert.equal(decision.kind, "refuse");
+    if (decision.kind === "refuse") assert.match(decision.reason, /Git tag exists/);
+  }
+});
+
 test("#400 orphan retirement still requires a settled attempt, unused tag and active exact merge", () => {
   const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
   const orphanTag = { sha, settled: true, unreferenced: true };

@@ -105,6 +105,7 @@ export function decideUnpublishedRetirement(c, e) {
         [e.releaseSha !== null, { kind: "refuse", reason: "Operator retirement refused because a GitHub Release exists. Reconcile the existing release." }],
         [deletion && orphan.unreadablePr !== undefined, { kind: "refuse",
                 reason: "Operator retirement refused because the workflow inventory for open PR #" + orphan?.unreadablePr + " is unreadable. Verify its tag references before retrying." }],
+        [deletion && e.pendingTagRemoval === orphan.sha && e.confirmedTagAbsence === orphan.sha, { kind: "abort-removal" }],
         [deletion && orphan.unreferenced, { kind: "retire", removeTag: orphan && { tag: c.tag, sha: orphan.sha } }],
         [eligible && e.tagSha === null && e.pendingTagRemoval === orphan.sha,
             { kind: "retire", recoveredTag: orphan && { tag: c.tag, sha: orphan.sha } }],
