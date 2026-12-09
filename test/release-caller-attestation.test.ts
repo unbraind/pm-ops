@@ -8,7 +8,7 @@ import test from "node:test";
 import { auditPublishAttestation, verify, report } from "../attestation.ts";
 
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
-import { replaceFixtureOnce } from "./fixture-contracts.ts";
+import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 
 const { releasedSha, canonical, caller, api } = releaseCallerFixture();
 const file = ".github/workflows/release.yml";
@@ -122,4 +122,13 @@ test("a delegation with an accepted legacy shape appends the unavailable-capabil
   } finally {
     api.setTags(canonical);
   }
+});
+
+test("a bare main-only legacy caller is recognized as the canonical publish delegation", () => {
+  const text = withCallerInput(caller, "release-enabled", "${{ github.ref == 'refs/heads/main' }}");
+  const result = auditPublishAttestation([{ file, text }]);
+  assert.deepEqual(result.recognition, { kind: "recognized", count: 1 });
+  assert.deepEqual(result.failures, []);
+  assert.match(result.notes[0], /canonical release delegation/);
+  assert.match(result.notes[0], /tag continuation is disabled for this caller/);
 });

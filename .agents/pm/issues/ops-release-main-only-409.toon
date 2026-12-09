@@ -1,0 +1,35 @@
+id: ops-release-main-only-409
+title: Accept the bare main-only release guard on legacy pins
+description: "Canonical callers with a main-only release-enabled guard are misclassified, so their attestation has no recognized publish delegation."
+type: Issue
+status: in_progress
+priority: 1
+tags[1]: "gh:unbraind/pm-ops#409"
+created_at: "2026-12-09T09:21:40.765Z"
+updated_at: "2026-12-09T09:45:39.705Z"
+author: codex-sol
+acceptance_criteria: "Accept exactly the main-only ref check with zero, one, or both optional checks, without duplicates or another ref check. Preserve strict runtime refusal."
+repro_steps: Inspect a canonical SHA-pinned release caller using only the exact main ref expression in release-enabled.
+expected_result: Caller verifies with a tag-continuation note and is recognized by attestation.
+actual_result: Caller is refused for omitting both optional checks and attestation reports an empty scan.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-changelog-draft-unreleased,related,"2026-12-09T09:27:34.439Z",codex-sol,"cli:update:dep",detected
+comments[6]{created_at,author,text}:
+  "2026-12-09T09:21:44.529Z",codex-sol,"Read #409, #395, and the resolved Sourcery bare-gate thread on #398. Omission and true already pass the static grammar, so the exact main ref alone is narrower. Keep static inspection separate from runtime dispatch: PM Linear currently uses a continuation-capable callee but has a non-strict caller contract. No runtime handoff change."
+  "2026-12-09T09:23:56.791Z",codex-sol,"Revert proof: restoring only release-continuation.ts to main with the new tests in place caused all six caller subtests and the independent attestation test to fail. The three newly accepted forms were refused, both mixed-ref rows got the obsolete both-checks diagnostic, and the duplicate row still rejected the duplicate but failed its otherwise-valid deduplicated control. Attestation recognized no publisher on revert. The fixed source was restored before rerunning."
+  "2026-12-09T09:26:19.388Z",codex-sol,"Restored-source gates: the linked caller, attestation and handoff suite passed 467 tests with no failures or skips. Typecheck, test typecheck, lint, duplication (0%) and docstrings passed. Actionlint passed after excluding only existing unsupported concurrency.queue and job.workflow_sha/workflow_ref diagnostics in the unchanged workflow."
+  "2026-12-09T09:26:22.323Z",codex-sol,"Read-only fleet proof: fetched the main release.yml via gh api and ran the built inspectReleaseCaller. pm-case (blob 23ac05fb82fdf78e6451b467dc0c7590eec0b392, v2026.11.27), pm-web (3c49bbb790b516dbf68660bf1153e8de4d7dacdb, v2026.11.27), and pm-linear (319199701327a63f6d8c219c3698dd8e2bb4a4bf, v2026.12.04) all verified without errors and reported the tag-continuation note. No clone, workflow change, dispatch or publish."
+  "2026-12-09T09:27:36.458Z",codex-sol,"The pinned generator can render a draft from this item with explicit in_progress selection. The repository changelog command and byte-parity check use done-role selection, so the draft does not go in the tracked changelog while this item remains in progress. This is the existing ops-changelog-draft-unreleased follow-up. Keep the generated draft in the PR and do not close this item or hand-edit the changelog."
+  "2026-12-09T09:45:38.463Z",codex-sol,"One complete npm run coverage on Node 26.13.0 and npm 11.21.0 passed: 3595 tests total, 3593 passed, zero failed, two opt-in skips, and 100% statements, branches, functions and lines across all 60 measured source files. A launcher preflight aborted before starting the suite and produced no counters. The checked-in dist artifacts were rebuilt with npm run build."
+files[6]{path,scope}:
+  dist/release-continuation.d.ts.map,project
+  dist/release-continuation.js,project
+  dist/release-continuation.js.map,project
+  release-continuation.ts,project
+  test/release-caller-attestation.test.ts,project
+  test/release-caller.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-caller.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts,project,600,codex-sol,"2026-12-09T09:23:59.354Z",local_mutation,fix/legacy-main-only-guard-409
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+body: ""

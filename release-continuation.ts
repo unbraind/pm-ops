@@ -225,10 +225,13 @@ export function decideUnpublishedRetirement(c: ReleaseCandidate, e: RetirementEv
   return rows.find(([matches]) => matches)![1];
 }
 
+/** The ref guard that admits both main and continuation tag dispatches. */
+const mainOrReleaseTagGateForm = /^\(\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(\s*github\.ref\s*,\s*'refs\/tags\/v'\s*\)\s*\)$/;
+
 const publicationGateForms = [
   /^github\.repository\s*==\s*'[\w.-]+\/[\w.-]+'$/,
   /^vars\.PM_RELEASE_APPROVED\s*==\s*'true'$/,
-  /^\(\s*github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(\s*github\.ref\s*,\s*'refs\/tags\/v'\s*\)\s*\)$/,
+  mainOrReleaseTagGateForm,
 ];
 
 /** The fail-safe main-only guard a callee runs when no tag dispatch can reach publication. */
@@ -237,7 +240,7 @@ const mainOnlyGateForm = /^github\.ref\s*==\s*'refs\/heads\/main'$/;
 const publicationGateGrammar = "omit release-enabled, set it to true, or use ${{ ... }} with any of "
   + "github.repository == 'OWNER/REPO', vars.PM_RELEASE_APPROVED == 'true', and "
   + "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')), joined by && with each check used at most once; "
-  + "the static checker also accepts the exact main-only ref check with both repository and approval-variable checks";
+  + "for static inspection, the exact main-only ref check is also accepted alone or with either or both optional checks, but not with another ref check";
 
 /** Structured verdict on one release-enabled gate value. */
 interface PublicationGateOperand {
@@ -274,8 +277,8 @@ function invalidPublicationGateOperand(enabled: unknown, strict: boolean): Publi
     }
     return { invalid: operand, mainOnly };
   }
-  if (mainOnly && !(seen.size === 2 && seen.has(publicationGateForms[0]) && seen.has(publicationGateForms[1]))) {
-    return { invalid: "main-only requires both repository and approval-variable checks and no other ref check", mainOnly };
+  if (mainOnly && seen.has(mainOrReleaseTagGateForm)) {
+    return { invalid: "main-only cannot be combined with another ref check", mainOnly };
   }
   return { mainOnly };
 }
