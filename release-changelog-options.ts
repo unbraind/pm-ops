@@ -254,9 +254,10 @@ export function npmLifecycle(
   // too and a later override is never folded into, or dropped with, the line before it.
   for (const line of projectConfig?.split(/[\r\n]+/) ?? []) {
     if (/^\s*\[[^\]]*\]\s*$/.test(line)) break;
-    // The value is trimmed below, so `=` is followed by `([\s\S]*)` directly: a `\s*` there
-    // would overlap the value and backtrack quadratically on a long run of spaces.
-    const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=([\s\S]*)|[;#][\s\S]*)?$/.exec(line);
+    // Like npm's `=(.*)`, the value stops at U+2028/U+2029, so a line npm ignores is ignored
+    // here too. The value is trimmed below, so no `\s*` precedes it: one would overlap `.*`
+    // and backtrack quadratically on a long run of spaces.
+    const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=(.*)|[;#].*)?$/.exec(line);
     if (!entry) continue;
     const raw = entry[3]?.trim();
     const literal = raw?.replace(/^(["'])(true|false)\1$|^(true|false)\s*(?:[;#].*)?$/, "$2$3");
