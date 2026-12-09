@@ -2,16 +2,19 @@ id: ops-renderer-dependency-updates-412
 title: Accept pm-changelog's --dependency-updates switch in custom release renderers
 description: The release planner mistakes a pm-changelog boolean switch for an option with an unproven operand. Recognize it without accepting unrelated switches.
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[2]: "area:release","gh:unbraind/pm-ops#412"
 created_at: "2026-12-09T12:09:34.291Z"
-updated_at: "2026-12-09T12:59:35.016Z"
+updated_at: "2026-12-09T13:44:03.803Z"
+closed_at: "2026-12-09T13:44:03.790Z"
+completed_at: "2026-12-09T13:44:03.790Z"
 author: codex-sol
 acceptance_criteria: "Accept the switch last, before --include-empty, and before --. Keep refusing --staged and missing known value operands."
-repro_steps: Plan a custom renderer ending in --include-empty --dependency-updates.
-expected_result: The hook is accepted and its existing arguments are preserved.
-actual_result: Planning refuses with Ambiguous custom renderer operand for --dependency-updates.
+repro_steps: "Run the pinned pm-ops planner (includeEmptyCustomHook) on a custom renderer hook that ends with --dependency-updates or puts it before --include-empty or --, such as pm-review changelog hooks before pm-review#135. It threw Ambiguous custom renderer operand for --dependency-updates, and the daily release preparation failed."
+resolution: Implemented and merged in #413 (1012683).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #413 as 1012683; checks successful at head 19e6894: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   ops-changelog-draft-unreleased,related,"2026-12-09T12:12:03.560Z",codex-sol,"cli:update:dep",detected
 comments[6]{created_at,author,text}:
@@ -31,4 +34,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/changelog-sections.test.ts test/verify-release-changelog-date.test.ts test/release-workflow.test.ts test/daily-release-workflow.test.ts,project,codex-sol,"2026-12-09T12:10:24.963Z",local_mutation,fix/renderer-dependency-updates-412
 docs[1]{path,scope}:
   CHANGELOG.md,project
+close_reason: "Delivered by #413 \"Accept pm-changelog's --dependency-updates switch in custom release renderers (fixes #412)\" (merged as 1012683). Checks successful at the PR head 19e6894: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 body: ""
