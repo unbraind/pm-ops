@@ -6,13 +6,13 @@ status: closed
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#409"
 created_at: "2026-12-09T09:21:40.765Z"
-updated_at: "2026-12-09T10:16:38.519Z"
+updated_at: "2026-12-09T10:57:22.121Z"
 closed_at: "2026-12-09T10:16:38.509Z"
 completed_at: "2026-12-09T10:16:38.509Z"
 author: codex-sol
 acceptance_criteria: "Accept exactly the main-only ref check with zero, one, or both optional checks, without duplicates or another ref check. Preserve strict runtime refusal."
 repro_steps: "1. Take a fleet caller whose release-enabled guard is the bare main-only check (pm-web, pm-linear) or main-only plus the approval variable (pm-case), pinned to a legacy callee. 2. Bump its pm-toolchain to pm-ops 2026.12.9 and run npm run verify:release-publish-attestation or the workflow test. 3. inspectReleaseCaller refuses with 'main-only requires both repository and approval-variable checks', so the canonical delegation is not recognized and the scan reports no npm publish invocation (pm-ops#409)."
-resolution: Implemented and merged in #410 (639035d).
+resolution: "Fixed in #410: on legacy pins invalidPublicationGateOperand accepts the exact main-only guard alone or with either or both of the repository and approval-variable checks; it still refuses main-only combined with the main-or-release-tag guard or any other ref check, duplicated operands, and main-only on strict pins. Table rows and an attestation test fail on revert. The orchestrator verified that the built checker accepts all 34 fleet release callers on main and that pm-case's workflow test passes with the change."
 expected_result: The change described by this item is on main.
 actual_result: "Merged in #410 as 639035d; checks successful at head 31af589: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
