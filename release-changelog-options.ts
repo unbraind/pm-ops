@@ -250,11 +250,13 @@ export function npmLifecycle(
   if (settings.length > 0) return settings.every(setting => setting === settings[0]) ? settings[0] : "unknown";
 
   let setting: NpmLifecycle = "unknown";
-  for (const line of projectConfig?.split(/\r?\n/) ?? []) {
+  // Split lines exactly as npm's ini parser does (/[\r\n]+/), so a lone CR ends a line here
+  // too and a later override is never folded into, or dropped with, the line before it.
+  for (const line of projectConfig?.split(/[\r\n]+/) ?? []) {
     if (/^\s*\[[^\]]*\]\s*$/.test(line)) break;
-    // The value is trimmed below, so `=` is followed by `(.*)` directly: a `\s*` there would
-    // overlap `.*` and backtrack quadratically on a long run of spaces before a stray CR.
-    const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=(.*)|[;#].*)?$/.exec(line);
+    // The value is trimmed below, so `=` is followed by `([\s\S]*)` directly: a `\s*` there
+    // would overlap the value and backtrack quadratically on a long run of spaces.
+    const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=([\s\S]*)|[;#][\s\S]*)?$/.exec(line);
     if (!entry) continue;
     const raw = entry[3]?.trim();
     const literal = raw?.replace(/^(["'])(true|false)\1$|^(true|false)\s*(?:[;#].*)?$/, "$2$3");

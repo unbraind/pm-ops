@@ -106,6 +106,17 @@ export declare function resolveGenerator(root: string): {
  */
 export declare function generateHeading(bin: string, args: string[], cwd: string): HeadingResult;
 /**
+ * List the tracked release sources the verifier audits.
+ *
+ * `-z` keeps Git from quoting unusual names (for example `édition.yml` becomes
+ * `"\303\251dition.yml"`), which would otherwise miss `existsSync` and drop the file
+ * from the audit without a word.
+ *
+ * @param root - Repository root to list.
+ * @returns Repository-relative paths that exist in the working tree.
+ */
+export declare function trackedReleaseFiles(root: string): string[];
+/**
  * Run both halves of the verifier against a real checkout.
  *
  * @param root - Repository root to verify.

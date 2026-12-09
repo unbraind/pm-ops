@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import {
   report,
   resolveGenerator,
   verify,
+  trackedReleaseFiles,
 } from "../scripts/verify-release-changelog-date.ts";
 import * as published from "pm-ops/release-changelog-date";
 import { joinContinuations } from "../scripts/shell-command-scan.ts";
@@ -841,6 +843,26 @@ test("Round HG cat pipelines are workflow forms and refused in configured packag
   assert.deepEqual(auditInvocations([{ file: ".github/workflows/release.yml", text: workflowRun(body) }]).failures, []);
   assert.match(auditInvocations([pkg(body)]).failures[0] ?? "", /release_hook_unsupported_construct: cat in hook "release:notes".*script file/);
   assert.deepEqual(auditInvocations([pkg(FLAGGED + "|head")]).failures, []);
+});
+
+test("#415 tracked release files keep names Git would quote", () => {
+  // Without -z, git ls-files prints "\303\251dition.yml" in quotes, the quoted name misses
+  // existsSync, and the workflow silently leaves the audit.
+  const root = mkdtempSync(join(tmpdir(), "verify-tracked-"));
+  try {
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    for (const name of ["release.yml", "édition.yml", "with space.yaml"]) {
+      writeFileSync(join(root, ".github/workflows", name), workflowRun(FLAGGED));
+    }
+    writeFileSync(join(root, "package.json"), "{}");
+    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    execFileSync("git", ["add", "--", "."], { cwd: root });
+    assert.deepEqual(trackedReleaseFiles(root).sort(), [
+      ".github/workflows/release.yml", ".github/workflows/with space.yaml", ".github/workflows/édition.yml", "package.json",
+    ].sort());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("#415 the published export exposes the verifier contract consumers call", () => {

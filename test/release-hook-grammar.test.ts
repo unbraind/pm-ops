@@ -373,6 +373,9 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     ["ignore-scripts=true", {}, false],
     ["fund=false\n# project preference\nignore-scripts=false", {}, true],
     ["ignore-scripts=true\r\n'ignore-scripts' = 'false'", {}, true],
+    // npm's ini parser splits on /[\r\n]+/, so a lone CR starts a new line and the last
+    // override wins; it must not be folded into, or dropped with, the line before it.
+    ["ignore-scripts=true\nignore-scripts=\rignore-scripts=false", {}, true],
     ["ignore-scripts=false # comment\n[section]\nignore-scripts=true", {}, true],
     ["ignore-scripts", {}, false],
     ["# ignored\nignore-scripts=true", { npm_config_ignore_scripts: "false" }, true],
@@ -389,11 +392,11 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     assert.equal(rewritten.has("posttarget"), enabled);
     assert.doesNotThrow(() => assertReleaseHookHeadingDate(rewritten, ["hook"], day, undefined, lifecycle));
   }
-  // A long run of spaces before a stray CR once made the setting regex backtrack quadratically
-  // (about 8 s for 40,000 spaces). It must stay linear; npm reads a lone CR as a line break,
-  // so such a line yields no literal setting.
+  // A long run of spaces before a character `.` cannot match (here U+2028, which npm keeps
+  // inside a line) once made the setting regex backtrack quadratically: about 8 s for
+  // 40,000 spaces. It must stay linear, and the non-literal value stays "unknown".
   const started = performance.now();
-  assert.equal(npmLifecycle("ignore-scripts=" + " ".repeat(40_000) + "\rX\rX"), "unknown");
+  assert.equal(npmLifecycle("ignore-scripts=" + " ".repeat(40_000) + "\u2028X\u2028X"), "unknown");
   assert.ok(performance.now() - started < 1_000, "the ignore-scripts setting regex must stay linear");
   for (const lifecycle of [
     npmLifecycle(undefined), npmLifecycle("fund=false\n# no lifecycle policy"), npmLifecycle("ignore-scripts = ${EXTERNAL}"),

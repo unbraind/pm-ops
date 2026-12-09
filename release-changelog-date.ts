@@ -420,6 +420,26 @@ export function generateHeading(bin: string, args: string[], cwd: string): Headi
 }
 
 /**
+ * List the tracked release sources the verifier audits.
+ *
+ * `-z` keeps Git from quoting unusual names (for example `édition.yml` becomes
+ * `"\303\251dition.yml"`), which would otherwise miss `existsSync` and drop the file
+ * from the audit without a word.
+ *
+ * @param root - Repository root to list.
+ * @returns Repository-relative paths that exist in the working tree.
+ */
+export function trackedReleaseFiles(root: string): string[] {
+  return execFileSync(
+    "git",
+    ["ls-files", "-z", "--", "package.json", ".npmrc", ".github/workflows/*.yml", ".github/workflows/*.yaml"],
+    { cwd: root, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
+  )
+    .split("\0")
+    .filter((file) => file.length > 0 && existsSync(resolve(root, file)));
+}
+
+/**
  * Run both halves of the verifier against a real checkout.
  *
  * @param root - Repository root to verify.
@@ -427,14 +447,7 @@ export function generateHeading(bin: string, args: string[], cwd: string): Headi
  * @returns Failures and notes from both halves.
  */
 export function verify(root: string, today: string): VerifierResult {
-  const tracked = execFileSync(
-    "git",
-    ["ls-files", "--", "package.json", ".npmrc", ".github/workflows/*.yml", ".github/workflows/*.yaml"],
-    { cwd: root, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
-  )
-    .trimEnd()
-    .split("\n")
-    .filter((file) => file.length > 0 && existsSync(resolve(root, file)));
+  const tracked = trackedReleaseFiles(root);
   const sources = tracked.map((file) => ({ file, text: readRegularText(resolve(root, file)) }));
   const statics = auditInvocations(sources);
 
