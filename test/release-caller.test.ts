@@ -498,22 +498,35 @@ test("dispatch syntax is checked before any legacy allowance", () => {
   }
 });
 
-test("a main-only guard must keep both approval clauses on every caller path", () => {
+test("static callers accept main-only with optional approval checks but no other ref check or duplicates", async t => {
   const tagGate = "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))";
   const modern = caller.replace(releasedSha, "dc317700e79eaf4865b98588a6004a6dd8395544").replace("v2026.10.21", "v2026.12.04");
   const tags = { ...canonical, "v2026.12.04": "dc317700e79eaf4865b98588a6004a6dd8395544" };
-  for (const pin of [caller.replace("      publication-commit:", "      other-input:"), modern, withCallerInput(modern, "npm-publish", false)]) {
-    for (const [parts, allowed] of [
-      [[mainGuard], false], [[mainGuard, approvalGuard], false],
-      [[repositoryGuard, mainGuard], false], [[repositoryGuard, tagGate, mainGuard], false],
-      [[repositoryGuard, approvalGuard, tagGate, mainGuard], false],
-      [[repositoryGuard, mainGuard, approvalGuard], true],
-    ] as const) {
-      const source = withCallerInput(pin, "release-enabled", "${{ " + parts.join(" && ") + " }}");
-      const result = inspectReleaseCaller(source, () => tags);
-      assert.equal(result.status, allowed ? "verified" : "refused", parts.join(" && "));
-      if (!allowed) assert.match(result.errors.join("\n"), /main-only requires both repository and approval-variable checks/);
-    }
+  const pins = [caller.replace("      publication-commit:", "      other-input:"), modern, withCallerInput(modern, "npm-publish", false)];
+  const mixedRef = "main-only cannot be combined with another ref check";
+  for (const [name, parts, invalid] of [
+    ["bare main-only", [mainGuard], undefined],
+    ["main-only with approval", [mainGuard, approvalGuard], undefined],
+    ["main-only with repository", [repositoryGuard, mainGuard], undefined],
+    ["mixed ref guards with repository", [repositoryGuard, tagGate, mainGuard], mixedRef],
+    ["mixed ref guards with both checks", [repositoryGuard, approvalGuard, tagGate, mainGuard], mixedRef],
+    ["duplicate approval on main-only", [mainGuard, approvalGuard, approvalGuard], approvalGuard],
+  ] as const) {
+    await t.test(name, () => {
+      for (const pin of pins) {
+        const inspect = (operands: readonly string[]) => {
+          const source = withCallerInput(pin, "release-enabled", "${{ " + operands.join(" && ") + " }}");
+          return inspectReleaseCaller(source, () => tags);
+        };
+        const result = inspect(parts);
+        assert.equal(result.status, invalid === undefined ? "verified" : "refused");
+        if (invalid === undefined) assert.match(result.notes?.join("\n") ?? "", mainOnly);
+        else assert.ok(result.errors.some(error => error.includes("release-enabled rejects operand " + JSON.stringify(invalid))), result.errors.join("\n"));
+        // Removing the extra copy must be enough to verify this otherwise valid guard.
+        const uniqueParts = [...new Set<string>(parts)];
+        if (uniqueParts.length !== parts.length) assert.equal(inspect(uniqueParts).status, "verified");
+      }
+    });
   }
 });
 
