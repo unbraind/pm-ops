@@ -2,16 +2,19 @@ id: ops-release-main-only-409
 title: Accept the bare main-only release guard on legacy pins
 description: "Canonical callers with a main-only release-enabled guard are misclassified, so their attestation has no recognized publish delegation."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#409"
 created_at: "2026-12-09T09:21:40.765Z"
-updated_at: "2026-12-09T09:45:39.705Z"
+updated_at: "2026-12-09T10:16:38.519Z"
+closed_at: "2026-12-09T10:16:38.509Z"
+completed_at: "2026-12-09T10:16:38.509Z"
 author: codex-sol
 acceptance_criteria: "Accept exactly the main-only ref check with zero, one, or both optional checks, without duplicates or another ref check. Preserve strict runtime refusal."
-repro_steps: Inspect a canonical SHA-pinned release caller using only the exact main ref expression in release-enabled.
-expected_result: Caller verifies with a tag-continuation note and is recognized by attestation.
-actual_result: Caller is refused for omitting both optional checks and attestation reports an empty scan.
+repro_steps: "1. Take a fleet caller whose release-enabled guard is the bare main-only check (pm-web, pm-linear) or main-only plus the approval variable (pm-case), pinned to a legacy callee. 2. Bump its pm-toolchain to pm-ops 2026.12.9 and run npm run verify:release-publish-attestation or the workflow test. 3. inspectReleaseCaller refuses with 'main-only requires both repository and approval-variable checks', so the canonical delegation is not recognized and the scan reports no npm publish invocation (pm-ops#409)."
+resolution: Implemented and merged in #410 (639035d).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #410 as 639035d; checks successful at head 31af589: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   ops-changelog-draft-unreleased,related,"2026-12-09T09:27:34.439Z",codex-sol,"cli:update:dep",detected
 comments[6]{created_at,author,text}:
@@ -32,4 +35,5 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/release-caller.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts,project,600,codex-sol,"2026-12-09T09:23:59.354Z",local_mutation,fix/legacy-main-only-guard-409
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #410 \"Accept the bare main-only release guard on legacy pins (fixes #409)\" (merged as 639035d). Checks successful at the PR head 31af589: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 body: ""
