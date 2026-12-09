@@ -500,7 +500,7 @@ function completedCandidateBody(receipt: CandidateReceipt, pr: RestPr): string {
 const stagedPushLeaseMs = 24 * 60 * 60_000;
 
 type PushLease = "none" | "in-flight" | "expired-unverified" | "expired-verified";
-type ContinuationAction = ReturnType<typeof decideReleaseContinuation> | "wait-refresh" | "resume-close" | "no-op";
+type ContinuationAction = ReturnType<typeof decideReleaseContinuation> | "wait-refresh" | "resume-close" | "no-op" | "abort-removal";
 
 /** Authenticated PR and preparation facts used for release admission and retirement. */
 export interface ReceiptTransitionFacts {
@@ -1626,10 +1626,11 @@ async function removeRetirementTag(tag: RemovedReleaseTag, receipt: CandidateRec
   throw new Error("Orphan tag deletion outcome is unverified. Inspect the exact ref and pending removal record before retrying.", { cause: push.error });
 }
 
-/** Confirm live absence, or compensate a successful or recovered deletion whose safety evidence no longer holds. */
+/** Confirm live absence with bracketed main reads, or compensate a deletion whose safety evidence no longer holds. */
 async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, receipt: CandidateReceipt, pr: RestPr, trigger: string, api: ReleaseApi): Promise<void> {
   const c = receipt.candidate, repository = c.repository, repo = "repos/" + repository;
   let unsafe: { cause: unknown } | undefined;
+  let mainConfirmed = false;
   try {
     const references = await releaseTagReferenced(repo, tag.tag, trigger, api);
     if (references !== false) {
@@ -1638,6 +1639,7 @@ async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, receipt: Cand
     }
     const main = await api(repo + "/git/ref/heads/main") as { object?: { sha: string } } | null;
     if (main?.object?.sha !== trigger) throw new Error("Main changed or became unreadable during orphan tag retirement");
+    mainConfirmed = true;
     if (await retirementReleaseAtTag(repo, tag.tag, api) !== null || await retirementReleaseInventory(repo, tag.tag, api) !== null) {
       throw new Error("A GitHub Release appeared during orphan tag retirement");
     }
@@ -1649,6 +1651,10 @@ async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, receipt: Cand
   // Do this outside the checks above so a conflicting or unreadable ref is never passed to restoration.
   if (await readExactReleaseTag(api, repository, tag.tag) !== null) {
     throw new Error(`Tag ref ${ref} exists after the orphan tag delete. It was left untouched. Inspect the ref and pending removal record before retrying.`);
+  }
+  // A main advance between the bracketing reads makes every gathered safety probe stale evidence.
+  if (mainConfirmed && (await api(repo + "/git/ref/heads/main") as { object?: { sha: string } } | null)?.object?.sha !== trigger) {
+    throw new Error(`Main advanced while the orphan tag retirement evidence was read. The pending removal record stays and ${ref} was left alone. Retry retirement on current main.`);
   }
   if (!unsafe) return;
   const { cause } = unsafe;
@@ -2075,6 +2081,11 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     }
   }
   let retired = false;
+  if (result.action === "abort-removal" && mode === "probe") {
+    // A verified manual restore resolves the outstanding plan; the receipt stays active for ordinary reconciliation.
+    await abortRetirementTagRemoval(live, receipt, githubApi);
+    process.stdout.write(`::notice::Release PR #${live.number}: ${receipt.candidate.tag} is verified back at its recorded merge, so the pending orphan tag removal was aborted. Reconcile publication on current main.\n`);
+  }
   if (["stranded", "retire", "occupied", "resume-close"].includes(result.action) && mode === "probe") {
     if (options.triggerSha === result.mainSha) {
       const checkedAt = Date.parse(options.now);

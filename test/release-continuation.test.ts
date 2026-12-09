@@ -150,6 +150,22 @@ test("#400 2026-12-07 deadlock: changed workflow refuses reconcile while retirem
     { kind: "retire", removeTag: { tag: c.tag, sha } });
 });
 
+test("#404 a verified manual restore of a pending removal is aborted instead of deleted again", () => {
+  const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
+  const orphanTag = { sha, settled: true, unreferenced: true };
+  const restored = { ...e, retireUnpublished: true, tagSha: sha, orphanTag, pendingTagRemoval: sha };
+  assert.deepEqual(decideUnpublishedRetirement(c, restored), { kind: "abort-removal" });
+  for (const change of [{ pendingTagRemoval: undefined }, { pendingTagRemoval: c.headSha },
+    { pendingTagRemoval: sha, releaseSha: sha }, { pendingTagRemoval: sha, registry: "present" as const },
+    { pendingTagRemoval: sha, orphanTag: { ...orphanTag, settled: false } },
+    { pendingTagRemoval: sha, orphanTag: { ...orphanTag, unreadablePr: 55 } }]) {
+    assert.notEqual(decideUnpublishedRetirement(c, { ...restored, ...change }).kind, "abort-removal");
+  }
+  // Without the outstanding plan the same restored-tag evidence still plans the ordinary delete.
+  assert.deepEqual(decideUnpublishedRetirement(c, { ...restored, pendingTagRemoval: undefined }),
+    { kind: "retire", removeTag: { tag: c.tag, sha } });
+});
+
 test("#400 orphan retirement still requires a settled attempt, unused tag and active exact merge", () => {
   const c = candidateFixture(), e = evidenceFixture(), sha = e.pr.mergedSha!;
   const orphanTag = { sha, settled: true, unreferenced: true };
