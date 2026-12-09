@@ -6,13 +6,13 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#400","github_author:unbraind"
 created_at: "2026-12-07T20:32:47Z"
-updated_at: "2026-12-09T05:30:46.232Z"
+updated_at: "2026-12-09T06:30:40.350Z"
 closed_at: "2026-12-09T05:30:46.138Z"
 completed_at: "2026-12-09T05:30:46.138Z"
 author: pm-github
 repro_steps: "Create the lightweight handoff tag at the protected merge, then change the release workflow on main before the first tag read-back or a later publication succeeds. Reconcile and try explicit retirement on current main."
 resolution: Implemented and merged in #401 (1b74084).
-expected_result: The change described by this item is on main.
+expected_result: "The tag read-back retries only a confirmed 404 after the tag POST, and explicit retirement on current main deletes an unused lightweight tag at the protected merge and retires the receipt, so reconcile and retire-unpublished no longer refuse each other."
 actual_result: "Merged in #401 as 1b74084; checks successful at head 21d9f78: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[15]{created_at,author,text}:
   "2026-12-07T20:36:37.601Z",codex-sol,"Read issue #400 and its hand recovery in full. The item was missing from current main and the gated exact-issue dry run found no existing match, so I imported just #400. Plan: use the existing retirement table to authorize an exact-SHA tag lease and preserve evidence in the operator artifact, then separately fix bounded tag read-back and prove the regressions with fixtures. No live release operations."
