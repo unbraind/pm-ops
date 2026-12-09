@@ -31,6 +31,10 @@
       "types": "./dist/shell-scan.d.ts",
       "default": "./dist/shell-scan.js"
     },
+    "./release-changelog-date": {
+      "types": "./dist/release-changelog-date.d.ts",
+      "default": "./dist/release-changelog-date.js"
+    },
     "./attestation": {
       "types": "./dist/attestation.d.ts",
       "default": "./dist/attestation.js"

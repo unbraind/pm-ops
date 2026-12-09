@@ -327,16 +327,25 @@ function referencesWriter(words, scriptNames, seen) {
         return target !== undefined && scriptNames.mayInvoke(target, seen);
     }) || scriptReferenceWords(words).some(word => scriptNames.mayInvoke(word, seen));
 }
-/** Locate the executable or the file selected by a supported Node/Bun adapter. */
+/** Locate the executable or the file selected by a supported Node, Bun or Deno adapter. */
 function generatorEntryIndex([program, ...parameters]) {
     const name = basename(program.value);
-    if (name !== "node" && name !== "node.exe" && name !== "bun")
+    if (name !== "node" && name !== "node.exe" && name !== "bun" && name !== "deno")
         return 0;
     let index = name === "bun" ? afterRunOptions(name, parameters, 0).index : 0;
     if (name === "bun" && parameters[index]?.value === "run")
         index = afterRunOptions(name, parameters, index + 1).index;
     while (parameters[index]?.value === "--enable-source-maps" || BUN_LOCAL_RUN_SWITCHES.has(parameters[index]?.value))
         index++;
+    if (name === "deno") {
+        // `deno run` launches the script after its permission flags, and no deno
+        // run flag consumes a separate operand before that script, so the first
+        // resolved non-option word after the subcommand is the launched file.
+        index = parameters[0]?.value === "run" ? 1 : 0;
+        while (parameters[index] !== undefined && parameters[index].unresolved === false
+            && parameters[index].value.startsWith("-"))
+            index += 1;
+    }
     return index + 1;
 }
 /** Recognize direct generator invocations and the supported Node/Bun adapters. */

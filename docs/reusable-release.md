@@ -236,6 +236,18 @@ The same check is available as an opt-in pm-ops policy check:
 {"checks":[{"id":"release-caller","severity":"error"}]}
 ```
 
+## Changelog date verifier export
+
+`pm-ops/release-changelog-date` publishes the shared changelog-date verifier: `verify(root, today)` returns the per-invocation audit, `report(result)` prints it and sets the exit code, `main(root, today)` does both, and `VerifierResult` is the returned shape. The rules judge every generator invocation on its own -- including a generator launched by `node`, `bun` or `deno` from the pm-changelog package -- and accept `--date-from-version` or either pinned `--date-fallback <ISO day>` spelling the release preparation writes, while refusing a bare flag, a non-literal day and a nonexistent calendar day. Commands that only mention the generator, such as an `echo`, stay ignored. Nothing in the export assumes pm-ops' own layout, so a consumer calls it with its own repository root and replaces its copied `scripts/verify-release-changelog-date.ts` with a three-line launcher over its existing entry-point guard:
+
+```ts
+import { main } from "pm-ops/release-changelog-date";
+import { isMainInvocation } from "./main-invocation.ts";
+if (isMainInvocation(process.argv, import.meta.url)) main(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));
+```
+
+pm-ops keeps its own gate unchanged: `scripts/verify-release-changelog-date.ts` is exactly such a launcher plus a re-export, and `verify:release-changelog-date` still runs `main` against this repository.
+
 Run `npx pm ops policy --policy release-policy.json --repos . --strict`. It is opt-in until the fleet migration occurs: the pm-ops self-pilot uses a local call to release the first continuation version. Public fleet callers still require an immutable canonical tag SHA. Self-gating here means the new implementation/tests are part of the unchanged 100/100/100/100 release gate; it does not require pointing production at an unreleased workflow.
 
 ## Migration
