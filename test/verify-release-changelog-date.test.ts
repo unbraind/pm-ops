@@ -901,17 +901,32 @@ test("#415 a deno-launched generator is audited like a direct pm-changelog call"
   const direct = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
   const launch = (flags: string, policy: string) =>
     `deno run ${flags}./node_modules/pm-changelog/dist/cli.js --pm-root .agents/pm --release-version-from-package${policy}`;
+  // Each row runs against both the source module the suite imports and the
+  // resolved export, so the source keeps its measured coverage of the
+  // runtime adapter while the export proves the published copy.
+  const audits = [auditInvocations, published.auditInvocations];
   for (const flags of ["", "--allow-read --allow-env "]) {
-    const result = published.auditInvocations([{ file: "package.json", text: manifest(launch(flags, " --date-fallback 2026-12-09")) }]);
-    assert.deepEqual(result.failures, [], flags);
+    for (const audit of audits) {
+      const result = audit([{ file: "package.json", text: manifest(launch(flags, " --date-fallback 2026-12-09")) }]);
+      assert.deepEqual(result.failures, [], flags);
+    }
   }
-  const bare = published.auditInvocations([{ file: "package.json", text: manifest(direct + "\n" + launch("", "")) }]);
-  assert.equal(bare.failures.length, 1);
-  assert.match(bare.failures[0]!, /neither --date-from-version.*deno run /);
-  // A runtime banner check runs nothing and stays ignored beside a compliant call.
-  assert.deepEqual(published.auditInvocations([{ file: "package.json", text: manifest("deno --version\n" + direct) }]).failures, []);
+  for (const audit of audits) {
+    const bare = audit([{ file: "package.json", text: manifest(direct + "\n" + launch("", "")) }]);
+    assert.equal(bare.failures.length, 1);
+    assert.match(bare.failures[0]!, /neither --date-from-version.*deno run /);
+  }
+  // A runtime banner check runs nothing, and a bare runtime word runs nothing
+  // either; both stay ignored beside a compliant call.
+  for (const idle of ["deno --version", "deno"]) {
+    for (const audit of audits) {
+      assert.deepEqual(audit([{ file: "package.json", text: manifest(idle + "\n" + direct) }]).failures, []);
+    }
+  }
   // Fail closed on a deno-launched script the scan cannot resolve.
-  const unresolved = published.auditInvocations([{ file: "package.json",
-    text: manifest('deno run "${DENO_PM_DIR}/pm-changelog" --pm-root .agents/pm --release-version-from-package') }]);
-  assert.match(unresolved.failures[0] ?? "", /Unrecognized wrapper or executable "deno"/);
+  for (const audit of audits) {
+    const unresolved = audit([{ file: "package.json",
+      text: manifest('deno run "${DENO_PM_DIR}/pm-changelog" --pm-root .agents/pm --release-version-from-package') }]);
+    assert.match(unresolved.failures[0] ?? "", /Unrecognized wrapper or executable "deno"/);
+  }
 });
