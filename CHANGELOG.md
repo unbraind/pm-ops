@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.9 - 2026-12-09
+
+No tracked changes.
+
 ## 2026.12.7 - 2026-12-08
 
 ### Dependencies
