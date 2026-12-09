@@ -238,9 +238,10 @@ The same check is available as an opt-in pm-ops policy check:
 
 ## Changelog date verifier export
 
-`pm-ops/release-changelog-date` publishes the shared changelog-date verifier: `verify(root, today)` returns the per-invocation audit, `report(result)` prints it and sets the exit code, `main(root, today)` does both, and `VerifierResult` is the returned shape. The rules judge every generator invocation on its own -- including a generator launched by `node`, `bun` or `deno` from the pm-changelog package -- and accept `--date-from-version` or either pinned `--date-fallback <ISO day>` spelling the release preparation writes, while refusing a bare flag, a non-literal day and a nonexistent calendar day. Commands that only mention the generator, such as an `echo`, stay ignored. Nothing in the export assumes pm-ops' own layout, so a consumer calls it with its own repository root and replaces its copied `scripts/verify-release-changelog-date.ts` with a three-line launcher over its existing entry-point guard:
+`pm-ops/release-changelog-date` publishes the shared changelog-date verifier: `verify(root, today)` returns the per-invocation audit, `report(result)` prints it and sets the exit code, `main(root, today)` does both, and `VerifierResult` is the returned shape. The rules judge every generator invocation on its own -- including a generator launched by `node`, `bun` or `deno` from the pm-changelog package -- and accept `--date-from-version` or either pinned `--date-fallback <ISO day>` spelling the release preparation writes, while refusing a bare flag, a non-literal day and a nonexistent calendar day. Commands that only mention the generator, such as an `echo`, stay ignored. Nothing in the export assumes pm-ops' own layout, so a consumer calls it with its own repository root and replaces its copied `scripts/verify-release-changelog-date.ts` with a short launcher over its existing entry-point guard:
 
 ```ts
+import { resolve } from "node:path";
 import { main } from "pm-ops/release-changelog-date";
 import { isMainInvocation } from "./main-invocation.ts";
 if (isMainInvocation(process.argv, import.meta.url)) main(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));

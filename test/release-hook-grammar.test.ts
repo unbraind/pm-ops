@@ -389,6 +389,12 @@ test("npm lifecycle follows workflow env, project config and explicit options", 
     assert.equal(rewritten.has("posttarget"), enabled);
     assert.doesNotThrow(() => assertReleaseHookHeadingDate(rewritten, ["hook"], day, undefined, lifecycle));
   }
+  // A long run of spaces before a stray CR once made the setting regex backtrack quadratically
+  // (about 8 s for 40,000 spaces). It must stay linear; npm reads a lone CR as a line break,
+  // so such a line yields no literal setting.
+  const started = performance.now();
+  assert.equal(npmLifecycle("ignore-scripts=" + " ".repeat(40_000) + "\rX\rX"), "unknown");
+  assert.ok(performance.now() - started < 1_000, "the ignore-scripts setting regex must stay linear");
   for (const lifecycle of [
     npmLifecycle(undefined), npmLifecycle("fund=false\n# no lifecycle policy"), npmLifecycle("ignore-scripts = ${EXTERNAL}"),
     npmLifecycle("ignore-scripts=false\nignore-scripts[]=true"), npmLifecycle("ignore-scripts = 'false' # uncertain"),

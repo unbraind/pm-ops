@@ -252,7 +252,9 @@ export function npmLifecycle(
   let setting: NpmLifecycle = "unknown";
   for (const line of projectConfig?.split(/\r?\n/) ?? []) {
     if (/^\s*\[[^\]]*\]\s*$/.test(line)) break;
-    const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=\s*(.*)|[;#].*)?$/.exec(line);
+    // The value is trimmed below, so `=` is followed by `(.*)` directly: a `\s*` there would
+    // overlap `.*` and backtrack quadratically on a long run of spaces before a stray CR.
+    const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=(.*)|[;#].*)?$/.exec(line);
     if (!entry) continue;
     const raw = entry[3]?.trim();
     const literal = raw?.replace(/^(["'])(true|false)\1$|^(true|false)\s*(?:[;#].*)?$/, "$2$3");
