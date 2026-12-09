@@ -1,0 +1,1407 @@
+{
+  "needs_review": [
+    {
+      "item": "ops-0c8k",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-3wrp",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-attestation-powershell-guards",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-bczs",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-bun-negative-extglobs",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-changelog-draft-unreleased",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-closure-1122",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-cnyf",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-continuation-output-separator",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-d8k3",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        112,
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-followup-383",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-followup-386",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-263",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-304",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-320",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-329",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-334",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-336",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-337",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-338",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-341",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-343",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-345",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-346",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-350",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294,
+        357
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-353",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-356",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-github-db3225403a4b-364",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-global-activation-ux",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-gp0d",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-ilcm",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-input-startup-timeout",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-issue-sync-1116",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-jarm",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-npm-argv-contract",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-packed-network-options",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-pm-ops-identity-unbrained",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-policy-fixture-missing",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-publication-attempts-321",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-1118-merge-heading",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-action-allowlists",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-bash-lastpipe",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-diagnosis-propagation",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-generated-hook-paths",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-generator-timezone",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-hook-minor-followup",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-indirect-generator",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-inventory-gaps",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-quoted-pin-rewrite",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-release-runtime-audit-config",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-renderer-check-links",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-restart-prepare",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-retire-failed-publish-attempt",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-retire-unpublished-auto-merge",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-retirement-retry-314",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-s0nq",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-s4mq",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-sdk-host-alignment-1122",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-sdk-settlement-floor",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-sigstore-floor-1117",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-startup-history-prefix",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-tcn1",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-tdot",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294,
+        315
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-uizs",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-windows-runtime-cleanup",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-windows-runtime-cleanup-node26",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-wiw5",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-xf9a",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-xhbt",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    },
+    {
+      "item": "ops-ytio",
+      "action": "needs_review",
+      "reason": "Delivery attribution or chosen PR evidence is unresolved; set one delivery-pr:<canonical PR URL> tag or verify a unique delivery claim after the last acceptance-criteria change. PR #294: GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422 PR #294: Commit delivery evidence unavailable or incomplete.",
+      "candidates": [
+        294
+      ],
+      "missing_evidence": [
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "GitHub GET /repos/unbraind/pm-ops/pulls/294 failed; verify token read access and retry: HTTP 422"
+        },
+        {
+          "pr": 294,
+          "code": "head_evidence_unavailable",
+          "reason": "Commit delivery evidence unavailable or incomplete."
+        }
+      ]
+    }
+  ]
+}
