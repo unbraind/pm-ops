@@ -1,13 +1,18 @@
 id: ops-a08s
-title: Release caller contract accepts the legacy caller shapes the pinned workflow still runs
+title: "Release caller contract accepts legacy pins whose main-only guard keeps the repository and approval checks (bare main-only guard: #409)"
 description: ""
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#395;area:release"
 created_at: "2026-12-08T00:21:02.708Z"
-updated_at: "2026-12-08T04:54:10.347Z"
+updated_at: "2026-12-09T07:13:44.702Z"
+closed_at: "2026-12-09T05:32:52.710Z"
+completed_at: "2026-12-09T05:32:52.710Z"
 author: claude-orchestrator
+repro_steps: "1. Take a caller still pinned to an older pm-ops callee (for example pm-http or pm-rl on pm-ops 2026.11.27). 2. Bump its pm-toolchain to pm-ops 2026.12.4 and run npm run verify:release-publish-attestation. 3. It fails with 'no npm publish invocation was found in any tracked file', because inspectReleaseCaller refuses the legacy caller shape the pinned callee still runs, so the canonical delegation is not recognized (pm-ops#395)."
+resolution: "Fixed in #398: the static caller contract derives legacy pins from each tag's callee and accepts the missing publication-commit input and the main-only guard combined with both the repository and approval-variable checks; the runtime handoff stays strict. The bare main-only guard is still refused; follow-up pm-ops#409."
+expected_result: Callers pinned to legacy callees whose release-enabled guard combines the main-only ref check with both the repository and approval-variable checks pass the publish attestation check. Callers with a bare main-only guard are still refused; tracked in pm-ops#409.
 comments[16]{created_at,author,text}:
   "2026-12-08T00:21:11.029Z",claude-orchestrator,"Static release-caller contract refuses caller shapes the pinned reusable workflow still runs (unbraind/pm-ops#395). Verified reproduction inputs: the caller fixture copied from a fleet repository origin/main pins a release whose callee has no continuation support and is missing from the bundled legacy snapshot (stale at v2026.10.19); continuation-capable callees v2026.12.03/04 also run the old caller shape in five fleet repositories. Plan: derive legacy status from the callee in the metadata generator, accept legacy caller shapes with capability notes, keep every unsafe refusal, table test, consumer proofs, docs."
   "2026-12-08T00:21:12.361Z",claude-orchestrator,"Callee table derived from reading the reusable workflow at each pinned tag: (1) releases through v2026.11.27 have no publication-commit consumption at all - their reconcile/release jobs only run 'inputs.release-enabled && github.ref == refs/heads/main' and no resume job exists, so callers pinned there lose nothing by omitting the input; they are legacy by construction. (2) v2026.12.03+ consumes github.event.inputs.publication-commit in reconcile and release and admits bot tag dispatches; with the old caller shape every main-path job still runs, but the moved-main continuation handoff refuses the caller before creating the tag (no dispatch input), so moved-main continuation is unavailable for that caller. (3) a main-only release-enabled guard is strictly narrower than the main-or-release-tag guard: a tag-ref continuation run fails the reconcile approval step and does not publish - fail-safe. (4) the runtime handoff check must keep refusing both legacy shapes because it is about to dispatch at a tag; only the static contract softens."
@@ -57,4 +62,5 @@ tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node test/continuation-selection.acceptance.ts,project,codex-sol,"2026-12-08T04:54:08.473Z",local_mutation,fix/release-caller-legacy-shapes-395
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #398 (merged as c67a2e9); CI green at the PR head; verified by the orchestrator (revert proofs and one full coverage run at 100%, recorded in this item)."
 body: ""

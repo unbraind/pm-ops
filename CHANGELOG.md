@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Release retirement follow-ups from \#401: restore docs, main recheck after probes, single-delete assertion ([ops-github-db3225403a4b-404](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-404.toon))
+- Release caller contract accepts legacy pins whose main-only guard keeps the repository and approval checks (bare main-only guard: \#409) ([ops-a08s](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-a08s.toon))
+- A tag read-back race plus a later workflow change strands a merged release: reconcile and retire-unpublished refuse each other ([ops-github-db3225403a4b-400](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-400.toon))
+
 ## 2026.12.9 - 2026-12-09
 
 No tracked changes.

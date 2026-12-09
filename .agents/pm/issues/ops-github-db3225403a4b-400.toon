@@ -2,15 +2,18 @@ id: ops-github-db3225403a4b-400
 title: "A tag read-back race plus a later workflow change strands a merged release: reconcile and retire-unpublished refuse each other"
 description: "GH issue #400: https://github.com/unbraind/pm-ops/issues/400 · author @unbraind · created 2026-12-07T20:32:47Z · updated 2026-12-07T20:32:47Z"
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#400","github_author:unbraind"
 created_at: "2026-12-07T20:32:47Z"
-updated_at: "2026-12-08T07:32:52.057Z"
+updated_at: "2026-12-09T07:13:45.779Z"
+closed_at: "2026-12-09T05:30:46.138Z"
+completed_at: "2026-12-09T05:30:46.138Z"
 author: pm-github
 repro_steps: "Create the lightweight handoff tag at the protected merge, then change the release workflow on main before the first tag read-back or a later publication succeeds. Reconcile and try explicit retirement on current main."
-expected_result: "A short read-back lag does not fail handoff. Explicit retirement can clear a verified, settled, unused lightweight tag at the exact merge."
-actual_result: "Reconcile refuses the changed workflow, while explicit retirement refuses the existing tag."
+resolution: Implemented and merged in #401 (1b74084).
+expected_result: "The tag read-back retries only a confirmed 404 after the tag POST. Explicit retirement on current main deletes the handoff tag and retires the receipt only when the dispatch is settled and the tag is lightweight, unused, unreferenced and at the protected merge, so reconcile and retire-unpublished no longer refuse each other."
+actual_result: "Merged in #401 as 1b74084; checks successful at head 21d9f78: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[15]{created_at,author,text}:
   "2026-12-07T20:36:37.601Z",codex-sol,"Read issue #400 and its hand recovery in full. The item was missing from current main and the gated exact-issue dry run found no existing match, so I imported just #400. Plan: use the existing retirement table to authorize an exact-SHA tag lease and preserve evidence in the operator artifact, then separately fix bounded tag read-back and prove the regressions with fixtures. No live release operations."
   "2026-12-07T20:42:45.691Z",codex-sol,"The retirement table now returns the exact ref lease only for an unused lightweight tag at the bot-owned merge. The adapter checks GitHub Releases (including drafts), npm, dispatch settlement, equivalent tags, open pull requests and workflow pins on main and PR heads twice before deletion. The operator artifact keeps the branch snapshot and adds the removed tag and SHA. Tag read-back retries only confirmed 404s after the POST."
@@ -48,6 +51,7 @@ tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=2 --test-name-pattern=\"#400 operator retirement leases|snapshots only|three journaled publish calls\" test/release-continuation-adapter.test.ts",project,codex-sol,"2026-12-08T07:09:24.981Z",local_mutation,fix/release-orphan-tag-retirement-400
 docs[1]{path,scope}:
   docs/release-migration.md,project
+close_reason: "Delivered by #401 \"Retire an orphan release tag at the merge commit and retry the tag read-back (closes #400)\" (merged as 1b74084). Checks successful at the PR head 21d9f78: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-07T20:32:47Z"

@@ -2,12 +2,17 @@ id: ops-github-db3225403a4b-404
 title: "Release retirement follow-ups from #401: restore docs, main recheck after probes, single-delete assertion"
 description: "GH issue #404: https://github.com/unbraind/pm-ops/issues/404 · author @unbraind · follow-ups from the CodeRabbit review of #401"
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#404","github_author:unbraind"
 created_at: "2026-12-08T23:51:09.298Z"
-updated_at: "2026-12-09T04:04:40.463Z"
+updated_at: "2026-12-09T05:32:55.751Z"
+closed_at: "2026-12-09T05:32:55.636Z"
+completed_at: "2026-12-09T05:32:55.636Z"
 author: pi-glm
+repro_steps: "1. After an orphan tag removal was planned and the tag deleted, restore it by hand with the documented gh api command: the pending removal journal stays and keeps blocking publication. 2. Advance main while confirmRetirementTagRemoval runs its Release, npm and exact-ref probes: the earlier main read is used unseen. 3. Make a crash-recovery retry send the tag delete push again: the adapter tests still pass because the fake Git overwrites tag-push on every call (pm-ops#404)."
+resolution: "Fixed in #405: abort-removal requires a recorded confirmed absence plus the current-main guard; the unsafe probe restores the tag before the stale-main recheck; push counting asserts a single delete across crash and retry; docs updated. Minor review follow-ups are tracked in #407."
+expected_result: A verified manual restore after a confirmed delete resolves the pending removal; a main advance during the retirement probes is treated as stale evidence; the crash-recovery tests detect a repeated tag delete.
 comments[7]{created_at,author,text}:
   "2026-12-08T23:54:41.020Z",pi-glm,"Plan for the three Minor follow-ups from the review of #401. (1) Manual restore: add one row to the existing retirement decision table so a retire-unpublished run on current main detects a verified manual restore (exact ref back at the journaled SHA, no Release, no npm version, outstanding pending removal plan) and records the abort itself; the adapter executes the abort through the existing terminal-journal path and the receipt stays active for ordinary reconciliation. Document in plain words that the gh api command recreates only the ref and what the next run then does. (2) Bracket the confirm probes with a before and after main read: the after read rechecks the trigger SHA after the Release, npm and exact-ref probes; any change is stale evidence and the run refuses with a distinct message, leaving the tag and the pending removal record alone. New scenario row where main moves between the two reads. (3) The crash-recovery fake Git records every push invocation and both crash cases assert exactly one delete across the crash and the retry."
   "2026-12-09T00:16:35.574Z",pi-glm,"Revert proof (independent behavioral reverts, focused runs with the pinned npm): (1) removing only the new decision-table row fails both new tests - 'a verified manual restore of a pending removal is aborted instead of deleted again' fails deepEqual because the decision falls through to the removeTag row, and the adapter test 'a verified manual restore clears the pending removal so ordinary reconciliation can resume' fails because the restored tag is deleted again instead of aborted. (2) disabling only the post-probe main recheck in confirmRetirementTagRemoval fails both new scenario rows 'main moved between retirement reads' and 'main unreadable between retirement reads' with 'Missing expected rejection', because the run then completes the retirement on stale evidence. (3) restoring only the overwriting fake Git (no push-count append) fails 'crash legacy' and 'crash journal' (and both interrupted scenarios) with ENOENT reading tag-push-count, so a repeated delete could no longer be detected. All tests passed again after each restoration."
@@ -27,4 +32,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   npm exec --yes --package=npm@11.21.0 -- node --test --test-concurrency=2 test/release-continuation.test.ts test/release-continuation-adapter.test.ts,project,pi-glm,"2026-12-09T00:16:38.129Z",local_mutation,fix/retirement-followups-404
 docs[1]{path,scope}:
   docs/release-migration.md,project
+close_reason: "Delivered by #405 (merged as d397de3); CI green at the PR head; verified by the orchestrator (revert proofs and one full coverage run at 100%, recorded in this item)."
 body: "Three Minor follow-ups accepted from the review of #401: (1) manual tag restore leaves the pending removal journal, so the next run should detect a verified manual restore and record the abort itself; (2) confirmRetirementTagRemoval reads main before the Release/npm/exact-ref probes and must recheck main after them, refusing on change; (3) the crash-recovery fake Git overwrites tag-push on every call, so record every push and assert exactly one delete across crash and retry. Each item needs a table row or test that fails on revert; coverage stays 100% from one full run; changelog generated."
