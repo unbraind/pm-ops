@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A tag read-back race plus a later workflow change strands a merged release: reconcile and retire-unpublished refuse each other ([ops-github-db3225403a4b-400](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-400.toon))
+
 ## 2026.12.9 - 2026-12-09
 
 No tracked changes.
