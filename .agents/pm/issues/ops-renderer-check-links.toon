@@ -1,0 +1,16 @@
+id: ops-renderer-check-links
+title: Investigate the separate custom changelog renderer refusal for --check-links
+description: "The pm-changelog main manifest forwards this option through changelog:check to its custom project renderer. The planner still refuses that hook with an ambiguous operand even after recognizing --dependency-updates. Keep the existing refusal in the #412 fix and decide separately whether the wrapper or planner should change."
+type: Issue
+status: open
+priority: 2
+tags[1]: "area:release"
+created_at: "2026-12-09T12:11:56.463Z"
+updated_at: "2026-12-09T12:12:00.511Z"
+author: codex-sol
+repro_steps: "Load the pm-changelog main manifest scripts as a Map and call includeEmptyCustomHook on changelog:check."
+expected_result: Document the supported check-hook form and verify that it checks links without weakening unknown-flag handling.
+actual_result: "Ambiguous custom renderer operand for --check-links in changelog:full."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-renderer-dependency-updates-412,related,"2026-12-09T12:12:00.353Z",codex-sol,"cli:update:dep",detected
+body: ""

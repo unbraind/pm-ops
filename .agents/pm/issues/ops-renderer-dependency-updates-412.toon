@@ -1,0 +1,34 @@
+id: ops-renderer-dependency-updates-412
+title: Accept pm-changelog's --dependency-updates switch in custom release renderers
+description: The release planner mistakes a pm-changelog boolean switch for an option with an unproven operand. Recognize it without accepting unrelated switches.
+type: Issue
+status: in_progress
+priority: 1
+tags[2]: "area:release","gh:unbraind/pm-ops#412"
+created_at: "2026-12-09T12:09:34.291Z"
+updated_at: "2026-12-09T12:59:35.016Z"
+author: codex-sol
+acceptance_criteria: "Accept the switch last, before --include-empty, and before --. Keep refusing --staged and missing known value operands."
+repro_steps: Plan a custom renderer ending in --include-empty --dependency-updates.
+expected_result: The hook is accepted and its existing arguments are preserved.
+actual_result: Planning refuses with Ambiguous custom renderer operand for --dependency-updates.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-changelog-draft-unreleased,related,"2026-12-09T12:12:03.560Z",codex-sol,"cli:update:dep",detected
+comments[6]{created_at,author,text}:
+  "2026-12-09T12:09:40.498Z",codex-sol,"No synced item matched issue 412. The planner already has a single custom renderer switch table. Add only the pm-changelog switch, leave value operands and unknown flags unchanged, and prove each accepted placement fails against the old table."
+  "2026-12-09T12:10:18.075Z",codex-sol,"Behavioral revert proof: with the four new test rows and the original switch table, all three accepting rows failed with Ambiguous custom renderer operand for --dependency-updates. The --staged refusal passed. With the new table, all four passed, including insertion of --include-empty before the renderer separator and preservation of the forwarded argument."
+  "2026-12-09T12:12:06.700Z",codex-sol,"Fleet manifest probe using the built planner: 28 of 30 selected scripts accepted. No --dependency-updates refusal remains in pm-changelog, pm-gantt-chart, pm-graph, pm-hypothesis or pm-review at c27715f. All selected scripts pass in four repos. pm-changelog main has a separate pre-existing --check-links refusal in changelog:check, tracked as ops-renderer-check-links. pm-vcs postrelease:changelog still refuses --staged, as expected and owner-blocked. No fleet repository was modified."
+  "2026-12-09T12:12:52.527Z",codex-sol,"A generator preview with explicit closed and in_progress selection emits the requested line under Unreleased. The repository generator and byte-parity check default to done roles, so the open item cannot appear in the tracked changelog without changing that policy. Keep the generated line in the PR and leave the item open. The existing ops-changelog-draft-unreleased item tracks that policy gap."
+  "2026-12-09T12:31:45.194Z",codex-sol,"The five linked test files ran through pm test in a snapshot with tracker access disabled. All four regression rows passed. Of 602 tests, 599 passed and three existing tests that require the project tracker failed in that isolation mode. Directly reran those three in the project worktree and all passed. Typecheck, test typecheck, lint, duplication, docstrings, package dry run, both audits, and all four release verifiers passed. Actionlint reported only the existing concurrency.queue and job.workflow_sha or job.workflow_ref diagnostics in an unchanged workflow. A rerun excluding only those diagnostics passed."
+  "2026-12-09T12:59:33.268Z",codex-sol,"One full npm run coverage on Node 26.13.0 and npm 11.21.0 passed: 3599 tests, 3597 passed, zero failed, two opt-in skips. All 60 measured source files met the unchanged 100% statements, branches, functions and lines thresholds. LCOV recorded 23252 of 23252 lines, 11867 of 11867 branches and 986 of 986 functions. No ignored code or combined counters. The generated dist files were rebuilt by npm run build."
+files[5]{path,scope}:
+  dist/release-changelog-options.d.ts.map,project
+  dist/release-changelog-options.js,project
+  dist/release-changelog-options.js.map,project
+  release-changelog-options.ts,project
+  test/release-hook-grammar.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/changelog-sections.test.ts test/verify-release-changelog-date.test.ts test/release-workflow.test.ts test/daily-release-workflow.test.ts,project,codex-sol,"2026-12-09T12:10:24.963Z",local_mutation,fix/renderer-dependency-updates-412
+docs[1]{path,scope}:
+  CHANGELOG.md,project
+body: ""
