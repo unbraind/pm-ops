@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "../subprocess.ts";
+import { isolateFixtureGitEnv } from "./git-fixture.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -26,7 +28,9 @@ import {
   report,
   resolveGenerator,
   verify,
+  trackedReleaseFiles,
 } from "../scripts/verify-release-changelog-date.ts";
+import * as published from "pm-ops/release-changelog-date";
 import { joinContinuations } from "../scripts/shell-command-scan.ts";
 
 const FLAGGED = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
@@ -40,6 +44,21 @@ function manifest(command: string): string {
 function workflowRun(command: string): string {
   return "jobs:\n  release:\n    steps:\n      - name: Check pm-changelog\n        run: |\n"
     + command.split("\n").map(line => "          " + line).join("\n");
+}
+
+/** Capture stdout and stderr writes while a callback runs, so assertions can read them. */
+function captureStreamWrites<T>(run: () => T): { result: T; written: string[] } {
+  const out = process.stdout.write;
+  const err = process.stderr.write;
+  const written: string[] = [];
+  process.stdout.write = ((chunk: string) => { written.push(chunk); return true; }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string) => { written.push(chunk); return true; }) as typeof process.stderr.write;
+  try {
+    return { result: run(), written };
+  } finally {
+    process.stdout.write = out;
+    process.stderr.write = err;
+  }
 }
 
 test("every version-input spelling is recognised, because pm-changelog accepts all three", () => {
@@ -544,23 +563,12 @@ test("runIfMain runs only when argv names this module, and refuses otherwise", (
 
 test("main verifies this checkout and reports through the process streams", () => {
   const savedExit = process.exitCode;
-  const out = process.stdout.write;
-  const err = process.stderr.write;
-  const written: string[] = [];
-  process.stdout.write = ((chunk: string) => { written.push(chunk); return true; }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string) => { written.push(chunk); return true; }) as typeof process.stderr.write;
-  let ran = false;
-  try {
-    ran = runIfMain(
-      ["node", fileURLToPath(import.meta.resolve("../scripts/verify-release-changelog-date.ts"))],
-      import.meta.resolve("../scripts/verify-release-changelog-date.ts"),
-      resolve(import.meta.dirname, ".."),
-      new Date().toISOString().slice(0, 10),
-    );
-  } finally {
-    process.stdout.write = out;
-    process.stderr.write = err;
-  }
+  const { result: ran, written } = captureStreamWrites(() => runIfMain(
+    ["node", fileURLToPath(import.meta.resolve("../scripts/verify-release-changelog-date.ts"))],
+    import.meta.resolve("../scripts/verify-release-changelog-date.ts"),
+    resolve(import.meta.dirname, ".."),
+    new Date().toISOString().slice(0, 10),
+  ));
   assert.equal(ran, true, "argv naming this module must run the verifier");
   assert.equal(process.exitCode, 0, written.join(""));
   assert.ok(written.some((line) => line.startsWith("ok - ")), "main must report what it checked");
@@ -836,4 +844,113 @@ test("Round HG cat pipelines are workflow forms and refused in configured packag
   assert.deepEqual(auditInvocations([{ file: ".github/workflows/release.yml", text: workflowRun(body) }]).failures, []);
   assert.match(auditInvocations([pkg(body)]).failures[0] ?? "", /release_hook_unsupported_construct: cat in hook "release:notes".*script file/);
   assert.deepEqual(auditInvocations([pkg(FLAGGED + "|head")]).failures, []);
+});
+
+test("#415 tracked release files keep names Git would quote", () => {
+  // Without -z, git ls-files prints "\303\251dition.yml" in quotes, the quoted name misses
+  // existsSync, and the workflow silently leaves the audit.
+  // Inherited GIT_DIR/GIT_INDEX_FILE would aim both the fixture's git commands and the
+  // in-process listing at the caller's repository.
+  const restoreGitEnv = isolateFixtureGitEnv();
+  const root = mkdtempSync(join(tmpdir(), "verify-tracked-"));
+  try {
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    for (const name of ["release.yml", "édition.yml", "with space.yaml"]) {
+      writeFileSync(join(root, ".github/workflows", name), workflowRun(FLAGGED));
+    }
+    writeFileSync(join(root, "package.json"), "{}");
+    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    execFileSync("git", ["add", "--", "."], { cwd: root });
+    assert.deepEqual(trackedReleaseFiles(root).sort(), [
+      ".github/workflows/release.yml", ".github/workflows/with space.yaml", ".github/workflows/édition.yml", "package.json",
+    ].sort());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    restoreGitEnv();
+  }
+});
+
+test("#415 the published export exposes the verifier contract consumers call", () => {
+  // Consumers import the resolved package subpath, not a relative source
+  // import: removing the export from package.json fails this row.
+  for (const name of ["verify", "report", "main"] as const) {
+    assert.equal(typeof published[name], "function", name);
+  }
+  const sample: published.VerifierResult = { failures: [], notes: [] };
+  const savedExit = process.exitCode;
+  const { written } = captureStreamWrites(() => {
+    published.report({ failures: ["a failure"], notes: [] });
+    assert.equal(process.exitCode, 1);
+    published.report(sample);
+    assert.equal(process.exitCode, 0);
+  });
+  process.exitCode = savedExit;
+  assert.ok(written.some((line) => line === "FAIL: a failure\n"));
+});
+
+test("#415 the published export accepts every pinned spelling and refuses clock-derived days", () => {
+  const pinned = (policy: string) => `pm-changelog --pm-root .agents/pm --release-version-from-package ${policy}`;
+  for (const policy of [DATE_FLAG, "--date-fallback 2026-12-09", "--date-fallback=2026-12-09"]) {
+    const result = published.auditInvocations([{ file: "package.json", text: manifest(pinned(policy)) }]);
+    assert.deepEqual(result.failures, [], policy);
+  }
+  for (const policy of ["--date-fallback", '--date-fallback "$TODAY"']) {
+    const result = published.auditInvocations([{ file: "package.json", text: manifest(pinned(policy)) }]);
+    assert.match(result.failures[0] ?? "", /must pin an explicit YYYY-MM-DD day/, policy);
+  }
+  const impossible = published.auditInvocations([{ file: "package.json", text: manifest(pinned("--date-fallback 2026-02-29")) }]);
+  assert.match(impossible.failures[0] ?? "", /does not exist on the calendar \(2026-02-29\)/);
+});
+
+test("#415 the published export audits a node-launched generator per invocation", () => {
+  const direct = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
+  const launch = (policy: string) => `node ./node_modules/pm-changelog/dist/cli.js --pm-root .agents/pm --release-version-from-package${policy}`;
+  assert.deepEqual(published.auditInvocations([{ file: "package.json", text: manifest(launch(" --date-fallback 2026-12-09")) }]).failures, []);
+  assert.deepEqual(published.auditInvocations([{ file: "package.json", text: manifest(launch(" --date-fallback=2026-12-09")) }]).failures, []);
+  const bare = published.auditInvocations([{ file: "package.json", text: manifest(direct + "\n" + launch("")) }]);
+  assert.equal(bare.failures.length, 1);
+  assert.match(bare.failures[0]!, /neither --date-from-version.*node \.\/node_modules\/pm-changelog\/dist\/cli\.js/);
+});
+
+test("#415 the published export ignores a command that only mentions the generator", () => {
+  const direct = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
+  const bare = "pm-changelog --pm-root .agents/pm --release-version-from-package";
+  const echo = (policy: string) => `echo pm-changelog --pm-root .agents/pm --release-version-from-package ${policy}`;
+  // An echo cannot lend its policy to a bare direct call beside it.
+  const lent = published.auditInvocations([{ file: "package.json", text: manifest(echo(DATE_FLAG) + "\n" + bare) }]);
+  assert.equal(lent.failures.length, 1);
+  assert.match(lent.failures[0]!, /neither --date-from-version/);
+  // ...and must not be audited beside a compliant direct call.
+  assert.deepEqual(published.auditInvocations([{ file: "package.json", text: manifest(echo("--date-fallback 2026-12-09") + "\n" + direct) }]).failures, []);
+});
+
+test("#415 a deno launch of the generator stays refused as an unsupported wrapper", () => {
+  const direct = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
+  const launch = (flags: string, policy: string) =>
+    `deno run ${flags}./node_modules/pm-changelog/dist/cli.js --pm-root .agents/pm --release-version-from-package${policy}`;
+  // Deno is not a supported adapter: its executed-file and option-operand rules are not
+  // modelled, so every launch fails closed, even with a valid pin, and a file the hook
+  // generated cannot slip past the generated-executable check. Each row runs against the
+  // source module and the resolved export.
+  const audits = [auditInvocations, published.auditInvocations];
+  const unsupported = /Unrecognized wrapper or executable "deno"/;
+  for (const command of [
+    launch("", " --date-fallback 2026-12-09"),
+    launch("--allow-read --config deno.json ", " --date-fallback 2026-12-09"),
+    direct + "\n" + launch("", ""),
+    "echo 'console.log(1)' > dist/cli.js; deno run dist/cli.js --release-version-from-package " + DATE_FLAG,
+  ]) {
+    for (const audit of audits) {
+      const result = audit([{ file: "package.json", text: manifest(command) }]);
+      assert.equal(result.failures.length, 1, command);
+      assert.match(result.failures[0]!, unsupported, command);
+    }
+  }
+  // A runtime banner check runs nothing, and a bare runtime word runs nothing
+  // either; both stay ignored beside a compliant call.
+  for (const idle of ["deno --version", "deno"]) {
+    for (const audit of audits) {
+      assert.deepEqual(audit([{ file: "package.json", text: manifest(idle + "\n" + direct) }]).failures, []);
+    }
+  }
 });

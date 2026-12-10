@@ -220,18 +220,75 @@ export function npmLifecycle(projectConfig, environment = {}) {
     const settings = npmLifecycleEnvironmentValues(environment).map(lifecycleSetting);
     if (settings.length > 0)
         return settings.every(setting => setting === settings[0]) ? settings[0] : "unknown";
+    // npm keeps U+2028/U+2029 inside a line, but its key, value and comment rules treat them
+    // differently, so a config containing either is not judged here: refuse instead (fail closed).
+    if (projectConfig !== undefined && /[\u2028\u2029]/.test(projectConfig))
+        return "unknown";
     let setting = "unknown";
-    for (const line of projectConfig?.split(/\r?\n/) ?? []) {
-        if (/^\s*\[[^\]]*\]\s*$/.test(line))
-            break;
-        const entry = /^\s*(["']?)ignore-scripts(\[\])?\1\s*(?:=\s*(.*)|[;#].*)?$/.exec(line);
-        if (!entry)
+    // Split lines exactly as npm's ini parser does (/[\r\n]+/); like ini, the last assignment wins.
+    let inSection = false;
+    for (const line of projectConfig?.split(/[\r\n]+/) ?? []) {
+        const text = line.trim();
+        if (text === "" || text.startsWith(";") || text.startsWith("#"))
             continue;
-        const raw = entry[3]?.trim();
-        const literal = raw?.replace(/^(["'])(true|false)\1$|^(true|false)\s*(?:[;#].*)?$/, "$2$3");
-        setting = entry[2] ? "unknown" : lifecycleSetting(literal ?? true);
+        // ini recognizes a section only at the very start of a line, and the keys after it are
+        // nested in that section. Every section name is still a top-level key that npm expands
+        // `${VAR}` in and ini splits on dots, so one that may name ignore-scripts (ini then
+        // replaces the setting with an object) is not judged.
+        const section = /^\[([^\]]*)\]\s*$/.exec(line);
+        if (section) {
+            const name = section[1].trim();
+            if (!PLAIN_NPMRC_KEY.test(name) || mentionsIgnoreScripts(name))
+                return "unknown";
+            inSection = true;
+            continue;
+        }
+        if (inSection)
+            continue;
+        const certain = certainIgnoreScripts(text);
+        if (certain !== undefined) {
+            setting = certain;
+            continue;
+        }
+        // Any other line is judged only when its key is plainly another key. ini JSON-unescapes
+        // double-quoted keys and npm expands `${VAR}` in keys, so a key that is not plain may still
+        // be ignore-scripts. ini also folds `ignore-scripts[]` and later assignments into an array,
+        // and a dotted `ignore-scripts.x=null` into an object after every line is read: refuse
+        // rather than guess (fail closed). npm also exports every setting to the scripts it runs as
+        // `npm_config_<key with - as _, lowercased>`, so `ignore_scripts` or `IGNORE-SCRIPTS` sets
+        // the value a nested npm reads. A plain ignore-scripts line with any other value is unknown
+        // until a later certain line overrides it, as in ini.
+        const key = text.split("=", 1)[0].split(/[;#]/, 1)[0].trim();
+        if (!PLAIN_NPMRC_KEY.test(key))
+            return "unknown";
+        if (key === "ignore-scripts")
+            setting = "unknown";
+        else if (mentionsIgnoreScripts(key))
+            return "unknown";
     }
     return setting;
+}
+/** Whether a key may reach ignore-scripts, in any spelling npm's environment export merges. */
+function mentionsIgnoreScripts(key) {
+    return key.replace(/-/g, "_").toLowerCase().includes("ignore_scripts");
+}
+/** A key npm reads verbatim: no quotes, escapes, `${VAR}` references or comment characters. */
+const PLAIN_NPMRC_KEY = /^[\w@/:.~+-]+(?:\[\])?$/;
+/** Exact ignore-scripts lines whose meaning under npm's ini parser is certain. */
+const CERTAIN_IGNORE_SCRIPTS = [
+    /^ignore-scripts(?:\s*[;#][^=]*)?$/,
+    /^(["'])ignore-scripts\1$/,
+    /^(["']?)ignore-scripts\1\s*=\s*(true|false)(?:\s*[;#].*)?$/,
+    /^(["']?)ignore-scripts\1\s*=\s*(["'])(true|false)\2$/,
+];
+/** Resolve one trimmed line that certainly sets ignore-scripts, or undefined for any other line. */
+function certainIgnoreScripts(text) {
+    for (const form of CERTAIN_IGNORE_SCRIPTS) {
+        const match = form.exec(text);
+        if (match)
+            return lifecycleSetting(match[3] ?? match[2] ?? true);
+    }
+    return undefined;
 }
 /** Read command-prefix npm settings, including aliases that survive clearing the canonical key. */
 function lifecycleEnvironment(assignments) {
