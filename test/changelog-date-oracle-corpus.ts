@@ -101,6 +101,22 @@ export const reviewLoopProperty = ["echo", "unknowncmd"].flatMap(program =>
     refused: value.startsWith("--") && (shape === "unresolved" || shape === "whole" && program === "unknowncmd"),
   }))));
 
+/** A quoted delimiter disables expansions. Otherwise each pair consumes two backslashes. */
+export const heredocEscapeProperty = [
+  ...["$()", "backtick"].flatMap(label => Array.from({ length: 7 }, (_, count) => {
+    const escapes = "\\".repeat(count);
+    const launch = "pm-changelog --release-version-from-package";
+    // Escape both backtick delimiters alike so an odd row cannot open an unmatched substitution.
+    const body = label === "$()" ? escapes + "$(" + launch + ")" : escapes + "`" + launch + " " + escapes + "`";
+    return { label: label + " k=" + count, command: "cat <<EOF > fixture.txt\n" + body + "\nEOF", refused: count % 2 === 0 };
+  })),
+  {
+    label: "quoted delimiter",
+    command: "cat <<'EOF' > fixture.txt\n$(pm-changelog --release-version-from-package)\n\x60pm-changelog --release-version-from-package\x60\nEOF",
+    refused: false,
+  },
+];
+
 /** Construct the ordered source corpus captured from main's built verifier. */
 export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; sources: SourceFile[] }> {
   // Main's uncertain-command rows plus the review probes and controls. Cross
@@ -148,7 +164,8 @@ export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; s
     }
   }
   for (const command of [...headerAndSearchData, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls,
-    ...reviewLoopRefusals, ...reviewConfigBindings, ...reviewLoopProperty.map(row => row.command)]) {
+    ...reviewLoopRefusals, ...reviewConfigBindings, ...reviewLoopProperty.map(row => row.command),
+    ...heredocEscapeProperty.map(row => row.command)]) {
     corpus.push(...inContexts(command));
   }
   return corpus;

@@ -18,7 +18,7 @@ import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandNa
 import { inspectReleaseHookSubset, isProvedIterationHeader, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
-import { caseDataControl, headerAndSearchData, loopLaunchControls, reviewConfigBindings, reviewLoopProperty, reviewLoopRefusals, ripgrepAssignmentControls } from "./changelog-date-oracle-corpus.ts";
+import { caseDataControl, headerAndSearchData, heredocEscapeProperty, loopLaunchControls, reviewConfigBindings, reviewLoopProperty, reviewLoopRefusals, ripgrepAssignmentControls } from "./changelog-date-oracle-corpus.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
 import { evaluatorBoundaryCases, evaluatorDataControls, evaluatorFlagCases, ripgrepCommentControls, ripgrepConfigDenials, ripgrepConfigHooks, ripgrepForwardedConfig, ripgrepWorkflowConfigs } from "./changelog-round4-fixtures.ts";
 
@@ -619,6 +619,30 @@ test("#431 loop expansion property separates literal affixes from unresolved fla
     (auditInvocations([workflow(command, valid)]).failures.length > 0) !== refused);
   t.diagnostic(String(reviewLoopProperty.length) + " body/argv/value cases");
   assert.deepEqual(mismatches, []);
+});
+
+test("#431 heredoc substitutions follow backslash parity", t => {
+  const valid = "pm-changelog " + standing;
+  const mismatches = heredocEscapeProperty.flatMap(({ command, label, refused }) => {
+    const actual = auditInvocations([workflow(command, valid)]).failures.length > 0;
+    return actual === refused ? [] : [{ label, refused, actual }];
+  });
+  t.diagnostic(heredocEscapeProperty.length + " heredoc audit cases");
+  assert.deepEqual(mismatches, []);
+});
+
+test("#431 heredoc loop binding proof uses the same escape parity", () => {
+  for (const expansion of ['${f}', '$(printf %s literal)', '`printf %s literal']) {
+    for (let count = 0; count <= 6; count++) {
+      const escapes = "\\".repeat(count);
+      const body = escapes + expansion + (expansion.startsWith("`") ? " " + escapes + "`" : "");
+      const script = "for f in --since-previous-tag; do cat <<EOF > fixture.txt\n" + body + "\nEOF\ndone";
+      const { commands } = parseReleaseHook(script, "workflow");
+      assert.equal(isProvedIterationHeader(commands[0]), count % 2 !== 0, body);
+      const quoted = parseReleaseHook(script.replace("<<EOF", "<<'EOF'"), "workflow").commands;
+      assert.equal(isProvedIterationHeader(quoted[0]), true, body);
+    }
+  }
 });
 
 test("ripgrep config evidence remains conservative outside parsed hooks and at the recursion boundary", () => {

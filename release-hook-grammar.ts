@@ -467,7 +467,8 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
             if (isShellEvaluator(commandName(stage) ?? "")) executesBody = true;
             if (!piped.has(stage)) break;
           }
-          const expandableText = expandable.join("\n").replace(/\\[$`]/g, "\0");
+          // Consume escaped backslashes too, so both checks see the next live marker.
+          const expandableText = expandable.join("\n").replace(/\\[\\$`]/g, "\0");
           if (/[$`]/.test(expandableText)) unproveIterations(iterationScopes.get(opener[0]));
           const evaluates = /\$\(|`/.test(expandableText);
           if (evaluates || executesBody) possibleGeneratorTargets.add(body);
