@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Harden the changelog date verifier: unknown launchers fail closed, pm-changelog-only dist fallback, linear selector scan ([ops-a6x8](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-a6x8.toon))
+
 ## 2026.12.10 - 2026-12-10
 
 ### Fixed
