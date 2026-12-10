@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "../subprocess.ts";
 import { isolateFixtureGitEnv } from "./git-fixture.ts";
 import { changelogOracleCorpus, workflowRun } from "./changelog-date-oracle-corpus.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -561,7 +561,8 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
  * Tagged versions use the tag date regardless of the flag, like the generator.
  */
 function withProbeGenerator(
-  tags: readonly string[], headingExpression: string, check: (result: ReturnType<typeof verify>, root: string) => void,
+  tags: readonly string[], headingExpression: string, check: (result: ReturnType<typeof verify>) => void,
+  today = "2026-08-27",
 ): void {
   const root = mkdtempSync(join(tmpdir(), "pm-ops-date-probe-"));
   const restoreGitEnv = isolateFixtureGitEnv();
@@ -581,7 +582,6 @@ function withProbeGenerator(
     mkdirSync(join(root, "dist"));
     writeFileSync(join(root, "dist", "cli.js"), `
 const { execFileSync } = require("node:child_process");
-require("node:fs").writeFileSync("generator-ran", "");
 const probe = process.argv[process.argv.indexOf("--release-version") + 1];
 const flagged = process.argv.includes(${JSON.stringify(DATE_FLAG)});
 const [year, month, day] = probe.split(/[.-]/);
@@ -590,7 +590,7 @@ const tagged = execFileSync("git", ["tag", "--list"], { encoding: "utf8" }).trim
   .some(tag => tag.replace(/^v/i, "").replace(/([.-])0(?=\\d)/g, "$1") === probe);
 console.log("## " + (tagged ? probe + date : (${headingExpression})));
 `);
-    for (const verifyCheckout of [published.verify, verify]) check(verifyCheckout(root, "2026-08-27"), root);
+    for (const verifyCheckout of [published.verify, verify]) check(verifyCheckout(root, today));
   } finally {
     restoreGitEnv();
     rmSync(root, { recursive: true, force: true });
@@ -648,15 +648,22 @@ test("probe selection: skips every spelling and ignores unrelated suffixes", () 
   });
 });
 
-test("probe selection: fails clearly without running the generator when all 366 days are occupied", () => {
-  const tags = Array.from({ length: 366 }, (_, index) =>
-    `v${new Date(Date.UTC(2026, 0, index + 2)).toISOString().slice(0, 10).replaceAll("-", ".")}`);
-  withProbeGenerator(tags, 'flagged ? probe + date : probe', ({ failures, notes }, root) => {
-    assert.deepEqual(failures, ["no untagged release probe pair found within 366 days starting at 2026.1.2"]);
-    assert.ok(!notes.some((note) => note.includes("probing untagged releases")));
-    assert.equal(existsSync(join(root, "generator-ran")), false);
+for (const [label, taggedDays, today, expected] of [
+  ["finds a pair beyond 420 consecutive tags", 420, "2027-03-01", "2027.2.26"],
+  ["skips the clock day after daily tags through yesterday", 342, "2026-12-10", "2026.12.11"],
+  ["skips January 3 when only January 2 is tagged", 1, "2026-01-03", "2026.1.4"],
+] as const) {
+  test(`probe selection: ${label}`, () => {
+    const tags = Array.from({ length: taggedDays }, (_, index) =>
+      `v${new Date(Date.UTC(2026, 0, index + 2)).toISOString().slice(0, 10).replaceAll("-", ".")}`);
+    const controlDate = JSON.stringify(` - ${today}`);
+    withProbeGenerator(tags, `probe + (flagged ? date : ${controlDate})`, ({ failures, notes }) => {
+      assert.deepEqual(failures, []);
+      assert.ok(notes.includes(`ok - probing untagged releases ${expected} and ${expected}-2`));
+      assert.ok(notes.some((note) => note.includes(`'## ${expected}-2 - ${today}' without (clock-derived)`)));
+    }, today);
   });
-});
+}
 
 test("verify runs both halves against this checkout and reports through the process streams", () => {
   const result = verify(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));

@@ -518,33 +518,33 @@ export function trackedReleaseFiles(root) {
         .filter((file) => file.length > 0 && existsSync(resolve(root, file)));
 }
 const FIRST_PROBE = "2026.1.2";
-const MAX_PROBE_DAYS = 366;
 /**
- * Find the first UTC day with neither a base nor a same-day follow-up tag.
+ * Find the first non-clock UTC day with neither a base nor a follow-up tag.
  * pm-changelog gives local tag dates precedence over the date flag. Reject
  * both spellings of the date and suffix, including bare and prefixed tags.
  *
  * @param root - Checkout whose local tag refs the generator will use.
- * @returns The unpadded base version, or undefined if the search is exhausted.
+ * @param today - Clock date that would make the flagged and control dates agree.
+ * @returns The first untagged base version whose day differs from today.
  */
-function untaggedProbeDay(root) {
+function untaggedProbeDay(root, today) {
     const tags = execFileSync("git", ["tag", "--list", "--format=%(refname:lstrip=2)"], {
         cwd: root, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024,
     });
-    const occupied = new Set();
+    const unavailable = new Set([today]);
     for (const tag of tags.split(/\r?\n/)) {
         const match = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-0?2)?$/i.exec(tag);
         if (match)
-            occupied.add(`${match[1]}.${Number(match[2])}.${Number(match[3])}`);
+            unavailable.add(`${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`);
     }
     const [year, month, day] = FIRST_PROBE.split(".").map(Number);
-    for (let offset = 0; offset < MAX_PROBE_DAYS; offset++) {
-        const date = new Date(Date.UTC(year, month - 1, day + offset));
-        const probe = `${date.getUTCFullYear()}.${date.getUTCMonth() + 1}.${date.getUTCDate()}`;
-        if (!occupied.has(probe))
-            return probe;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    // At most the number of distinct tag days plus today can be unavailable.
+    // After skipping that many distinct days, the next day must be free.
+    for (let remaining = unavailable.size; remaining > 0 && unavailable.has(date.toISOString().slice(0, 10)); remaining--) {
+        date.setUTCDate(date.getUTCDate() + 1);
     }
-    return undefined;
+    return `${date.getUTCFullYear()}.${date.getUTCMonth() + 1}.${date.getUTCDate()}`;
 }
 /**
  * Run both halves of the verifier against a real checkout.
@@ -557,11 +557,7 @@ export function verify(root, today) {
     const tracked = trackedReleaseFiles(root);
     const sources = tracked.map((file) => ({ file, text: readRegularText(resolve(root, file)) }));
     const result = auditInvocations(sources);
-    const base = untaggedProbeDay(root);
-    if (base === undefined) {
-        result.failures.push(`no untagged release probe pair found within ${MAX_PROBE_DAYS} days starting at ${FIRST_PROBE}`);
-        return result;
-    }
+    const base = untaggedProbeDay(root, today);
     const followUp = `${base}-2`;
     result.notes.push(`ok - probing untagged releases ${base} and ${followUp}`);
     const { bin, lead } = resolveGenerator(root);
