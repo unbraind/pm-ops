@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Export the changelog date verifier as pm-ops/release-changelog-date ([ops-00aq](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-00aq.toon))
 - Accept pm-changelog's --dependency-updates switch in custom release renderers ([ops-renderer-dependency-updates-412](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-renderer-dependency-updates-412.toon))
 - Accept the bare main-only release guard on legacy pins ([ops-release-main-only-409](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-main-only-409.toon))
 - Release retirement follow-ups from \#401: restore docs, main recheck after probes, single-delete assertion ([ops-github-db3225403a4b-404](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-404.toon))

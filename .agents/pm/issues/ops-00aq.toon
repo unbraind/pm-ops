@@ -2,13 +2,18 @@ id: ops-00aq
 title: Export the changelog date verifier as pm-ops/release-changelog-date
 description: Publish the release changelog date verifier as a package subpath export so the 15 consumer repositories stop carrying diverged copies that refuse the pinned --date-fallback day. Node- and Bun-launched generators are audited like direct calls; a Deno launch fails closed as an unsupported wrapper.
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[4]: changelog,export,"gh:unbraind/pm-ops#415",release
 created_at: "2026-12-09T19:26:46.180Z"
-updated_at: "2026-12-09T22:22:03.266Z"
+updated_at: "2026-12-10T00:07:15.532Z"
+closed_at: "2026-12-10T00:07:15.475Z"
+completed_at: "2026-12-10T00:07:15.475Z"
 author: pi-agent
 repro_steps: "Consumer copies of the changelog date verifier refuse the pinned --date-fallback day a re-prepared release commits, and pm-github#385 found node-launched generators escaping the per-invocation audit"
+resolution: Implemented and merged in #417 (474a4d0).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #417 as 474a4d0; checks successful at head 5e5ecdb: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[8]{created_at,author,text}:
   "2026-12-09T19:26:54.815Z",pi-agent,"Starting: move the verifier implementation to a top-level module exported as pm-ops/release-changelog-date (verify, report, main, VerifierResult), keep scripts/verify-release-changelog-date.ts as a thin launcher, and close the pm-github#385 deno-launched-generator gap (node and bun are already audited by the shared rules)."
   "2026-12-09T19:31:35.836Z",pi-agent,"Revert proof 1 (deno gap): restoring main's release-changelog-options.ts and rebuilding dist made the new deno row fail (deno-launched pinned generator refused as 'Unrecognized wrapper or executable deno'; bare deno-launched generator not audited) while all other #415 rows and the pre-existing 59 rows passed. Restored the fix and rebuilt; the focused file passes 64/64. Revert proof 2 (the export): removing the package.json subpath and the dist artifact made the test file fail to resolve pm-ops/release-changelog-date (ERR_PACKAGE_PATH_NOT_EXPORTED), so every new row that exercises the resolved export fails; with the export restored they pass."
@@ -32,4 +37,5 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   npm run coverage,project,pi-agent,"2026-12-09T19:57:46.983Z",local_mutation,feat/export-changelog-date-verifier-415
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #417 \"Export the changelog date verifier for consumer repositories (fixes #415)\" (merged as 474a4d0). Checks successful at the PR head 5e5ecdb: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 body: ""
