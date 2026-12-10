@@ -179,6 +179,60 @@ test("generator-only options through unrecognized executables fail closed", () =
   }
 });
 
+for (const flag of ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]) {
+  test(`literal search and print operands are not generator launches (${flag})`, () => {
+    const forms = [`-F -e ${flag} -- package.json`, `-f ${flag} -- package.json`, `-F -- ${flag} package.json`];
+    const commands = ["grep", "egrep", "fgrep", "rg", "git grep"].flatMap(search => [
+      ...forms.map(form => search + " " + form),
+      ...(search === "git grep" ? [] : [`${search} --regexp=${flag} -- package.json`]),
+    ]);
+    commands.push(
+      `rg -Fe --pre -e ${flag} package.json`, `git grep -Fe -O -e ${flag} -- package.json`,
+      `git grep --text -F -e ${flag} -- package.json`,
+      `rg --regexp="$PATTERN" -e ${flag} -- "$FILE"`, `rg -e "$PATTERN" -e ${flag} -- "$FILE"`,
+      `echo "${flag}"`, `test -n "${flag}"`, `command -v -- "${flag}"`,
+    );
+    const valid = "pm-changelog " + standing;
+    for (const command of commands) {
+      const hook = command + "\n" + valid;
+      assert.doesNotThrow(() => resolveChangelogHooks({ hook }, ["hook"]), command);
+      assert.deepEqual(auditInvocations([workflow(hook)]).failures, [], command);
+    }
+    // The configured-hook grammar separately disallows printf. Its text does
+    // not count as a launch in workflow or unconfigured manifest scripts.
+    const print = `printf '%s' "${flag}"\n${valid}`;
+    assert.deepEqual(auditInvocations([workflow(print)]).failures, []);
+    assert.deepEqual(auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts: { check: print } }) }]).failures, []);
+
+    for (const [command, executable] of [
+      [`deno run "$CLI" ${flag}`, "deno"],
+      [`python "$CLI" ${flag}=value`, "python"],
+      [`other "$CLI" ${flag}`, "other"],
+      [`env -- deno run "$CLI" ${flag}`, "deno"],
+      [`wrapper rg -e ${flag} package.json`, "wrapper"],
+      [`git "$SUBCOMMAND" -e ${flag} package.json`, "git"],
+      [`rg --pre "$CLI" -e ${flag} package.json`, "rg"],
+      [`rg "$OPTION" ${flag} package.json`, "rg"],
+      [`rg -e $PATTERN ${flag} package.json`, "rg"],
+      [`rg -e ${flag} -f`, "rg"],
+      [`rg --hostname-bin="$CLI" -e ${flag} package.json`, "rg"],
+      [`git grep -FOcat -e ${flag} -- package.json`, "git"],
+      [`git grep --open-files-in-pager="$CLI" -e ${flag} -- package.json`, "git"],
+      [`git grep --open-files=cat -e ${flag} -- package.json`, "git"],
+      [`git grep --textconv -e ${flag} -- package.json`, "git"],
+      [`grep -q x f && deno run "$CLI" ${flag}`, "deno"],
+      [`git grep -F -e ${flag} -- package.json && deno run "$CLI" ${flag}`, "deno"],
+    ]) {
+      const hook = command + "\n" + valid;
+      const reason = new RegExp(`release_hook_unsupported_construct: generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`);
+      assert.throws(() => resolveChangelogHooks({ hook }, ["hook"]), reason, command);
+      const failures = auditInvocations([workflow(hook)]).failures;
+      assert.equal(failures.length, 1, command);
+      assert.match(failures[0]!, reason, command);
+    }
+  });
+}
+
 test("uncertain generator commands name their unsupported construct and a direct replacement", () => {
   for (const [command, diagnostic] of [
     ["wrapper pm-changelog " + standing, /wrapper/],

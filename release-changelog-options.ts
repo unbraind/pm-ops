@@ -33,8 +33,8 @@ const GENERATOR_TARGET = /^pm-changelog@[^/]+$|(?:^|\/)(?:pm-changelog(?:\.ts)?|
 /** The three generator inputs that bind a heading to a release. */
 export const VERSION_INPUTS = [PACKAGE_VERSION_FLAG, "--release-version", "--version"] as const;
 /**
- * Options only the generator parses. An unrecognized executable receiving one
- * is treated as a possible unaudited generator launch and refused: launchers
+ * Options only the generator parses. A non-data command with an unrecognized
+ * executable receiving one is treated as a possible generator launch: launchers
  * are limited to Node and Bun, and their entry-file rules are modelled
  * explicitly, so any other program carrying one fails closed.
  */
@@ -108,6 +108,47 @@ const PACKAGE_ADMIN_COMMANDS = new Set([
   "remove", "rm", "search", "show", "uninstall", "update", "upgrade", "view", "why",
 ]);
 const DATA_CONSUMERS = new Set(["echo", "printf", "test", "[", "[[", "command", "which", "type", "ls", "grep"]);
+/** Search options that select an external helper rather than just reading data. */
+const RG_HELPER = /^--(?:pre|hostname-bin)(?:=|$)/;
+const GIT_GREP_HELPERS = ["--open-files-in-pager", "--textconv"];
+const GIT_GREP_PAGER_SWITCH = /^-[^-A-CefmO]*O/;
+/** A separate pattern or pattern-file operand can itself spell an option. */
+const SEARCH_OPERAND = /^(?:--regexp|--file|-[^-ef]*[ef])$/;
+
+/** Git also accepts unambiguous prefixes of long search options. */
+function searchSelectsHelper(value: string, gitGrep: boolean): boolean {
+  if (!gitGrep) return RG_HELPER.test(value);
+  const option = value.split("=", 1)[0];
+  // The exact --text switch takes precedence over an abbreviation of --textconv.
+  return GIT_GREP_PAGER_SWITCH.test(value) || (option.startsWith("--") && option !== "--text"
+    && GIT_GREP_HELPERS.some(helper => helper.startsWith(option)));
+}
+
+/** Recognize literal searches without exempting shell or search modes that launch helpers. */
+function isLiteralSearch(program: ShellToken, args: ShellCommand, words: ShellCommand): boolean {
+  const name = basename(program.value);
+  const gitGrep = name === "git" && args[0]?.value === "grep" && !args[0].unresolved;
+  const grepVariant = name === "egrep" || name === "fgrep";
+  if (!gitGrep && name !== "rg" && !grepVariant) return false;
+  if (program.unresolved || hookSyntaxProblem(words)) return false;
+  if (grepVariant) return true;
+  for (let index = gitGrep ? 1 : 0; index < args.length; index++) {
+    const word = args[index];
+    if (word.value === "--") break;
+    if (searchSelectsHelper(word.value, gitGrep)) return false;
+    // Unknown options can select a helper. An explicit pattern option can
+    // carry an expansion only if it cannot introduce another argv word.
+    if (word.unresolved && !/^--(?:regexp|file)$/.test(literalOptionName(word) ?? "")) return false;
+    if (SEARCH_OPERAND.test(word.value)) {
+      const operand = args[++index];
+      if (!operand || shellWordMayExpandToMultiple(operand)) return false;
+    }
+  }
+  return true;
+}
+
+/** Distinguish an unknown launcher from a generator that merely runs in the wrong project. */
+class UnsupportedGeneratorLauncher extends Error {}
 /** Options that accept a separate operand in the pinned pm-changelog CLI. */
 const VALUE_OPTIONS = new Set([
   "--audit-receipts", "-i", "-o", "--body-preview", OVERRIDE_DATE_FLAG, FALLBACK_DATE_FLAG, "--exclude-tag", "--exclude-tags",
@@ -540,6 +581,7 @@ export function canReachGenerator(
   }
   if (writing && name === "cp") return copyWritesChangelog(parameters);
   if (DATA_CONSUMERS.has(name) || isPackageAdmin(program, parameters)) return false;
+  if (isLiteralSearch(program, parameters, words)) return false;
   const forward = scriptForward(name, parameters, names);
   if (forward?.target && names instanceof HookScriptNames) {
     const isNpm = forward.runner === "npm";
@@ -857,12 +899,12 @@ function changelogInvocation(words: ShellCommand, scriptNames?: ReadonlySet<stri
   if (name === "command") {
     const lookup = parameters.find(word => word.value !== "-p");
     if (lookup && !program.unresolved && !lookup.unresolved && /^-p*[vV][pvV]*$/.test(lookup.value)) return undefined;
-  } else if (DATA_CONSUMERS.has(name)) return undefined;
+  } else if (DATA_CONSUMERS.has(name) || isLiteralSearch(program, parameters, words)) return undefined;
   if (mentions || referencesWriter(words, scriptNames)) refuseHook(describeUnsupportedReleaseHook(`Unrecognized wrapper or executable ${JSON.stringify(program.value)} before possible pm-changelog command`, hook)
     + " Use a direct pm-changelog invocation.");
   const generatorOnlyFlag = program.unresolved || AUDITED_LAUNCHERS.has(name) ? undefined : carriedGeneratorOnlyFlag(invocation);
   if (generatorOnlyFlag !== undefined) {
-    refuseHook(describeUnsupportedReleaseHook(
+    throw new UnsupportedGeneratorLauncher(describeUnsupportedReleaseHook(
       `generator-only option ${generatorOnlyFlag} passed to unrecognized executable ${JSON.stringify(program.value)}`, hook,
     ));
   }
@@ -923,6 +965,7 @@ function maySelectUnresolvedScript(words: ShellCommand, names?: ReadonlySet<stri
   if (!invocation) return false;
   const [program, ...parameters] = invocation;
   if (DATA_CONSUMERS.has(basename(program.value)) || isPackageAdmin(program, parameters)) return false;
+  if (isLiteralSearch(program, parameters, words)) return false;
   return candidateScriptRunners(words).some(command => {
     const [program, ...args] = command;
     const forward = scriptForward(basename(program.value), args, names);
@@ -933,6 +976,16 @@ function maySelectUnresolvedScript(words: ShellCommand, names?: ReadonlySet<stri
 /** Whether a non-root step could run a generator or delegate to its local package scripts. */
 export function needsReleaseProject(words: ShellCommand, names?: ReadonlySet<string>): boolean {
   return canReachGenerator(words, names) || maySelectUnresolvedScript(words, names);
+}
+
+/** Prefer the launcher refusal when changing the working directory would not make it auditable. */
+export function nestedReleaseContextProblem(words: ShellCommand, directory: unknown, hook: string): string {
+  try {
+    changelogInvocation(words, undefined, hook);
+  } catch (error) {
+    if (error instanceof UnsupportedGeneratorLauncher) return error.message;
+  }
+  return describeReleaseContextChange(`working-directory ${JSON.stringify(directory)}`);
 }
 
 /** Read generator arguments during an audit, where only declared forwards are trusted. */

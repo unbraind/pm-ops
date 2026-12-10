@@ -42,6 +42,8 @@ export declare function generatedWriterProblem(words: ShellCommand, written: Set
 export declare function releaseHookUsingPipefail(scripts: ReadonlyMap<string, string>, hooks: readonly string[], lifecycle: NpmLifecyclePolicy): string | undefined;
 /** Whether a non-root step could run a generator or delegate to its local package scripts. */
 export declare function needsReleaseProject(words: ShellCommand, names?: ReadonlySet<string>): boolean;
+/** Prefer the launcher refusal when changing the working directory would not make it auditable. */
+export declare function nestedReleaseContextProblem(words: ShellCommand, directory: unknown, hook: string): string;
 /** Read generator arguments during an audit, where only declared forwards are trusted. */
 export declare function changelogArguments(words: ShellCommand, scriptNames: ReadonlySet<string>, hook?: string): ShellToken[] | undefined;
 /** One command in a decoded manifest script, with its source and effective argv. */

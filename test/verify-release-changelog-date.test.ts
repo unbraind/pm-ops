@@ -997,14 +997,10 @@ test("#418 a generator-only flag through an unrecognized launcher fails closed",
       assert.match(result.failures[0]!, new RegExp(`release_hook_unsupported_construct: generator-only option ${flag} passed to unrecognized executable "deno"`), flag);
     }
   }
-  // A workflow step through the same launcher is refused too, both at the root
-  // and inside another project's working directory.
+  // A workflow step through the same launcher is refused at the root too.
   const rootStep = auditInvocations([{ file: ".github/workflows/release.yml", text: workflowRun(launch("--release-version-from-package")) }]);
   assert.equal(rootStep.failures.length, 1);
   assert.match(rootStep.failures[0]!, /release_hook_unsupported_construct: generator-only option --release-version-from-package/);
-  const nestedStep = auditInvocations([{ file: ".github/workflows/release.yml", text:
-    "jobs:\n  release:\n    steps:\n      - working-directory: docs\n        run: |\n          " + launch("--release-version-from-package") }]);
-  assert.equal(nestedStep.failures.length, 1, "a nested step cannot drop the command either");
   // Only literal mention commands stay ignored: echo and printf carry the
   // flags inside strings, idle runtime words carry no flag, and Node and Bun
   // launches keep their own audited entry-file rules.
@@ -1017,6 +1013,34 @@ test("#418 a generator-only flag through an unrecognized launcher fails closed",
   ]) {
     for (const audit of [auditInvocations, published.auditInvocations]) {
       assert.deepEqual(audit([{ file: "package.json", text: manifest(direct + "\n" + idle) }]).failures, [], idle);
+    }
+  }
+});
+
+test("#418 a nested workflow names the unaudited launcher, not just the project context", () => {
+  const nested = (run: string) => ({
+    file: ".github/workflows/release.yml",
+    text: workflowRun(run).replace("        run:", "        working-directory: docs\n        run:"),
+  });
+  const valid = { file: "package.json", text: manifest(FLAGGED) };
+  const search = "git grep -F -e --release-version-from-package -- package.json";
+  for (const audit of [auditInvocations, published.auditInvocations]) {
+    // Both the empty scan and the real refusal have one failure. Only the
+    // latter can name the launcher, even when another invocation is valid.
+    const empty = audit([nested("echo --release-version-from-package")]).failures;
+    assert.deepEqual(empty, ["no generator invocation was found in any tracked file - the scan is looking in the wrong place"]);
+    const opaque = nested('grep -q x f && deno run "$CLI" --release-version-from-package');
+    for (const sources of [[opaque], [opaque, valid]]) {
+      const failures = audit(sources).failures;
+      assert.equal(failures.length, 1);
+      assert.match(failures[0]!, /^\.github\/workflows\/release\.yml:\d+: release_hook_unsupported_construct: generator-only option --release-version-from-package passed to unrecognized executable "deno"/);
+    }
+    assert.deepEqual(audit([nested(search), valid]).failures, []);
+    assert.deepEqual(audit([nested("rg -e 'npm run docs' -e --release-version-from-package package.json"), valid]).failures, []);
+    assert.match(audit([nested(FLAGGED), valid]).failures[0]!, /working-directory "docs".*root package directory/);
+    assert.match(audit([nested("wrapper " + FLAGGED), valid]).failures[0]!, /working-directory "docs".*root package directory/);
+    for (const searchWithExecutable of [`rg -e "$(${FLAGGED})"`, '"$TOOLS/rg" -e pm-changelog package.json']) {
+      assert.match(audit([nested(searchWithExecutable), valid]).failures[0]!, /working-directory "docs".*root package directory/);
     }
   }
 });
@@ -1068,37 +1092,42 @@ test("#418 a tracked workflow path containing a line break is refused, not skipp
   // git ls-files -z keeps the name, but the configured-hook path pattern
   // cannot match a line break (a `.` matches none of \n, \r, U+2028 or
   // U+2029), so the reusable release hooks would silently leave the audit.
-  // Inherited GIT_DIR/GIT_INDEX_FILE would aim the fixture's git commands at
-  // the caller's repository.
+  const breaks: Array<[string, RegExp]> = [
+    ["\n", /re\\nlease\.yml/],
+    ["\r", /re\\rlease\.yml/],
+    ["\u2028", /re\u2028lease\.yml/],
+    ["\u2029", /re\u2029lease\.yml/],
+  ];
+  for (const [lineBreak, escaped] of breaks) {
+    const name = `.github/workflows/re${lineBreak}lease.yml`;
+    for (const audit of [auditInvocations, published.auditInvocations]) {
+      const result = audit([
+        { file: name, text: workflowRun(FLAGGED) },
+        { file: "package.json", text: manifest(FLAGGED) },
+      ]);
+      assert.equal(result.failures.length, 1, JSON.stringify(lineBreak));
+      assert.match(result.failures[0]!, /Workflow path contains a line break, so the configured release hooks cannot be collected/);
+      assert.match(result.failures[0]!, escaped, "the failure names the file");
+    }
+  }
+
+  // Windows forbids LF and CR in filenames. Only omit those disk cases;
+  // the verifier above sees all four names on every platform.
+  const diskBreaks = process.platform === "win32" ? breaks.slice(2) : breaks;
   const restoreGitEnv = isolateFixtureGitEnv();
   const root = mkdtempSync(join(tmpdir(), "verify-newline-"));
   try {
     mkdirSync(join(root, ".github/workflows"), { recursive: true });
-    const breaks: Array<[string, RegExp]> = [
-      ["\n", /re\\nlease\.yml/],
-      ["\r", /re\\rlease\.yml/],
-      ["\u2028", /re\u2028lease\.yml/],
-      ["\u2029", /re\u2029lease\.yml/],
-    ];
-    for (const [lineBreak] of breaks) {
+    for (const [lineBreak] of diskBreaks) {
       writeFileSync(join(root, ".github/workflows", `re${lineBreak}lease.yml`), workflowRun(FLAGGED));
     }
     writeFileSync(join(root, "package.json"), manifest(FLAGGED));
     execFileSync("git", ["init", "--quiet"], { cwd: root });
     execFileSync("git", ["add", "--", "."], { cwd: root });
     const tracked = trackedReleaseFiles(root);
-    for (const [lineBreak, escaped] of breaks) {
+    for (const [lineBreak] of diskBreaks) {
       const name = `.github/workflows/re${lineBreak}lease.yml`;
       assert.ok(tracked.includes(name), `the -z listing keeps the ${JSON.stringify(lineBreak)} name`);
-      for (const audit of [auditInvocations, published.auditInvocations]) {
-        const result = audit([
-          { file: name, text: workflowRun(FLAGGED) },
-          { file: "package.json", text: manifest(FLAGGED) },
-        ]);
-        assert.equal(result.failures.length, 1, JSON.stringify(lineBreak));
-        assert.match(result.failures[0]!, /Workflow path contains a line break, so the configured release hooks cannot be collected/);
-        assert.match(result.failures[0]!, escaped, "the failure names the file");
-      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

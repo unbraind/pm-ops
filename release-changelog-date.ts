@@ -43,9 +43,9 @@ import {
 } from "./shell-scan.ts";
 import { tallyFlaggedInvocations } from "./invocation-audit.ts";
 import { executableShellBodies } from "./attestation.ts";
-import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "./release-changelog-options.ts";
+import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, nestedReleaseContextProblem, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "./release-changelog-options.ts";
 
-import { describeReleaseContextChange, inspectReleaseHookSubset, parseReleaseHook, refuseHook } from "./release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook, refuseHook } from "./release-hook-grammar.ts";
 import { describeUnsupportedReleaseHook } from "./release-shell-constructs.ts";
 
 export { DATE_FLAG, VERSION_INPUTS, isRealCalendarDay } from "./release-changelog-options.ts";
@@ -264,7 +264,7 @@ function inspectProjectStep(file: string, text: string, line: number, directory:
   if (!words) return [];
   return inspectCommand(words, {
     file, line, command: text.slice(spans.get(words[0])!.start, spans.get(words.at(-1)!)!.end),
-  }, new Set(), describeReleaseContextChange(`working-directory ${JSON.stringify(directory)}`));
+  }, new Set(), nestedReleaseContextProblem(words, directory, file + ":" + line));
 }
 
 /** Workflow forwards and manifest forwards share the same effective argument graph. */
