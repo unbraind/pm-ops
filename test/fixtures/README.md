@@ -35,3 +35,11 @@ drop a recorded refusal. To refresh the recording, extract `dist/` and
 `package.json` from the named commit into a disposable directory and run
 its `auditInvocations` on each source array. Tests consume the snapshot
 without Git history or network access.
+
+
+`changelog-date-loop-oracle.json` binds the ordered input arrays from
+`loopOracleCorpus` to the complete, ordered JSON audit results from its named
+commit. Refresh it by calling the built verifier on each source array and
+hashing the serialized input array and result array separately with SHA-256.
+The public CLI can add advice when displaying a refusal without changing the
+recorded audit result.

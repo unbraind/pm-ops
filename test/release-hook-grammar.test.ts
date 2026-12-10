@@ -15,10 +15,10 @@ import {
   assertReleaseHeadingDate, assertReleaseHookHeadingDate, changelogArguments, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
-import { inspectReleaseHookSubset, isProvedIterationHeader, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
-import { caseDataControl, headerAndSearchData, heredocEscapeProperty, loopLaunchControls, reviewConfigBindings, reviewLoopProperty, reviewLoopRefusals, ripgrepAssignmentControls } from "./changelog-date-oracle-corpus.ts";
+import { caseDataControl, formerLoopAcceptance, heredocEscapeProperty, loopLaunchControls, nestedLoopHeaders, reviewConfigBindings, reviewLoopMatrix, reviewLoopRefusals, ripgrepAssignmentControls, ripgrepSearchData } from "./changelog-date-oracle-corpus.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
 import { evaluatorBoundaryCases, evaluatorDataControls, evaluatorFlagCases, ripgrepCommentControls, ripgrepConfigDenials, ripgrepConfigHooks, ripgrepForwardedConfig, ripgrepWorkflowConfigs } from "./changelog-round4-fixtures.ts";
 
@@ -390,7 +390,7 @@ test("review round 3 documented search switches never turn flag-shaped data into
     }
   }
   assert.equal(cases, 1593);
-  const controls = [...evaluatorDataControls, ...ripgrepCommentControls, ...ripgrepConfigHooks("--no-config "), ...headerAndSearchData, caseDataControl];
+  const controls = [...evaluatorDataControls, ...ripgrepCommentControls, ...ripgrepConfigHooks("--no-config "), ...ripgrepSearchData, caseDataControl];
   const configWorkflows = ripgrepWorkflowConfigs("--no-config ", valid);
   for (const command of controls) {
     if (auditInvocations([workflow(command, valid)]).failures.length) regressions.push(command);
@@ -505,20 +505,19 @@ test("review round 4 only counts tokenized ripgrep config and honors actual no-c
   }
 });
 
-test("#426 treats iteration words and config-name search patterns as data", () => {
+test("#426 treats config-name search patterns as data", () => {
   const valid = "pm-changelog " + standing;
-  for (const command of [...headerAndSearchData, caseDataControl]) {
+  for (const command of [...ripgrepSearchData, caseDataControl]) {
     assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
   }
-  assertLiteralDateHook(headerAndSearchData[0]);
-  assertLiteralDateHook(headerAndSearchData[3]);
+  assertLiteralDateHook(ripgrepSearchData[0]);
 });
 
 test("#426 refuses options passed through loop bodies and real ripgrep config changes", () => {
   const valid = "pm-changelog " + standing;
   for (const command of loopLaunchControls) {
     assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"),
-      /generator-only option --since-previous-tag passed to unrecognized executable "unknowncmd"/, command);
+      /generator-only option --since-previous-tag passed to unrecognized executable "(?:unknowncmd|for|select)"/, command);
   }
   for (const command of ripgrepAssignmentControls) {
     assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"),
@@ -529,7 +528,7 @@ test("#426 refuses options passed through loop bodies and real ripgrep config ch
   }
 });
 
-test("#426 keeps file exports and scoped loop variables distinct from nearby data", () => {
+test("#426 keeps file exports distinct from nearby data", () => {
   const valid = "pm-changelog " + standing;
   const source = { file: ".github/workflows/release.yml", text: stringify({ jobs: { check: {
     "runs-on": "ubuntu-latest",
@@ -551,30 +550,34 @@ test("#426 keeps file exports and scoped loop variables distinct from nearby dat
   assert.equal(parse(`cat >cfg <<'END'\n# RIPGREP_CONFIG_PATH=sample\nEND`), false);
   assert.equal(parse('cat >cfg RIPGREP_CONFIG_PATH'), true);
   assert.equal(parse('for f in RIPGREP_CONFIG_PATH=cfg; do echo "$f"; done'), true);
-  // A shadowed binding is not proved safe by resolving the outer header alone.
-  assert.match(auditInvocations([workflow(
-    'for f in --since-previous-tag; do for f; do unknowncmd "$f"; done; done', valid,
-  )]).failures.join("\n"), /generator-only option --since-previous-tag/);
-  assert.throws(() => changelogArguments(parseReleaseHook(
-    'for f in --since-previous-tag; do for g in x; do unknowncmd "$f"; done; done', "workflow",
-  ).commands.find(words => words.some(word => word.value === "unknowncmd"))!, new Set()), /unrecognized executable "unknowncmd"/);
   assert.equal(parseReleaseHook(caseDataControl, "workflow").commands.flat().some(word => word.value.startsWith("--")), false);
   for (const header of ["for", "for 1", 'for "f"', "for f 'in' --since-previous-tag"]) {
     assert.equal(parseReleaseHook(header, "workflow").commands.length, 1);
   }
 });
 
-test("#431 requires proof of a loop binding and treats bare config names as evidence", () => {
+test("#431 refuses flag-bearing headers without trying to resolve loop variables", () => {
   const valid = "pm-changelog " + standing;
-  for (const command of reviewLoopRefusals) {
-    assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"), /generator-only option|release_hook_unsupported_construct/, command);
+  for (const command of formerLoopAcceptance) {
+    const { failures } = auditInvocations([workflow(command, valid)]);
+    assert.match(failures.join("\n"), /generator-only option .* executable "(?:for|select)"/, command);
   }
+  for (const command of reviewLoopRefusals) {
+    assert.ok(auditInvocations([workflow(command, valid)]).failures.length > 0, command);
+  }
+  for (const command of reviewLoopMatrix) {
+    const { failures } = auditInvocations([workflow(command, valid)]);
+    assert.equal(failures.length > 0, command.startsWith("for f in --"), command);
+  }
+});
+
+test("#431 treats bare config names as evidence outside known data positions", () => {
+  const valid = "pm-changelog " + standing;
   for (const command of reviewConfigBindings) {
     assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"),
       /generator-only option --since-previous-tag passed to unrecognized executable "rg"/, command);
   }
   for (const command of [
-    'for f in --since-previous-tag; do printf "%s\\n" "$f"; done',
     'grep -F -e RIPGREP_CONFIG_PATH',
     'egrep RIPGREP_CONFIG_PATH', 'fgrep RIPGREP_CONFIG_PATH',
     'git --no-pager grep -e RIPGREP_CONFIG_PATH',
@@ -586,19 +589,8 @@ test("#431 requires proof of a loop binding and treats bare config names as evid
   }
 });
 
-test("#431 treats unresolved shell effects as opaque and only exempts search data positions", () => {
+test("#431 exempts only known search data positions", () => {
   const valid = "pm-changelog " + standing;
-  for (const body of [
-    '"$f" ordinary', 'echo "$f$other"', 'echo "$f"`echo x`',
-    'echo "$f"*.txt', 'echo "$f"{left,right}', 'echo "$f"$((value))',
-    'echo $f', 'echo "$f"`', 'echo "$f', 'case "$f" in other) echo ok;; esac',
-    'export f', 'printf -v f %s ordinary', "echo $'literal'", 'a=(item)',
-    'cat <<END\n$f\nEND\n',
-  ]) {
-    const value = body === "echo $f" ? "'--since-previous-tag=yes with spaces'" : "--since-previous-tag";
-    const parsed = parseReleaseHook("for f in " + value + "; do " + body + "\n; done", "workflow");
-    assert.equal(isProvedIterationHeader(parsed.commands[0]), false, body);
-  }
   for (const command of [
     'rg --pre RIPGREP_CONFIG_PATH', 'rg --hostname-bin=RIPGREP_CONFIG_PATH',
     'git grep -ORIPGREP_CONFIG_PATH', 'git status RIPGREP_CONFIG_PATH',
@@ -613,12 +605,14 @@ test("#431 treats unresolved shell effects as opaque and only exempts search dat
   ]) assert.equal(parseReleaseHook(command, "workflow").ripgrepConfig, false, command);
 });
 
-test("#431 loop expansion property separates literal affixes from unresolved flag flows", t => {
+test("#431 nested headers still fail closed without expanding candidates", t => {
+  const start = performance.now();
   const valid = "pm-changelog " + standing;
-  const mismatches = reviewLoopProperty.filter(({ command, refused }) =>
-    (auditInvocations([workflow(command, valid)]).failures.length > 0) !== refused);
-  t.diagnostic(String(reviewLoopProperty.length) + " body/argv/value cases");
-  assert.deepEqual(mismatches, []);
+  const { failures } = auditInvocations([workflow(nestedLoopHeaders, valid)]);
+  const elapsed = performance.now() - start;
+  assert.match(failures.join("\n"), /generator-only option --since-previous-tag passed to unrecognized executable "for"/);
+  assert.ok(elapsed < 2000, `nested loop audit took ${elapsed} ms`);
+  t.diagnostic(`26 nested headers, ${nestedLoopHeaders.length} bytes, ${elapsed.toFixed(1)} ms`);
 });
 
 test("#431 heredoc substitutions follow backslash parity", t => {
@@ -629,20 +623,6 @@ test("#431 heredoc substitutions follow backslash parity", t => {
   });
   t.diagnostic(heredocEscapeProperty.length + " heredoc audit cases");
   assert.deepEqual(mismatches, []);
-});
-
-test("#431 heredoc loop binding proof uses the same escape parity", () => {
-  for (const expansion of ['${f}', '$(printf %s literal)', '`printf %s literal']) {
-    for (let count = 0; count <= 6; count++) {
-      const escapes = "\\".repeat(count);
-      const body = escapes + expansion + (expansion.startsWith("`") ? " " + escapes + "`" : "");
-      const script = "for f in --since-previous-tag; do cat <<EOF > fixture.txt\n" + body + "\nEOF\ndone";
-      const { commands } = parseReleaseHook(script, "workflow");
-      assert.equal(isProvedIterationHeader(commands[0]), count % 2 !== 0, body);
-      const quoted = parseReleaseHook(script.replace("<<EOF", "<<'EOF'"), "workflow").commands;
-      assert.equal(isProvedIterationHeader(quoted[0]), true, body);
-    }
-  }
 });
 
 test("ripgrep config evidence remains conservative outside parsed hooks and at the recursion boundary", () => {

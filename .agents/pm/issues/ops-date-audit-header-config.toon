@@ -1,17 +1,17 @@
 id: ops-date-audit-header-config
-title: Treat iteration headers and ripgrep config-name searches as data
+title: Treat literal RIPGREP_CONFIG_PATH searches as data in the changelog date audit
 description: ""
 type: Issue
 status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#426"
 created_at: "2026-12-10T20:53:42.880Z"
-updated_at: "2026-12-10T22:41:53.816Z"
+updated_at: "2026-12-10T23:27:56.200Z"
 author: codex-agent
 repro_steps: Audit each issue hook beside a compliant pm-changelog --release-version-from-package --date-from-version in a workflow.
-expected_result: "Literal iteration words and search operands pass, but forwarded flags and actual ripgrep config still trigger refusals."
+expected_result: "Literal ripgrep search patterns pass, while real config evidence and flag-bearing loop headers continue to fail closed. Use literal generator flags instead of forwarding them through a loop variable."
 actual_result: The launcher scan treats the for header as executable and a literal config-name search as evidence of external ripgrep options.
-comments[11]{created_at,author,text}:
+comments[14]{created_at,author,text}:
   "2026-12-10T20:53:50.860Z",codex-agent,"Read the original review and issue. Keep both changes in the additive launcher path or its config evidence, with original refusal oracle and built fleet comparison."
   "2026-12-10T21:00:48.022Z",codex-agent,"Confirmed the built 3dbd88b false refusals. The lexer already discards plain case subjects and patterns. Loop values now stay data until a body command receives a flag-bearing argument. The ripgrep check distinguishes shell assignments and file exports from command operands, with the original forwarded-argv and evaluator boundaries preserved."
   "2026-12-10T21:03:23.683Z",codex-agent,"Revert proof: each of the 10 acceptance rows is refused by the built verifier at 3dbd88b, and replacing only the two changed implementation modules restores all 10 refusals. The repaired build accepts all 10. The pre-421 oracle retains 164 refusals across 812 inputs. The linked test run passed 489 tests. Compared the two builds on 131 files from 16 consumer origin/main refs with git show: six existing failures, zero added, zero gone."
@@ -23,10 +23,15 @@ comments[11]{created_at,author,text}:
   "2026-12-10T22:37:18.557Z",codex-agent,Round 2 on PR #431. The heredoc escape pattern lost its literal backslash alternative in round 1. Restore left-to-right pairing for the shared substitution and loop-proof input. Add parity properties and inspect the remainder of the round-1 tokenizer diff for unrelated edits.
   "2026-12-10T22:39:42.661Z",codex-agent,"Round 2 revert proof: the 15-row property reports false acceptances on 4ed33a2 for k=2, k=4 and k=6 in both substitution forms. Built 3dbd88b refuses k=2 and matches all 15 expected verdicts, as does the fix. Replacing only the built grammar module reproduces the six old false acceptances. The shared loop proof also follows parity for parameter, dollar-parenthesis and backtick expansion. The round-1 diff audit found no other tokenizer or regex changes outside the two issue classes. Fleet comparison is unchanged across 131 files in 16 consumers."
   "2026-12-10T22:41:50.831Z",codex-agent,"Round 2 focused linked run passed 494 tests. The pre-421 oracle retained all 164 existing refusals and added 24 heredoc refusals, checking 188 over 1,061 inputs. The previous loop and config properties and existing over-refusal controls still pass. Fleet evidence uses pm-web at 2570911 and has the same six pre-existing failures with no added or removed verdicts."
-files[6]{path,scope}:
+  "2026-12-10T23:24:31.958Z",codex-agent,"Round 3 decision: remove the loop-header exemption and all candidate and binding tracking. Restore main loop verdicts, including values used after done and deeply nested composition. Keep ripgrep binder and data-operand evidence and the corrected heredoc escapes. Show literal-flag guidance in the CLI without changing programmatic audit verdicts."
+  "2026-12-10T23:25:59.721Z",codex-agent,"Round 3 built proof against 3dbd88b: all 384 loop and case verdicts are byte-identical across manifest, workflow and alternate-directory contexts (328 refusals). The 26-header, 1,200-byte nested row refused normally in 4.3 ms. In the complete 1,244-row suite only ripgrep evidence differed (15 passes and three real config-file writes now refused across contexts). All 188 prior pre-421 refusals remain, with 24 added loop and heredoc rows. The CLI adds literal-flag guidance without changing structured results."
+  "2026-12-10T23:27:52.704Z",codex-agent,"Round 3 focused linked run passed 496 tests. The original issue loop, post-done forwarding, and nested-header pressure case now refuse. The ripgrep search, real config evidence, escaping and over-refusal controls pass. Read-only fleet comparison still has six pre-existing failures, zero added and zero removed across 131 files from 16 consumer refs."
+files[8]{path,scope}:
+  release-changelog-date.ts,project
   release-changelog-options.ts,project
   release-hook-grammar.ts,project
   test/changelog-date-oracle-corpus.ts,project
+  test/fixtures/changelog-date-loop-oracle.json,project
   test/fixtures/changelog-date-main-oracle.json,project
   test/release-hook-grammar.test.ts,project
   test/verify-release-changelog-date.test.ts,project

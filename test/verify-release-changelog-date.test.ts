@@ -12,7 +12,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "../subprocess.ts";
 import { isolateFixtureGitEnv } from "./git-fixture.ts";
-import { changelogOracleCorpus, workflowRun } from "./changelog-date-oracle-corpus.ts";
+import { changelogOracleCorpus, loopOracleCorpus, workflowRun } from "./changelog-date-oracle-corpus.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -687,6 +687,24 @@ test("verify runs both halves against this checkout and reports through the proc
   process.exitCode = previous;
 });
 
+test("#431 reports literal flag guidance without changing the audit verdict", () => {
+  for (const header of ["for", "select"]) {
+    const command = header + ' flag in --since-previous-tag; do echo "$flag"; break; done';
+    const sources = [{ file: ".github/workflows/release.yml", text: workflowRun(command + "\n" + FLAGGED) }];
+    const result = auditInvocations(sources);
+    const before = structuredClone(result);
+    const exit = process.exitCode;
+    try {
+      const { written } = captureStreamWrites(() => report(result));
+      assert.equal(process.exitCode, 1);
+      assert.match(written.join(""), /Pass generator flags literally to pm-changelog instead of through a loop variable/);
+      assert.deepEqual(result, before);
+    } finally {
+      process.exitCode = exit;
+    }
+  }
+});
+
 test("a generator that cannot run is reported as a failed run, not as a missing heading", () => {
   const failed = generateHeading(process.execPath, ["-e", "process.exit(2)"], import.meta.dirname);
   assert.equal(failed.ok, false);
@@ -1172,8 +1190,8 @@ test("review round 4 preserves main's committed date-audit refusals without Git 
   assert.equal(oracle.cases, corpus.length, "the baseline must inspect every candidate");
   assert.equal(oracle.inputsSha256, createHash("sha256").update(input).digest("hex"), "capture the pinned main oracle for this corpus");
   assert.deepEqual(oracle.refused, [...new Set(oracle.refused)].sort((a, b) => a - b));
-  assert.equal(oracle.refused.filter(index => index < 1016).length, 164, "retain all previously recorded main refusals");
-  assert.equal(oracle.refused.length, 188, "also record main's heredoc substitution refusals");
+  assert.equal(oracle.refused.filter(index => index < 1061).length, 188, "retain all previously recorded main refusals");
+  assert.equal(oracle.refused.length, 212, "also record main's loop and heredoc refusals");
   const regressions: string[] = [];
   for (const index of oracle.refused) {
     const { label, sources } = corpus[index];
@@ -1181,6 +1199,19 @@ test("review round 4 preserves main's committed date-audit refusals without Git 
   }
   t.diagnostic(`${oracle.refused.length} main refusals across ${corpus.length} cases`);
   assert.deepEqual(regressions, []);
+});
+
+test("#431 loop verdicts match the built main oracle byte for byte", t => {
+  const oracle = JSON.parse(readFileSync(new URL("fixtures/changelog-date-loop-oracle.json", import.meta.url), "utf8")) as {
+    commit: string; cases: number; inputsSha256: string; verdictsSha256: string;
+  };
+  const corpus = loopOracleCorpus(FLAGGED);
+  assert.equal(oracle.commit, "3dbd88b1bb3038f1ec01322be671b67c5e43ed67");
+  assert.equal(oracle.cases, corpus.length);
+  assert.equal(createHash("sha256").update(JSON.stringify(corpus.map(row => row.sources))).digest("hex"), oracle.inputsSha256);
+  const verdicts = JSON.stringify(corpus.map(row => published.auditInvocations(row.sources)));
+  assert.equal(createHash("sha256").update(verdicts).digest("hex"), oracle.verdictsSha256);
+  t.diagnostic(`${corpus.length} byte-identical built loop verdicts`);
 });
 
 test("#418 the workflow project selector scans linearly and matches the previous split", () => {

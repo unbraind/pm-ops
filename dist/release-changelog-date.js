@@ -591,8 +591,13 @@ export function verify(root, today) {
 export function report(result) {
     for (const note of result.notes)
         process.stdout.write(`${note}\n`);
-    for (const failure of result.failures)
-        process.stderr.write(`FAIL: ${failure}\n`);
+    for (const failure of result.failures) {
+        // Add guidance only at the CLI boundary so consumers retain the canonical verdict.
+        const guidance = /generator-only option --[\w-]+ passed to unrecognized executable "(?:for|select)" in hook /.test(failure)
+            ? " Pass generator flags literally to pm-changelog instead of through a loop variable."
+            : "";
+        process.stderr.write(`FAIL: ${failure}${guidance}\n`);
+    }
     process.exitCode = result.failures.length === 0 ? 0 : 1;
 }
 /**

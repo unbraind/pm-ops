@@ -31,9 +31,6 @@ const pipelineProducers = new WeakMap<ShellCommand, ShellCommand>();
 const followingOperators = new WeakMap<ShellCommand, "and" | "or" | "pipe">();
 const loopConditions = new WeakSet<ShellToken>();
 const iterationHeaders = new WeakSet<ShellToken>();
-const iterationValues = new WeakMap<ShellToken, readonly string[]>();
-const unprovedIterationHeaders = new WeakSet<ShellToken>();
-const iterationScopes = new WeakMap<ShellToken, IterationBinding>();
 const enclosingLoops = new WeakMap<ShellToken, ShellToken>();
 const continuedDescriptors = new WeakSet<ShellToken>();
 const BACKGROUND_OPERATOR = "Shell background or descriptor operator &";
@@ -125,61 +122,6 @@ export function isReleaseLoopCondition(words: ShellCommand): boolean {
 /** Whether these words supply loop values without invoking a command. */
 export function isReleaseIterationHeader(words: ShellCommand): boolean {
   return iterationHeaders.has(words[0]);
-}
-
-/** Exempt only headers whose body uses have been resolved. */
-export function isProvedIterationHeader(words: ShellCommand): boolean {
-  return isReleaseIterationHeader(words) && !unprovedIterationHeaders.has(words[0]);
-}
-
-/** Literal values a loop can pass to this word, including its literal affixes. */
-export function releaseIterationValues(word: ShellToken): readonly string[] {
-  return iterationValues.get(word) ?? [];
-}
-
-/** A local loop variable and the enclosing bindings it can shadow. */
-interface IterationBinding {
-  /** Header to re-audit if any use cannot be resolved. */
-  header: ShellToken;
-  /** Variable assigned from the header. */
-  name: string;
-  /** Candidate values, including values inherited from another loop. */
-  values: readonly string[];
-  /** Bindings visible before this loop started. */
-  outer: IterationBinding | undefined;
-}
-
-/** Find the nearest binding of a shell variable. */
-function iterationBinding(scope: IterationBinding | undefined, name: string): IterationBinding | undefined {
-  while (scope && scope.name !== name) scope = scope.outer;
-  return scope;
-}
-
-/** Keep the pre-exemption audit when an opaque construct can consume or edit a loop binding. */
-function unproveIterations(scope: IterationBinding | undefined): void {
-  for (let binding = scope; binding; binding = binding.outer) unprovedIterationHeaders.add(binding.header);
-}
-
-/** Check body commands that can mutate bindings or interpret words outside normal argv. */
-function inspectIterationCommand(words: ShellCommand, scope: IterationBinding): void {
-  const assignments: ShellToken[] = [];
-  const invocation = releaseHookCommand(words, undefined, assignments);
-  for (const word of assignments) {
-    const binding = iterationBinding(scope, word.value.split(/[+=]/, 1)[0]);
-    if (binding) unprovedIterationHeaders.add(binding.header);
-  }
-  const [program, ...args] = releaseShellBuiltin(words) ?? [];
-  if (iterationValues.has(invocation?.[0] ?? words[0]) || program?.value === "eval"
-    || words.some(word => /^\d*<<<$/.test(shellRedirection(word)?.operator ?? "") || unknownSyntax.has(word) || shellArrays.has(word))) {
-    unproveIterations(scope);
-  } else if (program && /^(?:export|declare|typeset|local|readonly|unset|read|mapfile|readarray|getopts|let)$/.test(program.value)
-    || program?.value === "printf" && args[0]?.value.startsWith("-v")) {
-    if (args.some(word => word.unresolved || /^-[A-Za-z]*n[A-Za-z]*$/.test(word.value))) unproveIterations(scope);
-    for (const word of args) {
-      const binding = iterationBinding(scope, word.value.split(/[+=[]/, 1)[0]);
-      if (binding) unprovedIterationHeaders.add(binding.header);
-    }
-  }
 }
 
 /** Find the outermost loop that can execute this command again. */
@@ -351,7 +293,7 @@ function mentionsRipgrepConfig(words: ShellCommand, depth: number, heredoc?: She
 }
 
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
-export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook", inheritedRipgrepConfig = false, configDepth = 0, inheritedIteration?: IterationBinding): {
+export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook", inheritedRipgrepConfig = false, configDepth = 0): {
   commands: ShellCommand[];
   spans: WeakMap<ShellToken, ShellTokenSpan>;
   heredocBodies: Map<ShellCommand, ShellToken>;
@@ -366,7 +308,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   const piped = new Set<ShellCommand>();
   const readCases = !unsupportedReleaseConstruct("case arms", scope);
   const cases: ShellCaseState[] = [];
-  const loops: Array<{ head: ShellToken; condition: boolean; iteration: IterationBinding | undefined }> = [];
+  const loops: Array<{ head: ShellToken; condition: boolean }> = [];
   let subshellDepth = 0;
   let inSubshell = false;
   let conditional: { opener: ShellToken; regex: boolean } | undefined;
@@ -375,9 +317,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   /** Retain unsupported subshell commands for inspection without propagating their edits. */
   function finishCommand(): void {
     if (words.length > 0) {
-      const outer = loops.at(-1)?.iteration ?? inheritedIteration;
-      if (outer) iterationScopes.set(words[0], outer);
-      for (const [index, word] of words.entries()) {
+      for (const word of words) {
         if (word.quoted || !/^(?:while|until|for|select|do|done|if|then|elif|else|fi|\}|\{|!)$/.test(word.value)) break;
         const span = spans.get(word)!;
         if (text.slice(span.start, span.end) !== word.value) break;
@@ -385,28 +325,12 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
           || (word.value === "!" && !unsupportedReleaseConstruct("shell negation", scope))) word.releaseKeyword = true;
         if (/^(?:while|until|for|select)$/.test(word.value)) {
           const condition = word.value === "while" || word.value === "until";
-          let iteration = outer;
-          if (!condition) {
-            iterationHeaders.add(words[0]);
-            const variable = words[index + 1];
-            if (variable && !variable.quoted && /^[A-Za-z_]\w*$/.test(variable.value)) {
-              const keyword = words[index + 2];
-              const explicit = keyword?.value === "in" && !keyword.quoted;
-              if (keyword && !explicit) unprovedIterationHeaders.add(words[0]);
-              const values = explicit ? words.slice(index + 3) : [];
-              const shadowed = iterationBinding(outer, variable.value);
-              if (shadowed) unprovedIterationHeaders.add(shadowed.header);
-              if (values.some(value => value.unresolved && !iterationValues.has(value))) unprovedIterationHeaders.add(words[0]);
-              iteration = { header: words[0], name: variable.value,
-                values: [...new Set(values.flatMap(value => iterationValues.get(value) ?? [value.value]))], outer };
-            } else unprovedIterationHeaders.add(words[0]);
-          }
-          loops.push({ head: word, condition, iteration });
+          if (!condition) iterationHeaders.add(words[0]);
+          loops.push({ head: word, condition });
         }
         if (word.value === "do" && loops.length) loops.at(-1)!.condition = false;
         if (word.value === "done") loops.pop();
       }
-      if (outer) inspectIterationCommand(words, outer);
       if (loops.some(loop => loop.condition)) loopConditions.add(words[0]);
       if (loops.length) enclosingLoops.set(words[0], loops[0].head);
       if (inSubshell) {
@@ -467,9 +391,8 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
             if (isShellEvaluator(commandName(stage) ?? "")) executesBody = true;
             if (!piped.has(stage)) break;
           }
-          // Consume escaped backslashes too, so both checks see the next live marker.
+          // Consume escaped backslashes in pairs before looking for live substitutions.
           const expandableText = expandable.join("\n").replace(/\\[\\$`]/g, "\0");
-          if (/[$`]/.test(expandableText)) unproveIterations(iterationScopes.get(opener[0]));
           const evaluates = /\$\(|`/.test(expandableText);
           if (evaluates || executesBody) possibleGeneratorTargets.add(body);
           const generatorText = mentionsGenerator(body) || /\b(?:npm|pnpm|bun)\s+run\b/.test(body.value);
@@ -515,9 +438,6 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     let escapedDelimiter = false;
     let fixedName: string | undefined;
     const references: string[] = [];
-    const iteration = loops.at(-1)?.iteration ?? inheritedIteration;
-    let iterationUse: { binding: IterationBinding; at: number; length: number; quoted: boolean } | undefined;
-    let expansions = 0;
     let patternDepth = 0;
     while (i < wordEnd) {
       const char = text[i];
@@ -555,13 +475,6 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       if (quote !== "'" && (char === "$" || char === "`")) {
         const reference = char === "$" && VARIABLE_REFERENCE.exec(text.slice(i));
         if (reference) references.push(reference[1]);
-        expansions++;
-        if (iteration) {
-          const binding = reference && iterationBinding(iteration, reference[1]);
-          const literal = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})/.exec(text.slice(i - 1));
-          if (char === "`" || text[i] === "(" || text[i] === "{" && !literal) unproveIterations(iteration);
-          if (binding && literal) iterationUse = { binding, at: value.length, length: literal[0].length, quoted: Boolean(quote) };
-        }
         if (!unresolved) fixedName = /^(-[\w-]+)=/.exec(value)?.[1];
         unresolved = true;
         if (!inConditional && shellExpansionSplits(text.slice(i), Boolean(quote))) splits = true;
@@ -596,10 +509,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
       (value === "case" || value === "esac")
         && words.every(word => !word.quoted && /^(?:if|then|elif|else|do|\{|!)$/.test(word.value)));
     if (caseWord === "open" || caseWord === "close") finishCommand();
-    if (caseWord && problem !== "Shell command substitution") {
-      if (iterationUse) unprovedIterationHeaders.add(iterationUse.binding.header);
-      continue;
-    }
+    if (caseWord && problem !== "Shell command substitution") continue;
     const token: ShellToken = { value, startsQuoted, quoted, unresolved };
     if (opensConditional) conditional = { opener: token, regex: false };
     else if (closesConditional) conditional = undefined;
@@ -617,16 +527,6 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     if (opaque) unknownSyntax.set(token, opaque);
     if (edges.length) parenthesisEdges.set(token, edges);
     if (references.length) variableReferences.set(token, references);
-    if (iterationUse) {
-      const { binding, at, length, quoted } = iterationUse;
-      if (expansions !== 1 || problem || hasBraceExpansion(token)
-        || /[*?[]/.test(unquoted) || (!quoted && binding.values.some(value => /[\s*?[]/.test(value)))) {
-        unprovedIterationHeaders.add(binding.header);
-      } else {
-        const prefix = value.slice(0, at), suffix = value.slice(at + length);
-        iterationValues.set(token, binding.values.map(value => prefix + value + suffix));
-      }
-    }
     if (inheritedVariable(token, bindings)) possibleGeneratorTargets.add(token);
     if (!inConditional && !startsQuoted && mentionsGenerator(token)) {
       const binding = /^([A-Za-z_][A-Za-z_0-9]*)=/.exec(value);
@@ -806,7 +706,7 @@ export function releaseEvaluatorLaunch(words: ShellCommand): {
 export function* literalEvaluatorCommands(words: ShellCommand, depth = 0): Generator<ShellCommand> {
   const source = releaseEvaluatorLaunch(words)?.source;
   if (!source || depth >= MAX_EVALUATOR_DEPTH) return;
-  for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1, iterationScopes.get(words[0])).commands) {
+  for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1).commands) {
     yield command;
     yield* literalEvaluatorCommands(command, depth + 1);
   }

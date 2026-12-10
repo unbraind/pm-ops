@@ -8,8 +8,8 @@ export function workflowRun(command: string): string {
     + command.split("\n").map(line => "          " + line).join("\n");
 }
 
-/** Flag-shaped loop values and ripgrep config-name operands are data. */
-export const headerAndSearchData = [
+/** Keep the original issue rows in their recorded order. */
+const initial426Hooks = [
   'for flag in --since-previous-tag; do echo "$flag"; done',
   'select flag in --since-previous-tag; do printf "%s" "$flag"; break; done',
   'bash -c \'for f in --until-release-tag; do printf "%s" "$f"; done\'',
@@ -22,10 +22,16 @@ export const headerAndSearchData = [
   "for f in --since-previous-tag; do unknowncmd '$f'; done",
 ];
 
+/** Config-name operands in known data positions remain accepted. */
+export const ripgrepSearchData = initial426Hooks.filter(command => command.includes("RIPGREP_CONFIG_PATH"));
+
+/** Flag-bearing headers now take the same fail-closed path as main. */
+export const formerLoopAcceptance = initial426Hooks.filter(command => !command.includes("RIPGREP_CONFIG_PATH"));
+
 /** The case reader discards the subject and patterns, but preserves commands in the arm. */
 export const caseDataControl = "case --since-previous-tag in --since-previous-tag|--until-release-tag) echo ok;; esac";
 
-/** A loop word becomes executable argv only when the body passes it on. */
+/** Executable body commands and flag-bearing headers are still audited. */
 export const loopLaunchControls = [
   'for f in x; do unknowncmd --since-previous-tag "$f"; done',
   'for f in --since-previous-tag; do unknowncmd "$f"; done',
@@ -84,22 +90,43 @@ export const reviewConfigBindings = [
   'bindvar RIPGREP_CONFIG_PATH',
 ].map(binding => binding + "; rg -e --since-previous-tag");
 
-/** Cross product of body word shape, command kind and header value. */
-export const reviewLoopProperty = ["echo", "unknowncmd"].flatMap(program =>
+/** Keep the former loop word-shape matrix to verify unchanged baseline verdicts. */
+export const reviewLoopMatrix = ["echo", "unknowncmd"].flatMap(program =>
   ["--since-previous-tag", "normal"].flatMap(value => [
-    ["\"$f\"", "whole"],
-    ['"${f}"', "whole"],
-    ['x"$f"', "affix"],
-    ['"$f"suffix', "affix"],
-    ['"${f}suffix"', "affix"],
-    ['"${f}=yes"', "whole"],
-    ['"${f}suffix=yes"', "affix"],
-    ['"${f#-}"', "unresolved"],
-    ['"${!f}"', "unresolved"],
-  ].map(([word, shape]) => ({
-    command: `for f in ${value}; do ${program} ${word}; done`,
-    refused: value.startsWith("--") && (shape === "unresolved" || shape === "whole" && program === "unknowncmd"),
-  }))));
+    '"$f"', '"${f}"', 'x"$f"', '"$f"suffix', '"${f}suffix"', '"${f}=yes"',
+    '"${f}suffix=yes"', '"${f#-}"', '"${!f}"',
+  ].map(word => `for f in ${value}; do ${program} ${word}; done`)));
+
+/** A small nested script must not allocate a candidate per possible value combination. */
+export const nestedLoopHeaders = Array.from({ length: 26 }, (_, index) => {
+  if (index === 0) return "for v0 in --since-previous-tag; do";
+  const previous = "$" + "{v" + (index - 1) + "}";
+  return `for v${index} in "a${previous}" "b${previous}"; do`;
+}).join("\n") + "\necho x\n" + "break; done\n".repeat(26);
+
+const loopHeredocs = ['${f}', '$(printf %s literal)', '`printf %s literal'].flatMap(expansion =>
+  Array.from({ length: 7 }, (_, count) => {
+    const escapes = "\\".repeat(count);
+    const body = escapes + expansion + (expansion.startsWith("`") ? " " + escapes + "`" : "");
+    const script = "for f in --since-previous-tag; do cat <<EOF > fixture.txt\n" + body + "\nEOF\ndone";
+    return [script, script.replace("<<EOF", "<<'EOF'")];
+  }).flat());
+
+const otherLoopRows = [
+  'for f in --since-previous-tag; do printf "%s\\n" "$f"; done',
+  'for f in --since-previous-tag; do for f; do unknowncmd "$f"; done; done',
+  'for f in --since-previous-tag; do for g in x; do unknowncmd "$f"; done; done',
+  ...[
+    '"$f" ordinary', 'echo "$f$other"', 'echo "$f"`echo x`',
+    'echo "$f"*.txt', 'echo "$f"{left,right}', 'echo "$f"$((value))',
+    'echo $f', 'echo "$f"`', 'echo "$f', 'case "$f" in other) echo ok;; esac',
+    'export f', 'printf -v f %s ordinary', "echo $'literal'", 'a=(item)',
+    'cat <<END\n$f\nEND\n',
+  ].map(body => "for f in " + (body === "echo $f" ? "'--since-previous-tag=yes with spaces'" : "--since-previous-tag")
+    + "; do " + body + "\n; done"),
+  ...loopHeredocs,
+  nestedLoopHeaders,
+];
 
 /** A quoted delimiter disables expansions. Otherwise each pair consumes two backslashes. */
 export const heredocEscapeProperty = [
@@ -163,10 +190,17 @@ export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; s
       corpus.push({ label: `workflow env scope ${index}, options ${JSON.stringify(options)}`, sources: [source] });
     }
   }
-  for (const command of [...headerAndSearchData, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls,
-    ...reviewLoopRefusals, ...reviewConfigBindings, ...reviewLoopProperty.map(row => row.command),
-    ...heredocEscapeProperty.map(row => row.command)]) {
+  for (const command of [...initial426Hooks, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls,
+    ...reviewLoopRefusals, ...reviewConfigBindings, ...reviewLoopMatrix,
+    ...heredocEscapeProperty.map(row => row.command), ...otherLoopRows]) {
     corpus.push(...inContexts(command));
   }
   return corpus;
+}
+
+/** Select loop and case rows across the same three contexts as the refusal oracle. */
+export function loopOracleCorpus(compliant: string): ReturnType<typeof changelogOracleCorpus> {
+  const commands = new Set([...formerLoopAcceptance, caseDataControl, ...loopLaunchControls, ...reviewLoopRefusals,
+    ...reviewLoopMatrix, ...otherLoopRows, ...reviewConfigBindings.filter(command => /^(?:for|select) /.test(command))]);
+  return changelogOracleCorpus(compliant).filter(({ label }) => commands.has(label.slice(3)));
 }
