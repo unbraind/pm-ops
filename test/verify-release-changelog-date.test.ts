@@ -556,6 +556,47 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
   assert.match(wrong.failures[0], /expected '## 2026\.1\.2 - 2026-01-02'/);
 });
 
+// Run the fake through pm-changelog's self-hosted build path so the fixture
+// needs neither an executable shell shim nor a registry dependency.
+for (const [label, headingExpression, failure] of [
+  ["dropped same-day suffix", 'flagged ? probe.replace(/-2$/, "") + date : probe',
+    /with --date-from-version expected '## 2026\.1\.2-2 - 2026-01-02', got '## 2026\.1\.2 - 2026-01-02'/],
+  ["extra version component", 'flagged ? probe + date : probe + ".3"', /recognised form.*2026\.1\.2\.3/],
+  ["prerelease suffix", 'flagged ? probe + date : probe + "-rc1"', /recognised form.*2026\.1\.2-rc1/],
+  ["garbage date on the same-day control", 'flagged ? probe + date : probe.endsWith("-2") ? probe + " - garbage" : probe',
+    /recognised form.*2026\.1\.2-2 - garbage/],
+  ["bare control", 'flagged ? probe + date : probe', undefined],
+  ["dated duplicate control", 'flagged ? probe + date : probe + "-3 - 2026-08-27"', undefined],
+] as const) {
+  test(`probe parity: ${label}`, () => {
+    const root = mkdtempSync(join(tmpdir(), "pm-ops-date-probe-"));
+    const restoreGitEnv = isolateFixtureGitEnv();
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      writeFileSync(join(root, "package.json"), JSON.stringify({
+        name: "pm-changelog", scripts: { changelog: FLAGGED },
+      }));
+      execFileSync("git", ["add", "--", "package.json"], { cwd: root });
+      mkdirSync(join(root, "dist"));
+      writeFileSync(join(root, "dist", "cli.js"), `
+const probe = process.argv[process.argv.indexOf("--release-version") + 1];
+const flagged = process.argv.includes(${JSON.stringify(DATE_FLAG)});
+const date = " - 2026-01-02";
+console.log("## " + (${headingExpression}));
+`);
+
+      for (const verifyCheckout of [published.verify, verify]) {
+        const { failures } = verifyCheckout(root, "2026-08-27");
+        if (failure === undefined) assert.deepEqual(failures, []);
+        else assert.match(failures.join("\n"), failure);
+      }
+    } finally {
+      restoreGitEnv();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test("verify runs both halves against this checkout and reports through the process streams", () => {
   const result = verify(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));
   assert.deepEqual(result.failures, [], result.failures.join("\n"));

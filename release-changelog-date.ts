@@ -400,6 +400,17 @@ export interface HeadingResult {
 }
 
 /**
+ * Match pm-linear's vendored `controlShape` in `scripts/verify-release-changelog-date.ts`.
+ *
+ * @param probe - Exact probe version, before any duplicate-section suffix and date.
+ * @returns The anchored grammar for headings a generator can emit for this probe.
+ */
+function controlShape(probe: string): RegExp {
+  const literal = probe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^## ${literal}(-\\d+)?( - \\d{4}-\\d{2}-\\d{2})?$`);
+}
+
+/**
  * Compare the flagged and unflagged headings for one probe version.
  *
  * The unflagged run is the control: it is what proves the flag is doing the
@@ -436,14 +447,14 @@ export function auditHeadings(
       `the heading is '${control.text}' with and without ${DATE_FLAG} - the flag is changing nothing, so`
       + " nothing here proves the date is version-derived",
     );
+  } else if (!controlShape(probe).test(control.text)) {
+    failures.push(
+      `without ${DATE_FLAG} expected a heading for ${probe} in a recognised form`
+      + ` (\`## ${probe}\`, optionally a \`-<n>\` duplicate suffix, optionally \` - <YYYY-MM-DD>\`), got '${control.text}'`,
+    );
   } else {
-    // What must hold is that the flag CHANGES the outcome. Asserting the
-    // control equals today's date instead would pin the generator's current
-    // default, so a compatible dependency update that changed it would fail
-    // this gate for no defect; and today's date is sampled once for two
-    // subprocess runs, so a run crossing UTC midnight would fail for no defect
-    // either. Whether the control happens to be the clock is reported, not
-    // required.
+    // Both bare and dated controls can prove the flag changes the outcome.
+    // Report the clock-derived form without requiring the same UTC day.
     const derivation = control.text === todayHeading ? "clock-derived" : "derived some other way";
     notes.push(`ok - the flag changes the heading: '${flagged.text}' with it, '${control.text}' without (${derivation})`);
   }
@@ -547,9 +558,8 @@ export function trackedReleaseFiles(root: string): string[] {
 export function verify(root: string, today: string): VerifierResult {
   const tracked = trackedReleaseFiles(root);
   const sources = tracked.map((file) => ({ file, text: readRegularText(resolve(root, file)) }));
-  const statics = auditInvocations(sources);
+  const result = auditInvocations(sources);
 
-  const probe = "2026.1.2";
   const { bin, lead } = resolveGenerator(root);
   // The generator refuses a truncated workspace read rather than silently
   // omitting entries, so the unbounded controls the real scripts pass are
@@ -561,15 +571,18 @@ export function verify(root: string, today: string): VerifierResult {
     "--pm-bin", "./node_modules/.bin/pm",
     "--pm-arg=--output-budget", "--pm-arg=unbounded",
     "--pm-arg=--output-limit", "--pm-arg=unbounded",
-    "--release-version", probe,
   ];
-  const behavioural = auditHeadings(probe, today, (flagged) =>
-    generateHeading(bin, flagged ? [...common, DATE_FLAG] : common, root));
+  // Match the exact same-day follow-up shape from pm-beads and pm-csv's
+  // vendored `scripts/verify-release-changelog-date.ts` as well as the base version.
+  for (const probe of ["2026.1.2", "2026.1.2-2"]) {
+    const args = [...common, "--release-version", probe];
+    const behavioural = auditHeadings(probe, today, (flagged) =>
+      generateHeading(bin, flagged ? [...args, DATE_FLAG] : args, root));
+    result.failures.push(...behavioural.failures);
+    result.notes.push(...behavioural.notes);
+  }
 
-  return {
-    failures: [...statics.failures, ...behavioural.failures],
-    notes: [...statics.notes, ...behavioural.notes],
-  };
+  return result;
 }
 
 /**
