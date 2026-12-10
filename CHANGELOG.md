@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Changelog date verifier export: probe the same-day follow-up version and bound the control heading ([ops-changelog-date-probe-425](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-changelog-date-probe-425.toon))
 - Harden the changelog date verifier: unknown launchers fail closed, pm-changelog-only dist fallback, linear selector scan ([ops-a6x8](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-a6x8.toon))
 
 ## 2026.12.10 - 2026-12-10
