@@ -30,14 +30,24 @@ export declare function refuseHook(construct: string): never;
 export declare function describeReleaseContextChange(construct: string): string;
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export declare function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean;
-/** Split only on unquoted shell list operators. Never execute or recursively guess a payload. */
-export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, ripgrepConfig?: boolean): {
+/** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
+export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, inheritedRipgrepConfig?: boolean, configDepth?: number): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;
+    ripgrepConfig: boolean;
 };
+/** Locate executable source and argv for the additive check, independently of legacy mode refusals. */
+export declare function releaseEvaluatorLaunch(words: ShellCommand): {
+    program: ShellToken;
+    source?: {
+        body: string;
+        words: ShellCommand;
+    };
+    argv: ShellCommand;
+} | undefined;
 /** Walk executable commands in literal evaluator bodies without interpreting quoted data elsewhere. */
-export declare function literalEvaluatorCommands(words: ShellCommand, depth?: number, enclosingShell?: string): Generator<ShellCommand>;
+export declare function literalEvaluatorCommands(words: ShellCommand, depth?: number): Generator<ShellCommand>;
 /** Publish workflows also have a binding-aware attestation reader for effective argv. */
 type ReleaseShellAudit = ReleaseShellScope | "publish" | "manifest";
 /** Argument words appended at the script runner's one lexical recipient. */

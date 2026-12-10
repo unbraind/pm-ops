@@ -15,7 +15,7 @@ import {
 } from "./shell-scan.ts";
 import {
   describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand,
-  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
+  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
 } from "./release-hook-grammar.ts";
 
 /** The flag that makes an untagged heading version-derived. */
@@ -161,19 +161,20 @@ function gitGrepExecutionSwitch(option: string): boolean {
 }
 
 /** Reject execution switches or expandable options before an actual search terminator. */
-function searchCanExecute(args: ShellCommand, gitGrep: boolean): boolean {
+function searchCanExecute(args: ShellCommand, gitGrep: boolean, ripgrepConfig = false): boolean {
   const values = gitGrep ? GIT_GREP_VALUES : RG_SEARCH_VALUES;
   const executableShort = gitGrep ? "O" : "z";
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
     const { value } = word;
-    if (value === "--" && !word.unresolved) return false;
+    if (value === "--" && !word.unresolved) break;
     if (shellWordMayExpandToMultiple(word)) return true;
     if (value.startsWith("--")) {
       const equals = value.indexOf("=");
       const option = equals < 0 ? value : value.slice(0, equals);
       if (gitGrep ? gitGrepExecutionSwitch(option) : RG_EXECUTION_SWITCHES.has(option)) return true;
       if (word.unresolved && (!values.has(option) || literalOptionName(word) !== option)) return true;
+      if (value === "--no-config") ripgrepConfig = false;
       if (values.has(option) && equals < 0 && searchValueMaySplit(args[++index])) return true;
     } else {
       if (word.unresolved) return true;
@@ -188,7 +189,7 @@ function searchCanExecute(args: ShellCommand, gitGrep: boolean): boolean {
       }
     }
   }
-  return false;
+  return ripgrepConfig;
 }
 
 /** A command lookup treats its target as data, unlike a command prefix. */
@@ -201,7 +202,7 @@ function isCommandLookup(program: ShellToken, args: ShellCommand): boolean {
 function literalDataCommand(program: ShellToken, args: ShellCommand, words: ShellCommand): boolean {
   if (BARE_SEARCH_AND_PRINT.has(program.value)) return true;
   if (hookSyntaxProblem(words)) return false;
-  if (program.value === "rg") return !releaseHookUsesRipgrepConfig(words) && !searchCanExecute(args, false);
+  if (program.value === "rg") return !searchCanExecute(args, false, releaseHookUsesRipgrepConfig(words));
   if (program.value === "git") {
     let index = 0;
     while (args[index] && !args[index].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[index].value)) index++;
@@ -225,6 +226,11 @@ function generatorOnlyLaunch(invocation: ShellCommand, words: ShellCommand): { f
   const auditedLauncher = AUDITED_LAUNCHERS.has(name);
   if (program.unresolved || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args)
     || (auditedLauncher && (name === "bun" || !nodeHasLiteralEntryAfterSeparator(invocation)))) return undefined;
+  const evaluator = isShellEvaluator(name) || name === "builtin" ? releaseEvaluatorLaunch(words) : undefined;
+  if (evaluator) {
+    const flag = carriedGeneratorOnlyFlag(evaluator.argv, false, false, false);
+    return flag === undefined ? undefined : { flag, program: evaluator.program };
+  }
   const rendererOperands = !auditedLauncher && name !== "git" && name !== "rg" && !BARE_SEARCH_AND_PRINT.has(name) && !DATA_CONSUMERS.has(name);
   const packageManager = PACKAGE_MANAGERS.has(name);
   const packageRun = packageManager && args[0]?.value === "run" && literalScriptName(args[1]) !== undefined;

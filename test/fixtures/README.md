@@ -25,3 +25,13 @@ accepts bundles only after the real npm signature-audit process succeeds.
 probe tests write these templates to disposable installations, including on
 hosts whose npm distribution omits Windows launchers.
 [npm CLI v11.21.0](https://github.com/npm/cli/tree/v11.21.0/bin)
+
+`changelog-date-main-oracle.json` records the release-date audit verdicts
+from the built `dist/release-changelog-date.js` at its named main commit.
+The recorded inputs are the ordered source arrays from
+`test/changelog-date-oracle-corpus.ts`. The digest binds those inputs to the
+zero-based indexes of main's refusals, so editing the corpus cannot silently
+drop a recorded refusal. To refresh the recording, extract `dist/` and
+`package.json` from the named commit into a disposable directory and run
+its `auditInvocations` on each source array. Tests consume the snapshot
+without Git history or network access.

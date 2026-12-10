@@ -12,13 +12,14 @@ import { execFileSync } from "../subprocess.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import {
-  assertReleaseHeadingDate, assertReleaseHookHeadingDate, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
+  assertReleaseHeadingDate, assertReleaseHookHeadingDate, changelogArguments, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
-import { inspectReleaseHookSubset, parseReleaseHook } from "../release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
+import { evaluatorBoundaryCases, evaluatorDataControls, evaluatorFlagCases, ripgrepCommentControls, ripgrepConfigDenials, ripgrepConfigHooks, ripgrepForwardedConfig, ripgrepWorkflowConfigs } from "./changelog-round4-fixtures.ts";
 
 const standing = "--release-version-from-package --date-from-version";
 const day = "2026-11-17";
@@ -388,7 +389,16 @@ test("review round 3 documented search switches never turn flag-shaped data into
     }
   }
   assert.equal(cases, 1593);
-  t.diagnostic(`${cases} search argv cases across the three flag positions`);
+  const controls = [...evaluatorDataControls, ...ripgrepCommentControls, ...ripgrepConfigHooks("--no-config ")];
+  const configWorkflows = ripgrepWorkflowConfigs("--no-config ", valid);
+  for (const command of controls) {
+    if (auditInvocations([workflow(command, valid)]).failures.length) regressions.push(command);
+  }
+  for (const [index, source] of configWorkflows.entries()) {
+    if (auditInvocations([source]).failures.length) regressions.push(`no-config workflow scope ${index}`);
+  }
+  if (auditInvocations([ripgrepForwardedConfig("--no-config ", valid)]).failures.length) regressions.push("no-config forwarded argv");
+  t.diagnostic(`${cases} search argv cases and ${controls.length + configWorkflows.length + 1} evaluator and config controls`);
   assert.deepEqual(regressions, []);
   for (const command of [
     "grep -R -F -e --since-previous-tag -- .github",
@@ -454,6 +464,54 @@ test("review round 3 bounds the renderer operand run at the first possible scrip
     if (runner === "pnpm") assert.match(failures[0] ?? "", /Unexpected delimiter -- in generator arguments/);
     else assert.deepEqual(failures, [], runner);
   }
+});
+
+test("review round 4 inspects evaluator bodies and positional words independently of mode", t => {
+  const valid = "pm-changelog " + standing;
+  const missed: string[] = [];
+  for (const { command, flag } of [...evaluatorFlagCases, ...evaluatorBoundaryCases]) {
+    const words = parseReleaseHook(command, "workflow").commands[0];
+    // Test the new check directly as well as the workflow. The legacy shell
+    // mode refusal must not stand in for inspection of the literal body.
+    let caught = false;
+    try {
+      changelogArguments(words, new Set());
+    } catch (error) {
+      caught = error instanceof Error && error.message.includes(`generator-only option ${flag}`);
+    }
+    if (!caught || auditInvocations([workflow(command, valid)]).failures.length === 0) missed.push(command);
+  }
+  assert.equal(evaluatorFlagCases.length, 96);
+  t.diagnostic(`${evaluatorFlagCases.length} evaluator matrix rows and ${evaluatorBoundaryCases.length} boundary rows`);
+  assert.deepEqual(missed, []);
+});
+
+test("review round 4 only counts tokenized ripgrep config and honors actual no-config switches", () => {
+  const valid = "pm-changelog " + standing;
+  for (const command of ripgrepCommentControls) {
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+  const refused = /generator-only option --release-version-from-package passed to unrecognized executable "rg"/;
+  for (const command of ripgrepConfigHooks("")) {
+    assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", refused, command);
+  }
+  for (const source of ripgrepWorkflowConfigs("", valid)) {
+    assert.match(auditInvocations([source]).failures[0] ?? "", refused);
+  }
+  assert.match(auditInvocations([ripgrepForwardedConfig("", valid)]).failures[0] ?? "", refused);
+  for (const command of ripgrepConfigDenials) {
+    assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", refused, command);
+  }
+});
+
+test("ripgrep config evidence remains conservative outside parsed hooks and at the recursion boundary", () => {
+  const [untracked] = tokenizeCommands("RIPGREP_CONFIG_PATH=unused rg pattern");
+  assert.equal(releaseHookUsesRipgrepConfig(untracked), true);
+  let source = "# RIPGREP_CONFIG_PATH appears beyond the inspected evaluator boundary";
+  for (let depth = 0; depth < 9; depth++) {
+    source = "bash -c " + '"' + source.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"';
+  }
+  assert.equal(parseReleaseHook(source, "workflow").ripgrepConfig, true);
 });
 
 test("option-shaped pm arguments stay data and trailing operands retain their positions", () => {

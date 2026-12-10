@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
 import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -149,14 +149,14 @@ function gitGrepExecutionSwitch(option) {
         && ["--open-files-in-pager", "--textconv"].some(name => name.startsWith(option));
 }
 /** Reject execution switches or expandable options before an actual search terminator. */
-function searchCanExecute(args, gitGrep) {
+function searchCanExecute(args, gitGrep, ripgrepConfig = false) {
     const values = gitGrep ? GIT_GREP_VALUES : RG_SEARCH_VALUES;
     const executableShort = gitGrep ? "O" : "z";
     for (let index = 0; index < args.length; index++) {
         const word = args[index];
         const { value } = word;
         if (value === "--" && !word.unresolved)
-            return false;
+            break;
         if (shellWordMayExpandToMultiple(word))
             return true;
         if (value.startsWith("--")) {
@@ -166,6 +166,8 @@ function searchCanExecute(args, gitGrep) {
                 return true;
             if (word.unresolved && (!values.has(option) || literalOptionName(word) !== option))
                 return true;
+            if (value === "--no-config")
+                ripgrepConfig = false;
             if (values.has(option) && equals < 0 && searchValueMaySplit(args[++index]))
                 return true;
         }
@@ -186,7 +188,7 @@ function searchCanExecute(args, gitGrep) {
             }
         }
     }
-    return false;
+    return ripgrepConfig;
 }
 /** A command lookup treats its target as data, unlike a command prefix. */
 function isCommandLookup(program, args) {
@@ -200,7 +202,7 @@ function literalDataCommand(program, args, words) {
     if (hookSyntaxProblem(words))
         return false;
     if (program.value === "rg")
-        return !releaseHookUsesRipgrepConfig(words) && !searchCanExecute(args, false);
+        return !searchCanExecute(args, false, releaseHookUsesRipgrepConfig(words));
     if (program.value === "git") {
         let index = 0;
         while (args[index] && !args[index].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[index].value))
@@ -224,6 +226,11 @@ function generatorOnlyLaunch(invocation, words) {
     if (program.unresolved || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args)
         || (auditedLauncher && (name === "bun" || !nodeHasLiteralEntryAfterSeparator(invocation))))
         return undefined;
+    const evaluator = isShellEvaluator(name) || name === "builtin" ? releaseEvaluatorLaunch(words) : undefined;
+    if (evaluator) {
+        const flag = carriedGeneratorOnlyFlag(evaluator.argv, false, false, false);
+        return flag === undefined ? undefined : { flag, program: evaluator.program };
+    }
     const rendererOperands = !auditedLauncher && name !== "git" && name !== "rg" && !BARE_SEARCH_AND_PRINT.has(name) && !DATA_CONSUMERS.has(name);
     const packageManager = PACKAGE_MANAGERS.has(name);
     const packageRun = packageManager && args[0]?.value === "run" && literalScriptName(args[1]) !== undefined;
