@@ -1,6 +1,6 @@
 {
   "name": "pm-ops",
-  "version": "2026.12.9",
+  "version": "2026.12.10",
   "description": "Multi-repo fleet operations for pm-cli",
   "repository": {
     "type": "git",
