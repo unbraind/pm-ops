@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
 import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseIterationValues, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
+import { GIT_GREP_VALUES, GIT_SEARCH_GLOBAL_SWITCHES, RG_SEARCH_VALUES, describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isProvedIterationHeader, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseIterationValues, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -90,7 +90,7 @@ function carriedGeneratorOnlyFlag(args, rendererOperands, rendererSeparator, pac
         }
         for (const flag of GENERATOR_ONLY_FLAGS) {
             if (word.value === flag || word.value.startsWith(flag + "=")
-                || releaseIterationValues(word).some(value => value.value === flag || value.value.startsWith(flag + "=")))
+                || releaseIterationValues(word).some(value => value === flag || value.startsWith(flag + "=")))
                 return flag;
         }
     }
@@ -123,23 +123,6 @@ const PACKAGE_ADMIN_COMMANDS = new Set([
 const DATA_CONSUMERS = new Set(["echo", "printf", "test", "[", "[[", "command", "which", "type", "ls", "grep"]);
 const BARE_SEARCH_AND_PRINT = new Set(["grep", "egrep", "fgrep", "echo", "printf"]);
 const RG_EXECUTION_SWITCHES = new Set(["--pre", "--hostname-bin", "--search-zip"]);
-// Each entry in these tables takes a value, not merely an optional =value.
-// rg(1): https://man.archlinux.org/man/extra/ripgrep/rg.1.en
-const RG_SEARCH_VALUES = new Set([
-    "-e", "--regexp", "-f", "--file", "--in", "--in0", "-g", "--glob", "-G", "--glob-not", "--iglob", "--pre-glob",
-    "-t", "--type", "-T", "--type-not", "--type-add", "--type-clear", "--ignore-file",
-    "-A", "--after-context", "-B", "--before-context", "-C", "--context", "-m", "--max-count", "-M", "--max-columns",
-    "-d", "--max-depth", "--maxdepth", "--max-filesize", "--max-bytes", "-j", "--threads", "-E", "--encoding",
-    "-r", "--replace", "--engine", "--sort", "--sortr", "--color", "--colors", "--path-separator",
-    "--context-separator", "--field-match-separator", "--field-context-separator",
-    "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--generate",
-]);
-// git-grep(1): https://git-scm.com/docs/git-grep
-const GIT_GREP_VALUES = new Set([
-    "-e", "-f", "-A", "--after-context", "-B", "--before-context", "-C", "--context",
-    "-m", "--max-count", "--max-depth", "--threads", "--parent-basename",
-]);
-const GIT_SEARCH_GLOBAL_SWITCHES = new Set(["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]);
 /** An option's value must not expand into additional switches. */
 function searchValueMaySplit(word) {
     return word !== undefined && shellWordMayExpandToMultiple(word);
@@ -221,7 +204,7 @@ function nodeHasLiteralEntryAfterSeparator(invocation) {
 }
 /** Identify only the new refusal, without changing any existing syntax or binding decision. */
 function generatorOnlyLaunch(invocation, words) {
-    if (isReleaseIterationHeader(words))
+    if (isProvedIterationHeader(words))
         return undefined;
     const [program, ...args] = invocation;
     const name = basename(program.value);

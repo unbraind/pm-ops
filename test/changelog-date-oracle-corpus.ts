@@ -49,6 +49,58 @@ export const ripgrepAssignmentControls = [
   `cat >> "$GITHUB_ENV" <<'EOF'\nRIPGREP_CONFIG_PATH=cfg\nEOF\nrg -e --since-previous-tag`,
 ];
 
+/** Formerly hidden generator-only argv and config bindings cited in review. */
+export const reviewLoopRefusals = [
+  'unknowncmd "${f}=x"',
+  'unknowncmd "${f}"=x',
+  'unknowncmd "${f}=yes"',
+  'echo "${f#-}"',
+  'echo "${f/-/}"',
+  'echo "${f:1}"',
+  'echo "${f^^}"',
+  'echo "${!f}"',
+  'echo "${f[0]}"',
+  'eval \'echo "$f"\'',
+  'declare -n peer=f; echo "$peer"',
+  'f=ordinary; echo "$f"',
+  'for f in other; do echo "$f"; done',
+  'echo "$(printf %s "$f")"',
+  'cat <<< "$f"',
+].map(body => `for f in --since-previous-tag; do ${body}; done`);
+
+export const reviewConfigBindings = [
+  ...["export", "declare", "typeset", "local", "readonly"].map(builtin => builtin + " RIPGREP_CONFIG_PATH"),
+  'read -r RIPGREP_CONFIG_PATH',
+  'read -r RIPGREP_CONFIG_PATH <<< cfg; export RIPGREP_CONFIG_PATH',
+  'mapfile RIPGREP_CONFIG_PATH',
+  'readarray RIPGREP_CONFIG_PATH',
+  'printf -v RIPGREP_CONFIG_PATH %s cfg',
+  'getopts a RIPGREP_CONFIG_PATH',
+  'for RIPGREP_CONFIG_PATH in cfg; do echo ok; done',
+  'select RIPGREP_CONFIG_PATH in cfg; do break; done',
+  'for RIPGREP_CONFIG_PATH in cfg; do export RIPGREP_CONFIG_PATH; done',
+  'unset -n RIPGREP_CONFIG_PATH',
+  'declare -n alias=RIPGREP_CONFIG_PATH',
+  'bindvar RIPGREP_CONFIG_PATH',
+].map(binding => binding + "; rg -e --since-previous-tag");
+
+/** Cross product of body word shape, command kind and header value. */
+export const reviewLoopProperty = ["echo", "unknowncmd"].flatMap(program =>
+  ["--since-previous-tag", "normal"].flatMap(value => [
+    ["\"$f\"", "whole"],
+    ['"${f}"', "whole"],
+    ['x"$f"', "affix"],
+    ['"$f"suffix', "affix"],
+    ['"${f}suffix"', "affix"],
+    ['"${f}=yes"', "whole"],
+    ['"${f}suffix=yes"', "affix"],
+    ['"${f#-}"', "unresolved"],
+    ['"${!f}"', "unresolved"],
+  ].map(([word, shape]) => ({
+    command: `for f in ${value}; do ${program} ${word}; done`,
+    refused: value.startsWith("--") && (shape === "unresolved" || shape === "whole" && program === "unknowncmd"),
+  }))));
+
 /** Construct the ordered source corpus captured from main's built verifier. */
 export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; sources: SourceFile[] }> {
   // Main's uncertain-command rows plus the review probes and controls. Cross
@@ -95,7 +147,8 @@ export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; s
       corpus.push({ label: `workflow env scope ${index}, options ${JSON.stringify(options)}`, sources: [source] });
     }
   }
-  for (const command of [...headerAndSearchData, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls]) {
+  for (const command of [...headerAndSearchData, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls,
+    ...reviewLoopRefusals, ...reviewConfigBindings, ...reviewLoopProperty.map(row => row.command)]) {
     corpus.push(...inContexts(command));
   }
   return corpus;

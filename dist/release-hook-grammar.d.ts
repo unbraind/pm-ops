@@ -12,14 +12,18 @@ export declare function isIsolatedReleaseCommand(words: ShellCommand): boolean;
 export declare function isReleaseLoopCondition(words: ShellCommand): boolean;
 /** Whether these words supply loop values without invoking a command. */
 export declare function isReleaseIterationHeader(words: ShellCommand): boolean;
-/** Literal values that a loop can pass to this word as one whole argument. */
-export declare function releaseIterationValues(word: ShellToken): readonly ShellToken[];
+/** Exempt only headers whose body uses have been resolved. */
+export declare function isProvedIterationHeader(words: ShellCommand): boolean;
+/** Literal values a loop can pass to this word, including its literal affixes. */
+export declare function releaseIterationValues(word: ShellToken): readonly string[];
 /** A local loop variable and the enclosing bindings it can shadow. */
 interface IterationBinding {
+    /** Header to re-audit if any use cannot be resolved. */
+    header: ShellToken;
     /** Variable assigned from the header. */
     name: string;
     /** Candidate values, including values inherited from another loop. */
-    values: ShellCommand;
+    values: readonly string[];
     /** Bindings visible before this loop started. */
     outer: IterationBinding | undefined;
 }
@@ -39,6 +43,12 @@ export declare function literalOptionName(word: ShellToken): string | undefined;
 export declare function refuseHook(construct: string): never;
 /** Describe a context the release manifest cannot represent. */
 export declare function describeReleaseContextChange(construct: string): string;
+/** Ripgrep options with separate or attached data operands. */
+export declare const RG_SEARCH_VALUES: Set<string>;
+/** Git grep options with separate or attached data operands. */
+export declare const GIT_GREP_VALUES: Set<string>;
+/** Git global switches that do not execute a helper. */
+export declare const GIT_SEARCH_GLOBAL_SWITCHES: Set<string>;
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export declare function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean;
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */

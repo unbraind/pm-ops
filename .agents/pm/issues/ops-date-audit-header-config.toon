@@ -6,16 +6,20 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#426"
 created_at: "2026-12-10T20:53:42.880Z"
-updated_at: "2026-12-10T21:26:41.199Z"
+updated_at: "2026-12-10T22:19:16.699Z"
 author: codex-agent
 repro_steps: Audit each issue hook beside a compliant pm-changelog --release-version-from-package --date-from-version in a workflow.
 expected_result: "Literal iteration words and search operands pass, but forwarded flags and actual ripgrep config still trigger refusals."
 actual_result: The launcher scan treats the for header as executable and a literal config-name search as evidence of external ripgrep options.
-comments[4]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-12-10T20:53:50.860Z",codex-agent,"Read the original review and issue. Keep both changes in the additive launcher path or its config evidence, with original refusal oracle and built fleet comparison."
   "2026-12-10T21:00:48.022Z",codex-agent,"Confirmed the built 3dbd88b false refusals. The lexer already discards plain case subjects and patterns. Loop values now stay data until a body command receives a flag-bearing argument. The ripgrep check distinguishes shell assignments and file exports from command operands, with the original forwarded-argv and evaluator boundaries preserved."
   "2026-12-10T21:03:23.683Z",codex-agent,"Revert proof: each of the 10 acceptance rows is refused by the built verifier at 3dbd88b, and replacing only the two changed implementation modules restores all 10 refusals. The repaired build accepts all 10. The pre-421 oracle retains 164 refusals across 812 inputs. The linked test run passed 489 tests. Compared the two builds on 131 files from 16 consumer origin/main refs with git show: six existing failures, zero added, zero gone."
   "2026-12-10T21:26:41.198Z",codex-agent,"Coverage checked at 100% for statements, branches, functions and lines across the same 61 sources, with thresholds unchanged. Four suites did not start under the host npm version. Reran only those four with the CI-pinned npm 11.21.0 (668 passed); checked their counters together with those retained from the single full run (2,983 passed, two optional real-data checks skipped). No second full coverage run."
+  "2026-12-10T21:46:26.230Z",codex-agent,Round 1 on PR #431. Both reviews found composed loop words and bare ripgrep bindings that 3dbd88b refused. Tighten the header exemption to resolved body uses and exempt the config name only in known data positions. Preserve the published baseline and fleet checks.
+  "2026-12-10T21:55:06.330Z",codex-agent,"Round 1 additivity proof from built dist: 34 distinct formerly accepted cases on 8d6fbbb refuse on both 3dbd88b and the repaired build (15 loop regression rows, 17 config names, two additional property rows). Two original refusal controls still refuse on all three. The 36-case loop property passes, and the pre-421 oracle keeps all 164 refusals over 1,016 inputs."
+  "2026-12-10T21:57:56.537Z",codex-agent,"Swapping only the two runtime modules back to the prior PR build restores all 34 false acceptances. The focused linked run passed 492 tests. The read-only fleet audit against 3dbd88b remains unchanged on 131 files across 16 consumers, with six pre-existing failures and zero added or removed."
+  "2026-12-10T22:19:16.698Z",codex-agent,"Round 1 full local suite: 3,654 passes, zero failures, two opt-in real-data skips with npm 11.21.0. Added the separate long search operand control for the one uncovered branch. C8 checked the original and focused counters together at unchanged 100% thresholds for all dimensions across the same 61 sources. No second full coverage run."
 files[5]{path,scope}:
   release-changelog-options.ts,project
   release-hook-grammar.ts,project

@@ -5,7 +5,7 @@
  */
 import { basename } from "node:path";
 import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, joinShellDescriptors, recordBraceExpansion, redirectShellDescriptors, releaseHookConstructProblem, releaseShellBuiltin, releaseShellExec, releaseShellTerminator, shellExpansionSplits, shellStream, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
-import { hasShellContinuation, isDoubleQuotedShellEscape, isShellAssignment, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
+import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
 const problems = new WeakMap();
@@ -22,6 +22,7 @@ const followingOperators = new WeakMap();
 const loopConditions = new WeakSet();
 const iterationHeaders = new WeakSet();
 const iterationValues = new WeakMap();
+const unprovedIterationHeaders = new WeakSet();
 const iterationScopes = new WeakMap();
 const enclosingLoops = new WeakMap();
 const continuedDescriptors = new WeakSet();
@@ -113,19 +114,49 @@ export function isReleaseLoopCondition(words) {
 export function isReleaseIterationHeader(words) {
     return iterationHeaders.has(words[0]);
 }
-/** Literal values that a loop can pass to this word as one whole argument. */
+/** Exempt only headers whose body uses have been resolved. */
+export function isProvedIterationHeader(words) {
+    return isReleaseIterationHeader(words) && !unprovedIterationHeaders.has(words[0]);
+}
+/** Literal values a loop can pass to this word, including its literal affixes. */
 export function releaseIterationValues(word) {
     return iterationValues.get(word) ?? [];
 }
-/** Find the nearest binding for a whole-word variable expansion. */
-function iterationBinding(scope, word) {
-    const match = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(word);
-    if (!match)
-        return undefined;
-    const name = match[1] ?? match[2];
+/** Find the nearest binding of a shell variable. */
+function iterationBinding(scope, name) {
     while (scope && scope.name !== name)
         scope = scope.outer;
     return scope;
+}
+/** Keep the pre-exemption audit when an opaque construct can consume or edit a loop binding. */
+function unproveIterations(scope) {
+    for (let binding = scope; binding; binding = binding.outer)
+        unprovedIterationHeaders.add(binding.header);
+}
+/** Check body commands that can mutate bindings or interpret words outside normal argv. */
+function inspectIterationCommand(words, scope) {
+    const assignments = [];
+    const invocation = releaseHookCommand(words, undefined, assignments);
+    for (const word of assignments) {
+        const binding = iterationBinding(scope, word.value.split(/[+=]/, 1)[0]);
+        if (binding)
+            unprovedIterationHeaders.add(binding.header);
+    }
+    const [program, ...args] = releaseShellBuiltin(words) ?? [];
+    if (iterationValues.has(invocation?.[0] ?? words[0]) || program?.value === "eval"
+        || words.some(word => /^\d*<<<$/.test(shellRedirection(word)?.operator ?? "") || unknownSyntax.has(word) || shellArrays.has(word))) {
+        unproveIterations(scope);
+    }
+    else if (program && /^(?:export|declare|typeset|local|readonly|unset|read|mapfile|readarray|getopts|let)$/.test(program.value)
+        || program?.value === "printf" && args[0]?.value.startsWith("-v")) {
+        if (args.some(word => word.unresolved || /^-[A-Za-z]*n[A-Za-z]*$/.test(word.value)))
+            unproveIterations(scope);
+        for (const word of args) {
+            const binding = iterationBinding(scope, word.value.split(/[+=[]/, 1)[0]);
+            if (binding)
+                unprovedIterationHeaders.add(binding.header);
+        }
+    }
 }
 /** Find the outermost loop that can execute this command again. */
 export function releaseLoopScope(words) {
@@ -183,17 +214,98 @@ function isCatHeredoc(words) {
     return inputs === 1;
 }
 const RIPGREP_ASSIGNMENT = /^RIPGREP_CONFIG_PATH\+?=/;
-const RIPGREP_DECLARATIONS = new Set(["export", "declare", "typeset", "local", "readonly"]);
+// Each entry in these tables takes a value, not merely an optional =value.
+// rg(1): https://man.archlinux.org/man/extra/ripgrep/rg.1.en
+/** Ripgrep options with separate or attached data operands. */
+export const RG_SEARCH_VALUES = new Set([
+    "-e", "--regexp", "-f", "--file", "--in", "--in0", "-g", "--glob", "-G", "--glob-not", "--iglob", "--pre-glob",
+    "-t", "--type", "-T", "--type-not", "--type-add", "--type-clear", "--ignore-file",
+    "-A", "--after-context", "-B", "--before-context", "-C", "--context", "-m", "--max-count", "-M", "--max-columns",
+    "-d", "--max-depth", "--maxdepth", "--max-filesize", "--max-bytes", "-j", "--threads", "-E", "--encoding",
+    "-r", "--replace", "--engine", "--sort", "--sortr", "--color", "--colors", "--path-separator",
+    "--context-separator", "--field-match-separator", "--field-context-separator",
+    "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--generate",
+]);
+// git-grep(1): https://git-scm.com/docs/git-grep
+/** Git grep options with separate or attached data operands. */
+export const GIT_GREP_VALUES = new Set([
+    "-e", "-f", "-A", "--after-context", "-B", "--before-context", "-C", "--context",
+    "-m", "--max-count", "--max-depth", "--threads", "--parent-basename",
+]);
+/** Git global switches that do not execute a helper. */
+export const GIT_SEARCH_GLOBAL_SWITCHES = new Set(["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]);
+const PLAIN_DATA_COMMANDS = new Set(["grep", "egrep", "fgrep", "echo"]);
+/** Identify search data without granting a tool any additional execution switches. */
+function searchDataWords(args, values) {
+    const data = new Set();
+    for (let index = 0; index < args.length; index++) {
+        const word = args[index];
+        const { value } = word;
+        if (value === "--" && !word.unresolved) {
+            for (const operand of args.slice(index + 1))
+                data.add(operand);
+            break;
+        }
+        if (!value.startsWith("-") || value === "-") {
+            data.add(word);
+        }
+        else if (value.startsWith("--")) {
+            const [option] = value.split("=", 1);
+            if (values.has(option)) {
+                if (option !== value)
+                    data.add(word);
+                else if (args[index + 1])
+                    data.add(args[++index]);
+            }
+            else if (option === value && /^(?:--pre|--hostname-bin|--open-files-in-pager)$/.test(option)) {
+                index++;
+            }
+        }
+        else {
+            for (let offset = 1; offset < value.length; offset++) {
+                if (value[offset] === "O" && values === GIT_GREP_VALUES)
+                    break;
+                if (!values.has("-" + value[offset]))
+                    continue;
+                if (offset + 1 < value.length)
+                    data.add(word);
+                else if (args[index + 1])
+                    data.add(args[++index]);
+                break;
+            }
+        }
+    }
+    return data;
+}
+/** Narrowly identify arguments whose spelling does not bind or expose a variable. */
+function configNameData(words) {
+    const [program, ...args] = releaseHookCommand(words) ?? [];
+    if (!program || program.unresolved)
+        return new Set();
+    if (PLAIN_DATA_COMMANDS.has(program.value)
+        || program.value === "printf" && !args[0]?.unresolved && !args[0]?.value.startsWith("-v")) {
+        return new Set(args);
+    }
+    if (program.value === "rg")
+        return searchDataWords(args, RG_SEARCH_VALUES);
+    if (program.value === "git") {
+        let index = 0;
+        while (args[index] && !args[index].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[index].value))
+            index++;
+        if (args[index]?.value === "grep" && !args[index].unresolved)
+            return searchDataWords(args.slice(index + 1), GIT_GREP_VALUES);
+    }
+    return new Set();
+}
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export function releaseHookUsesRipgrepConfig(words) {
     if (ripgrepConfigs.has(words[0]))
         return true;
     const originalCount = originalArgCounts.get(words[0]);
     if (originalCount === undefined)
-        return configAffectingCommand(words);
-    // Preserve the refusal for assignment words transported across script runners,
-    // even when we cannot prove what the recipient will do with the extra argv.
-    return words.slice(originalCount).some(word => RIPGREP_ASSIGNMENT.test(word.value) && isShellAssignment(word));
+        return mentionsRipgrepConfig(words, 0);
+    // Runner-supplied argv retains its opaque transport boundary.
+    return words.slice(originalCount).some(word => word.value.includes("RIPGREP_CONFIG_PATH"));
 }
 /** Find a config assignment written to an environment file rather than printed as data. */
 function writesRipgrepConfig(words, heredoc) {
@@ -213,33 +325,20 @@ function writesRipgrepConfig(words, heredoc) {
         return (program?.value === "echo" || program?.value === "printf") && args.some(arg => RIPGREP_ASSIGNMENT.test(arg.value));
     });
 }
-/** Examine shell assignments, declaration operands and environment-file writes by position. */
-function configAffectingCommand(words, heredoc) {
-    if (isReleaseIterationHeader(words))
-        return false;
-    const assignments = [];
-    releaseHookCommand(words, undefined, assignments);
-    if (assignments.some(word => RIPGREP_ASSIGNMENT.test(word.value)))
-        return true;
-    const builtin = releaseShellBuiltin(words);
-    return Boolean(builtin && RIPGREP_DECLARATIONS.has(builtin[0].value)
-        && builtin.slice(1).some(word => RIPGREP_ASSIGNMENT.test(word.value))) || writesRipgrepConfig(words, heredoc);
-}
-/** Inspect only executable evaluator text, retaining evidence at the opaque boundary. */
+/** Exclude only known data operands and recursively inspect literal evaluator source. */
 function mentionsRipgrepConfig(words, depth, heredoc) {
-    if (!heredoc?.value.includes("RIPGREP_CONFIG_PATH") && !words.some(word => word.value.includes("RIPGREP_CONFIG_PATH")))
+    const hints = words.filter(word => word.value.includes("RIPGREP_CONFIG_PATH"));
+    if (!hints.length && !heredoc?.value.includes("RIPGREP_CONFIG_PATH"))
         return false;
-    if (configAffectingCommand(words, heredoc))
+    if (writesRipgrepConfig(words, heredoc))
         return true;
-    const launch = releaseEvaluatorLaunch(words);
-    if (!launch)
+    const data = configNameData(words);
+    const source = releaseEvaluatorLaunch(words)?.source;
+    if (hints.some(word => !data.has(word) && !source?.words.includes(word)))
+        return true;
+    if (!source || !hints.some(word => source.words.includes(word)))
         return false;
-    const { source } = launch;
-    if (!source || depth >= MAX_EVALUATOR_DEPTH)
-        return true;
-    if (launch.argv.some(word => !source.words.includes(word) && RIPGREP_ASSIGNMENT.test(word.value) && isShellAssignment(word)))
-        return true;
-    return parseReleaseHook(source.body, "workflow", false, depth + 1).ripgrepConfig;
+    return depth >= MAX_EVALUATOR_DEPTH || parseReleaseHook(source.body, "workflow", false, depth + 1).ripgrepConfig;
 }
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
 export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig = false, configDepth = 0, inheritedIteration) {
@@ -278,11 +377,22 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                     if (!condition) {
                         iterationHeaders.add(words[0]);
                         const variable = words[index + 1];
-                        if (variable && /^[A-Za-z_]\w*$/.test(variable.value)) {
+                        if (variable && !variable.quoted && /^[A-Za-z_]\w*$/.test(variable.value)) {
                             const keyword = words[index + 2];
-                            const values = keyword?.value === "in" && !keyword.quoted ? words.slice(index + 3) : [];
-                            iteration = { name: variable.value, values: [...new Set(values.flatMap(value => iterationValues.get(value) ?? [value]))], outer };
+                            const explicit = keyword?.value === "in" && !keyword.quoted;
+                            if (keyword && !explicit)
+                                unprovedIterationHeaders.add(words[0]);
+                            const values = explicit ? words.slice(index + 3) : [];
+                            const shadowed = iterationBinding(outer, variable.value);
+                            if (shadowed)
+                                unprovedIterationHeaders.add(shadowed.header);
+                            if (values.some(value => value.unresolved && !iterationValues.has(value)))
+                                unprovedIterationHeaders.add(words[0]);
+                            iteration = { header: words[0], name: variable.value,
+                                values: [...new Set(values.flatMap(value => iterationValues.get(value) ?? [value.value]))], outer };
                         }
+                        else
+                            unprovedIterationHeaders.add(words[0]);
                     }
                     loops.push({ head: word, condition, iteration });
                 }
@@ -291,6 +401,8 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                 if (word.value === "done")
                     loops.pop();
             }
+            if (outer)
+                inspectIterationCommand(words, outer);
             if (loops.some(loop => loop.condition))
                 loopConditions.add(words[0]);
             if (loops.length)
@@ -362,7 +474,10 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                         if (!piped.has(stage))
                             break;
                     }
-                    const evaluates = /\$\(|`/.test(expandable.join("\n").replace(/\\[\\$`]/g, "\0"));
+                    const expandableText = expandable.join("\n").replace(/\\[$`]/g, "\0");
+                    if (/[$`]/.test(expandableText))
+                        unproveIterations(iterationScopes.get(opener[0]));
+                    const evaluates = /\$\(|`/.test(expandableText);
                     if (evaluates || executesBody)
                         possibleGeneratorTargets.add(body);
                     const generatorText = mentionsGenerator(body) || /\b(?:npm|pnpm|bun)\s+run\b/.test(body.value);
@@ -413,6 +528,9 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
         let escapedDelimiter = false;
         let fixedName;
         const references = [];
+        const iteration = loops.at(-1)?.iteration ?? inheritedIteration;
+        let iterationUse;
+        let expansions = 0;
         let patternDepth = 0;
         while (i < wordEnd) {
             const char = text[i];
@@ -470,6 +588,15 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                 const reference = char === "$" && VARIABLE_REFERENCE.exec(text.slice(i));
                 if (reference)
                     references.push(reference[1]);
+                expansions++;
+                if (iteration) {
+                    const binding = reference && iterationBinding(iteration, reference[1]);
+                    const literal = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})/.exec(text.slice(i - 1));
+                    if (char === "`" || text[i] === "(" || text[i] === "{" && !literal)
+                        unproveIterations(iteration);
+                    if (binding && literal)
+                        iterationUse = { binding, at: value.length, length: literal[0].length, quoted: Boolean(quote) };
+                }
                 if (!unresolved)
                     fixedName = /^(-[\w-]+)=/.exec(value)?.[1];
                 unresolved = true;
@@ -515,8 +642,11 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
             && words.every(word => !word.quoted && /^(?:if|then|elif|else|do|\{|!)$/.test(word.value)));
         if (caseWord === "open" || caseWord === "close")
             finishCommand();
-        if (caseWord && problem !== "Shell command substitution")
+        if (caseWord && problem !== "Shell command substitution") {
+            if (iterationUse)
+                unprovedIterationHeaders.add(iterationUse.binding.header);
             continue;
+        }
         const token = { value, startsQuoted, quoted, unresolved };
         if (opensConditional)
             conditional = { opener: token, regex: false };
@@ -541,11 +671,18 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
             unknownSyntax.set(token, opaque);
         if (edges.length)
             parenthesisEdges.set(token, edges);
-        if (references.length) {
+        if (references.length)
             variableReferences.set(token, references);
-            const binding = iterationBinding(loops.at(-1)?.iteration ?? inheritedIteration, value);
-            if (binding)
-                iterationValues.set(token, binding.values);
+        if (iterationUse) {
+            const { binding, at, length, quoted } = iterationUse;
+            if (expansions !== 1 || problem || hasBraceExpansion(token)
+                || /[*?[]/.test(unquoted) || (!quoted && binding.values.some(value => /[\s*?[]/.test(value)))) {
+                unprovedIterationHeaders.add(binding.header);
+            }
+            else {
+                const prefix = value.slice(0, at), suffix = value.slice(at + length);
+                iterationValues.set(token, binding.values.map(value => prefix + value + suffix));
+            }
         }
         if (inheritedVariable(token, bindings))
             possibleGeneratorTargets.add(token);
