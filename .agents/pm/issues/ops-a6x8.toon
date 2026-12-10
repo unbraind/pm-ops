@@ -2,12 +2,18 @@ id: ops-a6x8
 title: "Harden the changelog date verifier: unknown launchers fail closed, pm-changelog-only dist fallback, linear selector scan"
 description: "Fixes the four weaknesses moved verbatim from scripts/verify-release-changelog-date.ts by the export PR: (1) commands through unrecognized programs carrying generator-only flags audit nothing and must fail closed as release_hook_unsupported_construct, with echo/printf literal mentions still ignored; (2) resolveGenerator uses dist/cli.js only when the root package.json names pm-changelog, otherwise falls back to npx pm-changelog; (3) maySelectRootProject's regex split is super-linear on unmatched ${{ openers and needs a single left-to-right tokenizer with a timing assertion; (4) workflow paths containing a newline must be refused explicitly instead of skipped silently by the configured-hook path regex."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[3]: changelog,"gh:unbraind/pm-ops#418",verifier
 created_at: "2026-12-10T02:21:39.142Z"
-updated_at: "2026-12-10T12:08:40.749Z"
+updated_at: "2026-12-10T12:24:38.571Z"
+closed_at: "2026-12-10T12:24:38.563Z"
+completed_at: "2026-12-10T12:24:38.563Z"
 author: pi-claude
+repro_steps: "In a consumer repository, add a release hook that launches the changelog generator through an unrecognized wrapper with a generator-only flag (for example deno run cli.js --release-version-from-package) beside a compliant pm-changelog call, then run npm run verify:release-changelog-date: before #421 the audit passed; after #421 it refuses with release_hook_unsupported_construct. Also: a workflow path containing a line break was skipped before and is refused now; a non-pm-changelog local dist fallback was used before and is ignored now."
+resolution: Implemented and merged in #421 (8c0f75f).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #421 as 8c0f75f; checks successful at head cfca722: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[23]{created_at,author,text}:
   "2026-12-10T02:21:48.452Z",pi-claude,"Starting work in a fresh worktree on branch fix/changelog-date-verifier-hardening-418 from origin/main. Scope: exactly the four items of the issue. Read the #417 review history first: Deno support was removed on purpose (fails closed as release_hook_unsupported_construct), npmLifecycle/.npmrc reader is out of scope (hardened in #417), and #419 (which npm config files load) is separate."
   "2026-12-10T03:20:42.308Z",pi-claude,"Implementation complete in the worktree on fix/changelog-date-verifier-hardening-418, all four items of #418:\n1. Unknown launchers fail closed: release-changelog-options.ts now refuses any literal unrecognized executable that receives a generator-only option (--release-version-from-package, --since-previous-tag, --until-release-tag) as release_hook_unsupported_construct, even when no argument names the generator. Node and Bun keep their audited entry-file rules (AUDITED_LAUNCHERS set, also reused by generatorEntryIndex); Deno stays refused (all launches, per #417); echo/printf literal mentions stay ignored. canReachGenerator routes nested workflow steps carrying the flags into the audit; an unresolved program keeps the existing mention and binding rules (main's binding-precision rows pin that).\n2. resolveGenerator trusts <root>/dist/cli.js only when <root>/package.json names pm-changelog; otherwise it falls back to npx pm-changelog (unreadable manifest treated as unnamed).\n3. maySelectRootProject now uses a single left-to-right scan that fails at the first unmatched ${{ opener (provably equivalent for the boolean: an unmatched opener can only leave its characters inside a path segment, while a quoted string that swallows a later opener also makes the earlier opener match). 64 KiB pathological input: ~60 ms new vs ~4.1-4.6 s with main's regex.\n4. Workflow paths containing a newline are refused with a failure naming the file instead of being silently skipped by the configured-hook path pattern; git ls-files -z keeps listing them."
@@ -47,4 +53,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/reusable-release.md,project
   test/fixtures/README.md,project
+close_reason: "Delivered by #421 \"Harden the changelog date verifier: unknown launchers fail closed, pm-changelog-only dist fallback, linear selector scan (fixes #418)\" (merged as 8c0f75f). Checks successful at the PR head cfca722: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 body: ""
