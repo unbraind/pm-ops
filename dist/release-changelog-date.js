@@ -127,6 +127,8 @@ const HOOK_INPUTS = [
 function isRootProject(directory) {
     return directory === undefined || (typeof directory === "string" && /^(?:\.\/+)*\.?$/.test(directory));
 }
+/** The line breaks a `.` in a path pattern cannot match, so such tracked workflow paths are refused, not skipped. */
+const WORKFLOW_PATH_LINE_BREAK = /[\n\r\u2028\u2029]/;
 /**
  * Decide whether a reusable release caller can select the root project.
  *
@@ -267,16 +269,17 @@ function invocationsAcross(sources) {
         else {
             if (/^\.github\/workflows\/.*\.ya?ml$/.test(source.file))
                 addConfiguredHooks(source, projectEntryPoints, explicit, found);
-            else if (source.file.startsWith(".github/workflows/") && source.file.includes("\n")) {
+            else if (source.file.startsWith(".github/workflows/") && WORKFLOW_PATH_LINE_BREAK.test(source.file)) {
                 // `git ls-files -z` keeps such names, but the path pattern above
-                // cannot match a newline, so the configured hooks would silently
-                // leave the audit. Refuse the path instead of skipping it.
+                // cannot match a line break (a `.` matches none of them), so the
+                // configured hooks would silently leave the audit. Refuse the path
+                // instead of skipping it.
                 found.push({
                     file: source.file,
                     command: JSON.stringify(source.file),
                     args: [],
                     options: [],
-                    problem: "Workflow path contains a newline, so the configured release hooks cannot be collected from it. Rename the workflow so its path is a single line",
+                    problem: "Workflow path contains a line break, so the configured release hooks cannot be collected from it. Rename the workflow so its path is a single line",
                 });
             }
             for (const { text, line, workingDirectory, environment, disabled, containerJob } of executableShellBodies(source)) {

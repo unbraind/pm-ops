@@ -1062,29 +1062,41 @@ test("#418 the workflow project selector scans linearly and matches the previous
   assert.deepEqual(failures, [], "an unmatched opener never selects the root project");
 });
 
-test("#418 a tracked workflow path containing a newline is refused, not skipped", () => {
+test("#418 a tracked workflow path containing a line break is refused, not skipped", () => {
   // git ls-files -z keeps the name, but the configured-hook path pattern
-  // cannot match a newline, so the reusable release hooks would silently
-  // leave the audit. Inherited GIT_DIR/GIT_INDEX_FILE would aim the
-  // fixture's git commands at the caller's repository.
+  // cannot match a line break (a `.` matches none of \n, \r, U+2028 or
+  // U+2029), so the reusable release hooks would silently leave the audit.
+  // Inherited GIT_DIR/GIT_INDEX_FILE would aim the fixture's git commands at
+  // the caller's repository.
   const restoreGitEnv = isolateFixtureGitEnv();
   const root = mkdtempSync(join(tmpdir(), "verify-newline-"));
   try {
     mkdirSync(join(root, ".github/workflows"), { recursive: true });
-    const name = "re\nlease.yml";
-    writeFileSync(join(root, ".github/workflows", name), workflowRun(FLAGGED));
+    const breaks: Array<[string, RegExp]> = [
+      ["\n", /re\\nlease\.yml/],
+      ["\r", /re\\rlease\.yml/],
+      ["\u2028", /re\u2028lease\.yml/],
+      ["\u2029", /re\u2029lease\.yml/],
+    ];
+    for (const [lineBreak] of breaks) {
+      writeFileSync(join(root, ".github/workflows", `re${lineBreak}lease.yml`), workflowRun(FLAGGED));
+    }
     writeFileSync(join(root, "package.json"), manifest(FLAGGED));
     execFileSync("git", ["init", "--quiet"], { cwd: root });
     execFileSync("git", ["add", "--", "."], { cwd: root });
-    assert.ok(trackedReleaseFiles(root).includes(".github/workflows/" + name), "the -z listing keeps the newline name");
-    for (const audit of [auditInvocations, published.auditInvocations]) {
-      const result = audit([
-        { file: ".github/workflows/" + name, text: workflowRun(FLAGGED) },
-        { file: "package.json", text: manifest(FLAGGED) },
-      ]);
-      assert.equal(result.failures.length, 1);
-      assert.match(result.failures[0]!, /Workflow path contains a newline, so the configured release hooks cannot be collected/);
-      assert.match(result.failures[0]!, /re\\nlease\.yml/, "the failure names the file");
+    const tracked = trackedReleaseFiles(root);
+    for (const [lineBreak, escaped] of breaks) {
+      const name = `.github/workflows/re${lineBreak}lease.yml`;
+      assert.ok(tracked.includes(name), `the -z listing keeps the ${JSON.stringify(lineBreak)} name`);
+      for (const audit of [auditInvocations, published.auditInvocations]) {
+        const result = audit([
+          { file: name, text: workflowRun(FLAGGED) },
+          { file: "package.json", text: manifest(FLAGGED) },
+        ]);
+        assert.equal(result.failures.length, 1, JSON.stringify(lineBreak));
+        assert.match(result.failures[0]!, /Workflow path contains a line break, so the configured release hooks cannot be collected/);
+        assert.match(result.failures[0]!, escaped, "the failure names the file");
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
