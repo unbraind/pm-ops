@@ -492,9 +492,11 @@ test("#418 the dist fallback is trusted only in pm-changelog's own repository", 
       assert.deepEqual(resolveIt(root), { bin: "npx", lead: ["pm-changelog"] });
     }
     // A manifest that cannot be read names no package, so it is treated like a
-    // consumer root rather than guessed at.
-    writeFileSync(join(root, "package.json"), "{ not json");
-    assert.deepEqual(resolveGenerator(root), { bin: "npx", lead: ["pm-changelog"] });
+    // consumer root rather than guessed at: every unusable shape falls back.
+    for (const manifest of ["{ not json", "42", "null", "[1]", "{}", '{"name": 42}']) {
+      writeFileSync(join(root, "package.json"), manifest);
+      assert.deepEqual(resolveGenerator(root), { bin: "npx", lead: ["pm-changelog"] }, manifest);
+    }
     // Only the generator's own manifest keeps the build-output fallback.
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pm-changelog" }));
     for (const resolveIt of [resolveGenerator, published.resolveGenerator]) {
@@ -1039,7 +1041,7 @@ test("#418 the workflow project selector scans linearly and matches the previous
     "./${{ inputs.a }}${{ inputs.b }}/", "${{}}", "./${{ 'it' }}${{ 's' }}/", "${{ 'x' }}${{ 'y' }}"];
   const rejecting = ["docs", "./docs", "tools/${{ inputs.project }}", "./tools/${{ inputs.project }}",
     "${{ 'a}}b' }}docs", "./..", "${{ inputs.project }}/../${{ inputs.project }}",
-    "${{ inputs.project }}/${{ trailing", "${{ 'unclosed }}"];
+    "${{ inputs.project }}/${{ trailing", "${{ 'unclosed }}", "${{ inputs.project } }}"];
   for (const project of [...selecting, ...rejecting]) {
     for (const audit of [auditInvocations, published.auditInvocations]) {
       const failures = audit([source, caller(project)]).failures;
