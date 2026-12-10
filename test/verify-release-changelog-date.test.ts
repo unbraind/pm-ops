@@ -562,12 +562,13 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
  */
 function withProbeGenerator(
   tags: readonly string[], headingExpression: string, check: (result: ReturnType<typeof verify>) => void,
-  today = "2026-08-27",
+  { today = "2026-08-27", columnConfig }: { today?: string; columnConfig?: "column.tag" | "column.ui" } = {},
 ): void {
   const root = mkdtempSync(join(tmpdir(), "pm-ops-date-probe-"));
   const restoreGitEnv = isolateFixtureGitEnv();
   try {
     execFileSync("git", ["init", "-q"], { cwd: root });
+    if (columnConfig !== undefined) execFileSync("git", ["config", "--local", columnConfig, "always"], { cwd: root });
     writeFileSync(join(root, "package.json"), JSON.stringify({
       name: "pm-changelog", scripts: { changelog: FLAGGED },
     }));
@@ -648,6 +649,16 @@ test("probe selection: skips every spelling and ignores unrelated suffixes", () 
   });
 });
 
+for (const columnConfig of ["column.tag", "column.ui"] as const) {
+  test(`probe selection: remains stable with local ${columnConfig}=always`, () => {
+    const tags = ["v2026.1.1", "v2026.1.2", "v2026.1.5", "v2026.2.1"];
+    withProbeGenerator(tags, 'flagged ? probe + date : probe', ({ failures, notes }) => {
+      assert.deepEqual(failures, []);
+      assert.ok(notes.includes("ok - probing untagged releases 2026.1.3 and 2026.1.3-2"));
+    }, { columnConfig });
+  });
+}
+
 for (const [label, taggedDays, today, expected] of [
   ["finds a pair beyond 420 consecutive tags", 420, "2027-03-01", "2027.2.26"],
   ["skips the clock day after daily tags through yesterday", 342, "2026-12-10", "2026.12.11"],
@@ -661,7 +672,7 @@ for (const [label, taggedDays, today, expected] of [
       assert.deepEqual(failures, []);
       assert.ok(notes.includes(`ok - probing untagged releases ${expected} and ${expected}-2`));
       assert.ok(notes.some((note) => note.includes(`'## ${expected}-2 - ${today}' without (clock-derived)`)));
-    }, today);
+    }, { today });
   });
 }
 

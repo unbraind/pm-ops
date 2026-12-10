@@ -560,7 +560,8 @@ const FIRST_PROBE = "2026.1.2";
  * @returns The first untagged base version whose day differs from today.
  */
 function untaggedProbeDay(root: string, today: string): string {
-  const tags = execFileSync("git", ["tag", "--list", "--format=%(refname:lstrip=2)"], {
+  // Read refs directly so column.tag and column.ui cannot reshape the output.
+  const tags = execFileSync("git", ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags"], {
     cwd: root, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024,
   });
   const unavailable = new Set([today]);
