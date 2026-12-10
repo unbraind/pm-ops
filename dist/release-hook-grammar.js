@@ -13,6 +13,7 @@ const unknownSyntax = new WeakMap();
 const possibleGeneratorTargets = new WeakSet();
 const variableReferences = new WeakMap();
 const optionNames = new WeakMap();
+const ripgrepConfigs = new WeakSet();
 const pipelineStages = new WeakSet();
 const subshellCommands = new WeakSet();
 const pipelineProducers = new WeakMap();
@@ -164,8 +165,12 @@ function isCatHeredoc(words) {
     }
     return inputs === 1;
 }
+/** Whether the hook can load external ripgrep options from its text or environment. */
+export function releaseHookUsesRipgrepConfig(words) {
+    return ripgrepConfigs.has(words[0]) || words.some(word => word.value.includes("RIPGREP_CONFIG_PATH"));
+}
 /** Split only on unquoted shell list operators. Never execute or recursively guess a payload. */
-export function parseReleaseHook(source, scope = "hook") {
+export function parseReleaseHook(source, scope = "hook", ripgrepConfig = false) {
     const { text, offsets } = logicalShellSource(source);
     const heredocBodies = new Map();
     const commands = [];
@@ -510,6 +515,10 @@ export function parseReleaseHook(source, scope = "hook") {
                 continuedDescriptors.add(word);
             spans.set(word, { start, end });
         }
+    if (ripgrepConfig || source.includes("RIPGREP_CONFIG_PATH")) {
+        for (const command of commands)
+            ripgrepConfigs.add(command[0]);
+    }
     return { commands, spans, heredocBodies };
 }
 /** Find compound redirects whose interaction with a pipeline or persistent exec needs a script. */
@@ -610,7 +619,7 @@ export function* literalEvaluatorCommands(words, depth = 0, enclosingShell) {
     const evaluator = literalEvaluator(words, enclosingShell);
     if (evaluator?.body === undefined || depth >= MAX_EVALUATOR_DEPTH)
         return;
-    for (const command of parseReleaseHook(evaluator.body, "workflow").commands) {
+    for (const command of parseReleaseHook(evaluator.body, "workflow", releaseHookUsesRipgrepConfig(words)).commands) {
         yield command;
         yield* literalEvaluatorCommands(command, depth + 1, evaluator.shell);
     }

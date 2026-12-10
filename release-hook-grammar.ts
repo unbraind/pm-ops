@@ -23,6 +23,7 @@ const unknownSyntax = new WeakMap<ShellToken, string>();
 const possibleGeneratorTargets = new WeakSet<ShellToken>();
 const variableReferences = new WeakMap<ShellToken, string[]>();
 const optionNames = new WeakMap<ShellToken, string>();
+const ripgrepConfigs = new WeakSet<ShellToken>();
 const pipelineStages = new WeakSet<ShellToken>();
 const subshellCommands = new WeakSet<ShellToken>();
 const pipelineProducers = new WeakMap<ShellCommand, ShellCommand>();
@@ -180,8 +181,13 @@ function isCatHeredoc(words: ShellCommand): boolean {
   return inputs === 1;
 }
 
+/** Whether the hook can load external ripgrep options from its text or environment. */
+export function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean {
+  return ripgrepConfigs.has(words[0]) || words.some(word => word.value.includes("RIPGREP_CONFIG_PATH"));
+}
+
 /** Split only on unquoted shell list operators. Never execute or recursively guess a payload. */
-export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook") {
+export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook", ripgrepConfig = false) {
   const { text, offsets } = logicalShellSource(source);
   const heredocBodies = new Map<ShellCommand, ShellToken>();
   const commands: ShellCommand[] = [];
@@ -448,6 +454,9 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     if (shellRedirection(word)?.operator.endsWith("&") && end - start !== span.end - span.start) continuedDescriptors.add(word);
     spans.set(word, { start, end });
   }
+  if (ripgrepConfig || source.includes("RIPGREP_CONFIG_PATH")) {
+    for (const command of commands) ripgrepConfigs.add(command[0]);
+  }
   return { commands, spans, heredocBodies };
 }
 
@@ -538,7 +547,7 @@ const MAX_EVALUATOR_DEPTH = 8;
 export function* literalEvaluatorCommands(words: ShellCommand, depth = 0, enclosingShell?: string): Generator<ShellCommand> {
   const evaluator = literalEvaluator(words, enclosingShell);
   if (evaluator?.body === undefined || depth >= MAX_EVALUATOR_DEPTH) return;
-  for (const command of parseReleaseHook(evaluator.body, "workflow").commands) {
+  for (const command of parseReleaseHook(evaluator.body, "workflow", releaseHookUsesRipgrepConfig(words)).commands) {
     yield command;
     yield* literalEvaluatorCommands(command, depth + 1, evaluator.shell);
   }

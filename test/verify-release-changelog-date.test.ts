@@ -11,6 +11,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "../subprocess.ts";
 import { isolateFixtureGitEnv } from "./git-fixture.ts";
+import { deniedSearches } from "./changelog-search-fixtures.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -1079,6 +1080,7 @@ test("review round 2 never removes a refusal from main's built date audit", t =>
       'eval \'deno run -A "$CHANGELOG_CLI" --until-release-tag\'',
       "./render --title '--since-previous-tag'", "./render --title=--since-previous-tag",
       "echo --since-previous-tag", "grep -q -e --since-previous-tag -- package.json",
+      ...deniedSearches.flatMap(([command]) => [command, command + " pm-changelog"]),
     ];
     const manifestSource = (extra: Record<string, string>) => ({
       file: "package.json", text: JSON.stringify({ scripts: { changes: FLAGGED, ...extra } }),
@@ -1106,7 +1108,7 @@ test("review round 2 never removes a refusal from main's built date audit", t =>
       mainRefusals++;
       if (published.auditInvocations(sources).failures.length === 0) regressions.push(label);
     }
-    assert.equal(mainRefusals, 62, "the pinned oracle must exercise the complete refusal corpus");
+    assert.equal(mainRefusals, 164, "the pinned oracle must exercise the complete expanded refusal corpus");
     t.diagnostic(`${mainRefusals} main refusals across ${corpus.length} cases`);
     assert.deepEqual(regressions, []);
   } finally {

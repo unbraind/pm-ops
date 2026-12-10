@@ -233,8 +233,8 @@ function addConfiguredHooks(source, entries, explicit, found) {
     }
 }
 /** Flag a nested workflow command without following its forwards into the root manifest. */
-function inspectProjectStep(file, text, line, directory) {
-    const parsed = parseReleaseHook(text, "workflow");
+function inspectProjectStep(file, text, line, directory, ripgrepConfig) {
+    const parsed = parseReleaseHook(text, "workflow", ripgrepConfig);
     const { commands, spans, heredocBodies } = parsed;
     const construct = inspectReleaseHookSubset(parsed, text, file + ":" + line, "workflow", words => canReachGenerator(words));
     if (construct) {
@@ -285,8 +285,9 @@ function invocationsAcross(sources) {
             for (const { text, line, workingDirectory, environment, disabled, containerJob } of executableShellBodies(source)) {
                 if (disabled)
                     continue;
+                const ripgrepConfig = environment !== undefined && Object.hasOwn(environment, "RIPGREP_CONFIG_PATH");
                 if (!isRootProject(workingDirectory) && containerJob === undefined) {
-                    found.push(...inspectProjectStep(source.file, text, line, workingDirectory));
+                    found.push(...inspectProjectStep(source.file, text, line, workingDirectory, ripgrepConfig));
                     continue;
                 }
                 const key = "\0run" + origins.size;
@@ -295,6 +296,7 @@ function invocationsAcross(sources) {
                 workflowSteps.set(key, {
                     label: source.file + ":" + line,
                     containerJob,
+                    ripgrepConfig,
                     lifecycle: {
                         active: npmLifecycle(projectConfig, environment),
                         configured: npmLifecycle(projectConfig, { ...environment, npm_config_ignore_scripts: "" }),

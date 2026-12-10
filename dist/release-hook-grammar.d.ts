@@ -28,8 +28,10 @@ export declare function literalOptionName(word: ShellToken): string | undefined;
 export declare function refuseHook(construct: string): never;
 /** Describe a context the release manifest cannot represent. */
 export declare function describeReleaseContextChange(construct: string): string;
+/** Whether the hook can load external ripgrep options from its text or environment. */
+export declare function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean;
 /** Split only on unquoted shell list operators. Never execute or recursively guess a payload. */
-export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope): {
+export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, ripgrepConfig?: boolean): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;

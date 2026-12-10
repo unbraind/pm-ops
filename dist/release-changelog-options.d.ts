@@ -79,6 +79,8 @@ export interface WorkflowReleaseStep {
     lifecycle: NpmLifecyclePolicy;
     /** Container job which cannot supply release lifecycle evidence. */
     containerJob?: string;
+    /** The workflow can supply an external ripgrep options file to the step. */
+    ripgrepConfig?: boolean;
 }
 /** Lifecycle inputs for direct npm hooks and standalone workflow shell bodies. */
 interface NpmLifecycleInputs {

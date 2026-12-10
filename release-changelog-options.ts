@@ -15,7 +15,7 @@ import {
 } from "./shell-scan.ts";
 import {
   describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand,
-  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
+  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
 } from "./release-hook-grammar.ts";
 
 /** The flag that makes an untagged heading version-derived. */
@@ -74,14 +74,25 @@ export function hasVersionInput(args: readonly ShellToken[]): boolean {
  *
  * @param args - One command's arguments, with quoting removed.
  * @param rendererOperands - Whether the renderer contract can identify separate value operands.
+ * @param rendererSeparator - Whether an initial dash-leading operand run is known to be data.
+ * @param packageRun - Whether an explicit run separator delegates the rest of argv to a script.
  * @returns The carried generator-only option, or undefined when there is none.
  */
-function carriedGeneratorOnlyFlag(args: ShellCommand, rendererOperands: boolean): string | undefined {
+function carriedGeneratorOnlyFlag(args: ShellCommand, rendererOperands: boolean, rendererSeparator: boolean, packageRun: boolean): string | undefined {
   let readingRendererOptions = rendererOperands;
+  let leadingOperands = false;
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
+    if (leadingOperands) {
+      if (!word.unresolved && word.value.startsWith("-")) continue;
+      leadingOperands = false;
+    }
     if (readingRendererOptions && !word.unresolved) {
-      if (word.value === "--") readingRendererOptions = false;
+      if (word.value === "--") {
+        if (packageRun) return undefined;
+        readingRendererOptions = false;
+        leadingOperands = rendererSeparator;
+      }
       else if (VALUE_OPTIONS.has(word.value)) {
         index++;
         continue;
@@ -118,72 +129,66 @@ const PACKAGE_ADMIN_COMMANDS = new Set([
   "remove", "rm", "search", "show", "uninstall", "update", "upgrade", "view", "why",
 ]);
 const DATA_CONSUMERS = new Set(["echo", "printf", "test", "[", "[[", "command", "which", "type", "ls", "grep"]);
-/** Only explicitly modelled data options may establish a search exemption. */
-interface SearchOptions {
-  /** Literal switches that do not consume a value. */
-  readonly switches: ReadonlySet<string>;
-  /** Options that consume exactly one separate or attached value. */
-  readonly values: ReadonlySet<string>;
-}
-
-/** Build a literal argv option table, including each member of a short option cluster. */
-function searchOptions(shortSwitches: string, longSwitches: string, values: string): SearchOptions {
-  return {
-    switches: new Set([...Array.from(shortSwitches, char => "-" + char), ...longSwitches.split(" ")]),
-    values: new Set(values.split(" ")),
-  };
-}
-
-const COMMON_SEARCH_SWITCHES = "--fixed-strings --ignore-case --line-number --files-with-matches --files-without-match --only-matching --invert-match --quiet --count --word-regexp";
-const COMMON_SEARCH_VALUES = "-e -f -A -B -C -m --after-context --before-context --context --max-count";
-const GREP_OPTIONS = searchOptions("aEFGHPchiIlLnorsvwqxz", COMMON_SEARCH_SWITCHES
-  + " --recursive --text --extended-regexp --basic-regexp --perl-regexp --line-regexp --no-messages --no-filename",
-  COMMON_SEARCH_VALUES + " --regexp --file --include --exclude --exclude-dir --exclude-from");
-// Ripgrep's preprocessor, hostname program and decompressor switches are absent.
-const RG_OPTIONS = searchOptions("aFHPchiIlLnosvwqxS", COMMON_SEARCH_SWITCHES
-  + " --text --hidden --no-ignore --smart-case --heading --no-heading --no-config --line-regexp --no-messages --no-filename",
-  COMMON_SEARCH_VALUES + " -g -t -T -j --glob --iglob --regexp --file --type --type-not --threads --color --max-depth");
-// Git's pager, textconv and external grep switches are absent.
-const GIT_GREP_OPTIONS = searchOptions("aEFGHPchiIlLnorvwqzW", COMMON_SEARCH_SWITCHES
-  + " --text --cached --untracked --no-index --full-name --extended-regexp --basic-regexp --perl-regexp --no-color --all-match --and --or --not",
-  COMMON_SEARCH_VALUES + " --threads --max-depth");
-const SEARCH_TABLES = new Map([
-  ["grep", GREP_OPTIONS], ["egrep", GREP_OPTIONS], ["fgrep", GREP_OPTIONS], ["rg", RG_OPTIONS],
+const BARE_SEARCH_AND_PRINT = new Set(["grep", "egrep", "fgrep", "echo", "printf"]);
+const RG_EXECUTION_SWITCHES = new Set(["--pre", "--hostname-bin", "--search-zip"]);
+// Each entry in these tables takes a value, not merely an optional =value.
+// rg(1): https://man.archlinux.org/man/extra/ripgrep/rg.1.en
+const RG_SEARCH_VALUES = new Set([
+  "-e", "--regexp", "-f", "--file", "--in", "--in0", "-g", "--glob", "-G", "--glob-not", "--iglob", "--pre-glob",
+  "-t", "--type", "-T", "--type-not", "--type-add", "--type-clear", "--ignore-file",
+  "-A", "--after-context", "-B", "--before-context", "-C", "--context", "-m", "--max-count", "-M", "--max-columns",
+  "-d", "--max-depth", "--maxdepth", "--max-filesize", "--max-bytes", "-j", "--threads", "-E", "--encoding",
+  "-r", "--replace", "--engine", "--sort", "--sortr", "--color", "--colors", "--path-separator",
+  "--context-separator", "--field-match-separator", "--field-context-separator",
+  "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--generate",
+]);
+// git-grep(1): https://git-scm.com/docs/git-grep
+const GIT_GREP_VALUES = new Set([
+  "-e", "-f", "-A", "--after-context", "-B", "--before-context", "-C", "--context",
+  "-m", "--max-count", "--max-depth", "--threads", "--parent-basename",
 ]);
 const GIT_SEARCH_GLOBAL_SWITCHES = new Set(["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]);
 
-/** A data operand must not introduce additional argv words by expansion. */
-function scalarSearchOperand(word: ShellToken | undefined): boolean {
-  return word !== undefined && !shellWordMayExpandToMultiple(word);
+/** An option's value must not expand into additional switches. */
+function searchValueMaySplit(word: ShellToken | undefined): boolean {
+  return word !== undefined && shellWordMayExpandToMultiple(word);
 }
 
-/** Parse options in argv order, consuming their operands before interpreting a terminator. */
-function literalSearchArguments(args: ShellCommand, options: SearchOptions): boolean {
+/** Git accepts unambiguous long option abbreviations, but --text is an exact data switch. */
+function gitGrepExecutionSwitch(option: string): boolean {
+  return option !== "--text" && option.length >= 4
+    && ["--open-files-in-pager", "--textconv"].some(name => name.startsWith(option));
+}
+
+/** Reject execution switches or expandable options before an actual search terminator. */
+function searchCanExecute(args: ShellCommand, gitGrep: boolean): boolean {
+  const values = gitGrep ? GIT_GREP_VALUES : RG_SEARCH_VALUES;
+  const executableShort = gitGrep ? "O" : "z";
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
     const { value } = word;
-    if (value === "--" && !word.unresolved) return args.slice(index + 1).every(scalarSearchOperand);
+    if (value === "--" && !word.unresolved) return false;
+    if (shellWordMayExpandToMultiple(word)) return true;
     if (value.startsWith("--")) {
       const equals = value.indexOf("=");
       const option = equals < 0 ? value : value.slice(0, equals);
-      if (word.unresolved && literalOptionName(word) !== option) return false;
-      if (options.values.has(option)) {
-        if (equals < 0 && !scalarSearchOperand(args[++index])) return false;
-      } else if (equals >= 0 || !options.switches.has(option)) return false;
+      if (gitGrep ? gitGrepExecutionSwitch(option) : RG_EXECUTION_SWITCHES.has(option)) return true;
+      if (word.unresolved && (!values.has(option) || literalOptionName(word) !== option)) return true;
+      if (values.has(option) && equals < 0 && searchValueMaySplit(args[++index])) return true;
     } else {
-      if (word.unresolved || !scalarSearchOperand(word)) return false;
+      if (word.unresolved) return true;
       if (!value.startsWith("-") || value.length === 1) continue;
       for (let offset = 1; offset < value.length; offset++) {
-        const option = "-" + value[offset];
-        if (options.values.has(option)) {
-          if (offset + 1 === value.length && !scalarSearchOperand(args[++index])) return false;
+        const letter = value[offset];
+        if (letter === executableShort) return true;
+        if (values.has("-" + letter)) {
+          if (offset + 1 === value.length && searchValueMaySplit(args[++index])) return true;
           break;
         }
-        if (!options.switches.has(option)) return false;
       }
     }
   }
-  return true;
+  return false;
 }
 
 /** A command lookup treats its target as data, unlike a command prefix. */
@@ -192,35 +197,38 @@ function isCommandLookup(program: ShellToken, args: ShellCommand): boolean {
   return lookup !== undefined && !program.unresolved && !lookup.unresolved && /^-p*[vV][pvV]*$/.test(lookup.value);
 }
 
-/** Exempt only bare data programs, with provable options, from the added flag check. */
+/** Exempt bare data programs only from the added flag check, never from the legacy audit. */
 function literalDataCommand(program: ShellToken, args: ShellCommand, words: ShellCommand): boolean {
+  if (BARE_SEARCH_AND_PRINT.has(program.value)) return true;
   if (hookSyntaxProblem(words)) return false;
-  const table = SEARCH_TABLES.get(program.value);
-  if (table) return literalSearchArguments(args, table);
+  if (program.value === "rg") return !releaseHookUsesRipgrepConfig(words) && !searchCanExecute(args, false);
   if (program.value === "git") {
     let index = 0;
     while (args[index] && !args[index].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[index].value)) index++;
     const subcommand = args[index];
-    return subcommand?.value === "grep" && !subcommand.unresolved && literalSearchArguments(args.slice(index + 1), GIT_GREP_OPTIONS);
-  }
-  if (program.value === "echo") return args.every(scalarSearchOperand);
-  if (program.value === "printf") {
-    // This predicate is only queried after a flag-shaped word was found, so
-    // there is at least one argument other than the option terminator.
-    const delimited = args[0].value === "--";
-    const format = args[delimited ? 1 : 0];
-    return !format.unresolved && (delimited || !format.value.startsWith("-")) && args.every(scalarSearchOperand);
+    return subcommand?.value === "grep" && !subcommand.unresolved && !searchCanExecute(args.slice(index + 1), true);
   }
   return program.value === "command" ? isCommandLookup(program, args) : DATA_CONSUMERS.has(program.value);
+}
+
+/** Node's explicit separator can select a literal script without proving it is the generator. */
+function nodeHasLiteralEntryAfterSeparator(invocation: ShellCommand): boolean {
+  const separator = generatorEntryIndex(invocation);
+  const entry = invocation[separator + 1];
+  return invocation[separator]?.value === "--" && entry !== undefined && !entry.unresolved && !entry.value.startsWith("-");
 }
 
 /** Identify only the new refusal, without changing any existing syntax or binding decision. */
 function generatorOnlyLaunch(invocation: ShellCommand, words: ShellCommand): { flag: string; program: ShellToken } | undefined {
   const [program, ...args] = invocation;
   const name = basename(program.value);
-  if (program.unresolved || AUDITED_LAUNCHERS.has(name) || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args)) return undefined;
-  const rendererOperands = name !== "git" && !SEARCH_TABLES.has(name) && !DATA_CONSUMERS.has(name);
-  const flag = carriedGeneratorOnlyFlag(args, rendererOperands);
+  const auditedLauncher = AUDITED_LAUNCHERS.has(name);
+  if (program.unresolved || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args)
+    || (auditedLauncher && (name === "bun" || !nodeHasLiteralEntryAfterSeparator(invocation)))) return undefined;
+  const rendererOperands = !auditedLauncher && name !== "git" && name !== "rg" && !BARE_SEARCH_AND_PRINT.has(name) && !DATA_CONSUMERS.has(name);
+  const packageManager = PACKAGE_MANAGERS.has(name);
+  const packageRun = packageManager && args[0]?.value === "run" && literalScriptName(args[1]) !== undefined;
+  const flag = carriedGeneratorOnlyFlag(args, rendererOperands, !packageManager, packageRun);
   return flag !== undefined && !literalDataCommand(program, args, words) ? { flag, program } : undefined;
 }
 
@@ -1121,6 +1129,8 @@ export interface WorkflowReleaseStep {
   lifecycle: NpmLifecyclePolicy;
   /** Container job which cannot supply release lifecycle evidence. */
   containerJob?: string;
+  /** The workflow can supply an external ripgrep options file to the step. */
+  ripgrepConfig?: boolean;
 }
 
 /** Lifecycle inputs for direct npm hooks and standalone workflow shell bodies. */
@@ -1187,7 +1197,7 @@ export function visitChangelogScriptCommands(
 ): void {
   const parsed = new Map<string, ParsedReleaseScript>([...scripts].map(([name, text]) => {
     const scope = npm.workflowSteps?.has(name) ? "workflow" : "hook";
-    return [name, { text, scope, ...parseReleaseHook(text, scope) }];
+    return [name, { text, scope, ...parseReleaseHook(text, scope, npm.workflowSteps?.get(name)?.ripgrepConfig) }];
   }));
   const names = new HookScriptNames(parsed);
   const releasePaths = new HookScriptNames(parsed, false, entryPoints);
