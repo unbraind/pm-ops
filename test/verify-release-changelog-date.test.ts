@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "../subprocess.ts";
 import { isolateFixtureGitEnv } from "./git-fixture.ts";
 import { changelogOracleCorpus, workflowRun } from "./changelog-date-oracle-corpus.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -556,8 +556,47 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
   assert.match(wrong.failures[0], /expected '## 2026\.1\.2 - 2026-01-02'/);
 });
 
-// Run the fake through pm-changelog's self-hosted build path so the fixture
-// needs neither an executable shell shim nor a registry dependency.
+/**
+ * Run a disposable Git checkout with a fake self-hosted pm-changelog.
+ * Tagged versions use the tag date regardless of the flag, like the generator.
+ */
+function withProbeGenerator(
+  tags: readonly string[], headingExpression: string, check: (result: ReturnType<typeof verify>, root: string) => void,
+): void {
+  const root = mkdtempSync(join(tmpdir(), "pm-ops-date-probe-"));
+  const restoreGitEnv = isolateFixtureGitEnv();
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    writeFileSync(join(root, "package.json"), JSON.stringify({
+      name: "pm-changelog", scripts: { changelog: FLAGGED },
+    }));
+    execFileSync("git", ["add", "--", "package.json"], { cwd: root });
+    if (tags.length > 0) {
+      execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture release tags"], { cwd: root });
+      execFileSync("git", ["update-ref", "--stdin"], {
+        cwd: root, input: tags.map((tag) => `create refs/tags/${tag} HEAD\n`).join(""),
+      });
+    }
+    mkdirSync(join(root, "dist"));
+    writeFileSync(join(root, "dist", "cli.js"), `
+const { execFileSync } = require("node:child_process");
+require("node:fs").writeFileSync("generator-ran", "");
+const probe = process.argv[process.argv.indexOf("--release-version") + 1];
+const flagged = process.argv.includes(${JSON.stringify(DATE_FLAG)});
+const [year, month, day] = probe.split(/[.-]/);
+const date = " - " + year + "-" + month.padStart(2, "0") + "-" + day.padStart(2, "0");
+const tagged = execFileSync("git", ["tag", "--list"], { encoding: "utf8" }).trim().split(/\\s+/)
+  .some(tag => tag.replace(/^v/i, "").replace(/([.-])0(?=\\d)/g, "$1") === probe);
+console.log("## " + (tagged ? probe + date : (${headingExpression})));
+`);
+    for (const verifyCheckout of [published.verify, verify]) check(verifyCheckout(root, "2026-08-27"), root);
+  } finally {
+    restoreGitEnv();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 for (const [label, headingExpression, failure] of [
   ["dropped same-day suffix", 'flagged ? probe.replace(/-2$/, "") + date : probe',
     /with --date-from-version expected '## 2026\.1\.2-2 - 2026-01-02', got '## 2026\.1\.2 - 2026-01-02'/],
@@ -568,34 +607,56 @@ for (const [label, headingExpression, failure] of [
   ["bare control", 'flagged ? probe + date : probe', undefined],
   ["dated duplicate control", 'flagged ? probe + date : probe + "-3 - 2026-08-27"', undefined],
 ] as const) {
-  test(`probe parity: ${label}`, () => {
-    const root = mkdtempSync(join(tmpdir(), "pm-ops-date-probe-"));
-    const restoreGitEnv = isolateFixtureGitEnv();
-    try {
-      execFileSync("git", ["init", "-q"], { cwd: root });
-      writeFileSync(join(root, "package.json"), JSON.stringify({
-        name: "pm-changelog", scripts: { changelog: FLAGGED },
-      }));
-      execFileSync("git", ["add", "--", "package.json"], { cwd: root });
-      mkdirSync(join(root, "dist"));
-      writeFileSync(join(root, "dist", "cli.js"), `
-const probe = process.argv[process.argv.indexOf("--release-version") + 1];
-const flagged = process.argv.includes(${JSON.stringify(DATE_FLAG)});
-const date = " - 2026-01-02";
-console.log("## " + (${headingExpression}));
-`);
-
-      for (const verifyCheckout of [published.verify, verify]) {
-        const { failures } = verifyCheckout(root, "2026-08-27");
-        if (failure === undefined) assert.deepEqual(failures, []);
-        else assert.match(failures.join("\n"), failure);
-      }
-    } finally {
-      restoreGitEnv();
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+  test(`probe parity: ${label}`, () => withProbeGenerator([], headingExpression, ({ failures }) => {
+    if (failure === undefined) assert.deepEqual(failures, []);
+    else assert.match(failures.join("\n"), failure);
+  }));
 }
+
+for (const tag of ["v2026.1.2-2", "v2026.1.2", "v2026.01.02", "2026.01.02-02"]) {
+  test(`probe selection: a correct generator passes with tag ${tag}`, () =>
+    withProbeGenerator([tag], 'flagged ? probe + date : probe', ({ failures, notes }) => {
+      assert.deepEqual(failures, []);
+      assert.ok(notes.includes("ok - probing untagged releases 2026.1.3 and 2026.1.3-2"));
+    }));
+}
+
+for (const [label, expression, expected] of [
+  ["a dropped suffix", 'flagged ? probe.replace(/-2$/, "") + date : probe',
+    /expected '## 2026\.1\.3-2 - 2026-01-03', got '## 2026\.1\.3 - 2026-01-03'/],
+  ["a malformed control", 'flagged ? probe + date : probe.endsWith("-2") ? probe + "-rc1" : probe',
+    /recognised form.*2026\.1\.3-2-rc1/],
+] as const) {
+  test(`probe selection: detects ${label} after a collision`, () =>
+    withProbeGenerator(["v2026.1.2", "2026.01.02-02"], expression, ({ failures }) => {
+      assert.equal(failures.length, 1, failures.join("\n"));
+      assert.match(failures[0], expected);
+    }));
+}
+
+test("probe selection: skips every spelling and ignores unrelated suffixes", () => {
+  // Put each spelling on a different day so omitting any one changes the result.
+  const tags = [
+    "v2026.1.2-2", "2026.1.3-2", "v2026.01.04-2", "2026.01.05-2",
+    "v2026.1.6-02", "2026.1.7-02", "v2026.01.08-02", "2026.01.09-02",
+    "v2026.1.10", "2026.1.11", "v2026.01.12", "2026.01.13", "V2026.1.14-02", "v2026.1.15-3",
+  ];
+  withProbeGenerator(tags, 'flagged ? probe + date : probe', ({ failures, notes }) => {
+    assert.deepEqual(failures, []);
+    assert.ok(notes.includes("ok - probing untagged releases 2026.1.15 and 2026.1.15-2"));
+    assert.ok(notes.includes("ok - with the flag the heading is version-derived: ## 2026.1.15-2 - 2026-01-15"));
+  });
+});
+
+test("probe selection: fails clearly without running the generator when all 366 days are occupied", () => {
+  const tags = Array.from({ length: 366 }, (_, index) =>
+    `v${new Date(Date.UTC(2026, 0, index + 2)).toISOString().slice(0, 10).replaceAll("-", ".")}`);
+  withProbeGenerator(tags, 'flagged ? probe + date : probe', ({ failures, notes }, root) => {
+    assert.deepEqual(failures, ["no untagged release probe pair found within 366 days starting at 2026.1.2"]);
+    assert.ok(!notes.some((note) => note.includes("probing untagged releases")));
+    assert.equal(existsSync(join(root, "generator-ran")), false);
+  });
+});
 
 test("verify runs both halves against this checkout and reports through the process streams", () => {
   const result = verify(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));

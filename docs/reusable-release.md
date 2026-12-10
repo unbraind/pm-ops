@@ -247,7 +247,7 @@ import { isMainInvocation } from "./main-invocation.ts";
 if (isMainInvocation(process.argv, import.meta.url)) main(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));
 ```
 
-The verifier also runs the checkout's generator with and without `--date-from-version` for both `2026.1.2` and the same-day follow-up `2026.1.2-2`. The flagged heading must preserve the probe version and use `2026-01-02`. The unflagged heading must differ but still name the same probe, optionally followed by a numeric duplicate-section suffix and an ISO-shaped date.
+The verifier runs the checkout's generator with and without `--date-from-version` for a base version and its same-day `-2` follow-up. It starts at `2026.1.2` and skips any day where either version has a local tag, because tag dates take precedence over the flag. The scan recognises bare and `v`- or `V`-prefixed tags, padded and unpadded days, and `-2` and `-02` suffixes. The verifier reports the chosen pair or fails after 366 days. The flagged heading must preserve the probe version and derive its date. The unflagged heading must differ but still name the same probe, optionally followed by a numeric duplicate-section suffix and an ISO-shaped date.
 
 pm-ops keeps its own gate unchanged: `scripts/verify-release-changelog-date.ts` is exactly such a launcher plus a re-export, and `verify:release-changelog-date` still runs `main` against this repository.
 

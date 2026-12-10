@@ -548,6 +548,36 @@ export function trackedReleaseFiles(root: string): string[] {
     .filter((file) => file.length > 0 && existsSync(resolve(root, file)));
 }
 
+const FIRST_PROBE = "2026.1.2";
+const MAX_PROBE_DAYS = 366;
+
+/**
+ * Find the first UTC day with neither a base nor a same-day follow-up tag.
+ * pm-changelog gives local tag dates precedence over the date flag. Reject
+ * both spellings of the date and suffix, including bare and prefixed tags.
+ *
+ * @param root - Checkout whose local tag refs the generator will use.
+ * @returns The unpadded base version, or undefined if the search is exhausted.
+ */
+function untaggedProbeDay(root: string): string | undefined {
+  const tags = execFileSync("git", ["tag", "--list", "--format=%(refname:lstrip=2)"], {
+    cwd: root, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024,
+  });
+  const occupied = new Set<string>();
+  for (const tag of tags.split(/\r?\n/)) {
+    const match = /^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-0?2)?$/i.exec(tag);
+    if (match) occupied.add(`${match[1]}.${Number(match[2])}.${Number(match[3])}`);
+  }
+
+  const [year, month, day] = FIRST_PROBE.split(".").map(Number);
+  for (let offset = 0; offset < MAX_PROBE_DAYS; offset++) {
+    const date = new Date(Date.UTC(year, month - 1, day + offset));
+    const probe = `${date.getUTCFullYear()}.${date.getUTCMonth() + 1}.${date.getUTCDate()}`;
+    if (!occupied.has(probe)) return probe;
+  }
+  return undefined;
+}
+
 /**
  * Run both halves of the verifier against a real checkout.
  *
@@ -559,6 +589,14 @@ export function verify(root: string, today: string): VerifierResult {
   const tracked = trackedReleaseFiles(root);
   const sources = tracked.map((file) => ({ file, text: readRegularText(resolve(root, file)) }));
   const result = auditInvocations(sources);
+
+  const base = untaggedProbeDay(root);
+  if (base === undefined) {
+    result.failures.push(`no untagged release probe pair found within ${MAX_PROBE_DAYS} days starting at ${FIRST_PROBE}`);
+    return result;
+  }
+  const followUp = `${base}-2`;
+  result.notes.push(`ok - probing untagged releases ${base} and ${followUp}`);
 
   const { bin, lead } = resolveGenerator(root);
   // The generator refuses a truncated workspace read rather than silently
@@ -574,7 +612,7 @@ export function verify(root: string, today: string): VerifierResult {
   ];
   // Match the exact same-day follow-up shape from pm-beads and pm-csv's
   // vendored `scripts/verify-release-changelog-date.ts` as well as the base version.
-  for (const probe of ["2026.1.2", "2026.1.2-2"]) {
+  for (const probe of [base, followUp]) {
     const args = [...common, "--release-version", probe];
     const behavioural = auditHeadings(probe, today, (flagged) =>
       generateHeading(bin, flagged ? [...args, DATE_FLAG] : args, root));
