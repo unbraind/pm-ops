@@ -465,6 +465,7 @@ test("the generator is resolved from node_modules, then dist, then the registry"
 
     // pm-changelog's own repository builds the generator it verifies with, so
     // the built entry point is used when there is no installed dependency.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pm-changelog" }));
     mkdirSync(join(root, "dist"), { recursive: true });
     writeFileSync(join(root, "dist/cli.js"), "");
     assert.deepEqual(resolveGenerator(root), { bin: process.execPath, lead: [join(root, "dist/cli.js")] });
@@ -473,6 +474,32 @@ test("the generator is resolved from node_modules, then dist, then the registry"
     mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
     writeFileSync(join(root, "node_modules/.bin/pm-changelog"), "");
     assert.deepEqual(resolveGenerator(root), { bin: join(root, "node_modules/.bin/pm-changelog"), lead: [] });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("#418 the dist fallback is trusted only in pm-changelog's own repository", () => {
+  const root = mkdtempSync(join(tmpdir(), "verify-generator-fallback-"));
+  try {
+    mkdirSync(join(root, "dist"), { recursive: true });
+    writeFileSync(join(root, "dist/cli.js"), "");
+    // A consumer whose generator is hoisted elsewhere must not run its own
+    // unrelated CLI in the behavioural probes: without a local bin, the
+    // registry fallback reports a missing generator instead of a wrong one.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pm-web" }));
+    for (const resolveIt of [resolveGenerator, published.resolveGenerator]) {
+      assert.deepEqual(resolveIt(root), { bin: "npx", lead: ["pm-changelog"] });
+    }
+    // A manifest that cannot be read names no package, so it is treated like a
+    // consumer root rather than guessed at.
+    writeFileSync(join(root, "package.json"), "{ not json");
+    assert.deepEqual(resolveGenerator(root), { bin: "npx", lead: ["pm-changelog"] });
+    // Only the generator's own manifest keeps the build-output fallback.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pm-changelog" }));
+    for (const resolveIt of [resolveGenerator, published.resolveGenerator]) {
+      assert.deepEqual(resolveIt(root), { bin: process.execPath, lead: [join(root, "dist/cli.js")] });
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -952,5 +979,115 @@ test("#415 a deno launch of the generator stays refused as an unsupported wrappe
     for (const audit of audits) {
       assert.deepEqual(audit([{ file: "package.json", text: manifest(idle + "\n" + direct) }]).failures, []);
     }
+  }
+});
+
+test("#418 a generator-only flag through an unrecognized launcher fails closed", () => {
+  const direct = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
+  // No argument names the generator: the launcher is unrecognized and the
+  // variable is opaque, so the command used to audit nothing at all and a
+  // compliant call beside it let the whole workflow pass.
+  const launch = (flag: string) => `deno run -A "$CHANGELOG_CLI" ${flag}`;
+  for (const flag of ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]) {
+    for (const audit of [auditInvocations, published.auditInvocations]) {
+      const result = audit([{ file: "package.json", text: manifest(direct + "\n" + launch(flag)) }]);
+      assert.equal(result.failures.length, 1, flag);
+      assert.match(result.failures[0]!, new RegExp(`release_hook_unsupported_construct: generator-only option ${flag} passed to unrecognized executable "deno"`), flag);
+    }
+  }
+  // A workflow step through the same launcher is refused too, both at the root
+  // and inside another project's working directory.
+  const rootStep = auditInvocations([{ file: ".github/workflows/release.yml", text: workflowRun(launch("--release-version-from-package")) }]);
+  assert.equal(rootStep.failures.length, 1);
+  assert.match(rootStep.failures[0]!, /release_hook_unsupported_construct: generator-only option --release-version-from-package/);
+  const nestedStep = auditInvocations([{ file: ".github/workflows/release.yml", text:
+    "jobs:\n  release:\n    steps:\n      - working-directory: docs\n        run: |\n          " + launch("--release-version-from-package") }]);
+  assert.equal(nestedStep.failures.length, 1, "a nested step cannot drop the command either");
+  // Only literal mention commands stay ignored: echo and printf carry the
+  // flags inside strings, idle runtime words carry no flag, and Node and Bun
+  // launches keep their own audited entry-file rules.
+  for (const idle of [
+    `echo pm-changelog --pm-root .agents/pm --release-version-from-package --since-previous-tag --until-release-tag ${DATE_FLAG}`,
+    `printf '%s' "pm-changelog --release-version-from-package --since-previous-tag"`,
+    "deno --version",
+    "deno",
+    `node "$CHANGELOG_CLI" --release-version-from-package`,
+  ]) {
+    for (const audit of [auditInvocations, published.auditInvocations]) {
+      assert.deepEqual(audit([{ file: "package.json", text: manifest(direct + "\n" + idle) }]).failures, [], idle);
+    }
+  }
+});
+
+test("#418 the workflow project selector scans linearly and matches the previous split", () => {
+  const source = { file: "package.json", text: JSON.stringify({ scripts: {
+    preview: `npm run render -- ${DATE_FLAG}`, render: "pm-changelog --release-version-from-package",
+  } }) };
+  const caller = (project: string | undefined) => ({ file: ".github/workflows/release.yml", text: [
+    "jobs:", "  release:", "    uses: owner/package/.github/workflows/daily-release.yml@main", "    with:",
+    "      changelog-script: render", ...(project === undefined ? [] : ["      npm-project-dir: " + project]),
+  ].join("\n") });
+  // main's expression split, kept here as the oracle: the same literal
+  // segments must decide the same root selection, including quoted "}}".
+  const previous = (directory: string | undefined) => {
+    if (directory === undefined) return true;
+    const [prefix, ...rest] = directory.split(/\$\{\{(?:'[^']*'|[^'}])*\}\}/);
+    return /^(?:\.\/+)*\.?$/.test(prefix) && rest.every(part => !/[^./]|\.\./.test(part));
+  };
+  const selecting = [".", "./", ".//./", "${{ inputs.project }}", "./${{ inputs.project }}", "${{ inputs.project }}/",
+    "${{ inputs.project || '.' }}", "${{ 'a}}b' }}", "./${{ 'a}}b' }}", "${{ 'quoted }} stays' }}/.//./",
+    "./${{ inputs.a }}${{ inputs.b }}/", "${{}}", "./${{ 'it' }}${{ 's' }}/", "${{ 'x' }}${{ 'y' }}"];
+  const rejecting = ["docs", "./docs", "tools/${{ inputs.project }}", "./tools/${{ inputs.project }}",
+    "${{ 'a}}b' }}docs", "./..", "${{ inputs.project }}/../${{ inputs.project }}",
+    "${{ inputs.project }}/${{ trailing", "${{ 'unclosed }}"];
+  for (const project of [...selecting, ...rejecting]) {
+    for (const audit of [auditInvocations, published.auditInvocations]) {
+      const failures = audit([source, caller(project)]).failures;
+      assert.equal(failures.length > 0, previous(project), project);
+    }
+  }
+  for (const project of selecting) {
+    assert.match(auditInvocations([source, caller(project)]).failures[0] ?? "", /neither --date-from-version/, project);
+  }
+  for (const project of rejecting) {
+    assert.deepEqual(auditInvocations([source, caller(project)]).failures, [], project);
+  }
+  // A pathological 64 KiB selector of unmatched "${{" openers must stay
+  // linear: main's regex rescanned the rest of the value from every opener.
+  const pathological = "${{".repeat(21846);
+  const started = process.hrtime.bigint();
+  const failures = auditInvocations([source, caller(pathological)]).failures;
+  const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(milliseconds < 1000, `the selector scan took ${milliseconds} ms`);
+  assert.deepEqual(failures, [], "an unmatched opener never selects the root project");
+});
+
+test("#418 a tracked workflow path containing a newline is refused, not skipped", () => {
+  // git ls-files -z keeps the name, but the configured-hook path pattern
+  // cannot match a newline, so the reusable release hooks would silently
+  // leave the audit. Inherited GIT_DIR/GIT_INDEX_FILE would aim the
+  // fixture's git commands at the caller's repository.
+  const restoreGitEnv = isolateFixtureGitEnv();
+  const root = mkdtempSync(join(tmpdir(), "verify-newline-"));
+  try {
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    const name = "re\nlease.yml";
+    writeFileSync(join(root, ".github/workflows", name), workflowRun(FLAGGED));
+    writeFileSync(join(root, "package.json"), manifest(FLAGGED));
+    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    execFileSync("git", ["add", "--", "."], { cwd: root });
+    assert.ok(trackedReleaseFiles(root).includes(".github/workflows/" + name), "the -z listing keeps the newline name");
+    for (const audit of [auditInvocations, published.auditInvocations]) {
+      const result = audit([
+        { file: ".github/workflows/" + name, text: workflowRun(FLAGGED) },
+        { file: "package.json", text: manifest(FLAGGED) },
+      ]);
+      assert.equal(result.failures.length, 1);
+      assert.match(result.failures[0]!, /Workflow path contains a newline, so the configured release hooks cannot be collected/);
+      assert.match(result.failures[0]!, /re\\nlease\.yml/, "the failure names the file");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    restoreGitEnv();
   }
 });

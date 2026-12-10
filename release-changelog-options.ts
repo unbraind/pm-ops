@@ -32,6 +32,15 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const GENERATOR_TARGET = /^pm-changelog@[^/]+$|(?:^|\/)(?:pm-changelog(?:\.ts)?|dist\/cli\.js)$/;
 /** The three generator inputs that bind a heading to a release. */
 export const VERSION_INPUTS = [PACKAGE_VERSION_FLAG, "--release-version", "--version"] as const;
+/**
+ * Options only the generator parses. An unrecognized executable receiving one
+ * is treated as a possible unaudited generator launch and refused: launchers
+ * are limited to Node and Bun, and their entry-file rules are modelled
+ * explicitly, so any other program carrying one fails closed.
+ */
+const GENERATOR_ONLY_FLAGS = [PACKAGE_VERSION_FLAG, "--since-previous-tag", "--until-release-tag"] as const;
+/** The runtime launchers whose entry-file rules the audit models. */
+const AUDITED_LAUNCHERS = new Set(["node", "node.exe", "bun"]);
 const INDIRECT_RELEASE_OPTIONS = new Set<string>([...VERSION_INPUTS, DATE_FLAG, FALLBACK_DATE_FLAG, UNTIL_FLAG]);
 
 /** Detect option expansions whose literal prefix could name a version input. */
@@ -54,6 +63,25 @@ export function hasVersionInput(args: readonly ShellToken[]): boolean {
       || unresolvedVersionOption(word)
       || VERSION_INPUTS.some(flag => word.value === flag || word.value.startsWith(flag + "="));
   });
+}
+
+/**
+ * Find the generator-only option this command carries, if any.
+ *
+ * Matching whole words (or `flag=value` prefixes) keeps a flag quoted inside a
+ * longer literal -- prose, a commit message, a heredoc body -- out of scope:
+ * those are data, while an exact option word is argv the executable parses.
+ *
+ * @param words - One command's words, with quoting removed.
+ * @returns The carried generator-only option, or undefined when there is none.
+ */
+function carriedGeneratorOnlyFlag(words: readonly ShellToken[]): string | undefined {
+  for (const word of words) {
+    for (const flag of GENERATOR_ONLY_FLAGS) {
+      if (word.value === flag || word.value.startsWith(flag + "=")) return flag;
+    }
+  }
+  return undefined;
 }
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const NPM_DEFAULT_SCRIPTS = new Set(["start", "restart"]);
@@ -423,7 +451,7 @@ function referencesWriter(words: ShellCommand, scriptNames?: ReadonlySet<string>
 /** Locate the executable or the file selected by a supported Node/Bun adapter. */
 function generatorEntryIndex([program, ...parameters]: ShellCommand): number {
   const name = basename(program.value);
-  if (name !== "node" && name !== "node.exe" && name !== "bun") return 0;
+  if (!AUDITED_LAUNCHERS.has(name)) return 0;
   let index = name === "bun" ? afterRunOptions(name, parameters, 0).index : 0;
   if (name === "bun" && parameters[index]?.value === "run") index = afterRunOptions(name, parameters, index + 1).index;
   while (parameters[index]?.value === "--enable-source-maps" || BUN_LOCAL_RUN_SWITCHES.has(parameters[index]?.value)) index++;
@@ -523,6 +551,12 @@ export function canReachGenerator(
   }
   const generator = generatorCommand(invocation);
   if (generator) return !writing || writesChangelog(generator);
+  // A generator-only option through a recognized literal executable may be an
+  // unaudited generator launch even when no word names the generator, so the
+  // scan routes it to the audit that refuses it. Node and Bun launches keep
+  // their own audited entry-file rules, and an unresolved program stays with
+  // the existing mention and binding rules.
+  if (!program.unresolved && !AUDITED_LAUNCHERS.has(name) && carriedGeneratorOnlyFlag(invocation) !== undefined) return true;
   return words.some(mentionsGenerator) || referencesWriter(words, names, seen);
 }
 
@@ -826,6 +860,12 @@ function changelogInvocation(words: ShellCommand, scriptNames?: ReadonlySet<stri
   } else if (DATA_CONSUMERS.has(name)) return undefined;
   if (mentions || referencesWriter(words, scriptNames)) refuseHook(describeUnsupportedReleaseHook(`Unrecognized wrapper or executable ${JSON.stringify(program.value)} before possible pm-changelog command`, hook)
     + " Use a direct pm-changelog invocation.");
+  const generatorOnlyFlag = program.unresolved || AUDITED_LAUNCHERS.has(name) ? undefined : carriedGeneratorOnlyFlag(invocation);
+  if (generatorOnlyFlag !== undefined) {
+    refuseHook(describeUnsupportedReleaseHook(
+      `generator-only option ${generatorOnlyFlag} passed to unrecognized executable ${JSON.stringify(program.value)}`, hook,
+    ));
+  }
   return undefined;
 }
 

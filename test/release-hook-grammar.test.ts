@@ -155,6 +155,30 @@ test("nonexecuting guards, unrelated forwards and unversioned commands contribut
   assert.deepEqual(auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts }) }]).failures, []);
 });
 
+test("generator-only options through unrecognized executables fail closed", () => {
+  // No argument names the generator: the launcher is the only signal, so a
+  // flag only the generator parses makes the launch unauditable and the
+  // audit refuses it instead of treating it as unrelated.
+  const reason = /release_hook_unsupported_construct: generator-only option --release-version-from-package passed to unrecognized executable "deno"/;
+  assert.match(auditInvocations([workflow('deno run -A "$CHANGELOG_CLI" --release-version-from-package', "pm-changelog " + standing)]).failures[0], reason);
+  for (const [flag, executable] of [["--since-previous-tag", "deno"], ["--until-release-tag", "python"]] as const) {
+    assert.throws(() => resolveChangelogHooks({ hook: executable + ' run "$CHANGELOG_CLI" ' + flag }, ["hook"]),
+      new RegExp(`generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`));
+  }
+  // Node and Bun launches keep their own audited entry-file rules, an
+  // unresolved executable keeps the mention and binding rules, and literal
+  // mentions in data commands stay data.
+  for (const command of [
+    'node "$CHANGELOG_CLI" ' + standing,
+    'bun "$CHANGELOG_CLI" ' + standing,
+    '"$CHANGELOG_CLI" ' + standing,
+    'echo "pm-changelog --release-version-from-package --until-release-tag"',
+  ]) {
+    assert.doesNotThrow(() => resolveChangelogHooks({ hook: command }, ["hook"]), command);
+    assert.deepEqual(auditInvocations([workflow(command, "pm-changelog " + standing)]).failures, [], command);
+  }
+});
+
 test("uncertain generator commands name their unsupported construct and a direct replacement", () => {
   for (const [command, diagnostic] of [
     ["wrapper pm-changelog " + standing, /wrapper/],
