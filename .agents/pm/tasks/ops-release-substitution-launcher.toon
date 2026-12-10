@@ -1,0 +1,14 @@
+id: ops-release-substitution-launcher
+title: Audit opaque changelog launchers inside shell substitutions
+description: "The changelog date audit sees a direct unrecognized launcher with a generator-only flag, but it does not see the same launcher when the shell evaluates it as a search pattern via command substitution. This is unchanged from the reviewed head and differs from the opaque Node/Bun entry case tracked separately."
+type: Task
+status: open
+priority: 2
+tags[3]: changelog,follow-up,verifier
+created_at: "2026-12-10T06:58:41.829Z"
+updated_at: "2026-12-10T06:58:41.829Z"
+author: codex-sol
+acceptance_criteria: "Demonstrate the missed launch beside a compliant generator, then audit the executable substitution while retaining support for literal search operands and unrelated substitutions."
+files[1]{path,scope}:
+  release-changelog-options.ts,project
+body: ""

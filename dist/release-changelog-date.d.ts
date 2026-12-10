@@ -84,6 +84,10 @@ export declare function auditHeadings(probe: string, today: string, generate: (f
  *
  * In pm-changelog's own repository the generator is the build output rather
  * than a dependency, so resolve in that order instead of assuming node_modules.
+ * Any other root's `dist/cli.js` is an unrelated CLI: running it in the
+ * behavioural probes would report that CLI's heading and pass or fail the
+ * gate for the wrong program, so only a root manifest named `pm-changelog`
+ * trusts its own build output. Every other root falls back to the registry.
  *
  * @param root - Repository root.
  * @returns The executable and any leading arguments.

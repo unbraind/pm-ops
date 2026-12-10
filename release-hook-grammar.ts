@@ -23,6 +23,7 @@ const unknownSyntax = new WeakMap<ShellToken, string>();
 const possibleGeneratorTargets = new WeakSet<ShellToken>();
 const variableReferences = new WeakMap<ShellToken, string[]>();
 const optionNames = new WeakMap<ShellToken, string>();
+const ripgrepConfigs = new WeakSet<ShellToken>();
 const pipelineStages = new WeakSet<ShellToken>();
 const subshellCommands = new WeakSet<ShellToken>();
 const pipelineProducers = new WeakMap<ShellCommand, ShellCommand>();
@@ -180,8 +181,28 @@ function isCatHeredoc(words: ShellCommand): boolean {
   return inputs === 1;
 }
 
-/** Split only on unquoted shell list operators. Never execute or recursively guess a payload. */
-export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook") {
+/** Whether the hook can load external ripgrep options from its text or environment. */
+export function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean {
+  // Runners can append argv after the original hook tokens were scanned.
+  return ripgrepConfigs.has(words[0]) || mentionsRipgrepConfig(words, 0);
+}
+
+/** Match decoded shell words, including redirect targets, but never comments in executable source. */
+function mentionsRipgrepConfig(words: ShellCommand, depth: number): boolean {
+  const hints = words.filter(word => word.value.includes("RIPGREP_CONFIG_PATH"));
+  if (hints.length === 0) return false;
+  const source = releaseEvaluatorLaunch(words)?.source;
+  if (!source || depth >= MAX_EVALUATOR_DEPTH || hints.some(word => !source.words.includes(word))) return true;
+  return parseReleaseHook(source.body, "workflow", false, depth + 1).ripgrepConfig;
+}
+
+/** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
+export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook", inheritedRipgrepConfig = false, configDepth = 0): {
+  commands: ShellCommand[];
+  spans: WeakMap<ShellToken, ShellTokenSpan>;
+  heredocBodies: Map<ShellCommand, ShellToken>;
+  ripgrepConfig: boolean;
+} {
   const { text, offsets } = logicalShellSource(source);
   const heredocBodies = new Map<ShellCommand, ShellToken>();
   const commands: ShellCommand[] = [];
@@ -448,7 +469,9 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     if (shellRedirection(word)?.operator.endsWith("&") && end - start !== span.end - span.start) continuedDescriptors.add(word);
     spans.set(word, { start, end });
   }
-  return { commands, spans, heredocBodies };
+  const ripgrepConfig = inheritedRipgrepConfig || commands.some(command => mentionsRipgrepConfig(command, configDepth));
+  if (ripgrepConfig) for (const command of commands) ripgrepConfigs.add(command[0]);
+  return { commands, spans, heredocBodies, ripgrepConfig };
 }
 
 /** Find compound redirects whose interaction with a pipeline or persistent exec needs a script. */
@@ -531,6 +554,63 @@ function literalEvaluator(words: ShellCommand, enclosingShell?: string) {
   }
 }
 
+/** Use the same recursion limit for grammar validation and executable-body inspection. */
+const MAX_EVALUATOR_DEPTH = 8;
+
+/** Locate executable source and argv for the additive check, independently of legacy mode refusals. */
+export function releaseEvaluatorLaunch(words: ShellCommand): {
+  program: ShellToken;
+  source?: { body: string; words: ShellCommand };
+  argv: ShellCommand;
+} | undefined {
+  const command = unwrapShellBuiltin(words);
+  if (!command) return undefined;
+  const [program, ...args] = command;
+  const name = basename(program.value);
+  if (program.unresolved || !isShellEvaluator(name)) return undefined;
+  if (name === "eval") {
+    // Eval concatenates words into shell source. A quoted command stays one
+    // token here, but any standalone flag word can become executable argv.
+    const argv = args[0]?.value === "--" ? args.slice(1) : args;
+    return {
+      program, argv,
+      source: argv.some(word => word.unresolved || hasBraceExpansion(word))
+        ? undefined : { body: argv.map(word => word.value).join(" "), words: argv },
+    };
+  }
+  let commandMode = false;
+  let index = 0;
+  for (; index < args.length; index++) {
+    const option = args[index];
+    if (option.unresolved) break;
+    const { value } = option;
+    if (value === "--") { index++; break; }
+    if (!/^(?:[+-][^-]|--.)/.test(value)) break;
+    const short = /^-([A-Za-z]+)$/.exec(value)?.[1];
+    if (short?.includes("c")) commandMode = true;
+    if (/^[+-][A-Za-z]*[oO]$/.test(value) || value === "--rcfile" || value === "--init-file") index++;
+  }
+  if (!commandMode) return undefined;
+  const body = args[index];
+  // After -c's source string even -- is a positional word ($0), not
+  // an argv terminator. Refuse flag words without trying to prove whether
+  // this body reads, expands, or shifts those parameters.
+  return {
+    program, argv: [...args.slice(0, index), ...args.slice(index + 1)],
+    source: body && !body.unresolved && !hasBraceExpansion(body) ? { body: body.value, words: [body] } : undefined,
+  };
+}
+
+/** Walk executable commands in literal evaluator bodies without interpreting quoted data elsewhere. */
+export function* literalEvaluatorCommands(words: ShellCommand, depth = 0): Generator<ShellCommand> {
+  const source = releaseEvaluatorLaunch(words)?.source;
+  if (!source || depth >= MAX_EVALUATOR_DEPTH) return;
+  for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1).commands) {
+    yield command;
+    yield* literalEvaluatorCommands(command, depth + 1);
+  }
+}
+
 /** True for lexical faults that cannot be treated as an ordinary command or opaque file. */
 function unclassifiedSyntax(problem: string | undefined, recursive: boolean): boolean {
   return problem !== undefined && (/^(?:malformed shell|Incomplete shell|Shell background)/.test(problem)
@@ -591,7 +671,7 @@ export function inspectReleaseHookSubset(
     if (!evaluator) continue;
     if (evaluator.mode) return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
     const body = evaluator.body;
-    if (body === undefined || depth >= 8) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
+    if (body === undefined || depth >= MAX_EVALUATOR_DEPTH) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
     const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell,
       sharesHookShell && evaluator.inline === true && !isIsolatedReleaseCommand(words));
     if (nested) return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);

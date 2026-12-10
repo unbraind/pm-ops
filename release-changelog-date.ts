@@ -43,9 +43,9 @@ import {
 } from "./shell-scan.ts";
 import { tallyFlaggedInvocations } from "./invocation-audit.ts";
 import { executableShellBodies } from "./attestation.ts";
-import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "./release-changelog-options.ts";
+import { assertAllTagsCutoff, canReachGenerator, hasVersionInput, generatedWriterProblem, changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, readReleaseDateOptions, needsReleaseProject, nestedReleaseContextProblem, npmLifecycle, npmLifecycleAliases, visitChangelogScriptCommands, type WorkflowReleaseStep } from "./release-changelog-options.ts";
 
-import { describeReleaseContextChange, inspectReleaseHookSubset, parseReleaseHook, refuseHook } from "./release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook, refuseHook } from "./release-hook-grammar.ts";
 import { describeUnsupportedReleaseHook } from "./release-shell-constructs.ts";
 
 export { DATE_FLAG, VERSION_INPUTS, isRealCalendarDay } from "./release-changelog-options.ts";
@@ -154,11 +154,67 @@ function isRootProject(directory: unknown): boolean {
   return directory === undefined || (typeof directory === "string" && /^(?:\.\/+)*\.?$/.test(directory));
 }
 
-/** A named path component stays nested because the workflow rejects parent-directory components. */
+/** The line breaks a `.` in a path pattern cannot match, so such tracked workflow paths are refused, not skipped. */
+const WORKFLOW_PATH_LINE_BREAK = /[\n\r\u2028\u2029]/;
+
+/**
+ * Decide whether a reusable release caller can select the root project.
+ *
+ * The value is literal path text interleaved with `${{ … }}` expressions: the
+ * root project may be selected when the leading text is a root path and every
+ * later text between expressions is only current-directory components.
+ *
+ * The scan is a single left-to-right pass. The previous `split` on a
+ * `${{ … }}` pattern rescanned the rest of the value from every unmatched
+ * `${{`, so a pathological selector of a few dozen kilobytes took seconds.
+ * Failing at the first unmatched opener is equivalent for the result: an
+ * unmatched `${{` can only leave its own characters inside a path segment,
+ * which never passes the path checks, while a quoted string that swallows a
+ * later opener also makes the earlier opener match.
+ *
+ * @param directory - The caller's `npm-project-dir` input value.
+ * @returns Whether the root project can be selected.
+ */
 function maySelectRootProject(directory: unknown): boolean {
   if (typeof directory !== "string") return isRootProject(directory);
-  const [prefix, ...remaining] = directory.split(/\$\{\{(?:'[^']*'|[^'}])*\}\}/);
-  return isRootProject(prefix) && remaining.every(part => !/[^./]|\.\./.test(part));
+  let index = 0;
+  let prefix = true;
+  for (;;) {
+    const open = directory.indexOf("${{", index);
+    const segment = open < 0 ? directory.slice(index) : directory.slice(index, open);
+    if (prefix ? !isRootProject(segment) : /[^./]|\.\./.test(segment)) return false;
+    prefix = false;
+    if (open < 0) return true;
+    const close = workflowExpressionEnd(directory, open + 3);
+    if (close === undefined) return false;
+    index = close + 2;
+  }
+}
+
+/**
+ * Find the `}}` that closes the workflow expression starting after `${{`.
+ *
+ * A single-quoted string swallows braces and further openers, matching the
+ * expression grammar, so a quoted `}}` does not close the expression and an
+ * unterminated quote leaves the expression unclosed.
+ *
+ * @param directory - The whole selector value.
+ * @param start - The first index after the `${{` opener.
+ * @returns The index of the closing `}`, or undefined when the expression never closes.
+ */
+function workflowExpressionEnd(directory: string, start: number): number | undefined {
+  for (let index = start; index < directory.length; index++) {
+    const character = directory[index];
+    if (character === "'") {
+      const quote = directory.indexOf("'", index + 1);
+      if (quote < 0) return undefined;
+      index = quote;
+    } else if (character === "}") {
+      if (directory[index + 1] !== "}") return undefined;
+      return index;
+    }
+  }
+  return undefined;
 }
 
 /** Include literal root hooks and report unresolved selectors at their workflow input. */
@@ -196,8 +252,8 @@ function addConfiguredHooks(
 }
 
 /** Flag a nested workflow command without following its forwards into the root manifest. */
-function inspectProjectStep(file: string, text: string, line: number, directory: unknown): Invocation[] {
-  const parsed = parseReleaseHook(text, "workflow");
+function inspectProjectStep(file: string, text: string, line: number, directory: unknown, ripgrepConfig: boolean): Invocation[] {
+  const parsed = parseReleaseHook(text, "workflow", ripgrepConfig);
   const { commands, spans, heredocBodies } = parsed;
   const construct = inspectReleaseHookSubset(parsed, text, file + ":" + line, "workflow", words => canReachGenerator(words));
   if (construct) {
@@ -208,7 +264,7 @@ function inspectProjectStep(file: string, text: string, line: number, directory:
   if (!words) return [];
   return inspectCommand(words, {
     file, line, command: text.slice(spans.get(words[0])!.start, spans.get(words.at(-1)!)!.end),
-  }, new Set(), describeReleaseContextChange(`working-directory ${JSON.stringify(directory)}`));
+  }, new Set(), nestedReleaseContextProblem(words, directory, file + ":" + line));
 }
 
 /** Workflow forwards and manifest forwards share the same effective argument graph. */
@@ -229,10 +285,24 @@ function invocationsAcross(sources: SourceFile[]): Invocation[] {
       }
     } else {
       if (/^\.github\/workflows\/.*\.ya?ml$/.test(source.file)) addConfiguredHooks(source, projectEntryPoints, explicit, found);
+      else if (source.file.startsWith(".github/workflows/") && WORKFLOW_PATH_LINE_BREAK.test(source.file)) {
+        // `git ls-files -z` keeps such names, but the path pattern above
+        // cannot match a line break (a `.` matches none of them), so the
+        // configured hooks would silently leave the audit. Refuse the path
+        // instead of skipping it.
+        found.push({
+          file: source.file,
+          command: JSON.stringify(source.file),
+          args: [],
+          options: [],
+          problem: "Workflow path contains a line break, so the configured release hooks cannot be collected from it. Rename the workflow so its path is a single line",
+        });
+      }
       for (const { text, line, workingDirectory, environment, disabled, containerJob } of executableShellBodies(source)) {
         if (disabled) continue;
+        const ripgrepConfig = environment !== undefined && Object.hasOwn(environment, "RIPGREP_CONFIG_PATH");
         if (!isRootProject(workingDirectory) && containerJob === undefined) {
-          found.push(...inspectProjectStep(source.file, text, line, workingDirectory));
+          found.push(...inspectProjectStep(source.file, text, line, workingDirectory, ripgrepConfig));
           continue;
         }
         const key = "\0run" + origins.size;
@@ -241,6 +311,7 @@ function invocationsAcross(sources: SourceFile[]): Invocation[] {
         workflowSteps.set(key, {
           label: source.file + ":" + line,
           containerJob,
+          ripgrepConfig,
           lifecycle: {
             active: npmLifecycle(projectConfig, environment),
             configured: npmLifecycle(projectConfig, { ...environment, npm_config_ignore_scripts: "" }),
@@ -385,6 +456,10 @@ export function auditHeadings(
  *
  * In pm-changelog's own repository the generator is the build output rather
  * than a dependency, so resolve in that order instead of assuming node_modules.
+ * Any other root's `dist/cli.js` is an unrelated CLI: running it in the
+ * behavioural probes would report that CLI's heading and pass or fail the
+ * gate for the wrong program, so only a root manifest named `pm-changelog`
+ * trusts its own build output. Every other root falls back to the registry.
  *
  * @param root - Repository root.
  * @returns The executable and any leading arguments.
@@ -392,9 +467,32 @@ export function auditHeadings(
 export function resolveGenerator(root: string): { bin: string; lead: string[] } {
   const local = resolve(root, "node_modules/.bin/pm-changelog");
   if (existsSync(local)) return { bin: local, lead: [] };
-  const built = resolve(root, "dist/cli.js");
-  if (existsSync(built)) return { bin: process.execPath, lead: [built] };
+  if (rootPackageName(root) === "pm-changelog") {
+    const built = resolve(root, "dist/cli.js");
+    if (existsSync(built)) return { bin: process.execPath, lead: [built] };
+  }
   return { bin: "npx", lead: ["pm-changelog"] };
+}
+
+/**
+ * Read a root manifest's package name, or undefined when it is absent.
+ *
+ * A manifest that cannot be read as JSON names no package: the caller treats
+ * that like a missing manifest rather than guessing from a broken file.
+ *
+ * @param root - Repository root whose `package.json` names the package.
+ * @returns The manifest's `name`, or undefined when there is none to read.
+ */
+function rootPackageName(root: string): string | undefined {
+  const manifest = resolve(root, "package.json");
+  if (!existsSync(manifest)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(readRegularText(manifest));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && "name" in parsed
+      && typeof (parsed as { name: unknown }).name === "string" ? (parsed as { name: string }).name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

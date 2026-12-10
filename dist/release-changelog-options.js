@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
 import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -23,6 +23,15 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const GENERATOR_TARGET = /^pm-changelog@[^/]+$|(?:^|\/)(?:pm-changelog(?:\.ts)?|dist\/cli\.js)$/;
 /** The three generator inputs that bind a heading to a release. */
 export const VERSION_INPUTS = [PACKAGE_VERSION_FLAG, "--release-version", "--version"];
+/**
+ * Options only the generator parses. A non-data command with an unrecognized
+ * executable receiving one is treated as a possible generator launch: launchers
+ * are limited to Node and Bun, and their entry-file rules are modelled
+ * explicitly, so any other program carrying one fails closed.
+ */
+const GENERATOR_ONLY_FLAGS = [PACKAGE_VERSION_FLAG, "--since-previous-tag", "--until-release-tag"];
+/** The runtime launchers whose entry-file rules the audit models. */
+const AUDITED_LAUNCHERS = new Set(["node", "node.exe", "bun"]);
 const INDIRECT_RELEASE_OPTIONS = new Set([...VERSION_INPUTS, DATE_FLAG, FALLBACK_DATE_FLAG, UNTIL_FLAG]);
 /** Detect option expansions whose literal prefix could name a version input. */
 function unresolvedVersionOption(word) {
@@ -43,6 +52,48 @@ export function hasVersionInput(args) {
             || unresolvedVersionOption(word)
             || VERSION_INPUTS.some(flag => word.value === flag || word.value.startsWith(flag + "="));
     });
+}
+/**
+ * Find the generator-only option this command carries, if any.
+ *
+ * Matching whole words (or `flag=value` prefixes) keeps a flag quoted inside a
+ * longer literal -- prose, a commit message, a heredoc body -- out of scope:
+ * those are data, while an exact option word is argv the executable parses.
+ *
+ * @param args - One command's arguments, with quoting removed.
+ * @param rendererOperands - Whether the renderer contract can identify separate value operands.
+ * @param rendererSeparator - Whether an initial dash-leading operand run is known to be data.
+ * @param packageRun - Whether an explicit run separator delegates the rest of argv to a script.
+ * @returns The carried generator-only option, or undefined when there is none.
+ */
+function carriedGeneratorOnlyFlag(args, rendererOperands, rendererSeparator, packageRun) {
+    let readingRendererOptions = rendererOperands;
+    let leadingOperands = false;
+    for (let index = 0; index < args.length; index++) {
+        const word = args[index];
+        if (leadingOperands) {
+            if (!word.unresolved && word.value.startsWith("-"))
+                continue;
+            leadingOperands = false;
+        }
+        if (readingRendererOptions && !word.unresolved) {
+            if (word.value === "--") {
+                if (packageRun)
+                    return undefined;
+                readingRendererOptions = false;
+                leadingOperands = rendererSeparator;
+            }
+            else if (VALUE_OPTIONS.has(word.value)) {
+                index++;
+                continue;
+            }
+        }
+        for (const flag of GENERATOR_ONLY_FLAGS) {
+            if (word.value === flag || word.value.startsWith(flag + "="))
+                return flag;
+        }
+    }
+    return undefined;
 }
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const NPM_DEFAULT_SCRIPTS = new Set(["start", "restart"]);
@@ -69,6 +120,139 @@ const PACKAGE_ADMIN_COMMANDS = new Set([
     "remove", "rm", "search", "show", "uninstall", "update", "upgrade", "view", "why",
 ]);
 const DATA_CONSUMERS = new Set(["echo", "printf", "test", "[", "[[", "command", "which", "type", "ls", "grep"]);
+const BARE_SEARCH_AND_PRINT = new Set(["grep", "egrep", "fgrep", "echo", "printf"]);
+const RG_EXECUTION_SWITCHES = new Set(["--pre", "--hostname-bin", "--search-zip"]);
+// Each entry in these tables takes a value, not merely an optional =value.
+// rg(1): https://man.archlinux.org/man/extra/ripgrep/rg.1.en
+const RG_SEARCH_VALUES = new Set([
+    "-e", "--regexp", "-f", "--file", "--in", "--in0", "-g", "--glob", "-G", "--glob-not", "--iglob", "--pre-glob",
+    "-t", "--type", "-T", "--type-not", "--type-add", "--type-clear", "--ignore-file",
+    "-A", "--after-context", "-B", "--before-context", "-C", "--context", "-m", "--max-count", "-M", "--max-columns",
+    "-d", "--max-depth", "--maxdepth", "--max-filesize", "--max-bytes", "-j", "--threads", "-E", "--encoding",
+    "-r", "--replace", "--engine", "--sort", "--sortr", "--color", "--colors", "--path-separator",
+    "--context-separator", "--field-match-separator", "--field-context-separator",
+    "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--generate",
+]);
+// git-grep(1): https://git-scm.com/docs/git-grep
+const GIT_GREP_VALUES = new Set([
+    "-e", "-f", "-A", "--after-context", "-B", "--before-context", "-C", "--context",
+    "-m", "--max-count", "--max-depth", "--threads", "--parent-basename",
+]);
+const GIT_SEARCH_GLOBAL_SWITCHES = new Set(["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]);
+/** An option's value must not expand into additional switches. */
+function searchValueMaySplit(word) {
+    return word !== undefined && shellWordMayExpandToMultiple(word);
+}
+/** Git accepts unambiguous long option abbreviations, but --text is an exact data switch. */
+function gitGrepExecutionSwitch(option) {
+    return option !== "--text" && option.length >= 4
+        && ["--open-files-in-pager", "--textconv"].some(name => name.startsWith(option));
+}
+/** Reject execution switches or expandable options before an actual search terminator. */
+function searchCanExecute(args, gitGrep, ripgrepConfig = false) {
+    const values = gitGrep ? GIT_GREP_VALUES : RG_SEARCH_VALUES;
+    const executableShort = gitGrep ? "O" : "z";
+    for (let index = 0; index < args.length; index++) {
+        const word = args[index];
+        const { value } = word;
+        if (value === "--" && !word.unresolved)
+            break;
+        if (shellWordMayExpandToMultiple(word))
+            return true;
+        if (value.startsWith("--")) {
+            const equals = value.indexOf("=");
+            const option = equals < 0 ? value : value.slice(0, equals);
+            if (gitGrep ? gitGrepExecutionSwitch(option) : RG_EXECUTION_SWITCHES.has(option))
+                return true;
+            if (word.unresolved && (!values.has(option) || literalOptionName(word) !== option))
+                return true;
+            if (value === "--no-config")
+                ripgrepConfig = false;
+            if (values.has(option) && equals < 0 && searchValueMaySplit(args[++index]))
+                return true;
+        }
+        else {
+            if (word.unresolved)
+                return true;
+            if (!value.startsWith("-") || value.length === 1)
+                continue;
+            for (let offset = 1; offset < value.length; offset++) {
+                const letter = value[offset];
+                if (letter === executableShort)
+                    return true;
+                if (values.has("-" + letter)) {
+                    if (offset + 1 === value.length && searchValueMaySplit(args[++index]))
+                        return true;
+                    break;
+                }
+            }
+        }
+    }
+    return ripgrepConfig;
+}
+/** A command lookup treats its target as data, unlike a command prefix. */
+function isCommandLookup(program, args) {
+    const lookup = args.find(word => word.value !== "-p");
+    return lookup !== undefined && !program.unresolved && !lookup.unresolved && /^-p*[vV][pvV]*$/.test(lookup.value);
+}
+/** Exempt bare data programs only from the added flag check, never from the legacy audit. */
+function literalDataCommand(program, args, words) {
+    if (BARE_SEARCH_AND_PRINT.has(program.value))
+        return true;
+    if (hookSyntaxProblem(words))
+        return false;
+    if (program.value === "rg")
+        return !searchCanExecute(args, false, releaseHookUsesRipgrepConfig(words));
+    if (program.value === "git") {
+        let index = 0;
+        while (args[index] && !args[index].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[index].value))
+            index++;
+        const subcommand = args[index];
+        return subcommand?.value === "grep" && !subcommand.unresolved && !searchCanExecute(args.slice(index + 1), true);
+    }
+    return program.value === "command" ? isCommandLookup(program, args) : DATA_CONSUMERS.has(program.value);
+}
+/** Node's explicit separator can select a literal script without proving it is the generator. */
+function nodeHasLiteralEntryAfterSeparator(invocation) {
+    const separator = generatorEntryIndex(invocation);
+    const entry = invocation[separator + 1];
+    return invocation[separator]?.value === "--" && entry !== undefined && !entry.unresolved && !entry.value.startsWith("-");
+}
+/** Identify only the new refusal, without changing any existing syntax or binding decision. */
+function generatorOnlyLaunch(invocation, words) {
+    const [program, ...args] = invocation;
+    const name = basename(program.value);
+    const auditedLauncher = AUDITED_LAUNCHERS.has(name);
+    if (program.unresolved || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args)
+        || (auditedLauncher && (name === "bun" || !nodeHasLiteralEntryAfterSeparator(invocation))))
+        return undefined;
+    const evaluator = isShellEvaluator(name) || name === "builtin" ? releaseEvaluatorLaunch(words) : undefined;
+    if (evaluator) {
+        const flag = carriedGeneratorOnlyFlag(evaluator.argv, false, false, false);
+        return flag === undefined ? undefined : { flag, program: evaluator.program };
+    }
+    const rendererOperands = !auditedLauncher && name !== "git" && name !== "rg" && !BARE_SEARCH_AND_PRINT.has(name) && !DATA_CONSUMERS.has(name);
+    const packageManager = PACKAGE_MANAGERS.has(name);
+    const packageRun = packageManager && args[0]?.value === "run" && literalScriptName(args[1]) !== undefined;
+    const flag = carriedGeneratorOnlyFlag(args, rendererOperands, !packageManager, packageRun);
+    return flag !== undefined && !literalDataCommand(program, args, words) ? { flag, program } : undefined;
+}
+/** Apply the same additive rule to executable commands in literal evaluator bodies. */
+function generatorOnlyLaunchIn(words, invocation) {
+    const direct = generatorOnlyLaunch(invocation, words);
+    if (direct)
+        return direct;
+    for (const nested of literalEvaluatorCommands(words)) {
+        const command = releaseHookCommand(nested);
+        const offender = command && generatorOnlyLaunch(command, nested);
+        if (offender)
+            return offender;
+    }
+    return undefined;
+}
+/** Distinguish an unknown launcher from a generator that merely runs in the wrong project. */
+class UnsupportedGeneratorLauncher extends Error {
+}
 /** Options that accept a separate operand in the pinned pm-changelog CLI. */
 const VALUE_OPTIONS = new Set([
     "--audit-receipts", "-i", "-o", "--body-preview", OVERRIDE_DATE_FLAG, FALLBACK_DATE_FLAG, "--exclude-tag", "--exclude-tags",
@@ -387,7 +571,7 @@ function referencesWriter(words, scriptNames, seen) {
 /** Locate the executable or the file selected by a supported Node/Bun adapter. */
 function generatorEntryIndex([program, ...parameters]) {
     const name = basename(program.value);
-    if (name !== "node" && name !== "node.exe" && name !== "bun")
+    if (!AUDITED_LAUNCHERS.has(name))
         return 0;
     let index = name === "bun" ? afterRunOptions(name, parameters, 0).index : 0;
     if (name === "bun" && parameters[index]?.value === "run")
@@ -484,8 +668,10 @@ export function canReachGenerator(words, names, seen, writing = false, lifecycle
     }
     if (writing && name === "cp")
         return copyWritesChangelog(parameters);
-    if (DATA_CONSUMERS.has(name) || isPackageAdmin(program, parameters))
+    if (isPackageAdmin(program, parameters))
         return false;
+    if (DATA_CONSUMERS.has(name))
+        return generatorOnlyLaunchIn(words, invocation) !== undefined;
     const forward = scriptForward(name, parameters, names);
     if (forward?.target && names instanceof HookScriptNames) {
         const isNpm = forward.runner === "npm";
@@ -497,7 +683,8 @@ export function canReachGenerator(words, names, seen, writing = false, lifecycle
     const generator = generatorCommand(invocation);
     if (generator)
         return !writing || writesChangelog(generator);
-    return words.some(mentionsGenerator) || referencesWriter(words, names, seen);
+    return words.some(mentionsGenerator) || referencesWriter(words, names, seen)
+        || generatorOnlyLaunchIn(words, invocation) !== undefined;
 }
 /** Find definite or possible Bash writes to the changelog, including on helper commands. */
 function redirectsChangelog(words, traversalOnly = false) {
@@ -822,16 +1009,15 @@ function changelogInvocation(words, scriptNames, hook = "standalone", audit = fa
     if (name === "npm" && subcommand?.value === "exec" && mentions) {
         refuseHook("Unsupported npm exec options before pm-changelog. Use npm exec -- pm-changelog in the current project");
     }
-    if (name === "command") {
-        const lookup = parameters.find(word => word.value !== "-p");
-        if (lookup && !program.unresolved && !lookup.unresolved && /^-p*[vV][pvV]*$/.test(lookup.value))
-            return undefined;
-    }
-    else if (DATA_CONSUMERS.has(name))
+    if (name === "command" && isCommandLookup(program, parameters))
         return undefined;
-    if (mentions || referencesWriter(words, scriptNames))
+    if ((name === "command" || !DATA_CONSUMERS.has(name)) && (mentions || referencesWriter(words, scriptNames)))
         refuseHook(describeUnsupportedReleaseHook(`Unrecognized wrapper or executable ${JSON.stringify(program.value)} before possible pm-changelog command`, hook)
             + " Use a direct pm-changelog invocation.");
+    const offender = generatorOnlyLaunchIn(words, invocation);
+    if (offender) {
+        throw new UnsupportedGeneratorLauncher(describeUnsupportedReleaseHook(`generator-only option ${offender.flag} passed to unrecognized executable ${JSON.stringify(offender.program.value)}`, hook));
+    }
     return undefined;
 }
 /** Check indirect references inside unknown wrappers only for dependencies that can reach a generator. */
@@ -896,6 +1082,17 @@ function maySelectUnresolvedScript(words, names) {
 export function needsReleaseProject(words, names) {
     return canReachGenerator(words, names) || maySelectUnresolvedScript(words, names);
 }
+/** Prefer the launcher refusal when changing the working directory would not make it auditable. */
+export function nestedReleaseContextProblem(words, directory, hook) {
+    try {
+        changelogInvocation(words, undefined, hook);
+    }
+    catch (error) {
+        if (error instanceof UnsupportedGeneratorLauncher)
+            return error.message;
+    }
+    return describeReleaseContextChange(`working-directory ${JSON.stringify(directory)}`);
+}
 /** Read generator arguments during an audit, where only declared forwards are trusted. */
 export function changelogArguments(words, scriptNames, hook = "standalone") {
     return changelogInvocation(words, scriptNames, hook, true)?.slice(1);
@@ -950,7 +1147,7 @@ function forwardedBindingProblem(words, bindings) {
 export function visitChangelogScriptCommands(scripts, inspect, hooks, resolved, entryPoints = new Set(), npm = { lifecycle: "unknown" }) {
     const parsed = new Map([...scripts].map(([name, text]) => {
         const scope = npm.workflowSteps?.has(name) ? "workflow" : "hook";
-        return [name, { text, scope, ...parseReleaseHook(text, scope) }];
+        return [name, { text, scope, ...parseReleaseHook(text, scope, npm.workflowSteps?.get(name)?.ripgrepConfig) }];
     }));
     const names = new HookScriptNames(parsed);
     const releasePaths = new HookScriptNames(parsed, false, entryPoints);

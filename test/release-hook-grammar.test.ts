@@ -12,12 +12,14 @@ import { execFileSync } from "../subprocess.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import {
-  assertReleaseHeadingDate, assertReleaseHookHeadingDate, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
+  assertReleaseHeadingDate, assertReleaseHookHeadingDate, changelogArguments, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
-import { inspectReleaseHookSubset, parseReleaseHook } from "../release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
+import { deniedSearches } from "./changelog-search-fixtures.ts";
+import { evaluatorBoundaryCases, evaluatorDataControls, evaluatorFlagCases, ripgrepCommentControls, ripgrepConfigDenials, ripgrepConfigHooks, ripgrepForwardedConfig, ripgrepWorkflowConfigs } from "./changelog-round4-fixtures.ts";
 
 const standing = "--release-version-from-package --date-from-version";
 const day = "2026-11-17";
@@ -27,6 +29,13 @@ function workflow(...commands: string[]) {
   return { file: ".github/workflows/release.yml", text: stringify({ jobs: {
     prepare: { steps: commands.map(run => ({ name: "pm-changelog --version", run })) },
   } }, { blockQuote: "literal" }) };
+}
+
+/** A literal helper must leave both a workflow audit and configured hook valid. */
+function assertLiteralDateHook(command: string): void {
+  const valid = "pm-changelog " + standing;
+  assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  assert.doesNotThrow(() => resolveChangelogHooks({ hook: command + "\n" + valid }, ["hook"]), command);
 }
 
 test("the date audit skips only a literal false workflow step", () => {
@@ -155,6 +164,167 @@ test("nonexecuting guards, unrelated forwards and unversioned commands contribut
   assert.deepEqual(auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts }) }]).failures, []);
 });
 
+test("generator-only options through unrecognized executables fail closed", () => {
+  // No argument names the generator: the launcher is the only signal, so a
+  // flag only the generator parses makes the launch unauditable and the
+  // audit refuses it instead of treating it as unrelated.
+  const reason = /release_hook_unsupported_construct: generator-only option --release-version-from-package passed to unrecognized executable "deno"/;
+  assert.match(auditInvocations([workflow('deno run -A "$CHANGELOG_CLI" --release-version-from-package', "pm-changelog " + standing)]).failures[0], reason);
+  for (const [flag, executable] of [["--since-previous-tag", "deno"], ["--until-release-tag", "python"]] as const) {
+    assert.throws(() => resolveChangelogHooks({ hook: executable + ' run "$CHANGELOG_CLI" ' + flag }, ["hook"]),
+      new RegExp(`generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`));
+  }
+  // Node and Bun launches keep their own audited entry-file rules, an
+  // unresolved executable keeps the mention and binding rules, and literal
+  // mentions in data commands stay data.
+  for (const command of [
+    'node "$CHANGELOG_CLI" ' + standing,
+    'bun "$CHANGELOG_CLI" ' + standing,
+    '"$CHANGELOG_CLI" ' + standing,
+    'echo "pm-changelog --release-version-from-package --until-release-tag"',
+  ]) {
+    assert.doesNotThrow(() => resolveChangelogHooks({ hook: command }, ["hook"]), command);
+    assert.deepEqual(auditInvocations([workflow(command, "pm-changelog " + standing)]).failures, [], command);
+  }
+});
+
+for (const flag of ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]) {
+  test(`literal search and print operands are not generator launches (${flag})`, () => {
+    const forms = [`-F -e ${flag} -- package.json`, `-f ${flag} -- package.json`, `-F -- ${flag} package.json`];
+    const commands = ["grep", "egrep", "fgrep", "rg", "git grep"].flatMap(search => [
+      ...forms.map(form => search + " " + form),
+      ...(search === "git grep" ? [] : [`${search} --regexp=${flag} -- package.json`]),
+    ]);
+    commands.push(
+      `rg -Fe --pre -e ${flag} package.json`, `git grep -Fe -O -e ${flag} -- package.json`,
+      `git grep --text -F -e ${flag} -- package.json`,
+      `rg --regexp="$PATTERN" -e ${flag} -- "$FILE"`, `rg -e "$PATTERN" -e ${flag} -- "$FILE"`,
+      `echo "${flag}"`, `test -n "${flag}"`, `command -v -- "${flag}"`,
+    );
+    const valid = "pm-changelog " + standing;
+    for (const command of commands) {
+      const hook = command + "\n" + valid;
+      assert.doesNotThrow(() => resolveChangelogHooks({ hook }, ["hook"]), command);
+      assert.deepEqual(auditInvocations([workflow(hook)]).failures, [], command);
+    }
+    // The configured-hook grammar separately disallows printf. Its text does
+    // not count as a launch in workflow or unconfigured manifest scripts.
+    const print = `printf '%s' "${flag}"\n${valid}`;
+    assert.deepEqual(auditInvocations([workflow(print)]).failures, []);
+    assert.deepEqual(auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts: { check: print } }) }]).failures, []);
+
+    for (const [command, executable] of [
+      [`deno run "$CLI" ${flag}`, "deno"],
+      [`python "$CLI" ${flag}=value`, "python"],
+      [`other "$CLI" ${flag}`, "other"],
+      [`env -- deno run "$CLI" ${flag}`, "deno"],
+      [`wrapper rg -e ${flag} package.json`, "wrapper"],
+      [`git "$SUBCOMMAND" -e ${flag} package.json`, "git"],
+      [`rg --pre "$CLI" -e ${flag} package.json`, "rg"],
+      [`rg "$OPTION" ${flag} package.json`, "rg"],
+      [`rg -e $PATTERN ${flag} package.json`, "rg"],
+      [`rg --hostname-bin="$CLI" -e ${flag} package.json`, "rg"],
+      [`git grep -FOcat -e ${flag} -- package.json`, "git"],
+      [`git grep --open-files-in-pager="$CLI" -e ${flag} -- package.json`, "git"],
+      [`git grep --open-files=cat -e ${flag} -- package.json`, "git"],
+      [`git grep --textconv -e ${flag} -- package.json`, "git"],
+      [`grep -q x f && deno run "$CLI" ${flag}`, "deno"],
+      [`git grep -F -e ${flag} -- package.json && deno run "$CLI" ${flag}`, "deno"],
+    ]) {
+      const hook = command + "\n" + valid;
+      const reason = new RegExp(`release_hook_unsupported_construct: generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`);
+      assert.throws(() => resolveChangelogHooks({ hook }, ["hook"]), reason, command);
+      const failures = auditInvocations([workflow(hook)]).failures;
+      assert.equal(failures.length, 1, command);
+      assert.match(failures[0]!, reason, command);
+    }
+  });
+}
+
+test("review round 2 preserves wrapper refusals before exempting search operands", () => {
+  const valid = "pm-changelog " + standing;
+  const commands = [
+    "./scripts/rg pm-changelog --release-version-from-package",
+    "rg -g -- --pre cat -e pm-changelog package.json",
+  ];
+  assert.deepEqual(commands.filter(command =>
+    !auditInvocations([workflow(command, valid)]).failures.some(failure => failure.includes("Unrecognized wrapper or executable"))), []);
+  for (const command of commands) {
+    assert.throws(() => resolveChangelogHooks({ hook: command + "\n" + valid }, ["hook"]), /Unrecognized wrapper or executable/, command);
+  }
+});
+
+test("review round 2 only classifies known search options on bare commands", () => {
+  const valid = "pm-changelog " + standing;
+  const flag = "--until-release-tag";
+  for (const globalSwitch of ["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]) {
+    const command = `git ${globalSwitch} grep -q -e ${flag} -- package.json`;
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+  for (const command of [
+    `rg -g -- -e ${flag} package.json`, `rg --glob=-- -e ${flag} package.json`, `rg --glob -- -e ${flag} package.json`,
+    `rg -Fe ${flag} package.json`, `rg -Fe${flag} -e ${flag} package.json`,
+    `printf -- '${flag}'`,
+  ]) {
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+});
+
+test("review round 2 refuses ambiguous and helper-selecting search options", () => {
+  const valid = "pm-changelog " + standing;
+  const flag = "--until-release-tag";
+  for (const [command, executable] of [
+    [`rg -g -- --pre cat -e ${flag} package.json`, "rg"],
+    [`rg --search-zip -e ${flag} package.json`, "rg"],
+    [`rg -Fz -e ${flag} package.json`, "rg"],
+    [`rg "--$OPTION" -e ${flag} package.json`, "rg"],
+    [`./scripts/rg -e ${flag} package.json`, "./scripts/rg"],
+    [`bin/grep -e ${flag} package.json`, "bin/grep"],
+    [`bin/echo ${flag}`, "bin/echo"],
+    [`bin/printf '%s' ${flag}`, "bin/printf"],
+    ...["-c pager.grep=cat", "--config-env=pager.grep=PAGER", "--exec-path=tools", "-C docs", "--git-dir repo", "--work-tree=docs"]
+      .map(option => [`git ${option} grep -q -e ${flag} -- package.json`, "git"]),
+  ]) {
+    assert.ok(auditInvocations([workflow(command, valid)]).failures.some(failure =>
+      failure.includes(`generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`)), command);
+  }
+  assert.match(auditInvocations([workflow(`rg -e ${flag} file &`, valid)]).failures[0] ?? "", /background/);
+});
+
+for (const flag of ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]) {
+  test(`review round 2 audits literal evaluators (${flag})`, () => {
+    const valid = "pm-changelog " + standing;
+    for (const evaluator of ["bash -c", "sh -c", "eval", "dash -c", "builtin eval"]) {
+      const command = `${evaluator} 'deno run -A "$CHANGELOG_CLI" ${flag}'`;
+      const reason = new RegExp(`generator-only option ${flag} passed to unrecognized executable "deno"`);
+      assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", reason, command);
+      assert.throws(() => resolveChangelogHooks({ hook: command + "\n" + valid }, ["hook"]), reason, command);
+    }
+    const nested = `bash -c "sh -c 'MODE=preview; python renderer.py ${flag}'"`;
+    assert.match(auditInvocations([workflow(nested, valid)]).failures[0] ?? "", /unrecognized executable "python"/, nested);
+    for (const command of [
+      `bash -c 'echo ${flag}; rg -e ${flag} file'`,
+      `echo 'bash -c "deno run renderer.ts ${flag}"'`,
+      `bash -c "pm'-changelog' ${flag}; npm install ${flag}"`,
+    ]) {
+      assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+    }
+  });
+
+  test(`review round 2 recognizes renderer option operands (${flag})`, () => {
+    const valid = "pm-changelog " + standing;
+    for (const command of [
+      `./render --title '${flag}'`, `./render --title=${flag}`,
+      `./render --section-by '${flag}'`, `./render --pm-arg '${flag}'`,
+    ]) {
+      assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+    }
+    for (const command of [`./render --title notes ${flag}`, `./render --title '${flag}' ${flag}`, `./render -- notes --title ${flag}`]) {
+      assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", /unrecognized executable ".\/render"/, command);
+    }
+  });
+}
+
 test("uncertain generator commands name their unsupported construct and a direct replacement", () => {
   for (const [command, diagnostic] of [
     ["wrapper pm-changelog " + standing, /wrapper/],
@@ -171,6 +341,177 @@ test("uncertain generator commands name their unsupported construct and a direct
     assert.match(result.failures[0], diagnostic);
     assert.match(result.failures[0], /Use a direct pm-changelog/);
   }
+});
+
+test("review round 3 documented search switches never turn flag-shaped data into launches", t => {
+  // Static argv samples from GNU Grep §2.1, rg(1), and git-grep(1).
+  // https://www.gnu.org/software/grep/manual/grep.html#Command_002dline-Options
+  // https://man.archlinux.org/man/extra/ripgrep/rg.1.en
+  // https://git-scm.com/docs/git-grep
+  const grepOptions = [
+    "", "-R", "-r", "-F", "-Hz", "-y", "-U", "-Z", "-b", "-n", "-s", "-V", "-P", "-c",
+    "-A 2", "-B 1", "-C 3", "-D skip", "-d recurse", "-m 1",
+    "--dereference-recursive", "--recursive", "--color=never", "--binary-files=text", "--devices=skip",
+    "--directories=recurse", "--include='*.yml'", "--exclude='*.log'", "--exclude-dir=vendor", "--exclude-from=ignored",
+    "--line-buffered", "--label=standard-input", "--group-separator=separator", "--no-group-separator", "--null-data",
+  ];
+  const rgOptions = [
+    "", "-uu", "-F", "-nN", "-0", "-p", "-M 120", "-d 2", "-j 2", "-E utf-8", "-r replacement",
+    "--color=never", "--colors=match:fg:green", "--column", "--count-matches", "--engine=default", "--files",
+    "--glob '*.yml'", "--iglob '*.YML'", "--max-filesize=2M", "--pre-glob '*.md'", "--no-config",
+    "--no-ignore-vcs", "--null-data", "--one-file-system", "--path-separator=/", "--passthru", "--sort=path",
+  ];
+  const gitOptions = [
+    "", "-F", "-Hn", "-W", "-z", "-c", "-A 2", "-B 1", "-C 3", "-m 1",
+    "--all-match", "--break", "--cached", "--color=never", "--column", "--full-name", "--heading",
+    "--max-depth=2", "--no-recursive", "--no-textconv", "--recurse-submodules", "--threads=2",
+  ];
+  const valid = "pm-changelog " + standing;
+  const variants = [
+    { programs: ["grep", "egrep", "fgrep"], options: grepOptions },
+    { programs: ["rg"], options: rgOptions },
+    { programs: ["git grep", "git --no-pager grep"], options: gitOptions },
+  ];
+  let cases = 0;
+  const regressions: string[] = [];
+  for (const { programs, options } of variants) {
+    for (const program of programs) {
+      const commands = options.flatMap(option => ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]
+        .flatMap(flag => [
+          `-e ${flag} -- package.json`,
+          // Git grep does not document --regexp=. Unknown nonexecuting switches are data too.
+          `--regexp=${flag} -- package.json`,
+          `-- ${flag} package.json`,
+        ].map(operand => [program, option, operand].filter(Boolean).join(" "))));
+      cases += commands.length;
+      const { failures } = auditInvocations([workflow(...commands, valid)]);
+      if (failures.length) regressions.push(`${program}: ${failures.length} unexpected refusals, first: ${failures[0]}`);
+    }
+  }
+  assert.equal(cases, 1593);
+  const controls = [...evaluatorDataControls, ...ripgrepCommentControls, ...ripgrepConfigHooks("--no-config ")];
+  const configWorkflows = ripgrepWorkflowConfigs("--no-config ", valid);
+  for (const command of controls) {
+    if (auditInvocations([workflow(command, valid)]).failures.length) regressions.push(command);
+  }
+  for (const [index, source] of configWorkflows.entries()) {
+    if (auditInvocations([source]).failures.length) regressions.push(`no-config workflow scope ${index}`);
+  }
+  if (auditInvocations([ripgrepForwardedConfig("--no-config ", valid)]).failures.length) regressions.push("no-config forwarded argv");
+  t.diagnostic(`${cases} search argv cases and ${controls.length + configWorkflows.length + 1} evaluator and config controls`);
+  assert.deepEqual(regressions, []);
+  for (const command of [
+    "grep -R -F -e --since-previous-tag -- .github",
+    "grep --color=never -F -e --release-version-from-package package.json",
+  ]) assertLiteralDateHook(command);
+});
+
+test("review round 3 rejects search execution modes and environmental config", () => {
+  const valid = "pm-changelog " + standing;
+  const regressions = deniedSearches.filter(([command, executable]) => !auditInvocations([workflow(command, valid)]).failures.some(failure =>
+    failure.includes(`generator-only option --since-previous-tag passed to unrecognized executable ${JSON.stringify(executable)}`)));
+  assert.deepEqual(regressions, []);
+  const expanded = auditInvocations([workflow("rg --{pre,heading}=cat -e --since-previous-tag package.json", valid)]);
+  assert.match(expanded.failures[0] ?? "", /brace expansion/);
+  const step = workflow("rg -F -e --since-previous-tag -- .", valid);
+  for (const directory of ["./", "docs"]) {
+    const text = step.text.replace("        run:", `        env: { RIPGREP_CONFIG_PATH: rg.conf }\n        working-directory: ${directory}\n        run:`);
+    assert.match(auditInvocations([{ ...step, text }]).failures[0] ?? "", /generator-only option --since-previous-tag passed to unrecognized executable "rg"/);
+  }
+});
+
+test("review round 3 accepts the scalar quoted ripgrep glob", () => {
+  assertLiteralDateHook('rg --glob "$GLOB" -F -e --since-previous-tag -- .');
+});
+
+test("review round 3 exempts bare print commands and search switches unrelated to execution", () => {
+  const flag = "--since-previous-tag";
+  const valid = "pm-changelog " + standing;
+  for (const command of [
+    `echo $WORDS ${flag}`, `printf "$FORMAT" ${flag}`, `printf ${flag}`,
+    `rg --unknown=value -e ${flag} package.json`, `rg -FQ -e ${flag} package.json`,
+    `rg -e ${flag} -- $FILES`, `rg -e ${flag} -f`, `rg -e ${flag} --glob`,
+    `rg -- -z --pre=cat ${flag}`, `git grep -- -Oless --textconv ${flag}`,
+  ]) {
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+});
+
+test("review round 3 bounds the renderer operand run at the first possible script name", () => {
+  const valid = "pm-changelog " + standing;
+  for (const command of [
+    "./render -- --since-previous-tag",
+    "./render -- --title --since-previous-tag --until-release-tag note",
+    "./render --title note -- --since-previous-tag file",
+    'node -- "$CLI" --since-previous-tag',
+  ]) assertLiteralDateHook(command);
+  const launches = [
+    ["node -- cli.js --since-previous-tag", "node"],
+    ["node.exe -- cli.js --since-previous-tag", "node.exe"],
+    ["./wrapper -- cli.js --release-version-from-package", "./wrapper"],
+    ["./wrapper -- --quiet cli.js -- --release-version-from-package", "./wrapper"],
+    ["./wrapper -- --quiet cli.js --release-version-from-package", "./wrapper"],
+    ["./wrapper --release-version-from-package -- cli.js", "./wrapper"],
+    ['./wrapper -- "$SCRIPT" --release-version-from-package', "./wrapper"],
+    ["yarn exec -- --since-previous-tag", "yarn"],
+    ['yarn run "$SCRIPT" -- --since-previous-tag', "yarn"],
+  ];
+  assert.deepEqual(launches.filter(([command, program]) => !auditInvocations([workflow(command, valid)]).failures.some(failure =>
+    failure.includes(`passed to unrecognized executable ${JSON.stringify(program)}`))), []);
+  for (const runner of ["npm", "pnpm", "yarn", "bun"]) {
+    const scripts = { hook: `${runner} run changes -- --since-previous-tag`, changes: valid };
+    const failures = auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts }) }]).failures;
+    if (runner === "pnpm") assert.match(failures[0] ?? "", /Unexpected delimiter -- in generator arguments/);
+    else assert.deepEqual(failures, [], runner);
+  }
+});
+
+test("review round 4 inspects evaluator bodies and positional words independently of mode", t => {
+  const valid = "pm-changelog " + standing;
+  const missed: string[] = [];
+  for (const { command, flag } of [...evaluatorFlagCases, ...evaluatorBoundaryCases]) {
+    const words = parseReleaseHook(command, "workflow").commands[0];
+    // Test the new check directly as well as the workflow. The legacy shell
+    // mode refusal must not stand in for inspection of the literal body.
+    let caught = false;
+    try {
+      changelogArguments(words, new Set());
+    } catch (error) {
+      caught = error instanceof Error && error.message.includes(`generator-only option ${flag}`);
+    }
+    if (!caught || auditInvocations([workflow(command, valid)]).failures.length === 0) missed.push(command);
+  }
+  assert.equal(evaluatorFlagCases.length, 96);
+  t.diagnostic(`${evaluatorFlagCases.length} evaluator matrix rows and ${evaluatorBoundaryCases.length} boundary rows`);
+  assert.deepEqual(missed, []);
+});
+
+test("review round 4 only counts tokenized ripgrep config and honors actual no-config switches", () => {
+  const valid = "pm-changelog " + standing;
+  for (const command of ripgrepCommentControls) {
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+  const refused = /generator-only option --release-version-from-package passed to unrecognized executable "rg"/;
+  for (const command of ripgrepConfigHooks("")) {
+    assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", refused, command);
+  }
+  for (const source of ripgrepWorkflowConfigs("", valid)) {
+    assert.match(auditInvocations([source]).failures[0] ?? "", refused);
+  }
+  assert.match(auditInvocations([ripgrepForwardedConfig("", valid)]).failures[0] ?? "", refused);
+  for (const command of ripgrepConfigDenials) {
+    assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", refused, command);
+  }
+});
+
+test("ripgrep config evidence remains conservative outside parsed hooks and at the recursion boundary", () => {
+  const [untracked] = tokenizeCommands("RIPGREP_CONFIG_PATH=unused rg pattern");
+  assert.equal(releaseHookUsesRipgrepConfig(untracked), true);
+  let source = "# RIPGREP_CONFIG_PATH appears beyond the inspected evaluator boundary";
+  for (let depth = 0; depth < 9; depth++) {
+    source = "bash -c " + '"' + source.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"';
+  }
+  assert.equal(parseReleaseHook(source, "workflow").ripgrepConfig, true);
 });
 
 test("option-shaped pm arguments stay data and trailing operands retain their positions", () => {
