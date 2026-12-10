@@ -233,6 +233,99 @@ for (const flag of ["--release-version-from-package", "--since-previous-tag", "-
   });
 }
 
+test("review round 2 preserves wrapper refusals before exempting search operands", () => {
+  const valid = "pm-changelog " + standing;
+  const commands = [
+    "./scripts/rg pm-changelog --release-version-from-package",
+    "rg -g -- --pre cat -e pm-changelog package.json",
+  ];
+  assert.deepEqual(commands.filter(command =>
+    !auditInvocations([workflow(command, valid)]).failures.some(failure => failure.includes("Unrecognized wrapper or executable"))), []);
+  for (const command of commands) {
+    assert.throws(() => resolveChangelogHooks({ hook: command + "\n" + valid }, ["hook"]), /Unrecognized wrapper or executable/, command);
+  }
+});
+
+test("review round 2 only classifies known search options on bare commands", () => {
+  const valid = "pm-changelog " + standing;
+  const flag = "--until-release-tag";
+  for (const globalSwitch of ["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]) {
+    const command = `git ${globalSwitch} grep -q -e ${flag} -- package.json`;
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+  for (const command of [
+    `rg -g -- -e ${flag} package.json`, `rg --glob=-- -e ${flag} package.json`, `rg --glob -- -e ${flag} package.json`,
+    `rg -Fe ${flag} package.json`, `rg -Fe${flag} -e ${flag} package.json`,
+    `printf -- '${flag}'`,
+  ]) {
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+});
+
+test("review round 2 refuses ambiguous and helper-selecting search options", () => {
+  const valid = "pm-changelog " + standing;
+  const flag = "--until-release-tag";
+  for (const [command, executable] of [
+    [`rg -g -- --pre cat -e ${flag} package.json`, "rg"],
+    [`rg --pre-glob '*.md' -e ${flag} package.json`, "rg"],
+    [`rg --search-zip -e ${flag} package.json`, "rg"],
+    [`rg -Fz -e ${flag} package.json`, "rg"],
+    [`rg --unknown=value -e ${flag} package.json`, "rg"],
+    [`rg "--$OPTION" -e ${flag} package.json`, "rg"],
+    [`rg -FQ -e ${flag} package.json`, "rg"],
+    [`rg --fixed-strings=true -e ${flag} package.json`, "rg"],
+    [`rg -e ${flag} -g`, "rg"],
+    [`rg -e ${flag} --glob`, "rg"],
+    [`rg -e ${flag} -- $FILES`, "rg"],
+    [`./scripts/rg -e ${flag} package.json`, "./scripts/rg"],
+    [`bin/grep -e ${flag} package.json`, "bin/grep"],
+    [`bin/echo ${flag}`, "bin/echo"],
+    [`bin/printf '%s' ${flag}`, "bin/printf"],
+    [`printf ${flag}`, "printf"],
+    [`printf "$FORMAT" ${flag}`, "printf"],
+    ...["-c pager.grep=cat", "--config-env=pager.grep=PAGER", "--exec-path=tools", "-C docs", "--git-dir repo", "--work-tree=docs"]
+      .map(option => [`git ${option} grep -q -e ${flag} -- package.json`, "git"]),
+  ]) {
+    assert.ok(auditInvocations([workflow(command, valid)]).failures.some(failure =>
+      failure.includes(`generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`)), command);
+  }
+  assert.match(auditInvocations([workflow(`rg -e ${flag} file &`, valid)]).failures[0] ?? "", /background/);
+});
+
+for (const flag of ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]) {
+  test(`review round 2 audits literal evaluators (${flag})`, () => {
+    const valid = "pm-changelog " + standing;
+    for (const evaluator of ["bash -c", "sh -c", "eval", "dash -c", "builtin eval"]) {
+      const command = `${evaluator} 'deno run -A "$CHANGELOG_CLI" ${flag}'`;
+      const reason = new RegExp(`generator-only option ${flag} passed to unrecognized executable "deno"`);
+      assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", reason, command);
+      assert.throws(() => resolveChangelogHooks({ hook: command + "\n" + valid }, ["hook"]), reason, command);
+    }
+    const nested = `bash -c "sh -c 'MODE=preview; python renderer.py ${flag}'"`;
+    assert.match(auditInvocations([workflow(nested, valid)]).failures[0] ?? "", /unrecognized executable "python"/, nested);
+    for (const command of [
+      `bash -c 'echo ${flag}; rg -e ${flag} file'`,
+      `echo 'bash -c "deno run renderer.ts ${flag}"'`,
+      `bash -c "pm'-changelog' ${flag}; npm install ${flag}"`,
+    ]) {
+      assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+    }
+  });
+
+  test(`review round 2 recognizes renderer option operands (${flag})`, () => {
+    const valid = "pm-changelog " + standing;
+    for (const command of [
+      `./render --title '${flag}'`, `./render --title=${flag}`,
+      `./render --section-by '${flag}'`, `./render --pm-arg '${flag}'`,
+    ]) {
+      assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+    }
+    for (const command of [`./render --title notes ${flag}`, `./render --title '${flag}' ${flag}`, `./render -- --title ${flag}`]) {
+      assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", /unrecognized executable ".\/render"/, command);
+    }
+  });
+}
+
 test("uncertain generator commands name their unsupported construct and a direct replacement", () => {
   for (const [command, diagnostic] of [
     ["wrapper pm-changelog " + standing, /wrapper/],

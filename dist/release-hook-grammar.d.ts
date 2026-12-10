@@ -34,6 +34,8 @@ export declare function parseReleaseHook(source: string, scope?: ReleaseShellSco
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;
 };
+/** Walk executable commands in literal evaluator bodies without interpreting quoted data elsewhere. */
+export declare function literalEvaluatorCommands(words: ShellCommand, depth?: number, enclosingShell?: string): Generator<ShellCommand>;
 /** Publish workflows also have a binding-aware attestation reader for effective argv. */
 type ReleaseShellAudit = ReleaseShellScope | "publish" | "manifest";
 /** Argument words appended at the script runner's one lexical recipient. */

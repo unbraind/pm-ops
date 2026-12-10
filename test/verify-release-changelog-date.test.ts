@@ -1036,12 +1036,82 @@ test("#418 a nested workflow names the unaudited launcher, not just the project 
       assert.match(failures[0]!, /^\.github\/workflows\/release\.yml:\d+: release_hook_unsupported_construct: generator-only option --release-version-from-package passed to unrecognized executable "deno"/);
     }
     assert.deepEqual(audit([nested(search), valid]).failures, []);
-    assert.deepEqual(audit([nested("rg -e 'npm run docs' -e --release-version-from-package package.json"), valid]).failures, []);
+    assert.match(audit([nested("rg -e 'npm run docs' -e --release-version-from-package package.json"), valid]).failures[0]!,
+      /working-directory "docs".*root package directory/);
     assert.match(audit([nested(FLAGGED), valid]).failures[0]!, /working-directory "docs".*root package directory/);
     assert.match(audit([nested("wrapper " + FLAGGED), valid]).failures[0]!, /working-directory "docs".*root package directory/);
     for (const searchWithExecutable of [`rg -e "$(${FLAGGED})"`, '"$TOOLS/rg" -e pm-changelog package.json']) {
       assert.match(audit([nested(searchWithExecutable), valid]).failures[0]!, /working-directory "docs".*root package directory/);
     }
+  }
+});
+
+test("review round 2 never removes a refusal from main's built date audit", t => {
+  // Pin the reviewed origin/main tree, not the moving branch name. Git's
+  // tracked dist is the independent oracle, with this checkout's dependencies.
+  const restoreGitEnv = isolateFixtureGitEnv();
+  const root = mkdtempSync(join(import.meta.dirname, ".date-oracle-"));
+  try {
+    const repo = resolve(import.meta.dirname, "..");
+    const base = "49de65b3abb663a53ba6c3520c6042185d58912d";
+    const archive = execFileSync("git", ["archive", base, "dist", "package.json"], { cwd: repo, maxBuffer: 16 * 1024 * 1024 });
+    execFileSync("tar", ["-xf", "-"], { cwd: root, input: archive });
+    // Main's uncertain-command rows plus the review probes and controls. Cross
+    // with three entry contexts so reachability and binding decisions count too.
+    const commands = [
+      "wrapper " + FLAGGED, `sh -c '${FLAGGED}'`, `out=\`${FLAGGED}\``,
+      "timeout pm-changelog", "pm-changelog --release-version-from-package --op$NAME=value",
+      FLAGGED + " \\", FLAGGED + ">out &", FLAGGED + " --date-from-version=true",
+      "pm-changelog --release-version-from-package", "pm-changelog --version v2026.1.2 --date-fallback 2026-02-30",
+      'deno run -A "./dist/cli.js" --release-version-from-package', '"$RUNNER" pm-changelog --release-version-from-package',
+      "cd docs && " + FLAGGED, "nohup npm run changes", "sh -c 'npm run changes'",
+      "npm --prefix docs run changes", "time " + FLAGGED,
+      "./scripts/rg pm-changelog --release-version-from-package",
+      "rg -g -- --pre cat -e pm-changelog package.json",
+      "rg -e 'npm run changes' -e --release-version-from-package package.json",
+      "rg -e 'npm run docs' -e --release-version-from-package package.json",
+      "git --no-pager grep -q -e --until-release-tag -- package.json",
+      "rg --search-zip -e --since-previous-tag package.json",
+      "git -c pager.grep=cat grep -q -e --until-release-tag -- package.json",
+      "git grep -Ocat -e pm-changelog package.json",
+      'bash -c \'deno run -A "$CHANGELOG_CLI" --release-version-from-package\'',
+      'sh -c \'deno run -A "$CHANGELOG_CLI" --since-previous-tag\'',
+      'eval \'deno run -A "$CHANGELOG_CLI" --until-release-tag\'',
+      "./render --title '--since-previous-tag'", "./render --title=--since-previous-tag",
+      "echo --since-previous-tag", "grep -q -e --since-previous-tag -- package.json",
+    ];
+    const manifestSource = (extra: Record<string, string>) => ({
+      file: "package.json", text: JSON.stringify({ scripts: { changes: FLAGGED, ...extra } }),
+    });
+    const workflowSource = (text: string) => ({ file: ".github/workflows/release.yml", text });
+    const corpus = commands.flatMap(command => [
+      [manifestSource({ other: command })],
+      [manifestSource({}), workflowSource(workflowRun(command))],
+      [manifestSource({}), workflowSource(workflowRun(command).replace("        run:", "        working-directory: docs\n        run:"))],
+    ].map((sources, index) => ({ label: `${index}: ${command}`, sources })));
+    writeFileSync(join(root, "oracle.mjs"), `
+      import { readFileSync } from "node:fs";
+      import { auditInvocations } from "./dist/release-changelog-date.js";
+      const corpus = JSON.parse(readFileSync(0, "utf8"));
+      process.stdout.write(JSON.stringify(corpus.map(sources => auditInvocations(sources).failures.length > 0)));
+    `);
+    const oracle = JSON.parse(execFileSync(process.execPath, ["oracle.mjs"], {
+      cwd: root, encoding: "utf8", input: JSON.stringify(corpus.map(({ sources }) => sources)),
+    })) as boolean[];
+    assert.equal(oracle.length, corpus.length, "the baseline must inspect every candidate");
+    const regressions: string[] = [];
+    let mainRefusals = 0;
+    for (const [index, { label, sources }] of corpus.entries()) {
+      if (!oracle[index]) continue;
+      mainRefusals++;
+      if (published.auditInvocations(sources).failures.length === 0) regressions.push(label);
+    }
+    assert.equal(mainRefusals, 62, "the pinned oracle must exercise the complete refusal corpus");
+    t.diagnostic(`${mainRefusals} main refusals across ${corpus.length} cases`);
+    assert.deepEqual(regressions, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    restoreGitEnv();
   }
 });
 

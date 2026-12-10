@@ -603,6 +603,18 @@ function literalEvaluator(words, enclosingShell) {
         }
     }
 }
+/** Use the same recursion limit for grammar validation and executable-body inspection. */
+const MAX_EVALUATOR_DEPTH = 8;
+/** Walk executable commands in literal evaluator bodies without interpreting quoted data elsewhere. */
+export function* literalEvaluatorCommands(words, depth = 0, enclosingShell) {
+    const evaluator = literalEvaluator(words, enclosingShell);
+    if (evaluator?.body === undefined || depth >= MAX_EVALUATOR_DEPTH)
+        return;
+    for (const command of parseReleaseHook(evaluator.body, "workflow").commands) {
+        yield command;
+        yield* literalEvaluatorCommands(command, depth + 1, evaluator.shell);
+    }
+}
 /** True for lexical faults that cannot be treated as an ordinary command or opaque file. */
 function unclassifiedSyntax(problem, recursive) {
     return problem !== undefined && (/^(?:malformed shell|Incomplete shell|Shell background)/.test(problem)
@@ -659,7 +671,7 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
         if (evaluator.mode)
             return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
         const body = evaluator.body;
-        if (body === undefined || depth >= 8)
+        if (body === undefined || depth >= MAX_EVALUATOR_DEPTH)
             return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
         const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell, sharesHookShell && evaluator.inline === true && !isIsolatedReleaseCommand(words));
         if (nested)
