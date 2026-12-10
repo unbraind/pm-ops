@@ -8,6 +8,47 @@ export function workflowRun(command: string): string {
     + command.split("\n").map(line => "          " + line).join("\n");
 }
 
+/** Flag-shaped loop values and ripgrep config-name operands are data. */
+export const headerAndSearchData = [
+  'for flag in --since-previous-tag; do echo "$flag"; done',
+  'select flag in --since-previous-tag; do printf "%s" "$flag"; break; done',
+  'bash -c \'for f in --until-release-tag; do printf "%s" "$f"; done\'',
+  'rg -F -e RIPGREP_CONFIG_PATH -e --since-previous-tag -- package.json',
+  'rg -F -e "RIPGREP_CONFIG_PATH=sample" -e --since-previous-tag -- package.json',
+  'printf "%s" "RIPGREP_CONFIG_PATH=sample"; rg -e --since-previous-tag',
+  'bash -c \'rg -F -e RIPGREP_CONFIG_PATH -e --since-previous-tag -- package.json\'',
+  'rg -e "$RIPGREP_CONFIG_PATH" -e --since-previous-tag -- package.json',
+  'for f in --since-previous-tag; do echo "$f"; done; unknowncmd "$f"',
+  "for f in --since-previous-tag; do unknowncmd '$f'; done",
+];
+
+/** The case reader discards the subject and patterns, but preserves commands in the arm. */
+export const caseDataControl = "case --since-previous-tag in --since-previous-tag|--until-release-tag) echo ok;; esac";
+
+/** A loop word becomes executable argv only when the body passes it on. */
+export const loopLaunchControls = [
+  'for f in x; do unknowncmd --since-previous-tag "$f"; done',
+  'for f in --since-previous-tag; do unknowncmd "$f"; done',
+  'select f in --since-previous-tag; do unknowncmd "${f}"; break; done',
+  'bash -c \'for f in --since-previous-tag; do unknowncmd "$f"; done\'',
+  'case flag in flag) unknowncmd --since-previous-tag;; esac',
+  'for f in --since-previous-tag; do eval \'unknowncmd "$f"\'; done',
+  'for f in --since-previous-tag; do for g in "$f"; do unknowncmd "$g"; done; done',
+];
+
+/** The environment may be set directly, through a builtin, or through a file. */
+export const ripgrepAssignmentControls = [
+  ...["", "env "].map(prefix => `${prefix}RIPGREP_CONFIG_PATH=cfg rg -e --since-previous-tag`),
+  ...["export", "declare", "typeset", "local", "readonly"].map(builtin =>
+    `${builtin} RIPGREP_CONFIG_PATH=cfg; rg -e --since-previous-tag`),
+  "RIPGREP_CONFIG_PATH=cfg; rg -e --since-previous-tag",
+  "export -p RIPGREP_CONFIG_PATH=cfg; rg -e --since-previous-tag",
+  "readonly -p RIPGREP_CONFIG_PATH=cfg; rg -e --since-previous-tag",
+  'echo "RIPGREP_CONFIG_PATH=cfg" >> "$GITHUB_ENV"; rg -e --since-previous-tag',
+  'printf "%s\\n" "RIPGREP_CONFIG_PATH=cfg" > release.env; rg -e --since-previous-tag',
+  `cat >> "$GITHUB_ENV" <<'EOF'\nRIPGREP_CONFIG_PATH=cfg\nEOF\nrg -e --since-previous-tag`,
+];
+
 /** Construct the ordered source corpus captured from main's built verifier. */
 export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; sources: SourceFile[] }> {
   // Main's uncertain-command rows plus the review probes and controls. Cross
@@ -41,16 +82,21 @@ export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; s
     file: "package.json", text: JSON.stringify({ scripts: { changes: FLAGGED, ...extra } }),
   });
   const workflowSource = (text: string) => ({ file: ".github/workflows/release.yml", text });
-  const corpus = commands.flatMap(command => [
+  /** Keep original order and use the same three contexts for appended rows. */
+  const inContexts = (command: string) => [
     [manifestSource({ other: command })],
     [manifestSource({}), workflowSource(workflowRun(command))],
     [manifestSource({}), workflowSource(workflowRun(command).replace("        run:", "        working-directory: docs\n        run:"))],
-  ].map((sources, index) => ({ label: `${index}: ${command}`, sources })));
+  ].map((sources, index) => ({ label: `${index}: ${command}`, sources }));
+  const corpus = commands.flatMap(inContexts);
   for (const options of ["", "--no-config "]) {
     corpus.push({ label: `forwarded config, options ${JSON.stringify(options)}`, sources: [ripgrepForwardedConfig(options, FLAGGED)] });
     for (const [index, source] of ripgrepWorkflowConfigs(options, FLAGGED).entries()) {
       corpus.push({ label: `workflow env scope ${index}, options ${JSON.stringify(options)}`, sources: [source] });
     }
+  }
+  for (const command of [...headerAndSearchData, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls]) {
+    corpus.push(...inContexts(command));
   }
   return corpus;
 }

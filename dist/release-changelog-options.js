@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
 import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseIterationValues, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -89,7 +89,8 @@ function carriedGeneratorOnlyFlag(args, rendererOperands, rendererSeparator, pac
             }
         }
         for (const flag of GENERATOR_ONLY_FLAGS) {
-            if (word.value === flag || word.value.startsWith(flag + "="))
+            if (word.value === flag || word.value.startsWith(flag + "=")
+                || releaseIterationValues(word).some(value => value.value === flag || value.value.startsWith(flag + "=")))
                 return flag;
         }
     }
@@ -220,6 +221,8 @@ function nodeHasLiteralEntryAfterSeparator(invocation) {
 }
 /** Identify only the new refusal, without changing any existing syntax or binding decision. */
 function generatorOnlyLaunch(invocation, words) {
+    if (isReleaseIterationHeader(words))
+        return undefined;
     const [program, ...args] = invocation;
     const name = basename(program.value);
     const auditedLauncher = AUDITED_LAUNCHERS.has(name);

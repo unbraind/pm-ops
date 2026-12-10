@@ -12,7 +12,7 @@ import {
 } from "./shell-scan.ts";
 
 import {
-  hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK,
+  hasShellContinuation, isDoubleQuotedShellEscape, isShellAssignment, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK,
   ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState,
 } from "./release-shell-constructs.ts";
 
@@ -24,12 +24,15 @@ const possibleGeneratorTargets = new WeakSet<ShellToken>();
 const variableReferences = new WeakMap<ShellToken, string[]>();
 const optionNames = new WeakMap<ShellToken, string>();
 const ripgrepConfigs = new WeakSet<ShellToken>();
+const originalArgCounts = new WeakMap<ShellToken, number>();
 const pipelineStages = new WeakSet<ShellToken>();
 const subshellCommands = new WeakSet<ShellToken>();
 const pipelineProducers = new WeakMap<ShellCommand, ShellCommand>();
 const followingOperators = new WeakMap<ShellCommand, "and" | "or" | "pipe">();
 const loopConditions = new WeakSet<ShellToken>();
 const iterationHeaders = new WeakSet<ShellToken>();
+const iterationValues = new WeakMap<ShellToken, ShellCommand>();
+const iterationScopes = new WeakMap<ShellToken, IterationBinding>();
 const enclosingLoops = new WeakMap<ShellToken, ShellToken>();
 const continuedDescriptors = new WeakSet<ShellToken>();
 const BACKGROUND_OPERATOR = "Shell background or descriptor operator &";
@@ -123,6 +126,30 @@ export function isReleaseIterationHeader(words: ShellCommand): boolean {
   return iterationHeaders.has(words[0]);
 }
 
+/** Literal values that a loop can pass to this word as one whole argument. */
+export function releaseIterationValues(word: ShellToken): readonly ShellToken[] {
+  return iterationValues.get(word) ?? [];
+}
+
+/** A local loop variable and the enclosing bindings it can shadow. */
+interface IterationBinding {
+  /** Variable assigned from the header. */
+  name: string;
+  /** Candidate values, including values inherited from another loop. */
+  values: ShellCommand;
+  /** Bindings visible before this loop started. */
+  outer: IterationBinding | undefined;
+}
+
+/** Find the nearest binding for a whole-word variable expansion. */
+function iterationBinding(scope: IterationBinding | undefined, word: string): IterationBinding | undefined {
+  const match = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(word);
+  if (!match) return undefined;
+  const name = match[1] ?? match[2];
+  while (scope && scope.name !== name) scope = scope.outer;
+  return scope;
+}
+
 /** Find the outermost loop that can execute this command again. */
 export function releaseLoopScope(words: ShellCommand): ShellToken | undefined {
   return enclosingLoops.get(words[0]);
@@ -181,23 +208,59 @@ function isCatHeredoc(words: ShellCommand): boolean {
   return inputs === 1;
 }
 
+const RIPGREP_ASSIGNMENT = /^RIPGREP_CONFIG_PATH\+?=/;
+const RIPGREP_DECLARATIONS = new Set(["export", "declare", "typeset", "local", "readonly"]);
+
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean {
-  // Runners can append argv after the original hook tokens were scanned.
-  return ripgrepConfigs.has(words[0]) || mentionsRipgrepConfig(words, 0);
+  if (ripgrepConfigs.has(words[0])) return true;
+  const originalCount = originalArgCounts.get(words[0]);
+  if (originalCount === undefined) return configAffectingCommand(words);
+  // Preserve the refusal for assignment words transported across script runners,
+  // even when we cannot prove what the recipient will do with the extra argv.
+  return words.slice(originalCount).some(word => RIPGREP_ASSIGNMENT.test(word.value) && isShellAssignment(word));
 }
 
-/** Match decoded shell words, including redirect targets, but never comments in executable source. */
-function mentionsRipgrepConfig(words: ShellCommand, depth: number): boolean {
-  const hints = words.filter(word => word.value.includes("RIPGREP_CONFIG_PATH"));
-  if (hints.length === 0) return false;
-  const source = releaseEvaluatorLaunch(words)?.source;
-  if (!source || depth >= MAX_EVALUATOR_DEPTH || hints.some(word => !source.words.includes(word))) return true;
+/** Find a config assignment written to an environment file rather than printed as data. */
+function writesRipgrepConfig(words: ShellCommand, heredoc?: ShellToken): boolean {
+  return words.some((word, index) => {
+    const redirect = shellRedirection(word);
+    if (!redirect || !/^(?:\d*>[>|]?|&>>?|\d*<>)$/.test(redirect.operator)) return false;
+    const target = redirect.joined ? word.value.slice(redirect.operator.length) : words[index + 1]?.value;
+    if (!target) return false;
+    // Keep an explicit redirection to the named config path conservative.
+    if (/^(?:\$\{?)?RIPGREP_CONFIG_PATH\}?$/.test(target)) return true;
+    const [program, ...args] = releaseHookCommand(words) ?? [];
+    if (program?.value === "cat" && heredoc && /^RIPGREP_CONFIG_PATH\+?=/m.test(heredoc.value)) return true;
+    return (program?.value === "echo" || program?.value === "printf") && args.some(arg => RIPGREP_ASSIGNMENT.test(arg.value));
+  });
+}
+
+/** Examine shell assignments, declaration operands and environment-file writes by position. */
+function configAffectingCommand(words: ShellCommand, heredoc?: ShellToken): boolean {
+  if (isReleaseIterationHeader(words)) return false;
+  const assignments: ShellToken[] = [];
+  releaseHookCommand(words, undefined, assignments);
+  if (assignments.some(word => RIPGREP_ASSIGNMENT.test(word.value))) return true;
+  const builtin = releaseShellBuiltin(words);
+  return Boolean(builtin && RIPGREP_DECLARATIONS.has(builtin[0].value)
+    && builtin.slice(1).some(word => RIPGREP_ASSIGNMENT.test(word.value))) || writesRipgrepConfig(words, heredoc);
+}
+
+/** Inspect only executable evaluator text, retaining evidence at the opaque boundary. */
+function mentionsRipgrepConfig(words: ShellCommand, depth: number, heredoc?: ShellToken): boolean {
+  if (!heredoc?.value.includes("RIPGREP_CONFIG_PATH") && !words.some(word => word.value.includes("RIPGREP_CONFIG_PATH"))) return false;
+  if (configAffectingCommand(words, heredoc)) return true;
+  const launch = releaseEvaluatorLaunch(words);
+  if (!launch) return false;
+  const { source } = launch;
+  if (!source || depth >= MAX_EVALUATOR_DEPTH) return true;
+  if (launch.argv.some(word => !source.words.includes(word) && RIPGREP_ASSIGNMENT.test(word.value) && isShellAssignment(word))) return true;
   return parseReleaseHook(source.body, "workflow", false, depth + 1).ripgrepConfig;
 }
 
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
-export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook", inheritedRipgrepConfig = false, configDepth = 0): {
+export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hook", inheritedRipgrepConfig = false, configDepth = 0, inheritedIteration?: IterationBinding): {
   commands: ShellCommand[];
   spans: WeakMap<ShellToken, ShellTokenSpan>;
   heredocBodies: Map<ShellCommand, ShellToken>;
@@ -212,7 +275,7 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   const piped = new Set<ShellCommand>();
   const readCases = !unsupportedReleaseConstruct("case arms", scope);
   const cases: ShellCaseState[] = [];
-  const loops: Array<{ head: ShellToken; condition: boolean }> = [];
+  const loops: Array<{ head: ShellToken; condition: boolean; iteration: IterationBinding | undefined }> = [];
   let subshellDepth = 0;
   let inSubshell = false;
   let conditional: { opener: ShellToken; regex: boolean } | undefined;
@@ -221,7 +284,9 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
   /** Retain unsupported subshell commands for inspection without propagating their edits. */
   function finishCommand(): void {
     if (words.length > 0) {
-      for (const word of words) {
+      const outer = loops.at(-1)?.iteration ?? inheritedIteration;
+      if (outer) iterationScopes.set(words[0], outer);
+      for (const [index, word] of words.entries()) {
         if (word.quoted || !/^(?:while|until|for|select|do|done|if|then|elif|else|fi|\}|\{|!)$/.test(word.value)) break;
         const span = spans.get(word)!;
         if (text.slice(span.start, span.end) !== word.value) break;
@@ -229,8 +294,17 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
           || (word.value === "!" && !unsupportedReleaseConstruct("shell negation", scope))) word.releaseKeyword = true;
         if (/^(?:while|until|for|select)$/.test(word.value)) {
           const condition = word.value === "while" || word.value === "until";
-          if (!condition) iterationHeaders.add(words[0]);
-          loops.push({ head: word, condition });
+          let iteration = outer;
+          if (!condition) {
+            iterationHeaders.add(words[0]);
+            const variable = words[index + 1];
+            if (variable && /^[A-Za-z_]\w*$/.test(variable.value)) {
+              const keyword = words[index + 2];
+              const values = keyword?.value === "in" && !keyword.quoted ? words.slice(index + 3) : [];
+              iteration = { name: variable.value, values: [...new Set(values.flatMap(value => iterationValues.get(value) ?? [value]))], outer };
+            }
+          }
+          loops.push({ head: word, condition, iteration });
         }
         if (word.value === "do" && loops.length) loops.at(-1)!.condition = false;
         if (word.value === "done") loops.pop();
@@ -428,7 +502,11 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     if (arrayConstruct) shellArrays.set(token, arrayConstruct);
     if (opaque) unknownSyntax.set(token, opaque);
     if (edges.length) parenthesisEdges.set(token, edges);
-    if (references.length) variableReferences.set(token, references);
+    if (references.length) {
+      variableReferences.set(token, references);
+      const binding = iterationBinding(loops.at(-1)?.iteration ?? inheritedIteration, value);
+      if (binding) iterationValues.set(token, binding.values);
+    }
     if (inheritedVariable(token, bindings)) possibleGeneratorTargets.add(token);
     if (!inConditional && !startsQuoted && mentionsGenerator(token)) {
       const binding = /^([A-Za-z_][A-Za-z_0-9]*)=/.exec(value);
@@ -469,8 +547,11 @@ export function parseReleaseHook(source: string, scope: ReleaseShellScope = "hoo
     if (shellRedirection(word)?.operator.endsWith("&") && end - start !== span.end - span.start) continuedDescriptors.add(word);
     spans.set(word, { start, end });
   }
-  const ripgrepConfig = inheritedRipgrepConfig || commands.some(command => mentionsRipgrepConfig(command, configDepth));
-  if (ripgrepConfig) for (const command of commands) ripgrepConfigs.add(command[0]);
+  const ripgrepConfig = inheritedRipgrepConfig || commands.some(command => mentionsRipgrepConfig(command, configDepth, heredocBodies.get(command)));
+  for (const command of commands) {
+    originalArgCounts.set(command[0], command.length);
+    if (ripgrepConfig) ripgrepConfigs.add(command[0]);
+  }
   return { commands, spans, heredocBodies, ripgrepConfig };
 }
 
@@ -605,7 +686,7 @@ export function releaseEvaluatorLaunch(words: ShellCommand): {
 export function* literalEvaluatorCommands(words: ShellCommand, depth = 0): Generator<ShellCommand> {
   const source = releaseEvaluatorLaunch(words)?.source;
   if (!source || depth >= MAX_EVALUATOR_DEPTH) return;
-  for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1).commands) {
+  for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1, iterationScopes.get(words[0])).commands) {
     yield command;
     yield* literalEvaluatorCommands(command, depth + 1);
   }

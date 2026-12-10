@@ -12,6 +12,17 @@ export declare function isIsolatedReleaseCommand(words: ShellCommand): boolean;
 export declare function isReleaseLoopCondition(words: ShellCommand): boolean;
 /** Whether these words supply loop values without invoking a command. */
 export declare function isReleaseIterationHeader(words: ShellCommand): boolean;
+/** Literal values that a loop can pass to this word as one whole argument. */
+export declare function releaseIterationValues(word: ShellToken): readonly ShellToken[];
+/** A local loop variable and the enclosing bindings it can shadow. */
+interface IterationBinding {
+    /** Variable assigned from the header. */
+    name: string;
+    /** Candidate values, including values inherited from another loop. */
+    values: ShellCommand;
+    /** Bindings visible before this loop started. */
+    outer: IterationBinding | undefined;
+}
 /** Find the outermost loop that can execute this command again. */
 export declare function releaseLoopScope(words: ShellCommand): ShellToken | undefined;
 /** Whether the shell joined source lines inside a descriptor redirection. */
@@ -31,7 +42,7 @@ export declare function describeReleaseContextChange(construct: string): string;
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export declare function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean;
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
-export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, inheritedRipgrepConfig?: boolean, configDepth?: number): {
+export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, inheritedRipgrepConfig?: boolean, configDepth?: number, inheritedIteration?: IterationBinding): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;

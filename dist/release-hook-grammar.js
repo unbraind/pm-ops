@@ -5,7 +5,7 @@
  */
 import { basename } from "node:path";
 import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, joinShellDescriptors, recordBraceExpansion, redirectShellDescriptors, releaseHookConstructProblem, releaseShellBuiltin, releaseShellExec, releaseShellTerminator, shellExpansionSplits, shellStream, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
-import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
+import { hasShellContinuation, isDoubleQuotedShellEscape, isShellAssignment, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
 const problems = new WeakMap();
@@ -14,12 +14,15 @@ const possibleGeneratorTargets = new WeakSet();
 const variableReferences = new WeakMap();
 const optionNames = new WeakMap();
 const ripgrepConfigs = new WeakSet();
+const originalArgCounts = new WeakMap();
 const pipelineStages = new WeakSet();
 const subshellCommands = new WeakSet();
 const pipelineProducers = new WeakMap();
 const followingOperators = new WeakMap();
 const loopConditions = new WeakSet();
 const iterationHeaders = new WeakSet();
+const iterationValues = new WeakMap();
+const iterationScopes = new WeakMap();
 const enclosingLoops = new WeakMap();
 const continuedDescriptors = new WeakSet();
 const BACKGROUND_OPERATOR = "Shell background or descriptor operator &";
@@ -110,6 +113,20 @@ export function isReleaseLoopCondition(words) {
 export function isReleaseIterationHeader(words) {
     return iterationHeaders.has(words[0]);
 }
+/** Literal values that a loop can pass to this word as one whole argument. */
+export function releaseIterationValues(word) {
+    return iterationValues.get(word) ?? [];
+}
+/** Find the nearest binding for a whole-word variable expansion. */
+function iterationBinding(scope, word) {
+    const match = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(word);
+    if (!match)
+        return undefined;
+    const name = match[1] ?? match[2];
+    while (scope && scope.name !== name)
+        scope = scope.outer;
+    return scope;
+}
 /** Find the outermost loop that can execute this command again. */
 export function releaseLoopScope(words) {
     return enclosingLoops.get(words[0]);
@@ -165,23 +182,67 @@ function isCatHeredoc(words) {
     }
     return inputs === 1;
 }
+const RIPGREP_ASSIGNMENT = /^RIPGREP_CONFIG_PATH\+?=/;
+const RIPGREP_DECLARATIONS = new Set(["export", "declare", "typeset", "local", "readonly"]);
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export function releaseHookUsesRipgrepConfig(words) {
-    // Runners can append argv after the original hook tokens were scanned.
-    return ripgrepConfigs.has(words[0]) || mentionsRipgrepConfig(words, 0);
+    if (ripgrepConfigs.has(words[0]))
+        return true;
+    const originalCount = originalArgCounts.get(words[0]);
+    if (originalCount === undefined)
+        return configAffectingCommand(words);
+    // Preserve the refusal for assignment words transported across script runners,
+    // even when we cannot prove what the recipient will do with the extra argv.
+    return words.slice(originalCount).some(word => RIPGREP_ASSIGNMENT.test(word.value) && isShellAssignment(word));
 }
-/** Match decoded shell words, including redirect targets, but never comments in executable source. */
-function mentionsRipgrepConfig(words, depth) {
-    const hints = words.filter(word => word.value.includes("RIPGREP_CONFIG_PATH"));
-    if (hints.length === 0)
+/** Find a config assignment written to an environment file rather than printed as data. */
+function writesRipgrepConfig(words, heredoc) {
+    return words.some((word, index) => {
+        const redirect = shellRedirection(word);
+        if (!redirect || !/^(?:\d*>[>|]?|&>>?|\d*<>)$/.test(redirect.operator))
+            return false;
+        const target = redirect.joined ? word.value.slice(redirect.operator.length) : words[index + 1]?.value;
+        if (!target)
+            return false;
+        // Keep an explicit redirection to the named config path conservative.
+        if (/^(?:\$\{?)?RIPGREP_CONFIG_PATH\}?$/.test(target))
+            return true;
+        const [program, ...args] = releaseHookCommand(words) ?? [];
+        if (program?.value === "cat" && heredoc && /^RIPGREP_CONFIG_PATH\+?=/m.test(heredoc.value))
+            return true;
+        return (program?.value === "echo" || program?.value === "printf") && args.some(arg => RIPGREP_ASSIGNMENT.test(arg.value));
+    });
+}
+/** Examine shell assignments, declaration operands and environment-file writes by position. */
+function configAffectingCommand(words, heredoc) {
+    if (isReleaseIterationHeader(words))
         return false;
-    const source = releaseEvaluatorLaunch(words)?.source;
-    if (!source || depth >= MAX_EVALUATOR_DEPTH || hints.some(word => !source.words.includes(word)))
+    const assignments = [];
+    releaseHookCommand(words, undefined, assignments);
+    if (assignments.some(word => RIPGREP_ASSIGNMENT.test(word.value)))
+        return true;
+    const builtin = releaseShellBuiltin(words);
+    return Boolean(builtin && RIPGREP_DECLARATIONS.has(builtin[0].value)
+        && builtin.slice(1).some(word => RIPGREP_ASSIGNMENT.test(word.value))) || writesRipgrepConfig(words, heredoc);
+}
+/** Inspect only executable evaluator text, retaining evidence at the opaque boundary. */
+function mentionsRipgrepConfig(words, depth, heredoc) {
+    if (!heredoc?.value.includes("RIPGREP_CONFIG_PATH") && !words.some(word => word.value.includes("RIPGREP_CONFIG_PATH")))
+        return false;
+    if (configAffectingCommand(words, heredoc))
+        return true;
+    const launch = releaseEvaluatorLaunch(words);
+    if (!launch)
+        return false;
+    const { source } = launch;
+    if (!source || depth >= MAX_EVALUATOR_DEPTH)
+        return true;
+    if (launch.argv.some(word => !source.words.includes(word) && RIPGREP_ASSIGNMENT.test(word.value) && isShellAssignment(word)))
         return true;
     return parseReleaseHook(source.body, "workflow", false, depth + 1).ripgrepConfig;
 }
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
-export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig = false, configDepth = 0) {
+export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig = false, configDepth = 0, inheritedIteration) {
     const { text, offsets } = logicalShellSource(source);
     const heredocBodies = new Map();
     const commands = [];
@@ -199,7 +260,10 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
     /** Retain unsupported subshell commands for inspection without propagating their edits. */
     function finishCommand() {
         if (words.length > 0) {
-            for (const word of words) {
+            const outer = loops.at(-1)?.iteration ?? inheritedIteration;
+            if (outer)
+                iterationScopes.set(words[0], outer);
+            for (const [index, word] of words.entries()) {
                 if (word.quoted || !/^(?:while|until|for|select|do|done|if|then|elif|else|fi|\}|\{|!)$/.test(word.value))
                     break;
                 const span = spans.get(word);
@@ -210,9 +274,17 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                     word.releaseKeyword = true;
                 if (/^(?:while|until|for|select)$/.test(word.value)) {
                     const condition = word.value === "while" || word.value === "until";
-                    if (!condition)
+                    let iteration = outer;
+                    if (!condition) {
                         iterationHeaders.add(words[0]);
-                    loops.push({ head: word, condition });
+                        const variable = words[index + 1];
+                        if (variable && /^[A-Za-z_]\w*$/.test(variable.value)) {
+                            const keyword = words[index + 2];
+                            const values = keyword?.value === "in" && !keyword.quoted ? words.slice(index + 3) : [];
+                            iteration = { name: variable.value, values: [...new Set(values.flatMap(value => iterationValues.get(value) ?? [value]))], outer };
+                        }
+                    }
+                    loops.push({ head: word, condition, iteration });
                 }
                 if (word.value === "do" && loops.length)
                     loops.at(-1).condition = false;
@@ -469,8 +541,12 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
             unknownSyntax.set(token, opaque);
         if (edges.length)
             parenthesisEdges.set(token, edges);
-        if (references.length)
+        if (references.length) {
             variableReferences.set(token, references);
+            const binding = iterationBinding(loops.at(-1)?.iteration ?? inheritedIteration, value);
+            if (binding)
+                iterationValues.set(token, binding.values);
+        }
         if (inheritedVariable(token, bindings))
             possibleGeneratorTargets.add(token);
         if (!inConditional && !startsQuoted && mentionsGenerator(token)) {
@@ -526,10 +602,12 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                 continuedDescriptors.add(word);
             spans.set(word, { start, end });
         }
-    const ripgrepConfig = inheritedRipgrepConfig || commands.some(command => mentionsRipgrepConfig(command, configDepth));
-    if (ripgrepConfig)
-        for (const command of commands)
+    const ripgrepConfig = inheritedRipgrepConfig || commands.some(command => mentionsRipgrepConfig(command, configDepth, heredocBodies.get(command)));
+    for (const command of commands) {
+        originalArgCounts.set(command[0], command.length);
+        if (ripgrepConfig)
             ripgrepConfigs.add(command[0]);
+    }
     return { commands, spans, heredocBodies, ripgrepConfig };
 }
 /** Find compound redirects whose interaction with a pipeline or persistent exec needs a script. */
@@ -679,7 +757,7 @@ export function* literalEvaluatorCommands(words, depth = 0) {
     const source = releaseEvaluatorLaunch(words)?.source;
     if (!source || depth >= MAX_EVALUATOR_DEPTH)
         return;
-    for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1).commands) {
+    for (const command of parseReleaseHook(source.body, "workflow", releaseHookUsesRipgrepConfig(words), depth + 1, iterationScopes.get(words[0])).commands) {
         yield command;
         yield* literalEvaluatorCommands(command, depth + 1);
     }

@@ -15,7 +15,7 @@ import {
 } from "./shell-scan.ts";
 import {
   describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand,
-  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
+  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseIterationValues, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
 } from "./release-hook-grammar.ts";
 
 /** The flag that makes an untagged heading version-derived. */
@@ -99,7 +99,8 @@ function carriedGeneratorOnlyFlag(args: ShellCommand, rendererOperands: boolean,
       }
     }
     for (const flag of GENERATOR_ONLY_FLAGS) {
-      if (word.value === flag || word.value.startsWith(flag + "=")) return flag;
+      if (word.value === flag || word.value.startsWith(flag + "=")
+        || releaseIterationValues(word).some(value => value.value === flag || value.value.startsWith(flag + "="))) return flag;
     }
   }
   return undefined;
@@ -221,6 +222,7 @@ function nodeHasLiteralEntryAfterSeparator(invocation: ShellCommand): boolean {
 
 /** Identify only the new refusal, without changing any existing syntax or binding decision. */
 function generatorOnlyLaunch(invocation: ShellCommand, words: ShellCommand): { flag: string; program: ShellToken } | undefined {
+  if (isReleaseIterationHeader(words)) return undefined;
   const [program, ...args] = invocation;
   const name = basename(program.value);
   const auditedLauncher = AUDITED_LAUNCHERS.has(name);

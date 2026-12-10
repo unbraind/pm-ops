@@ -18,6 +18,7 @@ import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandNa
 import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
+import { caseDataControl, headerAndSearchData, loopLaunchControls, ripgrepAssignmentControls } from "./changelog-date-oracle-corpus.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
 import { evaluatorBoundaryCases, evaluatorDataControls, evaluatorFlagCases, ripgrepCommentControls, ripgrepConfigDenials, ripgrepConfigHooks, ripgrepForwardedConfig, ripgrepWorkflowConfigs } from "./changelog-round4-fixtures.ts";
 
@@ -389,7 +390,7 @@ test("review round 3 documented search switches never turn flag-shaped data into
     }
   }
   assert.equal(cases, 1593);
-  const controls = [...evaluatorDataControls, ...ripgrepCommentControls, ...ripgrepConfigHooks("--no-config ")];
+  const controls = [...evaluatorDataControls, ...ripgrepCommentControls, ...ripgrepConfigHooks("--no-config "), ...headerAndSearchData, caseDataControl];
   const configWorkflows = ripgrepWorkflowConfigs("--no-config ", valid);
   for (const command of controls) {
     if (auditInvocations([workflow(command, valid)]).failures.length) regressions.push(command);
@@ -501,6 +502,65 @@ test("review round 4 only counts tokenized ripgrep config and honors actual no-c
   assert.match(auditInvocations([ripgrepForwardedConfig("", valid)]).failures[0] ?? "", refused);
   for (const command of ripgrepConfigDenials) {
     assert.match(auditInvocations([workflow(command, valid)]).failures[0] ?? "", refused, command);
+  }
+});
+
+test("#426 treats iteration words and config-name search patterns as data", () => {
+  const valid = "pm-changelog " + standing;
+  for (const command of [...headerAndSearchData, caseDataControl]) {
+    assert.deepEqual(auditInvocations([workflow(command, valid)]).failures, [], command);
+  }
+  assertLiteralDateHook(headerAndSearchData[0]);
+  assertLiteralDateHook(headerAndSearchData[3]);
+});
+
+test("#426 refuses options passed through loop bodies and real ripgrep config changes", () => {
+  const valid = "pm-changelog " + standing;
+  for (const command of loopLaunchControls) {
+    assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"),
+      /generator-only option --since-previous-tag passed to unrecognized executable "unknowncmd"/, command);
+  }
+  for (const command of ripgrepAssignmentControls) {
+    assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"),
+      /generator-only option --since-previous-tag passed to unrecognized executable "rg"/, command);
+  }
+  for (const source of ripgrepWorkflowConfigs("", valid)) {
+    assert.match(auditInvocations([source]).failures.join("\n"), /generator-only option .* executable "rg"/);
+  }
+});
+
+test("#426 keeps file exports and scoped loop variables distinct from nearby data", () => {
+  const valid = "pm-changelog " + standing;
+  const source = { file: ".github/workflows/release.yml", text: stringify({ jobs: { check: {
+    "runs-on": "ubuntu-latest",
+    steps: [
+      { run: 'echo "RIPGREP_CONFIG_PATH=cfg" >> "$GITHUB_ENV"' },
+      { run: "rg -e --since-previous-tag" }, { run: valid },
+    ],
+  } } }) };
+  assert.match(auditInvocations([source]).failures.join("\n"), /generator-only option .* executable "rg"/);
+
+  const parse = (text: string) => parseReleaseHook(text, "workflow").ripgrepConfig;
+  assert.equal(parse('bash -c \'rg -e --since-previous-tag\' RIPGREP_CONFIG_PATH=cfg'), true);
+  assert.equal(parse('bash -c \'rg -e --since-previous-tag\' "RIPGREP_CONFIG_PATH=cfg"'), false);
+  assert.equal(parse('bash -c "$SCRIPT" RIPGREP_CONFIG_PATH=cfg'), true);
+  assert.equal(parse('rg -e "RIPGREP_CONFIG_PATH=cfg" >results'), false);
+  assert.equal(parse('echo RIPGREP_CONFIG_PATH >'), false);
+  assert.equal(parse('echo RIPGREP_CONFIG_PATH 2>&1'), false);
+  assert.equal(parse('>cfg <<< RIPGREP_CONFIG_PATH'), false);
+  assert.equal(parse(`cat >cfg <<'END'\n# RIPGREP_CONFIG_PATH=sample\nEND`), false);
+  assert.equal(parse('cat >cfg RIPGREP_CONFIG_PATH'), false);
+  assert.equal(parse('for f in RIPGREP_CONFIG_PATH=cfg; do echo "$f"; done'), false);
+  // A nested loop may shadow its name without borrowing values from the outer one.
+  assert.deepEqual(auditInvocations([workflow(
+    'for f in --since-previous-tag; do for f; do unknowncmd "$f"; done; done', valid,
+  )]).failures, []);
+  assert.throws(() => changelogArguments(parseReleaseHook(
+    'for f in --since-previous-tag; do for g in x; do unknowncmd "$f"; done; done', "workflow",
+  ).commands.find(words => words.some(word => word.value === "unknowncmd"))!, new Set()), /unrecognized executable "unknowncmd"/);
+  assert.equal(parseReleaseHook(caseDataControl, "workflow").commands.flat().some(word => word.value.startsWith("--")), false);
+  for (const header of ["for", "for 1", "for f 'in'"]) {
+    assert.equal(parseReleaseHook(header, "workflow").commands.length, 1);
   }
 });
 

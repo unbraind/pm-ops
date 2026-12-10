@@ -1,0 +1,29 @@
+id: ops-date-audit-header-config
+title: Treat iteration headers and ripgrep config-name searches as data
+description: ""
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#426"
+created_at: "2026-12-10T20:53:42.880Z"
+updated_at: "2026-12-10T21:26:41.199Z"
+author: codex-agent
+repro_steps: Audit each issue hook beside a compliant pm-changelog --release-version-from-package --date-from-version in a workflow.
+expected_result: "Literal iteration words and search operands pass, but forwarded flags and actual ripgrep config still trigger refusals."
+actual_result: The launcher scan treats the for header as executable and a literal config-name search as evidence of external ripgrep options.
+comments[4]{created_at,author,text}:
+  "2026-12-10T20:53:50.860Z",codex-agent,"Read the original review and issue. Keep both changes in the additive launcher path or its config evidence, with original refusal oracle and built fleet comparison."
+  "2026-12-10T21:00:48.022Z",codex-agent,"Confirmed the built 3dbd88b false refusals. The lexer already discards plain case subjects and patterns. Loop values now stay data until a body command receives a flag-bearing argument. The ripgrep check distinguishes shell assignments and file exports from command operands, with the original forwarded-argv and evaluator boundaries preserved."
+  "2026-12-10T21:03:23.683Z",codex-agent,"Revert proof: each of the 10 acceptance rows is refused by the built verifier at 3dbd88b, and replacing only the two changed implementation modules restores all 10 refusals. The repaired build accepts all 10. The pre-421 oracle retains 164 refusals across 812 inputs. The linked test run passed 489 tests. Compared the two builds on 131 files from 16 consumer origin/main refs with git show: six existing failures, zero added, zero gone."
+  "2026-12-10T21:26:41.198Z",codex-agent,"Coverage checked at 100% for statements, branches, functions and lines across the same 61 sources, with thresholds unchanged. Four suites did not start under the host npm version. Reran only those four with the CI-pinned npm 11.21.0 (668 passed); checked their counters together with those retained from the single full run (2,983 passed, two optional real-data checks skipped). No second full coverage run."
+files[5]{path,scope}:
+  release-changelog-options.ts,project
+  release-hook-grammar.ts,project
+  test/changelog-date-oracle-corpus.ts,project
+  test/fixtures/changelog-date-main-oracle.json,project
+  test/release-hook-grammar.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-10T21:00:52.192Z",local_mutation,fix/date-audit-iteration-headers-and-rg-config-evidence
+docs[1]{path,scope}:
+  test/fixtures/README.md,project
+body: ""
