@@ -247,6 +247,8 @@ import { isMainInvocation } from "./main-invocation.ts";
 if (isMainInvocation(process.argv, import.meta.url)) main(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));
 ```
 
+The verifier runs the checkout's generator with and without `--date-from-version` for a base version and its same-day `-2` follow-up. It starts at `2026.1.2` and skips any day where either version has a local tag, because tag dates take precedence over the flag. It reads local tag refs directly so Git column settings do not affect selection. It also skips today's date so a clock-derived control remains distinguishable. The scan recognises bare and `v`- or `V`-prefixed tags, padded and unpadded days, and `-2` and `-02` suffixes. The verifier reports the chosen pair. The number of distinct tagged days plus two bounds the search, even in a long daily release history. The flagged heading must preserve the probe version and derive its date. The unflagged heading must differ but still name the same probe, optionally followed by a numeric duplicate-section suffix and an ISO-shaped date.
+
 pm-ops keeps its own gate unchanged: `scripts/verify-release-changelog-date.ts` is exactly such a launcher plus a re-export, and `verify:release-changelog-date` still runs `main` against this repository.
 
 Run `npx pm ops policy --policy release-policy.json --repos . --strict`. It is opt-in until the fleet migration occurs: the pm-ops self-pilot uses a local call to release the first continuation version. Public fleet callers still require an immutable canonical tag SHA. Self-gating here means the new implementation/tests are part of the unchanged 100/100/100/100 release gate; it does not require pointing production at an unreleased workflow.

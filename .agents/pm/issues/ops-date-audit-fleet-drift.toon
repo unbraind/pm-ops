@@ -1,0 +1,13 @@
+id: ops-date-audit-fleet-drift
+title: Resolve existing fleet workflow refusals before shared date-verifier adoption
+description: The read-only #425 comparison reproduced static audit refusals that predate the probe change. Keep remediation with the affected consumer migrations.
+type: Issue
+status: open
+priority: 3
+tags[2]: "area:release",follow-up
+created_at: "2026-12-10T13:29:55.501Z"
+updated_at: "2026-12-10T13:29:55.501Z"
+author: codex-agent
+repro_steps: "Run pm-ops 2026.12.10 verify on pm-changelog a05b3c22b29a, pm-vcs 84b97b6a6c4c and pm-web 58c0f7dbcbc0. The static audit refuses a Node here-document at ci-deep.yml:44, arithmetic hooks at ci-deep.yml:94 and ci.yml:234, and command substitutions at ci-deep.yml:212 and :216 and ci.yml:180, respectively."
+expected_result: "Clear static verifier refusals through scoped consumer workflow changes or separately proven grammar support, with no weakening of the behavioural probes."
+body: ""
