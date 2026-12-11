@@ -1538,6 +1538,24 @@ test("Daily Release labels a broken Bun library export as bun-library-smoke", (t
   assert.doesNotMatch(broken.stdout + broken.stderr, /mirror problem/);
 });
 
+test("Daily Release reports Bun registry exhaustion after every exact retry", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "release-bun-exhausted-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "bun"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNNER_TEMP/bun-calls"\n[ "$1" = add ] && exit 1\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$RUNNER_TEMP/sleeps"\n', { mode: 0o755 });
+  const env = {
+    PATH: `${root}:${process.env.PATH}`, HOME: root, RUNNER_TEMP: root, GITHUB_ENV: join(root, "github-env"),
+    PKG_NAME: "example-package", NPM_VERSION: "2026.11.7",
+  };
+  const run = runBashFixture(step("Verify bun install of published package").run, { encoding: "utf8", env, timeout: 30_000 });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  const adds = readFileSync(join(root, "bun-calls"), "utf8").split("\n").filter(line => line.startsWith("add "));
+  assert.deepEqual(adds, Array.from({ length: 21 }, () => "add --ignore-scripts --exact example-package@2026.11.7"));
+  assert.equal(readFileSync(join(root, "sleeps"), "utf8"), "30\n".repeat(20));
+  assert.match(run.stdout + run.stderr, /::error title=bun-install::bun could not resolve example-package@2026\.11\.7 after 21 attempts/);
+  assert.equal(existsSync(env.GITHUB_ENV), false, "a failed registry check must not export a verification directory");
+});
+
 test("Bun mirror verification completes independently before npm setup", (t) => {
   const lib = bunReleaseFixture(t, { exports: "./index.js" }, { "index.js": "export const value = 42;" });
   assert.equal(lib.setupNpm().status, 7);
