@@ -3,12 +3,18 @@ title: Verify Bun-installed libraries without requiring PM extension activation
 description: "GH issue #304: https://github.com/unbraind/pm-ops/issues/304 · author @unbraind · created 2026-11-19T08:34:22Z · updated 2026-11-19T08:34:22Z"
 type: Issue
 pm_format_version: 2
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#304","github_author:unbraind"
 created_at: "2026-11-19T08:34:22Z"
-updated_at: "2026-12-11T18:48:56.226Z"
+updated_at: "2026-12-11T19:20:30.983Z"
+closed_at: "2026-12-11T19:20:30.953Z"
+completed_at: "2026-12-11T19:20:30.953Z"
 author: pm-github
+repro_steps: "1. Release a library package without a pm extension manifest (pm-brand 2026.12.11) through the shared Daily Release. 2. Its verify_bun step runs pm package install on the artifact. 3. The step fails with \"Unable to locate a pm extension manifest\", so the release job fails although the package installed correctly."
+resolution: Implemented and merged in #433 (dcf740f).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #433 as dcf740f; checks successful at head 239c32e: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[23]{created_at,author,text}:
   "2026-12-01T05:00:28.475Z",codex-agent,"Reproduced in a plain disposable project with the published pm-brand@2026.11.19 artifact. Bun installed the exact version and loaded its root import. Tracker init succeeded, then package install exited 2 with the missing extension manifest diagnostic. The reusable workflow still does unconditional activation and labels the failure a mirror problem. Both excluded PRs modify that workflow; this change will deliver an independently runnable post-install verifier and behavioral tests, with workflow wiring tracked by #304."
   "2026-12-01T05:12:48.281Z",codex-agent,"The standalone verifier loaded the published Brand artifact. npm archives for Brand 2026.10.17 and 2026.11.19 have identical 152-path inventories. Packed Bun fixtures cover the public import, standalone bin, declared and conventional extension paths, and distinct failure stages. The pinned CLI needs an explicit automation author for strict health after activation in a fresh non-git tracker. The verifier attributes those disposable writes to pm-ops-release-verifier. The existing Brand caller still pins the affected revision. Its rollout is tracked in ops-cnyf and https://github.com/unbraind/pm-brand/issues/81."
@@ -59,6 +65,7 @@ tests[2]:
       source_ref: feat/daily-release-bun-verifier
 docs[1]{path,scope}:
   docs/bun-install-verification.md,project
+close_reason: "Delivered by #433 \"Verify Bun installs of library packages without PM extension activation in Daily Release (fixes #304)\" (merged as dcf740f). Checks successful at the PR head 239c32e: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-19T08:34:22Z"

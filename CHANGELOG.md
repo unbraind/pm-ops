@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Verify Bun-installed libraries without requiring PM extension activation ([ops-github-db3225403a4b-304](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-304.toon))
+
 ### Dependencies
 
 - Bump the pm-toolchain group across 1 directory with 2 updates ([#422](https://github.com/unbraind/pm-ops/pull/422))
