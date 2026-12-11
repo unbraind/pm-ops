@@ -4,7 +4,7 @@
  * construct retained on its command. Source spans always refer to the input.
  */
 import { basename } from "node:path";
-import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, joinShellDescriptors, recordBraceExpansion, redirectShellDescriptors, releaseHookConstructProblem, releaseShellBuiltin, releaseShellExec, releaseShellTerminator, shellExpansionSplits, shellStream, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
+import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, joinShellDescriptors, recordBraceExpansion, redirectShellDescriptors, releaseHookConstructProblem, releaseShellBuiltin, releaseShellExec, releaseShellTerminator, shellExpansionSplits, shellStream, shellWordMayExpandToMultiple, unsupportedShellSemantics, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
 import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
@@ -166,7 +166,7 @@ function isCatHeredoc(words) {
     }
     return inputs === 1;
 }
-const RIPGREP_ASSIGNMENT = /^RIPGREP_CONFIG_PATH\+?=/;
+const RIPGREP_CONFIG = "RIPGREP_CONFIG_PATH";
 // Each entry in these tables takes a value, not merely an optional =value.
 // rg(1): https://man.archlinux.org/man/extra/ripgrep/rg.1.en
 /** Ripgrep options with separate or attached data operands. */
@@ -187,68 +187,95 @@ export const GIT_GREP_VALUES = new Set([
 ]);
 /** Git global switches that do not execute a helper. */
 export const GIT_SEARCH_GLOBAL_SWITCHES = new Set(["--no-pager", "-P", "--no-replace-objects", "--literal-pathspecs"]);
-const PLAIN_DATA_COMMANDS = new Set(["grep", "egrep", "fgrep", "echo"]);
-/** Identify search data without granting a tool any additional execution switches. */
-function searchDataWords(args, values) {
-    const data = new Set();
+const SEARCH_PROGRAMS = new Set(["grep", "egrep", "fgrep", "rg", "git"]);
+const GREP_VALUES = new Set(["-A", "-B", "-C", "-D", "-d", "-m", "--after-context", "--before-context",
+    "--context", "--devices", "--directories", "--max-count", "--include", "--exclude", "--exclude-from", "--exclude-dir"]);
+const PATTERN_OPTIONS = new Set(["-e", "--regexp"]);
+const PATTERN_FILE_OPTIONS = new Set(["-f", "--file"]);
+const SEARCH_SWITCH = /^(?:-[EFGPHhIiLvwxyzabclnoqrsuU]|--(?:binary|byte-offset|count|files-with(?:out)?-match|fixed-strings|ignore-case|invert-match|line-number|line-regexp|no-config|no-filename|no-ignore|no-messages|null|only-matching|quiet|recursive|text|with-filename|word-regexp))$/;
+/** Recognize only output paths proved to discard stdout and stderr. */
+function hasOnlyNullRedirects(words) {
+    return words.every((word, index) => {
+        const redirect = shellRedirection(word);
+        if (!redirect)
+            return true;
+        const target = redirect.joined ? word : words[index + 1];
+        return target !== undefined && !target.unresolved && !hasBraceExpansion(target)
+            && /^(?:[12]?>[>|]?|&>>?)$/.test(redirect.operator)
+            && (redirect.joined ? target.value.slice(redirect.operator.length) : target.value) === "/dev/null";
+    });
+}
+/** Reject pipelines, substitution, opaque syntax and non-discarding redirects before inspecting argv. */
+function canDiscardSearchOutput(words) {
+    return !isIsolatedReleaseCommand(words) && !hookSyntaxProblem(words)
+        && !words.some(word => unknownSyntax.has(word)) && hasOnlyNullRedirects(words);
+}
+/** A quoted scalar variable read is argv data, but arbitrary expansions can have side effects. */
+function inertSearchValue(word) {
+    return !hasBraceExpansion(word) && (!word.unresolved
+        || /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/.test(word.value) && !shellWordMayExpandToMultiple(word));
+}
+/** Prove argv positions without relying on what search output happens to contain. */
+function searchPatternWords(args, program) {
+    const values = program === "rg" ? RG_SEARCH_VALUES : program === "git" ? GIT_GREP_VALUES : GREP_VALUES;
+    const patterns = new Set();
+    const unproved = new Set();
+    let explicit = false;
+    let firstOperand;
+    let options = true;
     for (let index = 0; index < args.length; index++) {
         const word = args[index];
         const { value } = word;
-        if (value === "--" && !word.unresolved) {
-            for (const operand of args.slice(index + 1))
-                data.add(operand);
-            break;
+        if (word.unresolved || hasBraceExpansion(word))
+            return unproved;
+        if (options && value === "--") {
+            options = false;
         }
-        if (!value.startsWith("-") || value === "-") {
-            data.add(word);
-        }
-        else if (value.startsWith("--")) {
-            const [option] = value.split("=", 1);
-            if (values.has(option)) {
-                if (option !== value)
-                    data.add(word);
-                else if (args[index + 1])
-                    data.add(args[++index]);
-            }
-            else if (option === value && /^(?:--pre|--hostname-bin|--open-files-in-pager)$/.test(option)) {
-                index++;
-            }
+        else if (!options || !value.startsWith("-") || value === "-") {
+            firstOperand ??= word;
         }
         else {
-            for (let offset = 1; offset < value.length; offset++) {
-                if (value[offset] === "O" && values === GIT_GREP_VALUES)
+            const long = value.startsWith("--");
+            const switches = long ? [value.split("=", 1)[0]] : value.slice(1).split("").map(letter => "-" + letter);
+            for (const [offset, flag] of switches.entries()) {
+                const pattern = PATTERN_OPTIONS.has(flag);
+                const file = PATTERN_FILE_OPTIONS.has(flag);
+                if (pattern || file || values.has(flag)) {
+                    const attached = long ? value.length > flag.length : offset + 1 < switches.length;
+                    const operand = attached ? word : args[++index];
+                    if (flag === "--generate" || !operand || !inertSearchValue(operand))
+                        return unproved;
+                    explicit ||= pattern || file;
+                    if (pattern)
+                        patterns.add(operand);
                     break;
-                if (!values.has("-" + value[offset]))
-                    continue;
-                if (offset + 1 < value.length)
-                    data.add(word);
-                else if (args[index + 1])
-                    data.add(args[++index]);
-                break;
+                }
+                if (!SEARCH_SWITCH.test(flag) || (program === "rg" && /^-[hz]$/.test(flag)) || (long && flag !== value))
+                    return unproved;
             }
         }
     }
-    return data;
+    if (!explicit && firstOperand)
+        patterns.add(firstOperand);
+    return patterns;
 }
-/** Narrowly identify arguments whose spelling does not bind or expose a variable. */
-function configNameData(words) {
-    const [program, ...args] = releaseHookCommand(words) ?? [];
-    if (!program || program.unresolved)
-        return new Set();
-    if (PLAIN_DATA_COMMANDS.has(program.value)
-        || program.value === "printf" && !args[0]?.unresolved && !args[0]?.value.startsWith("-v")) {
-        return new Set(args);
-    }
-    if (program.value === "rg")
-        return searchDataWords(args, RG_SEARCH_VALUES);
+/** Exempt only a bare search with known argv and no unsafe output path. */
+function configNameIsOnlyPattern(words, hints) {
+    if (!canDiscardSearchOutput(words))
+        return false;
+    const [program, ...args] = withoutRedirections(words).filter(word => !word.releaseKeyword);
+    if (!program || program.unresolved || !SEARCH_PROGRAMS.has(program.value))
+        return false;
+    let offset = 0;
     if (program.value === "git") {
-        let index = 0;
-        while (args[index] && !args[index].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[index].value))
-            index++;
-        if (args[index]?.value === "grep" && !args[index].unresolved)
-            return searchDataWords(args.slice(index + 1), GIT_GREP_VALUES);
+        while (args[offset] && !args[offset].unresolved && GIT_SEARCH_GLOBAL_SWITCHES.has(args[offset].value))
+            offset++;
+        if (args[offset]?.value !== "grep" || args[offset].unresolved)
+            return false;
+        offset++;
     }
-    return new Set();
+    const patterns = searchPatternWords(args.slice(offset), program.value);
+    return hints.every(word => patterns.has(word));
 }
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export function releaseHookUsesRipgrepConfig(words) {
@@ -256,45 +283,31 @@ export function releaseHookUsesRipgrepConfig(words) {
         return true;
     const originalCount = originalArgCounts.get(words[0]);
     if (originalCount === undefined)
-        return mentionsRipgrepConfig(words, 0);
+        return mentionsRipgrepConfig(words, 0, true);
     // Runner-supplied argv retains its opaque transport boundary.
-    return words.slice(originalCount).some(word => word.value.includes("RIPGREP_CONFIG_PATH"));
+    return words.slice(originalCount).some(word => word.value.includes(RIPGREP_CONFIG));
 }
-/** Find a config assignment written to an environment file rather than printed as data. */
-function writesRipgrepConfig(words, heredoc) {
-    return words.some((word, index) => {
-        const redirect = shellRedirection(word);
-        if (!redirect || !/^(?:\d*>[>|]?|&>>?|\d*<>)$/.test(redirect.operator))
-            return false;
-        const target = redirect.joined ? word.value.slice(redirect.operator.length) : words[index + 1]?.value;
-        if (!target)
-            return false;
-        // Keep an explicit redirection to the named config path conservative.
-        if (/^(?:\$\{?)?RIPGREP_CONFIG_PATH\}?$/.test(target))
-            return true;
-        const [program, ...args] = releaseHookCommand(words) ?? [];
-        if (program?.value === "cat" && heredoc && /^RIPGREP_CONFIG_PATH\+?=/m.test(heredoc.value))
-            return true;
-        return (program?.value === "echo" || program?.value === "printf") && args.some(arg => RIPGREP_ASSIGNMENT.test(arg.value));
-    });
-}
-/** Exclude only known data operands and recursively inspect literal evaluator source. */
-function mentionsRipgrepConfig(words, depth, heredoc) {
-    const hints = words.filter(word => word.value.includes("RIPGREP_CONFIG_PATH"));
-    if (!hints.length && !heredoc?.value.includes("RIPGREP_CONFIG_PATH"))
+/** Treat executable syntax as evidence unless an isolated search proves every hint is a pattern. */
+function mentionsRipgrepConfig(words, depth, allowPatterns) {
+    const hints = words.filter(word => word.value.includes(RIPGREP_CONFIG));
+    if (hints.length === 0)
         return false;
-    if (writesRipgrepConfig(words, heredoc))
-        return true;
-    const data = configNameData(words);
+    if (allowPatterns && configNameIsOnlyPattern(words, hints))
+        return false;
     const source = releaseEvaluatorLaunch(words)?.source;
-    if (hints.some(word => !data.has(word) && !source?.words.includes(word)))
+    if (!source || depth >= MAX_EVALUATOR_DEPTH || hints.some(word => !source.words.includes(word)))
         return true;
-    if (!source || !hints.some(word => source.words.includes(word)))
-        return false;
-    return depth >= MAX_EVALUATOR_DEPTH || parseReleaseHook(source.body, "workflow", false, depth + 1).ripgrepConfig;
+    return parseReleaseHook(source.body, "workflow", false, depth + 1, allowPatterns && canDiscardSearchOutput(words)).ripgrepConfig;
+}
+/** A compound or persistent redirect can affect commands without local redirect tokens. */
+function hasNonlocalShellOutput(words) {
+    const compoundEnd = words.some(word => word.releaseKeyword && compoundEndings.has(word.value));
+    if (compoundEnd && isIsolatedReleaseCommand(words))
+        return true;
+    return !hasOnlyNullRedirects(words) && (compoundEnd || releaseShellExec(words) === "redirects" || !releaseHookCommand(words));
 }
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
-export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig = false, configDepth = 0) {
+export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig = false, configDepth = 0, allowConfigPatterns = true) {
     const { text, offsets } = logicalShellSource(source);
     const heredocBodies = new Map();
     const commands = [];
@@ -307,6 +320,8 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
     const loops = [];
     let subshellDepth = 0;
     let inSubshell = false;
+    let heredocConfig = false;
+    let unattachedPipeline = false;
     let conditional;
     const delimiters = [];
     /** Retain unsupported subshell commands for inspection without propagating their edits. */
@@ -369,6 +384,8 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
             const next = i + 1;
             const operator = ch + (text[next] ?? "");
             const opener = words;
+            if (ch === "|" && operator !== "||" && !words.length)
+                unattachedPipeline = true;
             if (words.length) {
                 if (ch === "&" && operator !== "&&")
                     problems.set(words[0], BACKGROUND_OPERATOR);
@@ -395,6 +412,7 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                             expandable.push(line.value);
                     }
                     const body = { value: text.slice(start, end), quoted: true, startsQuoted: true };
+                    heredocConfig ||= body.value.includes(RIPGREP_CONFIG);
                     let executesBody = false;
                     for (let index = commandIndex; index < commands.length; index++) {
                         const stage = commands[index];
@@ -641,7 +659,9 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
                 continuedDescriptors.add(word);
             spans.set(word, { start, end });
         }
-    const ripgrepConfig = inheritedRipgrepConfig || commands.some(command => mentionsRipgrepConfig(command, configDepth, heredocBodies.get(command)));
+    const hasConfigText = source.includes(RIPGREP_CONFIG) || commands.some(words => words.some(word => word.value.includes(RIPGREP_CONFIG)));
+    const nonlocalOutput = hasConfigText && commands.some(hasNonlocalShellOutput);
+    const ripgrepConfig = inheritedRipgrepConfig || heredocConfig || (hasConfigText && commands.some(command => mentionsRipgrepConfig(command, configDepth, allowConfigPatterns && !unattachedPipeline && !nonlocalOutput)));
     for (const command of commands) {
         originalArgCounts.set(command[0], command.length);
         if (ripgrepConfig)

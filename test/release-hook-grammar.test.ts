@@ -18,7 +18,7 @@ import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandNa
 import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
-import { caseDataControl, formerLoopAcceptance, heredocEscapeProperty, loopLaunchControls, nestedLoopHeaders, reviewConfigBindings, reviewLoopMatrix, reviewLoopRefusals, ripgrepAssignmentControls, ripgrepSearchData } from "./changelog-date-oracle-corpus.ts";
+import { caseDataControl, formerLoopAcceptance, heredocEscapeProperty, loopLaunchControls, nestedLoopHeaders, reviewConfigBindings, reviewLoopMatrix, reviewLoopRefusals, ripgrepAssignmentControls, ripgrepInertProperty, ripgrepInertSearches, ripgrepSearchData, ripgrepUnsafeContexts } from "./changelog-date-oracle-corpus.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
 import { evaluatorBoundaryCases, evaluatorDataControls, evaluatorFlagCases, ripgrepCommentControls, ripgrepConfigDenials, ripgrepConfigHooks, ripgrepForwardedConfig, ripgrepWorkflowConfigs } from "./changelog-round4-fixtures.ts";
 
@@ -543,11 +543,11 @@ test("#426 keeps file exports distinct from nearby data", () => {
   assert.equal(parse('bash -c \'rg -e --since-previous-tag\' RIPGREP_CONFIG_PATH=cfg'), true);
   assert.equal(parse('bash -c \'rg -e --since-previous-tag\' "RIPGREP_CONFIG_PATH=cfg"'), true);
   assert.equal(parse('bash -c "$SCRIPT" RIPGREP_CONFIG_PATH=cfg'), true);
-  assert.equal(parse('rg -e "RIPGREP_CONFIG_PATH=cfg" >results'), false);
-  assert.equal(parse('echo RIPGREP_CONFIG_PATH >'), false);
-  assert.equal(parse('echo RIPGREP_CONFIG_PATH 2>&1'), false);
+  assert.equal(parse('rg -e "RIPGREP_CONFIG_PATH=cfg" >results'), true);
+  assert.equal(parse('echo RIPGREP_CONFIG_PATH >'), true);
+  assert.equal(parse('echo RIPGREP_CONFIG_PATH 2>&1'), true);
   assert.equal(parse('>cfg <<< RIPGREP_CONFIG_PATH'), true);
-  assert.equal(parse(`cat >cfg <<'END'\n# RIPGREP_CONFIG_PATH=sample\nEND`), false);
+  assert.equal(parse(`cat >cfg <<'END'\n# RIPGREP_CONFIG_PATH=sample\nEND`), true);
   assert.equal(parse('cat >cfg RIPGREP_CONFIG_PATH'), true);
   assert.equal(parse('for f in RIPGREP_CONFIG_PATH=cfg; do echo "$f"; done'), true);
   assert.equal(parseReleaseHook(caseDataControl, "workflow").commands.flat().some(word => word.value.startsWith("--")), false);
@@ -577,32 +577,28 @@ test("#431 treats bare config names as evidence outside known data positions", (
     assert.match(auditInvocations([workflow(command, valid)]).failures.join("\n"),
       /generator-only option --since-previous-tag passed to unrecognized executable "rg"/, command);
   }
-  for (const command of [
-    'grep -F -e RIPGREP_CONFIG_PATH',
-    'egrep RIPGREP_CONFIG_PATH', 'fgrep RIPGREP_CONFIG_PATH',
-    'git --no-pager grep -e RIPGREP_CONFIG_PATH',
-    'rg -eRIPGREP_CONFIG_PATH', 'rg --regexp=RIPGREP_CONFIG_PATH',
-    'rg --regexp RIPGREP_CONFIG_PATH',
-    'rg -- RIPGREP_CONFIG_PATH', 'printf -- "%s" "RIPGREP_CONFIG_PATH=cfg"',
-  ]) {
+  for (const command of ripgrepInertSearches) {
     assert.deepEqual(auditInvocations([workflow(command + "\nrg -e --since-previous-tag", valid)]).failures, [], command);
   }
 });
 
-test("#431 exempts only known search data positions", () => {
+test("#431 refuses config-name use outside isolated inert search patterns", () => {
   const valid = "pm-changelog " + standing;
-  for (const command of [
-    'rg --pre RIPGREP_CONFIG_PATH', 'rg --hostname-bin=RIPGREP_CONFIG_PATH',
-    'git grep -ORIPGREP_CONFIG_PATH', 'git status RIPGREP_CONFIG_PATH',
-    '"$TOOL" RIPGREP_CONFIG_PATH', 'RIPGREP_CONFIG_PATH=cfg printf', 'printf "$FORMAT" RIPGREP_CONFIG_PATH',
-  ]) {
-    const audit = auditInvocations([workflow(command + "\nrg -e --since-previous-tag", valid)]);
-    assert.match(audit.failures.join("\n"), /generator-only option .* executable "rg"/, command);
+  for (const command of ripgrepUnsafeContexts) {
+    const source = command + "\nrg -e --since-previous-tag";
+    assert.equal(parseReleaseHook(source, "workflow").ripgrepConfig, true, command);
+    assert.ok(auditInvocations([workflow(source, valid)]).failures.length > 0, command);
   }
-  for (const command of [
-    'rg RIPGREP_CONFIG_PATH --regexp', 'rg -e RIPGREP_CONFIG_PATH -f',
-    'rg -e - -e RIPGREP_CONFIG_PATH', 'grep RIPGREP_CONFIG_PATH',
-  ]) assert.equal(parseReleaseHook(command, "workflow").ripgrepConfig, false, command);
+});
+
+test("#431 only inert search pattern positions are exempt across output modes", t => {
+  const valid = "pm-changelog " + standing;
+  for (const { command, exempt } of ripgrepInertProperty) {
+    const source = command + "\nrg -e --since-previous-tag";
+    assert.equal(parseReleaseHook(source, "workflow").ripgrepConfig, !exempt, command);
+    assert.equal(auditInvocations([workflow(source, valid)]).failures.length === 0, exempt, command);
+  }
+  t.diagnostic(ripgrepInertProperty.length + " command/operand/output combinations");
 });
 
 test("#431 nested headers still fail closed without expanding candidates", t => {

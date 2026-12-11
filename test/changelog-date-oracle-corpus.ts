@@ -23,7 +23,7 @@ const initial426Hooks = [
 ];
 
 /** Config-name operands in known data positions remain accepted. */
-export const ripgrepSearchData = initial426Hooks.filter(command => command.includes("RIPGREP_CONFIG_PATH"));
+export const ripgrepSearchData = initial426Hooks.filter(command => command.includes("RIPGREP_CONFIG_PATH") && !command.startsWith("printf "));
 
 /** Flag-bearing headers now take the same fail-closed path as main. */
 export const formerLoopAcceptance = initial426Hooks.filter(command => !command.includes("RIPGREP_CONFIG_PATH"));
@@ -144,6 +144,77 @@ export const heredocEscapeProperty = [
   },
 ];
 
+/** Every non-search or escaping-output form is config evidence. */
+export const ripgrepUnsafeContexts = [
+  "printf '%n' RIPGREP_CONFIG_PATH",
+  "printf '%s=%s\\n' RIPGREP_CONFIG_PATH cfg >> \"$GITHUB_ENV\"",
+  "echo -e 'RIPGREP_CONFIG_PATH\\075cfg'",
+  "printf -v RIPGREP_CONFIG_PATH %s cfg",
+  'echo RIPGREP_CONFIG_PATH=cfg | tee -a "$GITHUB_ENV"',
+  "rg -o 'RIPGREP_CONFIG_PATH=.*' f >> \"$GITHUB_ENV\"",
+  "grep RIPGREP_CONFIG_PATH f | sh",
+  'echo "$(grep -h RIPGREP_CONFIG_PATH f)"',
+  "echo RIPGREP_CONFIG_PATH",
+  'printf -- "%s" "RIPGREP_CONFIG_PATH=cfg"',
+  'rg RIPGREP_CONFIG_PATH --regexp',
+  'rg -e RIPGREP_CONFIG_PATH -f',
+  'rg -f patterns RIPGREP_CONFIG_PATH',
+  'rg --glob RIPGREP_CONFIG_PATH -e other',
+  'rg RIPGREP_CONFIG_PATH -e other',
+  'rg --pre cat -e RIPGREP_CONFIG_PATH',
+  'rg -z -e RIPGREP_CONFIG_PATH',
+  'rg --generate man RIPGREP_CONFIG_PATH',
+  'rg -h RIPGREP_CONFIG_PATH',
+  'rg --quiet=other -e RIPGREP_CONFIG_PATH',
+  'grep -e "${RIPGREP_CONFIG_PATH:=cfg}"',
+  "grep -e $'RIPGREP_CONFIG_PATH'",
+  'command grep -e RIPGREP_CONFIG_PATH',
+  'case value in value) grep -e RIPGREP_CONFIG_PATH;; esac | tee file',
+  'rg -e RIPGREP_CONFIG_PATH --flag=unknown',
+  'git grep -e RIPGREP_CONFIG_PATH -Ocat',
+  'git grep --textconv -e RIPGREP_CONFIG_PATH',
+  'git -c pager.grep=cat grep -e RIPGREP_CONFIG_PATH',
+  'RIPGREP_CONFIG_PATH=cfg grep -e RIPGREP_CONFIG_PATH',
+  'grep -e RIPGREP_CONFIG_PATH -e $UNQUOTED',
+  'grep -e RIPGREP_CONFIG_PATH -e {a,b}',
+  'grep -e RIPGREP_CONFIG_PATH $UNKNOWN_OPTIONS',
+  'grep -e RIPGREP_CONFIG_PATH >',
+  'grep -e RIPGREP_CONFIG_PATH >&2',
+  'grep -e RIPGREP_CONFIG_PATH > "$TARGET"',
+  'grep -e RIPGREP_CONFIG_PATH >{a,b}',
+  'rg -e RIPGREP_CONFIG_PATH < input.txt',
+  'exec >file; grep -e RIPGREP_CONFIG_PATH',
+  '{ grep -e RIPGREP_CONFIG_PATH; } >file',
+  '{ grep -e RIPGREP_CONFIG_PATH; } | tee file',
+  "bash -c 'grep -e RIPGREP_CONFIG_PATH' >file",
+  "cat <<'EOF' | sh\ngrep -e RIPGREP_CONFIG_PATH\nEOF",
+  '$(grep -h RIPGREP_CONFIG_PATH f)',
+];
+
+/** Plain command argv and inert redirects keep pattern text out of config evidence. */
+export const ripgrepInertSearches = [
+  "grep -q RIPGREP_CONFIG_PATH package.json",
+  "git grep -n -e RIPGREP_CONFIG_PATH",
+  "grep -F -e RIPGREP_CONFIG_PATH 2>/dev/null",
+  'rg -qeRIPGREP_CONFIG_PATH > "/dev/null"',
+  "rg -n --regexp=RIPGREP_CONFIG_PATH >/dev/null",
+  "rg --regexp RIPGREP_CONFIG_PATH &>/dev/null",
+  "grep -- RIPGREP_CONFIG_PATH f",
+  "rg -g '*.ts' -e RIPGREP_CONFIG_PATH -- f",
+  "grep -e - -e RIPGREP_CONFIG_PATH",
+  "git --no-pager grep -e RIPGREP_CONFIG_PATH",
+  "grep -e RIPGREP_CONFIG_PATH -e other -f patterns",
+  "rg -e RIPGREP_CONFIG_PATH 1>| /dev/null",
+];
+
+/** Cross product of command kind, operand position and output disposition. */
+export const ripgrepInertProperty = ["grep -q", "egrep", "fgrep", "rg -F", "git grep -n", "echo", "printf %s"]
+  .flatMap((program, index) => [true, false].flatMap(pattern =>
+    ["", " >/dev/null", " >file", ' >>"$GITHUB_ENV"', " | tee file", " | sh"].map((sink, output) => ({
+      command: program + (pattern ? " RIPGREP_CONFIG_PATH f" : " other RIPGREP_CONFIG_PATH") + sink,
+      exempt: index < 5 && pattern && output < 2,
+    }))));
+
 /** Construct the ordered source corpus captured from main's built verifier. */
 export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; sources: SourceFile[] }> {
   // Main's uncertain-command rows plus the review probes and controls. Cross
@@ -192,7 +263,10 @@ export function changelogOracleCorpus(FLAGGED: string): Array<{ label: string; s
   }
   for (const command of [...initial426Hooks, caseDataControl, ...loopLaunchControls, ...ripgrepAssignmentControls,
     ...reviewLoopRefusals, ...reviewConfigBindings, ...reviewLoopMatrix,
-    ...heredocEscapeProperty.map(row => row.command), ...otherLoopRows]) {
+    ...heredocEscapeProperty.map(row => row.command), ...otherLoopRows,
+    ...ripgrepUnsafeContexts.map(command => command + "\nrg -e --since-previous-tag"),
+    ...ripgrepInertSearches.map(command => command + "\nrg -e --since-previous-tag"),
+    ...ripgrepInertProperty.map(row => row.command + "\nrg -e --since-previous-tag")]) {
     corpus.push(...inContexts(command));
   }
   return corpus;

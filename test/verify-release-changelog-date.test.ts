@@ -1190,8 +1190,8 @@ test("review round 4 preserves main's committed date-audit refusals without Git 
   assert.equal(oracle.cases, corpus.length, "the baseline must inspect every candidate");
   assert.equal(oracle.inputsSha256, createHash("sha256").update(input).digest("hex"), "capture the pinned main oracle for this corpus");
   assert.deepEqual(oracle.refused, [...new Set(oracle.refused)].sort((a, b) => a - b));
-  assert.equal(oracle.refused.filter(index => index < 1061).length, 188, "retain all previously recorded main refusals");
-  assert.equal(oracle.refused.length, 212, "also record main's loop and heredoc refusals");
+  assert.equal(oracle.refused.filter(index => index < 1244).length, 212, "retain all previously recorded main refusals");
+  assert.equal(oracle.refused.length, 215, "also record main's new config-evidence corpus refusals");
   const regressions: string[] = [];
   for (const index of oracle.refused) {
     const { label, sources } = corpus[index];

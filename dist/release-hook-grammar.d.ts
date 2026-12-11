@@ -37,7 +37,7 @@ export declare const GIT_SEARCH_GLOBAL_SWITCHES: Set<string>;
 /** Whether the hook can load external ripgrep options from its text or environment. */
 export declare function releaseHookUsesRipgrepConfig(words: ShellCommand): boolean;
 /** Split on unquoted shell list operators without executing or guessing dynamic payloads. */
-export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, inheritedRipgrepConfig?: boolean, configDepth?: number): {
+export declare function parseReleaseHook(source: string, scope?: ReleaseShellScope, inheritedRipgrepConfig?: boolean, configDepth?: number, allowConfigPatterns?: boolean): {
     commands: ShellCommand[];
     spans: WeakMap<ShellToken, ShellTokenSpan>;
     heredocBodies: Map<ShellCommand, ShellToken>;
