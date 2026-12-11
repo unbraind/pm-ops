@@ -1,14 +1,14 @@
 /** Parse the executable workflow and assert its privilege and publication wiring. */
-import { runBashFixture } from "./bash-fixture.ts";
+import { runBashFixture, stepOutputs } from "./bash-fixture.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { parse } from "yaml";
 import { auditPublishAttestation } from "../attestation.ts";
 import type { inspectCandidate } from "../scripts/release-continuation.ts";
@@ -697,7 +697,7 @@ test("publication continues only when trigger, merged main, package version, pro
   assert.match(workflow.jobs.verify_bun.if, /needs.release.outputs.published == 'success'/);
   assert.match(workflow.jobs.verify_bun.if, /inputs.npm-publish && inputs.bun-verify/);
   assert.equal(step("Pack verified release").env?.BUN_VERIFY, "${{ inputs.npm-publish && inputs.bun-verify }}");
-  assert.match(step("Verify bun install of published package").run, /bunx --bun --no-install pm health --strict-exit/);
+  assert.match(step("Verify installed package with Bun").run, /node "\$BUN_VERIFIER" "\$PKG_NAME" "\$NPM_VERSION"/);
   assert.match(step("Publish npm package").run, /npm publish \.\/release-artifact\/package\.tgz --access public --provenance --ignore-scripts/);
   assert.match(step("Publish npm package").run, /node "\$PROVENANCE_SCRIPT"/);
   assert.match(step("Pack verified release").run, /git diff --exit-code -- \./);
@@ -706,7 +706,6 @@ test("publication continues only when trigger, merged main, package version, pro
   assert.match(step("Push release tag").run, /git rev-parse HEAD/);
   assert.match(step("Create GitHub release").if!, /!cancelled\(\).*steps.push_tag.outcome == 'success'/);
   assert.doesNotMatch(step("Create GitHub release").if!, /verify_bun/);
-  assert.match(step("Fail the job on bun verification failure").if!, /verify_bun.outcome == 'failure'/);
   assert.ok(steps.indexOf(step("Publish npm package")) < steps.indexOf(step("Push release tag")));
   assert.ok(steps.indexOf(step("Verify merged release")) < steps.indexOf(step("Publish npm package")));
 });
@@ -1246,6 +1245,17 @@ test("all tool bootstraps use trusted source, and publication replays the record
     assert.equal(job.steps[install].run?.trim(), 'node "$CONTINUATION_SCRIPT" tools');
   }
   assert.equal(workflow.jobs.request.steps.some(s => s.name === "Install pinned release tools"), false);
+  const bun = workflow.jobs.verify_bun.steps;
+  const checkout = bun.find(s => s.name === "Checkout trusted Bun verifier") as Step & { with: Record<string, unknown> };
+  assert.deepEqual(checkout.with, {
+    repository: "unbraind/pm-ops", ref: "${{ job.workflow_sha }}",
+    path: ".pm-ops-release-tools", "persist-credentials": false,
+  });
+  const installVerifier = step("Install trusted Bun verifier dependencies");
+  assert.ok(bun.indexOf(installVerifier) > bun.indexOf(checkout));
+  assert.match(installVerifier.run, /npm ci --include=dev --ignore-scripts/);
+  assert.match(installVerifier.run, /BUN_VERIFIER=%s\/scripts\/verify-bun-install\.ts/);
+  assert.ok(bun.indexOf(installVerifier) < bun.indexOf(step("Verify installed package with Bun")));
   const recorded = workflow.jobs.release.steps.find(s => s.name === "Checkout recorded release tools") as Step & { with: Record<string, string> };
   assert.equal(recorded.with.repository, "unbraind/pm-ops");
   assert.equal(recorded.with.ref, "${{ needs.reconcile.outputs.tools_sha }}");
@@ -1298,10 +1308,11 @@ test("every installing reusable job pins npm while reconciliation stays installa
     }
     if (name === "verify_bun") {
       const mirror = job.steps.findIndex(s => s.id === "verify_bun");
+      const verify = job.steps.findIndex(s => s.id === "verify_installed");
       const hook = job.steps.findIndex(s => s.name === "Run optional caller bunx acceptance");
-      assert.ok(setup > mirror && hook > setup, "npm setup follows the independent Bun mirror check and precedes the hook");
-      assert.equal(job.steps[setup].if, "inputs.bunx-script != '' && steps.verify_bun.outcome == 'success'");
-      assert.equal(job.steps[hook].if, job.steps[setup].if);
+      assert.ok(setup > mirror && verify > setup && hook > verify);
+      assert.equal(job.steps[setup].if, undefined);
+      assert.equal(job.steps[hook].if, "inputs.bunx-script != '' && steps.verify_installed.outcome == 'success'");
       assertNoNpmInstalls(job.steps[mirror].run!);
     } else {
       assert.equal(setup, node + 1, `${name}: upgrade immediately after selecting the caller's Node`);
@@ -1416,23 +1427,138 @@ esac
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("Bun mirror verification completes independently before optional npm setup", () => {
+/** Substitute local artifacts for exact registry requests and execute the real Bun and PM checks. */
+function bunReleaseFixture(t: TestContext, manifest: object, files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), "release-bun-before-npm-"));
-  try {
-    for (const command of ["bun", "bunx"]) writeFileSync(join(root, command), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNNER_TEMP/bun-calls"\n', { mode: 0o755 });
-    writeFileSync(join(root, "npm"), '#!/bin/sh\nexit 7\n', { mode: 0o755 });
-    const env = { PATH: `${root}:${process.env.PATH}`, RUNNER_TEMP: root, GITHUB_ENV: join(root, "github-env"),
-      NPM_VERSION: "2026.11.7", PKG_NAME: "example-package", CLI_VERSION: "2026.11.4", BUNX_SCRIPT: "accept:bun",
-      NPM_PROJECT_DIR: ".", GITHUB_WORKSPACE: root };
-    const verified = runBashFixture(step("Verify bun install of published package").run, { encoding: "utf8", env });
-    assert.equal(verified.status, 0, verified.stderr);
-    assert.match(readFileSync(join(root, "bun-calls"), "utf8"), /health --strict-exit/);
-    assert.match(readFileSync(join(root, "github-env"), "utf8"), /PM_PATH=.*\nPM_GLOBAL_PATH=.*\nBUN_INSTALL_CACHE_DIR=/);
-    const setup = workflow.jobs.verify_bun.steps.find(s => s.name === "Use an npm that supports trusted publishing")!;
-    const failed = runBashFixture(setup.run!, { encoding: "utf8", env });
-    assert.notEqual(failed.status, 0);
-    assert.match(readFileSync(join(root, "bun-calls"), "utf8"), /health --strict-exit/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const artifact = join(root, "artifact");
+  mkdirSync(artifact);
+  const cli = fileURLToPath(new URL("../node_modules/@unbrained/pm-cli", import.meta.url));
+  const env = {
+    PATH: process.env.PATH, HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot,
+    NODE_OPTIONS: process.env.NODE_OPTIONS, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
+    GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", NPM_CONFIG_USERCONFIG: devNull,
+    PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1",
+    GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: root, RUNNER_TEMP: root, GITHUB_ENV: join(root, "github-env"),
+    PKG_NAME: "example-package", NPM_VERSION: "2026.11.7",
+    CLI_VERSION: (JSON.parse(readFileSync(join(cli, "package.json"), "utf8")) as { version: string }).version,
+    FIXTURE_CLI: cli, FIXTURE_ARCHIVE: join(artifact, "artifact.tgz"),
+    BUN_INSTALL_CACHE_DIR: join(root, "pack-cache"),
+  };
+  writeFileSync(join(artifact, "package.json"), JSON.stringify({ name: env.PKG_NAME, version: env.NPM_VERSION, type: "module", ...manifest }));
+  for (const [file, contents] of Object.entries(files)) writeFileSync(join(artifact, file), contents);
+  const packed = spawnSync("bun", ["pm", "pack", "--ignore-scripts", "--filename", "artifact.tgz"], {
+    cwd: artifact, env, encoding: "utf8", timeout: 30_000,
+  });
+  assert.equal(packed.status, 0, packed.stderr);
+  const bun = execFileSync("bash", ["-c", "command -v bun"], { env, encoding: "utf8" }).trim();
+  writeFileSync(join(root, "bun"), `#!/bin/bash
+set -euo pipefail
+# The previous workflow used bun init, which installs unrelated starter dependencies.
+if [[ "$1" == init ]]; then
+  printf '{"private":true}\\n' > package.json
+  exit 0
+fi
+if [[ "$1" == add ]]; then
+  for coordinate in "$@"; do :; done
+  case "$coordinate" in
+    "$PKG_NAME@$NPM_VERSION") exec "$FIXTURE_BUN" add --ignore-scripts "$FIXTURE_ARCHIVE" ;;
+    "@unbrained/pm-cli@$CLI_VERSION")
+      mkdir -p node_modules/@unbrained
+      ln -s "$FIXTURE_CLI" node_modules/@unbrained/pm-cli
+      exit 0 ;;
+    *) exit 99 ;;
+  esac
+fi
+exec "$FIXTURE_BUN" "$@"
+`, { mode: 0o755 });
+  writeFileSync(join(root, "bunx"), '#!/bin/sh\nshift 3\nexec "$FIXTURE_BUN" --no-install "$FIXTURE_CLI/dist/cli.js" "$@"\n', { mode: 0o755 });
+  writeFileSync(join(root, "npm"), '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+  const fixtureEnv = { ...env, PATH: `${root}:${env.PATH}`, FIXTURE_BUN: bun };
+  const install = runBashFixture(step("Verify bun install of published package").run, {
+    encoding: "utf8", env: fixtureEnv, timeout: 30_000,
+  });
+  assert.equal(install.status, 0, install.stdout + install.stderr);
+  const exported = stepOutputs(readFileSync(env.GITHUB_ENV, "utf8"));
+  const ops = fileURLToPath(new URL("..", import.meta.url));
+  return {
+    exported,
+    /** Run the post-install step against the verifier at the fixture's tools checkout. */
+    verify() {
+      return runBashFixture(step("Verify installed package with Bun").run, {
+        encoding: "utf8", env: { ...fixtureEnv, ...exported, BUN_VERIFIER: join(ops, "scripts", "verify-bun-install.ts") }, timeout: 120_000,
+      });
+    },
+    /** Simulate the failure of the npm bootstrap after the registry check. */
+    setupNpm() {
+      const setup = workflow.jobs.verify_bun.steps.find(s => s.name === "Use an npm that supports trusted publishing")!;
+      return runBashFixture(setup.run!, { encoding: "utf8", env: fixtureEnv, timeout: 30_000 });
+    },
+  };
+}
+
+test("Daily Release verifies a Bun library without PM extension activation", (t) => {
+  const lib = bunReleaseFixture(t, { pm: { docs: ["README.md"] }, exports: "./index.js" }, {
+    "index.js": 'console.log("library entry ran"); export const value = 42;',
+  });
+  const verified = lib.verify();
+  assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  assert.match(verified.stdout, /library entry ran/);
+  assert.match(verified.stdout, /with a Bun library smoke check/);
+  assert.ok(existsSync(lib.exported.BUN_INSTALL_CACHE_DIR));
+  assert.equal(existsSync(lib.exported.PM_PATH), false);
+  assert.equal(existsSync(lib.exported.PM_GLOBAL_PATH), false);
+});
+
+test("Daily Release requires real PM activation for a Bun extension", (t) => {
+  const manifest = { pm: { extensions: ["."] }, exports: "./index.js" };
+  const files = { "index.js": "export default { name: 'fixture-extension', activate() {} };" };
+  const extension = bunReleaseFixture(t, manifest, {
+    ...files, "manifest.json": JSON.stringify({
+      name: "fixture-extension", version: "2026.11.7", entry: "./index.js", pm_min_version: "2026.11.24",
+    }),
+  });
+  const verified = extension.verify();
+  assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  assert.match(verified.stdout, /with PM activation/);
+  assert.ok(existsSync(join(extension.exported.PM_PATH, "extensions", "fixture-extension", "manifest.json")));
+
+  const broken = bunReleaseFixture(t, manifest, files).verify();
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.match(broken.stdout + broken.stderr, /Unable to locate a pm extension manifest/i);
+  assert.match(broken.stderr, /::error title=pm-activation::/);
+  assert.doesNotMatch(broken.stdout + broken.stderr, /mirror problem/);
+});
+
+test("Daily Release labels a broken Bun library export as bun-library-smoke", (t) => {
+  const broken = bunReleaseFixture(t, { pm: { docs: ["README.md"] }, exports: "./missing.js" }, {}).verify();
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.match(broken.stderr, /^bun-library-smoke:/m);
+  assert.match(broken.stderr, /::error title=bun-library-smoke::/);
+  assert.doesNotMatch(broken.stdout + broken.stderr, /mirror problem/);
+});
+
+test("Daily Release reports Bun registry exhaustion after every exact retry", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "release-bun-exhausted-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "bun"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNNER_TEMP/bun-calls"\n[ "$1" = add ] && exit 1\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$RUNNER_TEMP/sleeps"\n', { mode: 0o755 });
+  const env = {
+    PATH: `${root}:${process.env.PATH}`, HOME: root, RUNNER_TEMP: root, GITHUB_ENV: join(root, "github-env"),
+    PKG_NAME: "example-package", NPM_VERSION: "2026.11.7",
+  };
+  const run = runBashFixture(step("Verify bun install of published package").run, { encoding: "utf8", env, timeout: 30_000 });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  const adds = readFileSync(join(root, "bun-calls"), "utf8").split("\n").filter(line => line.startsWith("add "));
+  assert.deepEqual(adds, Array.from({ length: 21 }, () => "add --ignore-scripts --exact example-package@2026.11.7"));
+  assert.equal(readFileSync(join(root, "sleeps"), "utf8"), "30\n".repeat(20));
+  assert.match(run.stdout + run.stderr, /::error title=bun-install::bun could not resolve example-package@2026\.11\.7 after 21 attempts/);
+  assert.equal(existsSync(env.GITHUB_ENV), false, "a failed registry check must not export a verification directory");
+});
+
+test("Bun mirror verification completes independently before npm setup", (t) => {
+  const lib = bunReleaseFixture(t, { exports: "./index.js" }, { "index.js": "export const value = 42;" });
+  assert.equal(lib.setupNpm().status, 7);
 });
 
 test("PR lock gate uses both committed locks and the exact script-disabled release install", () => {

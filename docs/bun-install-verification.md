@@ -40,5 +40,12 @@ An unsuccessful `bun add` belongs to the registry/install step. The verifier
 labels its own failures `bun-install` for argument or installed-identity errors,
 `pm-activation` for extension discovery, activation or health errors, and
 `bun-library-smoke` for failures running a library entry point. Each fails with
-a nonzero exit. These checks are available from the standalone verifier. Daily
-Release integration is tracked in [pm-ops#304](https://github.com/unbraind/pm-ops/issues/304).
+a nonzero exit.
+
+The shared Daily Release workflow runs the verifier from the caller's pinned
+pm-ops revision after the exact-version install succeeds. It retries registry
+misses with a fresh Bun cache for each attempt and reports an exhausted retry
+window as a mirror problem. Post-install failures use the verifier's phase as
+the GitHub Actions error title. Optional caller Bun acceptance runs after the
+verifier passes and inherits the successful install's cache and PM paths.
+Only extension verification creates a PM tracker at those paths.

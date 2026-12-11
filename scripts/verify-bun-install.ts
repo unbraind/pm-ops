@@ -207,5 +207,8 @@ try {
   }
 } catch (error) {
   console.error(`${phase}: ${String(error)}`);
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.error(`::error title=${phase}::Bun post-install verification failed. See the verifier output for details.`);
+  }
   process.exitCode = 1;
 }
