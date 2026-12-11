@@ -4,7 +4,7 @@
 
 ### Dependencies
 
-- Bump the pm-toolchain group across 1 directory with 2 updates
+- Bump the pm-toolchain group across 1 directory with 2 updates ([#422](https://github.com/unbraind/pm-ops/pull/422))
 
 ## 2026.12.11 - 2026-12-11
 

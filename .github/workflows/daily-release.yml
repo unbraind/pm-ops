@@ -2397,18 +2397,14 @@ jobs:
         env:
           NPM_VERSION: ${{ needs.reconcile.outputs.version }}
           PKG_NAME: ${{ needs.reconcile.outputs.packageName }}
-          CLI_VERSION: ${{ needs.reconcile.outputs.cliVersion }}
-          BUNX_SCRIPT: ${{ inputs.bunx-script }}
-          NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$CLI_VERSION" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
           pkg_name="$PKG_NAME"
           pkg_version="${NPM_VERSION}"
           verify_dir="$(mktemp -d "$RUNNER_TEMP/bun-verify.XXXXXX")"
           cd "$verify_dir"
-          bun init -y > /dev/null
+          printf '{"private":true}\n' > package.json
           bun_attempts=21
           verified=false
           for attempt in $(seq 1 "${bun_attempts}"); do
@@ -2418,13 +2414,7 @@ jobs:
             # versions that ignore BUN_INSTALL_CACHE_DIR.
             export BUN_INSTALL_CACHE_DIR="$(mktemp -d "$RUNNER_TEMP/bun-cache.XXXXXX")"
             bun pm cache rm > /dev/null 2>&1 || true
-            if bun add --ignore-scripts "${pkg_name}@${pkg_version}"; then
-              bun add --dev --ignore-scripts "@unbrained/pm-cli@$CLI_VERSION"
-              export PM_PATH="$verify_dir/.agents/pm" PM_GLOBAL_PATH="$verify_dir/global"
-              bunx --bun --no-install pm init --defaults --agent-guidance skip --prefix release --json
-              bunx --bun --no-install pm package install "./node_modules/$pkg_name" --project
-              bunx --bun --no-install pm health --strict-exit --json
-              printf 'PM_PATH=%s\nPM_GLOBAL_PATH=%s\nBUN_INSTALL_CACHE_DIR=%s\n' "$PM_PATH" "$PM_GLOBAL_PATH" "$BUN_INSTALL_CACHE_DIR" >> "$GITHUB_ENV"
+            if bun add --ignore-scripts --exact "${pkg_name}@${pkg_version}"; then
               echo "bun add succeeded on attempt $attempt"
               verified=true
               break
@@ -2434,11 +2424,20 @@ jobs:
               sleep 30
             fi
           done
-          [[ "$verified" == true ]] && exit 0
-          echo "::error::bun could not resolve ${pkg_name}@${pkg_version} after ${bun_attempts} attempts across a 10-minute window. npm accepted the publish and the GitHub release is created regardless of this step; this failure keeps the bun mirror problem visible instead of silent."
-          exit 1
+          if [[ "$verified" != true ]]; then
+            echo "::error title=bun-install::bun could not resolve ${pkg_name}@${pkg_version} after ${bun_attempts} attempts across a 10-minute window. npm accepted the publish and the GitHub release is created regardless of this step; this failure keeps the bun mirror problem visible instead of silent."
+            exit 1
+          fi
+          printf 'BUN_VERIFY_DIR=%s\nPM_PATH=%s/.agents/pm\nPM_GLOBAL_PATH=%s/.pm-global\nBUN_INSTALL_CACHE_DIR=%s\n' \
+            "$verify_dir" "$verify_dir" "$verify_dir" "$BUN_INSTALL_CACHE_DIR" >> "$GITHUB_ENV"
+      - name: Checkout trusted Bun verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: unbraind/pm-ops
+          ref: ${{ job.workflow_sha }}
+          path: .pm-ops-release-tools
+          persist-credentials: false
       - name: Use an npm that supports trusted publishing
-        if: inputs.bunx-script != '' && steps.verify_bun.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -2457,12 +2456,36 @@ jobs:
           fi
           echo "npm $active can exchange an OIDC token for a registry credential."
       - name: Verify job-local npm version
-        if: inputs.bunx-script != '' && steps.verify_bun.outcome == 'success'
         shell: bash
         run: test "$(npm --version)" = "11.21.0"
 
+      - name: Install trusted Bun verifier dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$GITHUB_WORKSPACE/.pm-ops-release-tools" "$RUNNER_TEMP/pm-ops-release-tools"
+          cd "$RUNNER_TEMP/pm-ops-release-tools"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
+          printf 'BUN_VERIFIER=%s/scripts/verify-bun-install.ts\n' "$PWD" >> "$GITHUB_ENV"
+      - name: Verify installed package with Bun
+        id: verify_installed
+        env:
+          NPM_VERSION: ${{ needs.reconcile.outputs.version }}
+          PKG_NAME: ${{ needs.reconcile.outputs.packageName }}
+          CLI_VERSION: ${{ needs.reconcile.outputs.cliVersion }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BUN_VERIFY_DIR"
+          if [[ ! "$CLI_VERSION" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] \
+            || ! bun add --dev --ignore-scripts --exact "@unbrained/pm-cli@$CLI_VERSION"; then
+            echo "::error title=bun-install::Could not install the pinned PM CLI for Bun verification."
+            exit 1
+          fi
+          node "$BUN_VERIFIER" "$PKG_NAME" "$NPM_VERSION"
+
       - name: Run optional caller bunx acceptance
-        if: inputs.bunx-script != '' && steps.verify_bun.outcome == 'success'
+        if: inputs.bunx-script != '' && steps.verify_installed.outcome == 'success'
         env:
           BUNX_SCRIPT: ${{ inputs.bunx-script }}
           NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
@@ -2477,10 +2500,3 @@ jobs:
           cd "$project"
           npm ci --ignore-scripts
           npm run "$BUNX_SCRIPT"
-      - name: Fail the job on bun verification failure
-        if: "!cancelled() && steps.verify_bun.outcome == 'failure'"
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "::error::bun install verification failed (see the step log above); the npm publish, the tag push and the GitHub release were not affected. Failing the job so the bun mirror problem is not silent."
-          exit 1
