@@ -1,11 +1,57 @@
 # Changelog
 
-## Unreleased
+## 2026.12.12 - 2026-12-12
 
 ### Fixed
 
 - Restore gated GitHub issue sync under the tracker lifecycle policy ([ops-issue-sync-policy-328](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-issue-sync-policy-328.toon))
+- Track redirect failure and exec shell effects in release notes hooks ([ops-s4mq](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-s4mq.toon))
+- Classify npm bootstrap glob words and preserve cloned source spans ([ops-ytio](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-ytio.toon))
+- Require explicit daily release continuation action allowlists ([ops-release-action-allowlists](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-action-allowlists.toon))
+- Release-hook shell subset follow-ups ([ops-followup-386](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-followup-386.toon))
+- npm option table follow-ups ([ops-followup-383](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-followup-383.toon))
+- Model acquisition options from the pinned npm argv parser ([ops-npm-argv-contract](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-npm-argv-contract.toon))
+- Retire unpublished release candidates with or without auto-merge ([ops-retire-unpublished-auto-merge](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-retire-unpublished-auto-merge.toon))
+- Harden release continuation checks: null thread entries, legacy retirement body on close, fixture URL and repository binding ([ops-github-db3225403a4b-364](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-364.toon))
+- Harden release-hook audit edge cases and test controls ([ops-release-hook-minor-followup](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-hook-minor-followup.toon))
+- Root dev graph still resolves advisory-affected glob and minimatch versions (unaudited) ([ops-github-db3225403a4b-356](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-356.toon))
+- Unblock private release-runtime audit for GHSA-qxr8-q827-836c ([ops-github-db3225403a4b-350](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-350.toon))
+- Daily Release: resume initial candidate PR creation after the branch was pushed ([ops-github-db3225403a4b-343](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-343.toon))
+- Changelog wrapper rejects a CRLF-only checkout after rendering ([ops-github-db3225403a4b-338](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-338.toon))
+- Release reconciliation reports a CLEAN PR as settling after a forbidden squash request ([ops-github-db3225403a4b-337](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-337.toon))
+- Distinguish npm OIDC exchange 404 from public package lookup in both release preflights ([ops-github-db3225403a4b-336](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-336.toon))
+- A merged release PR is retired unpublished when main moves before the next scheduled run, and the run ends green (pm-changelog v2026.11.27 never shipped) ([ops-github-db3225403a4b-334](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-334.toon))
+- Gated issue sync has failed for 30 days: the tracker's workflow policy refuses every import (repro_steps, expected_result, resolution) ([ops-github-db3225403a4b-329](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-329.toon))
+- Journal each npm publish retry before dispatch ([ops-publication-attempts-321](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-publication-attempts-321.toon))
+- Daily Release: a candidate refresh interrupted between the force-push and the receipt update blocks the release, and retire-unpublished cannot clear it ([ops-github-db3225403a4b-320](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-320.toon))
+- Resume interrupted unpublished release retirement ([ops-retirement-retry-314](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-retirement-retry-314.toon))
+- Classify npm argv in the bootstrap contract with one option table instead of piecemeal token checks ([ops-github-db3225403a4b-263](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-263.toon))
 - Verify Bun-installed libraries without requiring PM extension activation ([ops-github-db3225403a4b-304](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-304.toon))
+
+### Closed
+
+- Closed: Changelog date verifier export: adopt the vendored same-day probe and control-heading shape checks ([ops-github-db3225403a4b-425](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-425.toon))
+- Closed: Changelog date verifier: fail closed on unknown launchers, trust dist/cli.js only in pm-changelog, linear workflow selector ([ops-github-db3225403a4b-418](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-418.toon))
+- Closed: Export the changelog date verifier so consumers stop carrying copies that refuse the pinned --date-fallback day (16 repositories) ([ops-github-db3225403a4b-415](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-415.toon))
+- Closed: Release planner refuses custom changelog renderers that end with --dependency-updates ([ops-github-db3225403a4b-412](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-412.toon))
+- Closed: Caller contract still refuses 19 deployed release callers: accept the bare main-only guard on legacy pins (follow-up to \#395) ([ops-github-db3225403a4b-409](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-409.toon))
+- Closed: Release caller contract refuses callers the pinned workflow still runs, blocking pm-ops \>= 2026.12.4 toolchain bumps ([ops-github-db3225403a4b-395](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-395.toon))
+- Closed: Operator retirement refuses a candidate whose recorded publish attempts all failed before npm accepted the tarball ([ops-github-db3225403a4b-302](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-302.toon))
+- Closed: Resumed daily release commits a changelog heading the tagged release no longer generates (changelog:check red on main) ([ops-github-db3225403a4b-292](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-292.toon))
+- Closed: Daily release resumes an untagged version that npm already holds (hand-published first versions never release) ([ops-github-db3225403a4b-290](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-290.toon))
+- Closed: Daily release: restart read-only prepare at the new main head instead of losing the day when a PR merges during preparation ([ops-github-db3225403a4b-286](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-286.toon))
+- Closed: Parallel Deep jobs fail while replacing the global npm CLI ([ops-github-db3225403a4b-284](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-284.toon))
+- Closed: Release provenance uses preparation workflow pin as publishing signer, rejecting resumed local publication ([ops-github-db3225403a4b-270](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-270.toon))
+- Closed: Release preparation refuses every run when a review bot appends a summary after the candidate receipt in a bot PR body ('Malformed candidate receipt', pm-ops releases failing since 11-11) ([ops-github-db3225403a4b-269](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-269.toon))
+- Closed: Release step blames workflow approval for every timed-out release PR: the awaiting_approval flag is sticky, so failed CI, BEHIND and DIRTY are misreported ([ops-github-db3225403a4b-268](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-268.toon))
+- Closed: Point the npm homepage at the package's website and link the author ([ops-github-db3225403a4b-209](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-209.toon))
+- Closed: Diagnostic plan input can block indefinitely on a FIFO before resource budgets ([ops-github-db3225403a4b-195](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-195.toon))
+- Closed: Publish-attestation scanner: \[\[ =~ regex \]\] operands and array assignments with quoted parentheses read as unresolved publish paths ([ops-github-db3225403a4b-172](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-172.toon))
+- Closed: Publish-attestation scanner: a multi-line quoted string inside a command substitution is misread as an unprovable executable expansion ([ops-github-db3225403a4b-170](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-170.toon))
+- Closed: Canonical publish-attestation auditor misses publishes routed through aliases, forwarding functions and xargs ([ops-github-db3225403a4b-149](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-149.toon))
+- Closed: prepare-merge-driver template mutates .git/config during npm pack ([ops-github-db3225403a4b-148](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-148.toon))
+- Closed: prepare-merge-driver probe: lstatSync only suppresses ENOENT, so an unreadable or looping ancestor node_modules crashes the prepare hook with a raw fs error ([ops-github-db3225403a4b-135](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-135.toon))
+- Closed: Docstring and duplication gates silently skip .tsx sources (walker filters .ts; jscpd runs --format typescript only) ([ops-github-db3225403a4b-128](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-128.toon))
 
 ### Dependencies
 
