@@ -1,6 +1,5 @@
 /** Check custom release renderer option boundaries against PM Changelog. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +7,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { cliTestSurface } from "pm-changelog/cli";
 import { includeEmptyCustomHook } from "../release-changelog-options.ts";
+import { spawnSync } from "../subprocess.ts";
 
 const changelogManifest = createRequire(import.meta.url)("pm-changelog/package.json") as { scripts: Record<string, string> };
 const scripts = new Map(Object.entries(changelogManifest.scripts));

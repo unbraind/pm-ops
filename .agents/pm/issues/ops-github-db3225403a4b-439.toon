@@ -6,23 +6,27 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#439","github_author:unbraind"
 created_at: "2026-12-12T09:56:31Z"
-updated_at: "2026-12-12T19:17:19.520Z"
+updated_at: "2026-12-12T19:36:16.411Z"
 author: pm-github
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   ops-renderer-check-links,related,"2026-12-12T18:57:49.542Z",codex-agent,"cli:update:dep",detected
   ops-xxu9,related,"2026-12-12T19:14:28.515Z",codex-agent,"cli:update:dep",detected
-comments[3]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-12T18:55:39.724Z",codex-agent,"Reproduced on current PM Ops main using the scripts from PM Changelog main c9ccc4461c538472f6f405340fe487e7bffd8c07. The full hook returns unchanged. The check hook reaches changelog:full through npm forwarding and refuses the declared boolean --check-links as an ambiguous operand. PM Changelog is a dev dependency of PM Ops, so the repair will keep production parsing self-contained and use an installed-CLI contract test to catch new or missing switches."
   "2026-12-12T18:58:57.164Z",codex-agent,"Disposable behavioral proof: restoring the original switch table makes the real PM Changelog and Bun check hooks fail on --check-links and the CLI contract reject 24 declared switches. Overall exit 1 with 27 failed tests. Removing --dependency-updates alone fails the real full-hook fixture. Removing --summary alone fails the contract outside the fixture. Bypassing the ambiguity guard fails all four refusal rows. Restoring the fix passes 44 of 44."
   "2026-12-12T19:17:14.347Z",codex-agent,"Local verification passed 688 targeted tests across nine files, including 62 workflow tests with npm 11.21.0 and the linked 44-test regression. Scoped c8 for release-changelog-options.ts measured statements 99.69%, branches 99.52%, functions 99.18%, and lines 99.69%. Typecheck, test typecheck, lint, docstrings, and clean-profile strict tracker health passed. The full PM Changelog main manifest planned successfully, and real npm and Bun forwarding each preserved --check-links and one --include-empty. The existing misleading preparation notice is tracked separately in ops-xxu9. Exact package-wide coverage and release gates are supplied by CI."
-files[5]{path,scope}:
+  "2026-12-12T19:35:12.041Z",codex-agent,Exact-head CI at 6927527 found one failure in the subprocess inventory. The release-renderer-switches fixture used the raw Node capture import instead of the repository bounded adapter. Correcting the fixture and rerunning the inventory and linked regressions.
+  "2026-12-12T19:36:12.376Z",codex-agent,"The subprocess inventory fails locally on the original raw capture import, matching the first CI head. The existing bounded subprocess adapter fixes it without changing planner behavior. Both linked suites passed. With Node 22.18.0 and npm 11.21.0, the renderer and subprocess suites passed 53 of 53, and source and test typechecks and lint passed."
+files[6]{path,scope}:
   dist/release-changelog-options.d.ts.map,project
   dist/release-changelog-options.js,project
   dist/release-changelog-options.js.map,project
   release-changelog-options.ts,project
   test/release-renderer-switches.test.ts,project
-tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  test/subprocess.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/release-renderer-switches.test.ts,project,codex-agent,"2026-12-12T18:59:05.513Z",local_mutation,fix/renderer-boolean-switches-439
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/subprocess.test.ts,project,codex-agent,"2026-12-12T19:36:03.585Z",local_mutation,fix/renderer-boolean-switches-439
 docs[1]{path,scope}:
   docs/reusable-release.md,project
 github_close_reason: ""
