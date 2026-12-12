@@ -1,0 +1,14 @@
+id: ops-xxu9
+title: Report duplicate --include-empty removal accurately in release preparation notices
+description: The preparation notice says it adds --include-empty whenever a custom hook changes. The planned manifest can instead remove a redundant copy from the forwarding script.
+type: Issue
+status: open
+priority: 2
+tags[2]: "area:release",follow-up
+created_at: "2026-12-12T19:14:26.013Z"
+updated_at: "2026-12-12T19:14:26.013Z"
+author: codex-agent
+repro_steps: "Configure changelog:full to end with --include-empty and changelog:check as npm run changelog:full -- --check --include-empty. Run scripts/prepare-release-changelog.ts with these hooks configured."
+expected_result: The preparation notice describes the removal of the redundant forwarded flag.
+actual_result: "The notice claims that --include-empty was added to changelog:check, while the saved check hook loses its duplicate and the full hook retains the flag."
+body: ""

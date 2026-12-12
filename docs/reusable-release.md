@@ -31,6 +31,8 @@ Before this fix, release defaults used Node 22.18.0 (bundled npm 10.9.3); caller
 
 `release.yml` delegates to the shared workflow and has no install commands of its own. There are no other npm install commands in the workflow/script corpus. Consumer acceptance subprocesses inherit CI's pinned npm; explicit old-npm refusal controls remain deliberate negative tests. Bun installs continue using Bun.
 
+Custom changelog renderers can use PM Changelog's declared switches without an operand, including `--dependency-updates` and `--check-links`. The same rules apply to arguments forwarded by npm or Bun. For renderer-specific options with a value, use `--option=value` when a separate operand could be mistaken for `--include-empty` or the `--` separator.
+
 ### Not supported (refused by design)
 
 The pinned fleet contains 142 release hooks and 144 reachable script bodies across 39 manifests. Package hooks use direct generators, Node scripts, npm forwarding, and Just recipes, with literal option positions and quoted, inline, and separate operands. The Git bookkeeping posthook uses grouped conditionals, stdout and descriptor redirections, and `&&` and `||`. Pinned workflow bodies also use loops with `break` and `continue`, `case` arms, top-level here-documents, here-strings, pipelines, `exit`, scalar assignments, command substitutions, and quoted `GITHUB_ENV` writes and reads.
