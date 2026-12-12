@@ -1251,7 +1251,7 @@ test("prepend date preparation follows Bun forwards and preserves the caller che
     "bun run prepend -- --title 'Release preview'",
     "bun run prepend -- --pm-arg --date-from-version",
     "printf 'Generating changelog\\n' && node scripts/changelog.js",
-    "node scripts/changelog.js --release-version-from-package --date-from-version",
+    "node -- scripts/changelog.js --release-version-from-package --date-from-version",
   ]) {
     assert.deepEqual(prepare({ changelog }), { ...expected, changelog });
   }
