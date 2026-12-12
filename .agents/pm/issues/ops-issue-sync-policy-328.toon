@@ -3,14 +3,18 @@ title: Restore gated GitHub issue sync under the tracker lifecycle policy
 description: The scheduled GitHub issue sync refuses a closed Issue mirror during atomic apply with the pinned importer and host.
 type: Issue
 pm_format_version: 2
-status: in_progress
+status: closed
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#328"
 created_at: "2026-12-11T23:59:01.643Z"
-updated_at: "2026-12-12T03:11:22.635Z"
+updated_at: "2026-12-12T03:28:56.603Z"
+closed_at: "2026-12-12T03:28:56.576Z"
+completed_at: "2026-12-12T03:28:56.576Z"
 author: codex-sol
-repro_steps: "Run the gated atomic import with pm-github 2026.11.30, pm CLI 2026.12.11, and the pm-ops policy."
+repro_steps: "Dispatch pm-ops Sync GitHub issues into pm on main before #435/#436: the gated import refused label refreshes as update under the lifecycle policy, then npm run changelog:check failed after importing 35 mirrors. After both merged: dispatched run 48924820376 at 06cdae5 succeeded and opened tracker-only sync PR #332."
+resolution: Implemented and merged in #436 (06cdae5).
 expected_result: "GitHub mirrors import successfully, and direct Issue closures still require reproduction steps, expected behavior, and a resolution."
+actual_result: "Merged in #436 as 06cdae5; checks successful at head ab89c3b: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[18]{created_at,author,text}:
   "2026-12-11T23:59:05.669Z",codex-sol,"Origin main is 01def36. The separate historical defect is tracked by ops-github-db3225403a4b-329. Reproduce the current alert against the actual pinned importer and host, then verify both mirrored state and native enforcement."
   "2026-12-12T00:02:04.049Z",codex-sol,"Reproduced with the published pm-github 2026.11.30 importer and pm CLI 2026.12.11 in an initialized scratch tracker. A fresh closed mirror succeeds through finalize (history import). Refreshing that closed mirror after a label change previews successfully, then apply fails in the native update row, before finalize. The workspace audit records operation update and the exact missing fields from the scheduled run. The host exposes exact positive tag and operation selectors, with no exclusion, actor, or source selector for require_fields."
@@ -78,4 +82,5 @@ tests[4]:
 docs[2]{path,scope}:
   docs/issue-sync-policy.md,project
   README.md,project
+close_reason: "Delivered by #436 \"Keep GitHub issue sync tracker-only under the changelog policy\" (merged as 06cdae5). Checks successful at the PR head ab89c3b: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 body: ""
