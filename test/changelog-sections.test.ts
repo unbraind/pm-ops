@@ -647,8 +647,74 @@ test("release workflow uses the same npm policy for generation, drift checking a
   const workflow = readFileSync(resolve(".github/workflows/daily-release.yml"), "utf8");
   const step = workflow.slice(workflow.indexOf("- name: Generate changelog"), workflow.indexOf("- name: Run release checks"));
   assert.match(step, /verify_lifecycle\s+npm run "\$CHANGELOG_SCRIPT"$/m);
-  assert.match(step, /verify_lifecycle\s+npm run "\$CHANGELOG_CHECK_SCRIPT"$/m);
+  assert.match(step, /verify_lifecycle\s+npm run "\$CHANGELOG_CHECK_SCRIPT" -- --check-pending$/m);
   assert.match(step, /verify_lifecycle\s+npm run --silent "\$NOTES_SCRIPT" > [^\n]+\n\s+verify_lifecycle/);
+});
+
+test("publication refuses stale prepared notes that ordinary issue sync accepts", async t => {
+  const version = "2026.10.24";
+  const shipped = "Current prepared release note";
+  const { root, env } = tracker("publication-pending-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  releaseTags(root, env);
+  const cli = createRequire(import.meta.url).resolve("pm-changelog/cli");
+  /** Run the configured hook arguments with the pinned CLI in the fixture. */
+  const nativeScript = (hook: string) => [process.execPath, cli, ...args(hook)]
+    .map(argument => quoteFixtureArgument(argument.split(sep).join("/"))).join(" ");
+  const direct = nativeScript("changelog:check");
+  const manifest = join(root, "package.json");
+  const changelog = join(root, "CHANGELOG.md");
+  const generation = changelogStepScript();
+  const workflowCheck = generation.match(/^\s*(npm run "\$CHANGELOG_CHECK_SCRIPT"[^\n]*)$/m)?.[1];
+  assert.ok(workflowCheck, "the workflow must run the selected verification hook");
+  const options = { cwd: root, env: releaseStepEnv(root, env), encoding: "utf8" } as const;
+  /** Keep lifecycle output separate from the native check report. */
+  const npm = (hook: string, ...argv: string[]) => spawnSync(process.execPath, [...npmRunArgs(hook, "--silent"), ...argv], options);
+  /** Exercise the real prepublish chain with only the ordinary check as its preceding gate. */
+  const writeScripts = (check: string) => writeFileSync(manifest, JSON.stringify({ name: "sample-changelog", version, scripts: {
+    "changelog:full": nativeScript("changelog:full"), "changelog:check": check,
+    "release:check": "npm run changelog:check", prepublishOnly: scripts.prepublishOnly,
+  } }));
+  writeScripts(direct);
+  execFileSync(process.execPath, [pm, "create", "task", shipped, "--status", "closed",
+    "--close-reason", "Fixture complete", "--completed-at", "2026-10-24T09:00:00Z"], { cwd: root, env });
+  const generated = npm("changelog:full");
+  assert.equal(generated.status, 0, generated.stderr);
+  const fresh = readFileSync(changelog, "utf8");
+  assert.ok(committedReleaseNotes(fresh, version).includes(shipped));
+  const stale = fresh.replace(shipped, "Stale prepared release note");
+  writeFileSync(changelog, stale);
+
+  const sync = npm("changelog:check", "--", "--json");
+  assert.equal(sync.status, 0, sync.stderr);
+  assert.equal(JSON.parse(sync.stdout).classification, "pending_only");
+  assert.equal(readFileSync(changelog, "utf8"), stale);
+
+  /** Execute the selected check command from the Daily Release step. */
+  const workflow = () => runBashFixture(workflowCheck, options);
+  const cases = [
+    { name: "Daily Release checks the direct hook", check: direct, run: workflow },
+    { name: "Daily Release checks the delegating hook", check: "npm run changelog:full -- --check", run: workflow },
+    { name: "npm prepublishOnly requires current pending notes", check: direct, run: () => npm("prepublishOnly") },
+  ];
+  if (spawnSync("bun", ["--version"], options).status === 0) {
+    cases.push({ name: "Bun prepublishOnly requires current pending notes", check: direct,
+      run: () => spawnSync("bun", ["run", "prepublishOnly"], options) });
+  }
+  for (const { name, check, run } of cases) {
+    await t.test(name, () => {
+      writeScripts(check);
+      writeFileSync(changelog, stale);
+      const rejected = run();
+      assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
+      assert.match(rejected.stderr, /Changelog is out of date/);
+      assert.equal(readFileSync(changelog, "utf8"), stale);
+      writeFileSync(changelog, fresh);
+      const accepted = run();
+      assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+      assert.equal(readFileSync(changelog, "utf8"), fresh);
+    });
+  }
 });
 
 test("dependency-only release windows support forwarded generators and custom notes hooks", () => {
