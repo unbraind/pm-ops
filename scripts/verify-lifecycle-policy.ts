@@ -27,12 +27,13 @@ import { isMainInvocation } from "./main-invocation.ts";
 
 export * from "../lifecycle-policy.ts";
 
-/** Native lifecycle writes that can introduce or change closed-item evidence. */
-const LOCAL_LIFECYCLE_OPERATIONS = ["create", "update", "close", "restore", "normalize"] as const;
+/** Native operations that enforce evidence when an item enters or is restored to closed. */
+const LOCAL_LIFECYCLE_OPERATIONS = ["create", "close", "restore", "normalize"] as const;
 
 /**
- * The pm-ops tracker scopes two fleet rules to local lifecycle writes. GitHub
- * issue finalization is evaluated as `import` by the pinned SDK.
+ * GitHub refreshes labels on closed mirrors through `update` and finalizes
+ * their state through `import`. Native updates that close an item route to
+ * `close`, where both evidence rules still apply.
  */
 export const TRACKER_LIFECYCLE_POLICY: CanonicalLifecyclePolicy = {
   ...CANONICAL_FLEET_LIFECYCLE_POLICY,

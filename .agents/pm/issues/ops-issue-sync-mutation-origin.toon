@@ -1,0 +1,14 @@
+id: ops-issue-sync-mutation-origin
+title: Restore evidence checks on edits after GitHub sync exposes a separate policy operation
+description: Track importer-owned refreshes separately from ordinary updates so the tracker can guard closed-item evidence during ordinary edits.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-github#392"
+created_at: "2026-12-12T00:04:32.715Z"
+updated_at: "2026-12-12T00:04:32.715Z"
+author: codex-sol
+parent: ops-issue-sync-policy-328
+repro_steps: "Apply a gated closed GitHub mirror, relabel the source, then apply again under a require_fields policy scoped to update."
+expected_result: GitHub refreshes use a separate policy operation and local evidence-removing updates are still refused.
+body: ""

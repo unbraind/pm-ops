@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decode } from "@toon-format/toon";
-import { commitItemMutations, previewItemMutations, type BulkItemMutation } from "@unbrained/pm-cli/sdk";
+import { parseImportOptions, runImport, type GhIssue } from "pm-github";
 
 import {
   CANONICAL_FLEET_LIFECYCLE_POLICY,
@@ -385,50 +385,77 @@ test("schema policies reports the same operation selectors in TOON and JSON", ()
   ]);
 });
 
-/** Initialize a non-git tracker with the installed repository policy. */
+/** Initialize a scratch tracker with the installed repository policy. */
 function initIssueSyncTracker(cwd: string): string {
   pmOk(cwd, ["init", "--yes", "--prefix", "ops-"]);
   copyFileSync(join(repoRoot, POLICIES_PATH), join(cwd, POLICIES_PATH));
   return join(cwd, TRACKER_PATH);
 }
 
-test("the pinned SDK previews and applies a closed GitHub mirror without invented evidence", async (t) => {
+test("gated issue sync refreshes the labels of an already closed GitHub mirror", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "lifecycle-policy-sync-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = spawnSync("git", ["init", "-q", "-b", "main"], { cwd, encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
   const pmRoot = initIssueSyncTracker(cwd);
-  const id = "ops-github-fixture-1";
-  const closedAt = "2026-10-01T08:30:00.000Z";
-  const mutations: readonly BulkItemMutation[] = [
-    { op: "create", id, options: { type: "Issue", title: "Mirrored issue", status: "open" } },
-    { op: "update", id, options: { description: "Original issue description" } },
-    { op: "finalize", id, set: { status: "closed", closed_at: closedAt, completed_at: closedAt } },
-  ];
-  const transaction = { pmRoot, transactionId: "github-import-policy-fixture", author: "pm-github", mutations };
-  const preview = await previewItemMutations(transaction);
-  assert.equal(preview.validated, true);
-  const projected = preview.records.at(-1)?.item;
-  assert.equal(projected?.status, "closed");
-  assert.equal(projected.closed_at, closedAt);
-  assert.equal(pm(cwd, ["get", id]).status, 3);
+  const repo = "unbraind/pm-ops";
+  // Public REST snapshot of pm-ops#128, projected to the fields used here.
+  const source: GhIssue = {
+    number: 128,
+    title: "Docstring and duplication gates silently skip .tsx sources (walker filters .ts; jscpd runs --format typescript only)",
+    state: "closed",
+    state_reason: "completed",
+    created_at: "2026-09-27T10:37:24Z",
+    updated_at: "2026-10-04T18:14:50Z",
+    closed_at: "2026-10-04T18:14:50Z",
+    html_url: "https://github.com/unbraind/pm-ops/issues/128",
+    assignee: null,
+    milestone: null,
+    body: null,
+    labels: [],
+  };
+  const flags = { state: "all", atomic: true, gate: true, "with-comments": true };
+  const sync = async (issue: GhIssue) => {
+    const recordedGithub = {
+      resolveToken: () => undefined,
+      fetchIssues: async () => [issue],
+      fetchIssueTimeline: async () => [],
+      fetchIssueComments: async () => [],
+    };
+    const preview = await runImport(repo, pmRoot, parseImportOptions({ ...flags, "dry-run": true }), recordedGithub);
+    assert.ok("source_snapshot" in preview && preview.source_snapshot);
+    assert.match(preview.source_snapshot, /^[a-f0-9]{64}$/);
+    const apply = await runImport(
+      repo, pmRoot, parseImportOptions({ ...flags, "expect-source": preview.source_snapshot }), recordedGithub,
+    );
+    assert.ok("imported" in apply && "updated" in apply);
+    return { imported: apply.imported, updated: apply.updated };
+  };
 
-  const apply = { ...transaction, createCompensation: "delete" } as const;
-  const committed = await commitItemMutations(apply);
-  assert.equal(committed.status, "committed");
+  assert.deepEqual(await sync(source), { imported: 1, updated: 0 });
+  const { items } = pmJson<{ items: { id: string }[] }>(cwd, ["list", "--status", "closed"]);
+  assert.equal(items.length, 1);
+  const [{ id }] = items;
+  const historyPath = join(pmRoot, "history", `${id}.jsonl`);
+  assert.match(readFileSync(historyPath, "utf8"), /"op":"import"/);
+
+  const relabeled = { ...source, updated_at: "2026-10-05T08:30:00Z", labels: [{ name: "coverage" }] };
+  assert.deepEqual(await sync(relabeled), { imported: 0, updated: 1 });
   const { item } = pmJson<{ item: Record<string, unknown> }>(cwd, ["get", id]);
-  assert.equal(item.status, projected.status);
-  assert.equal(item.closed_at, projected.closed_at);
-  assert.equal(item.completed_at, closedAt);
+  assert.equal(item.status, "closed");
+  assert.equal(item.closed_at, source.closed_at);
+  assert.equal(item.completed_at, source.closed_at);
+  assert.equal(item.github_state_reason, source.state_reason);
+  assert.deepEqual(item.tags, ["coverage", "gh:unbraind/pm-ops#128"]);
   for (const field of ["repro_steps", "expected_result", "resolution"]) {
     assert.equal(item[field], undefined, field);
   }
-  const historyPath = join(pmRoot, "history", `${id}.jsonl`);
   const history = readFileSync(historyPath, "utf8");
-  assert.match(history, /"op":"import"/);
-  await commitItemMutations(apply);
+  assert.deepEqual(await sync(relabeled), { imported: 0, updated: 0 });
   assert.equal(readFileSync(historyPath, "utf8"), history);
 });
 
-test("manual closed creation, closure and removal of evidence still enforce both rules", (t) => {
+test("native closed creation and closure still require all three Issue evidence fields", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "lifecycle-policy-manual-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   initIssueSyncTracker(cwd);
@@ -440,15 +467,17 @@ test("manual closed creation, closure and removal of evidence still enforce both
 
   const { id } = pmJson<{ id: string }>(cwd, create);
   const close = ["close", id, "--reason", "done", ...author];
-  const refusedClose = pm(cwd, close);
-  assert.equal(refusedClose.status, 4, refusedClose.stderr);
-  assert.match(refusedClose.stderr, /completeness-issue.*fleet-closed-resolution/);
+  const updateToClosed = ["update", id, "--status", "closed", "--close-reason", "done", ...author];
+  for (const command of [close, updateToClosed]) {
+    const refused = pm(cwd, command);
+    assert.equal(refused.status, 4, refused.stderr);
+    assert.match(refused.stderr, /Workflow policy refused close: completeness-issue.*fleet-closed-resolution/);
+    assert.match(refused.stderr, /Missing: repro_steps, expected_result, resolution/);
+  }
+  const { item } = pmJson<{ item: { status: string } }>(cwd, ["get", id]);
+  assert.equal(item.status, "open");
   pmOk(cwd, ["update", id, "--repro-steps", "Reproduce the defect", "--expected-result", "Expected behavior", ...author]);
   pmOk(cwd, [...close, "--resolution", "Fixed and tested"]);
-
-  const refusedUpdate = pm(cwd, ["update", id, "--unset", "repro_steps,expected_result,resolution", ...author]);
-  assert.equal(refusedUpdate.status, 4, refusedUpdate.stderr);
-  assert.match(refusedUpdate.stderr, /completeness-issue.*fleet-closed-resolution/);
 });
 test("adoption scoping fails governed work and reports pre-adoption work as backlog", () => {
   const violations = [
