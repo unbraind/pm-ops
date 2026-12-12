@@ -1,20 +1,25 @@
 # GitHub issue sync policy
 
-The scheduled sync mirrors GitHub issue state through the pinned importer. The
-atomic transaction creates or updates the local item, then finalizes the remote
-status and timestamps in an SDK mutation recorded as `import`. A closed GitHub
-issue may lack structured reproduction steps, expected behavior, or a resolution.
+The scheduled sync uses the pinned pm-github importer with `--atomic --gate`.
+The importer creates or edits the tracker item, then finalizes the source status
+and timestamps through the SDK operation recorded as `import`. A label refresh
+on an existing closed mirror runs through `update` before finalization. Changing
+tags triggers the host's required-field checks, and GitHub can close an issue
+without providing structured reproduction steps, expected behavior, or a
+resolution.
 
-In the pm-ops tracker, `completeness-issue` and `fleet-closed-resolution` apply to
-the `create`, `update`, `close`, `restore`, and `normalize` operations. Both
-rules still refuse incomplete local closures and writes that remove required
-evidence from a closed item. The operation determines the scope even when a
-local write uses a GitHub tag or the importer author name. Run the sync with
-`--atomic --gate` so the SDK can finalize mirrored state as `import`.
+The pm-ops tracker scopes `completeness-issue` and `fleet-closed-resolution` to
+`create`, `close`, `restore`, and `normalize`. A native `pm close` or
+`pm update --status closed` still requires all three fields for an Issue.
+The host routes the latter command through `close`. The two rules permit edits
+to an already closed item through `update`, including edits to evidence fields.
+[pm-github#392](https://github.com/unbraind/pm-github/issues/392) tracks giving
+mirror refreshes a separate policy operation so the tracker can guard ordinary
+updates again.
 
 `pm schema policies` reports the selectors in JSON and TOON.
 `npm run verify:lifecycle-policy` and `bun run verify:lifecycle-policy` check the
-same installed declaration. The SDK checks operation-scoped rules at mutation
-time. The standalone completeness check audits rules that depend only on stored
-state. The published fleet policy still supplies the default rules for other
-trackers.
+installed declaration against the pm-ops tracker contract. The SDK checks
+operation-scoped rules at mutation time. The standalone completeness check
+audits rules that depend only on stored state. Other trackers can use the
+published fleet defaults from `pm-ops/lifecycle-policy`.

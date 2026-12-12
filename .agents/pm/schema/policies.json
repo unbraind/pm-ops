@@ -100,7 +100,6 @@
         ],
         "operations": [
           "create",
-          "update",
           "close",
           "restore",
           "normalize"
@@ -162,7 +161,6 @@
         ],
         "operations": [
           "create",
-          "update",
           "close",
           "restore",
           "normalize"
