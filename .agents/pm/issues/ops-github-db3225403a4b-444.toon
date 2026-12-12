@@ -1,0 +1,36 @@
+id: ops-github-db3225403a4b-444
+title: Require current pending notes at the Daily Release publication boundary
+description: "GH issue #444: https://github.com/unbraind/pm-ops/issues/444 · author @unbraind · created 2026-12-12T19:24:15Z · updated 2026-12-12T19:24:15Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#444","github_author:unbraind"
+created_at: "2026-12-12T19:24:15Z"
+updated_at: "2026-12-12T20:46:37.976Z"
+author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-12-12T20:10:59.641Z",codex-agent,"Reproduced on main using the pinned native PM Changelog and a disposable Git tracker. The direct hook, the delegated npm hook and prepublishOnly all exited 0 with pending_only for a stale prepared section. Daily Release now forwards --check-pending to the selected hook at runtime, and prepublishOnly runs the same stricter check after the existing release gate. The planner and issue-sync check retain their standing policies."
+  "2026-12-12T20:20:48.571Z",codex-agent,Independent behavioral reverts in a disposable copy. Reverting only the workflow argv causes the direct and delegating tests to fail because stale notes exit 0. Both lifecycle tests still pass. Reverting only prepublishOnly causes the npm and Bun lifecycle tests to fail because stale notes exit 0. Both workflow tests still pass. The ordinary check reports pending_only and preserves the stale bytes in each run. Default preparation preserves the exact check script from pm-github and pm-brand. An explicit heading override retains the existing pm-brand date rewrite. Package-owned lifecycles in other repositories are tracked in #445 and ops-github-db3225403a4b-445.
+  "2026-12-12T20:26:31.578Z",codex-agent,"The linked PM test passed all 5 focused cases with no skips. npm typecheck, build, build:test and lint passed. The lifecycle-policy check passed against 8 canonical policies. Strict health with a clean global PM profile and required merge drivers passed. The host global profile reports an existing extension version skew. The linked test uses its default schema context after the none context was refused."
+  "2026-12-12T20:46:35.375Z",codex-agent,"Targeted Node tests covered 43 referenced and identity/privacy files. Final tally across the initial and repair batches is 2950 distinct passes and 2 skips. Four bootstrap suites required npm 11.21.0, matching CI. The section-gate assertion now requires both release:check and the strict final changelog check. Reverting only prepublishOnly also fails that assertion. The five rerun files passed 684 of 684. Build, typecheck, lint and the 0 percent duplication gate passed. The ordinary and strict changelog checks passed after regeneration, and all 88 required release sections passed inventory. CI will verify the PR head within the 30-minute post-push window."
+files[4]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  package.json,project
+  test/changelog-sections.test.ts,project
+  test/verify-release-changelog-sections.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "node --test --test-concurrency=2 --test-name-pattern=\"publication refuses stale\" test/changelog-sections.test.ts",project,600,codex-agent,"2026-12-12T20:14:19.501Z",local_mutation,fix/publication-pending-gate-444
+docs[2]{path,scope}:
+  docs/reusable-release.md,project
+  README.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-12T19:24:15Z"
+github_link_only: false
+github_number: 444
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-12T19:24:15Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/444"
+body: "Daily Release defaults its `changelog-check-script` input to `changelog:check`. The current pm-changelog contract gives its native `--check` a successful `pending_only` result for drift within an untagged prepared section. That is appropriate for tracker-only issue sync. Publication check hooks need to opt into `--check-pending`.\n\nI reproduced the difference with the exact `changelog:check` arguments and `pm-changelog@2026.12.11` pin from [PM Ops main](https://github.com/unbraind/pm-ops/blob/8c79699c9821ed27e4ff795f98676d1a6c4798d6/package.json). In a disposable Git repository I prepared a versioned section for the untagged package version, then replaced the body of a delivered item. The checked-in arguments exited 0 with `classification: pending_only`. Adding `--check-pending` exited 1 on the same bytes. This exercised the check hook only. No release or publication ran.\n\n- [PM Ops reusable workflow](https://github.com/unbraind/pm-ops/blob/8c79699c9821ed27e4ff795f98676d1a6c4798d6/.github/workflows/daily-release.yml) defaults to the sync-facing hook. Its own npm `prepublishOnly` chain also reaches the loose check. The separate section inventory verifies that version sections exist and are nonempty.\n- [PM Changelog's own manifest](https://github.com/unbraind/pm-changelog/blob/c9ccc4461c538472f6f405340fe487e7bffd8c07/package.json) has the same wiring. Its reusable caller leaves the check input at the default and its npm prepublish chain reaches bare `--check`.\n- [PM Presets #288](https://github.com/unbraind/pm-presets/issues/288) covers the PM Presets caller and regression tests.\n\nRequire a strict pending-note validation in publication callers and the corresponding npm lifecycle gates. Keep ordinary issue sync able to accept pending-only drift without rewriting published notes. Cover a stale prepared body and a refreshed control through the selected hooks."

@@ -64,7 +64,7 @@ on:
         required: false
         default: changelog:full
       changelog-check-script:
-        description: pm-changelog verification npm script
+        description: pm-changelog verification npm script that receives --check-pending during preparation
         type: string
         required: false
         default: changelog:check
@@ -826,7 +826,7 @@ jobs:
             verify_lifecycle
             npm run "$CHANGELOG_SCRIPT"
             verify_lifecycle
-            npm run "$CHANGELOG_CHECK_SCRIPT"
+            npm run "$CHANGELOG_CHECK_SCRIPT" -- --check-pending
             verify_lifecycle
             npm run --silent "$NOTES_SCRIPT" > "$RUNNER_TEMP/RELEASE_NOTES.md"
             verify_lifecycle
