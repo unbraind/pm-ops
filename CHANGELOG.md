@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Closed
+
+- Closed: Daily gated issue sync is failing ([ops-github-db3225403a4b-328](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-328.toon))
+
 ## 2026.12.12 - 2026-12-12
 
 ### Fixed
