@@ -6,8 +6,24 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#440","github_author:unbraind"
 created_at: "2026-12-12T10:01:33Z"
-updated_at: "2026-12-12T15:42:32.263Z"
+updated_at: "2026-12-12T22:57:29.329Z"
 author: pm-github
+comments[8]{created_at,author,text}:
+  "2026-12-12T21:56:23.847Z",codex-agent,"Reproduced with the planner on copies of the pm-starter and pm-todos release manifests for version 2026.12.11. The prepend hook kept --date-from-version while the full, check and notes hooks used --date-fallback 2026-12-12. I will add the prepend entry point to date preparation and exercise its heading with npm and Bun."
+  "2026-12-12T22:00:27.775Z",codex-agent,"Planner reuse keeps date edits in the release-hook argument graph. The prepend root receives the same pin and same-day restore. Empty-section handling keeps the configured roots: the check caller loses only its redundant --include-empty. The date verifier already inspects the prepend script's generator policy. No changes were needed to workflow hooks or output formats."
+  "2026-12-12T22:00:32.255Z",codex-agent,"Behavioral revert: replaced only scripts/prepare-release-changelog.ts with the main version. Both new rows failed because the prepend invocation retained --date-from-version (direct npm and Bun forward). Restored the planner and reran the same command: 2 passed, 0 failed. Scratch dry runs using the released pm-starter and pm-todos manifests for 2026.12.11 changed only the prepend date flag, with all four commands ending on 2026-12-12. Consumer workflow pin adoption is tracked in pm-ops issue #448."
+  "2026-12-12T22:16:38.523Z",codex-agent,"Targeted suites passed all 761 tests across eight files. The daily workflow file requires npm 11.21.0; its 62 tests passed after matching CI's npm version. Typecheck, test compilation, lint and the release-date audit passed. The linked test command passed both regression tests. npm and Bun produced byte-identical prepend output with the 2026-12-12 heading from the prepared pm-starter manifest. PR CI runs the quick npm release gate, with full npm and Bun gates configured in post-merge Deep CI."
+  "2026-12-12T22:24:17.088Z",codex-agent,Rebased onto 4bbf14362878395835d4f37f48720cc8e8e71f1e after issue #444 landed in PR #446. The workflow retains its exact --check-pending check-hook line. Additional scratch rendering of the original pm-starter manifest generated 2026-12-11 in prepend mode and 2026-12-12 in full mode. The prepared manifest generated 2026-12-12 in prepend mode with both npm and Bun. The date audit passed on the updated base with eight generator invocations.
+  "2026-12-12T22:51:03.548Z",codex-agent,"Exact-head CI and CodeQL passed for the first PR head. Review identified a compatibility regression, which reproduced with an unrelated printf and node script and with a versioned generator lacking managed date flags. The previous planner rejected both. The new compatibility assertions fail against that revision. The planner now probes the conventional entry point and forwards with the existing command scanner before treating it as a managed date hook."
+  "2026-12-12T22:53:44.807Z",codex-agent,"Compatibility verification passed: 441 hook grammar and renderer tests, six focused changelog integration tests and both linked regressions. Typecheck, lint and test compilation passed. The refreshed pm-starter and pm-todos dry runs still pin all four commands to 2026-12-12 with only the prepend script changing. The compatibility row also preserves option-shaped data and custom launchers."
+  "2026-12-12T22:57:23.628Z",codex-agent,"The custom launcher regression uses Node's explicit -- separator so it exercises the scanner's unrecognized-launcher diagnostic. The optional policy probe leaves that manual command intact. Both linked tests, lint and test compilation passed again."
+files[2]{path,scope}:
+  scripts/prepare-release-changelog.ts,project
+  test/changelog-sections.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "node --test --test-concurrency=2 --test-name-pattern=\"pins the prepend|prepend date preparation\" test/changelog-sections.test.ts",project,codex-agent,"2026-12-12T21:59:35.826Z",local_mutation,fix/prepend-changelog-pinned-date-1212
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-12T10:01:33Z"

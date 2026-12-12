@@ -1173,6 +1173,90 @@ test("prepare pins forwarded options and continuation refuses their stale merge 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("release preparation pins the prepend, full, check and notes headings together", t => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  releaseTags(root, env);
+  const version = "2026.11.16";
+  const day = "2026-11-17";
+  const manifest = join(root, "package.json");
+  const changelog = join(root, "CHANGELOG.md");
+  const hooks = releaseCommands();
+  delete hooks["release:check"];
+  const entry = [process.execPath, resolve("scripts/pm-changelog.ts")].map(file => file.split(sep).join("/"));
+  hooks.changelog = [...entry, ...restoreFixtureDatePolicy(args("changelog"))].map(quoteFixtureArgument).join(" ");
+  writeFileSync(manifest, JSON.stringify({ version, scripts: hooks }));
+  const releaseEnv = isolatedNpmReleaseEnv(root, env, day);
+  /** Prepare the fixture with a delayed or same-day release policy. */
+  const prepare = (headingDate = day) => execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], {
+    cwd: root, env: { ...releaseEnv, RELEASE_HEADING_DATE: headingDate },
+  });
+  /** Run a saved hook through npm and return its stdout. */
+  const run = (hook: string) => execFileSync(process.execPath, npmRunArgs(hook, "--silent"), {
+    cwd: root, env: releaseEnv, encoding: "utf8",
+  });
+
+  prepare();
+  const prepared = readFileSync(manifest, "utf8");
+  const saved = JSON.parse(prepared).scripts as Record<string, string>;
+  const prepend = hooks.changelog.replace("'--date-from-version'", "--date-fallback " + day);
+  assert.equal(saved.changelog, prepend);
+  for (const name of ["changelog:full", "changelog:check", "release:notes"]) {
+    assert.equal(saved[name], hooks[name].replace("'--date-from-version'", "--date-fallback " + day) + " --include-empty");
+  }
+  const heading = "## " + version + " - " + day;
+  run("changelog");
+  assert.ok(readFileSync(changelog, "utf8").split("\n").includes(heading));
+  run("changelog:full");
+  assert.ok(readFileSync(changelog, "utf8").split("\n").includes(heading));
+  run("changelog:check");
+  assert.ok(run("release:notes").split("\n").includes(heading));
+
+  prepare();
+  assert.equal(readFileSync(manifest, "utf8"), prepared);
+  prepare("");
+  assert.equal(JSON.parse(readFileSync(manifest, "utf8")).scripts.changelog,
+    prepend.replace("--date-fallback " + day, "--date-from-version"));
+});
+
+test("prepend date preparation follows Bun forwards and preserves the caller check form", t => {
+  const root = mkdtempSync(join(temporaryRoot, "prepend-hook-date-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const day = "2026-11-17";
+  const manifest = join(root, "package.json");
+  const hooks = {
+    changelog: "bun run prepend -- --date-from-version",
+    prepend: "pm-changelog --release-version-from-package --mode prepend --output CHANGELOG.md",
+    "changelog:full": "npm run replace",
+    "changelog:check": "npm run replace -- --include-empty --check",
+    "release:notes": "npm run replace -- --stdout",
+    replace: "pm-changelog --release-version-from-package --date-from-version --include-empty",
+    preview: "pm-changelog --release-version-from-package --date-from-version --stdout",
+  };
+  const env = isolatedNpmReleaseEnv(root, process.env, day);
+  /** Prepare a fresh manifest for each forwarding case and read its saved commands. */
+  const prepare = (overrides: Partial<typeof hooks> = {}) => {
+    writeFileSync(manifest, JSON.stringify({ version: "2026.11.16", scripts: { ...hooks, ...overrides } }));
+    execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], { cwd: root, env });
+    return JSON.parse(readFileSync(manifest, "utf8")).scripts;
+  };
+  const expected = {
+    ...hooks,
+    changelog: "bun run prepend -- --date-fallback " + day,
+    "changelog:check": "npm run replace -- --check",
+    replace: hooks.replace.replace("--date-from-version", "--date-fallback " + day),
+  };
+  assert.deepEqual(prepare(), expected);
+  for (const changelog of [
+    "bun run prepend -- --title 'Release preview'",
+    "bun run prepend -- --pm-arg --date-from-version",
+    "printf 'Generating changelog\\n' && node scripts/changelog.js",
+    "node -- scripts/changelog.js --release-version-from-package --date-from-version",
+  ]) {
+    assert.deepEqual(prepare({ changelog }), { ...expected, changelog });
+  }
+});
+
 test("preparation refuses a stale all-tags cutoff without writing any hooks", () => {
   const { root, env: trackerEnv } = tracker();
   try {
