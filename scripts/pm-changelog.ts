@@ -102,6 +102,10 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   if (summaryPath && outputPath) assertDistinctReleaseReceipt(summaryPath, outputPath);
   if (!stdout && !check && !summaryPath && !outputPath) plainReleasePath(requested);
   if (report) forwarded.push("--mode", mode);
+  // Use the writer's Git-backed release blocks for a full file rebuild.
+  if (!stdout && !separateReport && mode === "replace" && positions.some(index => args[index] === "--all-release-tags")) {
+    forwarded.push("--check-preview");
+  }
   const fileReport = !stdout && !separateReport && (stepOutput || json);
   if (fileReport && !json) forwarded.push("--json");
   const rendered = execFileSync(process.execPath, [generator, ...forwarded, "--output", destination, "--stdout"], { cwd, env, encoding: "utf8" });

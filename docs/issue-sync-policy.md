@@ -23,3 +23,12 @@ installed declaration against the pm-ops tracker contract. The SDK checks
 operation-scoped rules at mutation time. The standalone completeness check
 audits rules that depend only on stored state. Other trackers can use the
 published fleet defaults from `pm-ops/lifecycle-policy`.
+
+## Changelog check
+
+The sync leaves `CHANGELOG.md` untouched. Its caller check invokes
+`pm-changelog --check` with the repository's release windows and item selection.
+Imported closures can add Unreleased entries or update completion dates and
+release assignments. The check accepts pending changes and verifies published
+sections against the notes committed for those releases. The release job
+generates `CHANGELOG.md` when it prepares a release.

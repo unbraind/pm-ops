@@ -7,25 +7,62 @@ status: in_progress
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#328"
 created_at: "2026-12-11T23:59:01.643Z"
-updated_at: "2026-12-12T00:13:35.085Z"
+updated_at: "2026-12-12T02:30:25.489Z"
 author: codex-sol
 repro_steps: "Run the gated atomic import with pm-github 2026.11.30, pm CLI 2026.12.11, and the pm-ops policy."
 expected_result: "GitHub mirrors import successfully, and direct Issue closures still require reproduction steps, expected behavior, and a resolution."
-comments[6]{created_at,author,text}:
+comments[14]{created_at,author,text}:
   "2026-12-11T23:59:05.669Z",codex-sol,"Origin main is 01def36. The separate historical defect is tracked by ops-github-db3225403a4b-329. Reproduce the current alert against the actual pinned importer and host, then verify both mirrored state and native enforcement."
   "2026-12-12T00:02:04.049Z",codex-sol,"Reproduced with the published pm-github 2026.11.30 importer and pm CLI 2026.12.11 in an initialized scratch tracker. A fresh closed mirror succeeds through finalize (history import). Refreshing that closed mirror after a label change previews successfully, then apply fails in the native update row, before finalize. The workspace audit records operation update and the exact missing fields from the scheduled run. The host exposes exact positive tag and operation selectors, with no exclusion, actor, or source selector for require_fields."
   "2026-12-12T00:04:35.247Z",codex-sol,"A title-only refresh passes. A label refresh fails identically on host 2026.11.24 with the same importer, and the 2026.11.25 importer already planned labels in an update row. The 2026.12.11 importer moves the refusal into the gated preview and still cannot apply it. Native CLI and SDK update-to-closed requests auto-route to close. Scope the two tracker rules to create, close, restore, and normalize, and track restoring the ordinary-update evidence guard in ops-issue-sync-mutation-origin (pm-github#392)."
   "2026-12-12T00:12:38.055Z",codex-sol,"Regression proof: the test fails with the origin main policy at the label refresh with the exact native update refusal. The candidate creates and refreshes the closed mirror, preserves the source closure timestamps and reason, and repeats without changing item history. Direct close and update-to-closed both refuse all three missing Issue evidence fields. Typecheck, test typecheck, lint, changelog check, lifecycle policy verification, and strict tracker health passed. The focused Node suites passed 43 of 43 under c8 with 100 percent statements, branches, functions, and lines for the lifecycle contract and verifier."
   "2026-12-12T00:13:09.798Z",codex-sol,"A separate scratch apply using the live public GitHub source also passed with the candidate policy and pinned importer and host. Of 66 verified source issues, 35 were created, 28 updated, and 3 unchanged. The real privacy gate reported zero findings across 126 changed tracker files. This exercised the importer locally and did not dispatch the scheduled workflow."
   "2026-12-12T00:13:33.651Z",codex-sol,"The linked test passed through pm test with tracker context, with 43 passed, zero failures, and zero skips. The tracker context supplies the installed policy for verifier checks while the importer and native close cases use separate scratch trackers."
-files[5]{path,scope}:
+  "2026-12-12T01:55:04.280Z",codex-sol,Resumed after PR 435 merged. Run 48914972873 passed gated import and failed the caller changelog check. Replaying the same import and npm changelog commands against merged main in a scratch Git repository to isolate what moved in the preview and published release sections.
+  "2026-12-12T02:01:51.644Z",codex-sol,"The live scratch apply reproduced the caller failure after creating 35 and updating 28 of 66 verified source issues. The raw changelog diff adds 43 Unreleased rows: 21 matched open tracker issues now closed under Fixed, and 22 new closed mirrors under Closed. It also moves mirror 400 from 2026.12.10 to 2026.12.9 by importing its GitHub completion date and release, and moves mirror 44 from 2026.8.17 to 2026.8.28 by changing its release assignment while retaining its completion date."
+  "2026-12-12T02:01:54.667Z",codex-sol,"The pm-ops wrapper invoked the pinned generator with stdout, then compared the entire fresh Markdown. The same pinned CLI's ordinary file check accepts pending notes and verifies release blocks from Git. Use that check as pm-csv does. The workflow retains its automatic no-op post-import step. The new npm check passed against the live scratch import without touching the changelog or the 126 staged tracker paths. The preserved staged tree is fb4381950d6eec0f510b588ae53d458d73d13a5e."
+  "2026-12-12T02:05:05.009Z",codex-sol,"The direct check also rejects the raw historical rewrite, as expected. Keep full release writes consistent by using the pinned generator's Git-backed file preview before the wrapper applies its empty-window wording. Raw stdout remains available for diagnostics."
+  "2026-12-12T02:06:24.791Z",codex-sol,"Release placement is driven by the newly recorded closure events for the 43 pending rows, even though GitHub reports earlier completion dates and 33 carry a release tag. The other two rows were already published, so the raw generator used their new explicit release assignments. The tagged changelog blocks remain the source of truth for both the caller check and full file rebuild."
+  "2026-12-12T02:07:51.652Z",codex-sol,"Prepared an untagged 2026.12.12 release in the imported scratch tracker using the revised full file writer. The release heading and notes rendered, the native changelog check passed, every previously published section stayed byte-identical, and the staged tracker tree was unchanged."
+  "2026-12-12T02:28:43.240Z",codex-sol,The full changelog suite reached 100 percent in all four coverage dimensions for scripts/pm-changelog.ts. It passed 88 of 89 cases. The stale cutoff fixture still expected a full write to alter the already-tagged release after proving the changed tracker tree was invalid. Updated that control to demonstrate the fresh divergence through stdout and assert that the full file write preserves the tag. The implementation and covered source bytes are unchanged.
+  "2026-12-12T02:30:24.331Z",codex-sol,"The focused linked rerun passed both the updated stale-cutoff control and the gated-import regression, with no failures or skips. Final test typecheck and lint passed. The independent c8 report verified the full run's 100 percent statements, branches, functions, and lines for the unchanged changelog adapter source. The scheduled workflow remains for post-merge verification."
+files[7]{path,scope}:
   .agents/pm/schema/policies.json,project
   package-lock.json,project
   package.json,project
+  scripts/pm-changelog.ts,project
   scripts/verify-lifecycle-policy.ts,project
+  test/changelog-sections.test.ts,project
   test/verify-lifecycle-policy.test.ts,project
-tests[1]{command,scope,timeout_seconds,pm_context_mode,provenance{author,created_at,source_kind,source_ref},updated_by,updated_at}:
-  node --test --test-concurrency=2 test/lifecycle-policy.test.ts test/verify-lifecycle-policy.test.ts,project,600,tracker,codex-sol,"2026-12-12T00:06:10.505Z",local_mutation,sync-policy-import-1212,codex-sol,"2026-12-12T00:10:25.368Z"
-docs[1]{path,scope}:
+tests[3]:
+  - command: node --test --test-concurrency=2 test/lifecycle-policy.test.ts test/verify-lifecycle-policy.test.ts
+    scope: project
+    timeout_seconds: 600
+    pm_context_mode: tracker
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-12T00:06:10.505Z"
+      source_kind: local_mutation
+      source_ref: sync-policy-import-1212
+    updated_by: codex-sol
+    updated_at: "2026-12-12T00:10:25.368Z"
+  - command: node node_modules/c8/bin/c8.js --100 --per-file --include scripts/pm-changelog.ts --reports-dir coverage/changelog-sync-gate node --test --test-concurrency=2 test/changelog-sections.test.ts
+    scope: project
+    timeout_seconds: 1500
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-12T02:02:03.732Z"
+      source_kind: local_mutation
+      source_ref: sync-policy-import-1212-changelog
+  - command: node --test --test-name-pattern='preparation refuses a stale all-tags cutoff|npm changelog check accepts gated' test/changelog-sections.test.ts
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-12T02:28:46.466Z"
+      source_kind: local_mutation
+      source_ref: sync-policy-import-1212-changelog
+docs[2]{path,scope}:
   docs/issue-sync-policy.md,project
+  README.md,project
 body: ""

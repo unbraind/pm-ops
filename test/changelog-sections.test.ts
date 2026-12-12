@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test";
 import { syncBuiltinESMExports } from "node:module";
 import { appendReleaseReceipts, assertDistinctReleaseReceipt, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
 import { createChangelog, resolveReleaseTagWindows, type PmItem } from "pm-changelog";
+import { parseImportOptions, runImport, type GhIssue } from "pm-github";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import { committedReleaseNotes } from "../release-repair.ts";
@@ -63,7 +64,8 @@ function releaseTags(root: string, env: NodeJS.ProcessEnv): void {
 function args(name: string, command = scripts[name]!, pmPath = pm): string[] {
   const { commands } = parseReleaseHook(command);
   assert.equal(commands.length, 1, name + " must be one direct generator command");
-  const argv = withoutRedirections(commands[0]!).slice(2).map(({ value }) => value);
+  const words = withoutRedirections(commands[0]!);
+  const argv = words.slice(words[0]?.value === "pm-changelog" ? 1 : 2).map(({ value }) => value);
   for (const index of fixtureOptionPositions(argv)) {
     if (argv[index] === "--pm-bin" && argv[index + 1] === "./node_modules/.bin/pm") argv[index + 1] = pmPath;
     if (argv[index] === "--pm-bin=./node_modules/.bin/pm") argv[index] = "--pm-bin=" + pmPath;
@@ -542,6 +544,100 @@ test("release commits stay current after tagging, including empty and same-day r
     assert.match(later, /^## Unreleased\n\n### Other\n\n- Work completed after the tag/m);
     assert.equal(runChangelog(args("changelog:check"), root, env), 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the npm changelog check accepts gated mirrors and rejects edits to published notes", async (t) => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  releaseTags(root, env);
+  const version = "2026.10.24";
+  const shipped = "Task shipped before the release tag";
+  const historicalId = "sample-github-db3225403a4b-128";
+  const historicalTitle = "Docstring and duplication gates silently skip .tsx sources (walker filters .ts; jscpd runs --format typescript only)";
+  const recordedCompletion = "2026-10-24T09:00:00Z";
+  const manifest = join(root, "package.json");
+  const checkScript = scripts["changelog:check"]!
+    .replace("scripts/pm-changelog.ts", quoteFixtureArgument(resolve("scripts/pm-changelog.ts")))
+    .replace("./node_modules/.bin/pm", quoteFixtureArgument(pm));
+  writeFileSync(manifest, JSON.stringify({ name: "sample-changelog", version, scripts: { "changelog:check": checkScript } }));
+  execFileSync(process.execPath, [pm, "create", "task", shipped, "--status", "closed",
+    "--close-reason", "Fixture complete", "--completed-at", recordedCompletion], { cwd: root, env });
+  execFileSync(process.execPath, [pm, "create", "issue", historicalTitle, "--id", historicalId, "--status", "closed",
+    "--close-reason", "Fixture complete", "--completed-at", recordedCompletion,
+    "--tags", "gh:unbraind/pm-ops#128", "--author", "pm-github"], { cwd: root, env });
+  assert.equal(runChangelog(args("changelog:full"), root, env), 0);
+  const changelog = join(root, "CHANGELOG.md");
+  const published = readFileSync(changelog, "utf8");
+  const releaseNotes = committedReleaseNotes(published, version);
+  assert.match(releaseNotes, new RegExp(shipped));
+  assert.ok(releaseNotes.includes(historicalId));
+  const tagDate = "2026-10-24T12:00:00Z";
+  execFileSync("git", ["add", "--", "package.json", "CHANGELOG.md", ".agents/pm"], { cwd: root, env });
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "-qm", "Release fixture"], { cwd: root, env: { ...env, GIT_AUTHOR_DATE: tagDate, GIT_COMMITTER_DATE: tagDate } });
+  execFileSync("git", ["tag", "--no-sign", `v${version}`], { cwd: root, env });
+
+  const npmEnv = { ...env, PATH: resolve("node_modules/.bin") + delimiter + env.PATH,
+    NPM_CONFIG_USERCONFIG: devNull, npm_config_script_shell: fixtureScriptShell() };
+  const check = () => spawnSync(process.execPath, npmRunArgs("changelog:check", "--silent"), { cwd: root, env: npmEnv, encoding: "utf8" });
+  const clean = check();
+  assert.equal(clean.status, 0, clean.stderr);
+  // Public issue snapshot from pm-ops#329. Its closure is after the fixture's tag.
+  const source: GhIssue = {
+    number: 329,
+    title: "Gated issue sync has failed for 30 days: the tracker's workflow policy refuses every import (repro_steps, expected_result, resolution)",
+    state: "closed",
+    state_reason: "completed",
+    created_at: "2026-11-26T10:27:06Z",
+    updated_at: "2026-11-26T21:19:20Z",
+    closed_at: "2026-11-26T21:19:20Z",
+    html_url: "https://github.com/unbraind/pm-ops/issues/329",
+    assignee: null,
+    milestone: null,
+    body: null,
+    labels: [],
+  };
+  // The recorded GitHub closure predates the locally attributed release.
+  const historical: GhIssue = {
+    ...source,
+    number: 128,
+    title: historicalTitle,
+    created_at: "2026-09-27T10:37:24Z",
+    updated_at: "2026-10-04T18:14:50Z",
+    closed_at: "2026-10-04T18:14:50Z",
+    html_url: "https://github.com/unbraind/pm-ops/issues/128",
+  };
+  const github = { resolveToken: () => undefined, fetchIssues: async () => [source, historical],
+    fetchIssueTimeline: async () => [], fetchIssueComments: async () => [] };
+  const flags = { state: "all", atomic: true, gate: true, "with-comments": true };
+  const preview = await runImport("unbraind/pm-ops", env.PM_PATH!, parseImportOptions({ ...flags, "dry-run": true }), github);
+  assert.ok("source_snapshot" in preview && preview.source_snapshot);
+  const applied = await runImport("unbraind/pm-ops", env.PM_PATH!, parseImportOptions({ ...flags, "expect-source": preview.source_snapshot }), github);
+  assert.ok("imported" in applied && "updated" in applied);
+  assert.deepEqual({ imported: applied.imported, updated: applied.updated }, { imported: 1, updated: 1 });
+
+  const rendered = execFileSync(process.execPath, [resolve("scripts/pm-changelog.ts"), ...args("changelog:full"), "--stdout"],
+    { cwd: root, env, encoding: "utf8" });
+  assert.match(committedReleaseNotes(rendered, "Unreleased"), /sample-github-db3225403a4b-329/);
+  assert.doesNotMatch(committedReleaseNotes(rendered, version), new RegExp(historicalId));
+  const checked = check();
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(readFileSync(changelog, "utf8"), published);
+
+  const edited = published.replace(shipped, "Edited after publication");
+  writeFileSync(changelog, edited);
+  const rejected = check();
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /Changelog is out of date/);
+  assert.equal(readFileSync(changelog, "utf8"), edited);
+
+  writeFileSync(changelog, published);
+  assert.equal(runChangelog(args("changelog:full"), root, env), 0);
+  const regenerated = readFileSync(changelog, "utf8");
+  assert.equal(committedReleaseNotes(regenerated, version), releaseNotes);
+  assert.match(committedReleaseNotes(regenerated, "Unreleased"), /sample-github-db3225403a4b-329/);
+  const regeneratedCheck = check();
+  assert.equal(regeneratedCheck.status, 0, regeneratedCheck.stderr);
 });
 
 test("release workflow uses the same npm policy for generation, drift checking and notes", () => {
@@ -1086,8 +1182,11 @@ test("preparation refuses a stale all-tags cutoff without writing any hooks", ()
       env: { ...env, MERGED_SHA: sha, VERIFIED_TREE: tree } });
     assert.equal(verifyTree(changed).status, 1, "a tracked update after preparation changes the verified tree");
     git("tag", "--no-sign", "v" + version);
+    const fresh = execFileSync(process.execPath, [...npmRunArgs("changelog:full", "--silent"), "--", "--stdout"],
+      { cwd: root, env: releaseEnv, encoding: "utf8" });
+    assert.match(committedReleaseNotes(fresh, version), /Completed after preparation/);
     execFileSync(process.execPath, npmRunArgs("changelog:full"), { cwd: root, env: releaseEnv });
-    assert.match(committedReleaseNotes(readFileSync(changelog, "utf8"), version), /Completed after preparation/);
+    assert.equal(committedReleaseNotes(readFileSync(changelog, "utf8"), version), committedReleaseNotes(prepared, version));
     git("tag", "-d", "v" + version);
 
     git("config", "--local", "core.autocrlf", "false");
