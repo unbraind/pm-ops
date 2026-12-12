@@ -9,12 +9,11 @@ import { execFileSync, spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 import { appendReleaseReceipts, assertDistinctReleaseReceipt, plainReleasePath, writeFileWithReceipts } from "./release-file-receipts.ts";
 
-/** Normalize rendered line endings and retain empty dated releases. */
-export function describeEmptyReleases(markdown: string): string {
+/** Normalize rendered line endings and omit an empty Unreleased placeholder. */
+export function normalizeChangelogMarkdown(markdown: string): string {
   return markdown
     .replaceAll("\r\n", "\n")
-    .replace(/^## Unreleased\n\nNo changes\.\n\n(?=## \d)/m, "")
-    .replace(/(^## [^\n]+\n\n)No changes\.\n(?=\n## |$)/gm, "$1No tracked changes.\n");
+    .replace(/^## Unreleased\n\nNo changes\.\n\n(?=## \d)/m, "");
 }
 
 /** Validate the merged bytes using the same tracker selection as pm-changelog. */
@@ -115,7 +114,7 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   } : undefined;
   const original = !report && existsSync(destination) ? readFileSync(destination, "utf8") : "";
   const existing = separateReport ? original : original.replaceAll("\r\n", "\n");
-  const markdown = report || separateReport ? rendered : describeEmptyReleases(generation?.markdown ?? rendered);
+  const markdown = report || separateReport ? rendered : normalizeChangelogMarkdown(generation?.markdown ?? rendered);
   const merged = !report && !separateReport && mode === "prepend" ? mergeChangelog(existing, markdown, { title }) : undefined;
   const result = merged?.markdown ?? markdown;
   if (checkMerged) {

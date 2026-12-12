@@ -31,4 +31,6 @@ The sync leaves `CHANGELOG.md` untouched. Its caller check invokes
 Imported closures can add Unreleased entries or update completion dates and
 release assignments. The check accepts pending changes and verifies published
 sections against the notes committed for those releases. The release job
-generates `CHANGELOG.md` when it prepares a release.
+generates `CHANGELOG.md` when it prepares a release. Both the writer and checker
+use `No changes.` for a new empty release. Published notes keep their original
+wording.
