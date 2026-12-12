@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-349
+title: Count comment-backed Daily Release candidates in the migration inventory
+description: "GH issue #349: https://github.com/unbraind/pm-ops/issues/349 · author @unbraind · created 2026-12-01T01:00:20Z · updated 2026-12-01T01:00:20Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#349","github_author:unbraind"
+created_at: "2026-12-01T01:00:20Z"
+updated_at: "2026-12-12T03:25:37.397Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T01:00:20Z"
+github_link_only: false
+github_number: 349
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T01:00:20Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/349"
+body: "The active-intent inventory in [the release migration guide](https://github.com/unbraind/pm-ops/blob/main/docs/release-migration.md) counts only the candidate marker in PR descriptions. The reusable Daily Release workflow can store a pending candidate in a workflow-authored PR comment. With a marker-free description and a valid comment receipt, the documented command reports zero candidates.\n\nUpdate the migration inventory to include authenticated comment-backed receipts, keep legacy description receipts readable, and apply the same exact-head terminal classification and complete pagination as the production discovery path. Verify the guide against a fixture with one comment-backed candidate and a completed release. The inventory path should be read-only.\n\nThis is the standalone migration-guide follow-up from #344."

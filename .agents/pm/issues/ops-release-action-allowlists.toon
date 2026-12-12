@@ -2,11 +2,13 @@ id: ops-release-action-allowlists
 title: Require explicit daily release continuation action allowlists
 description: Gate reusable daily release publication and hooks on the exact actions admitted by the continuation runtime.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#389"
 created_at: "2026-12-07T13:29:10.382Z"
-updated_at: "2026-12-07T13:35:53.799Z"
+updated_at: "2026-12-12T03:25:40.398Z"
+closed_at: "2026-12-07T14:23:57Z"
+completed_at: "2026-12-07T14:23:57Z"
 author: codex-sol
 repro_steps: Evaluate the npm publisher condition with npm publishing enabled and an empty or unexpected verify action.
 expected_result: Only publish and recover admit the publisher. Every direct continuation action condition declares its allowed values.
@@ -39,6 +41,14 @@ tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "npm run changelog:check",project,codex-sol,"2026-12-07T13:35:07.361Z",local_mutation,fix/release-continuation-action-gates-389
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-07T14:23:57Z; closing PR https://github.com/unbraind/pm-ops/pull/392 (\"Require explicit daily release continuation actions\")"
+github_closed_at: "2026-12-07T14:23:57Z"
+github_created_at: "2026-12-07T11:25:09Z"
+github_link_only: false
 github_number: 389
+github_release: v2026.12.07
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-07T14:23:57Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/389"
 body: ""

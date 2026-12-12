@@ -6,8 +6,8 @@ status: closed
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#367"
 created_at: "2026-12-05T08:20:34.209Z"
-updated_at: "2026-12-05T11:31:45.402Z"
-closed_at: "2026-12-05T11:31:45.364Z"
+updated_at: "2026-12-12T03:25:39.435Z"
+closed_at: "2026-12-05T09:52:43Z"
 completed_at: "2026-12-05T11:31:45.364Z"
 author: codex-sol
 repro_steps: "Plan against v2026.11.06-02, replay a partial rerun with a retirement snapshot from attempt 1, and replay a retirement starting at preparation upload time."
@@ -42,6 +42,14 @@ docs[2]{path,scope,note}:
   .github/workflows/daily-release.yml,project,Retirement artifact uploader contract
   CHANGELOG.md,project,Release changelog
 close_reason: Merged in unbraind/pm-ops#368 (c95e8da); GitHub issue #367 closed by that PR. github_url linked so the gated importer updates this item instead of creating a duplicate mirror.
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T09:52:43Z; closing PR https://github.com/unbraind/pm-ops/pull/368 (\"Fix release archiving across padded tags and reruns\")"
+github_closed_at: "2026-12-05T09:52:43Z"
+github_created_at: "2026-12-05T05:52:41Z"
+github_link_only: false
 github_number: 367
+github_release: v2026.12.05
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T09:52:43Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/367"
 body: ""

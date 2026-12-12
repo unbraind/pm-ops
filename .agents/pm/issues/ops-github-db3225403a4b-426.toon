@@ -1,0 +1,24 @@
+id: ops-github-db3225403a4b-426
+title: "Changelog date audit: iteration headers and literal RIPGREP_CONFIG_PATH search patterns are falsely refused (#421 follow-up)"
+description: "GH issue #426: https://github.com/unbraind/pm-ops/issues/426 · author @unbraind · state reason not_planned · created 2026-12-10T12:22:15Z · updated 2026-12-11T10:40:55Z"
+type: Issue
+status: canceled
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#426","github_author:unbraind"
+created_at: "2026-12-10T12:22:15Z"
+updated_at: "2026-12-12T03:25:45.825Z"
+closed_at: "2026-12-11T10:40:55Z"
+completed_at: "2026-12-11T10:40:55Z"
+author: pm-github
+close_reason: "Closed on GitHub as not_planned on 2026-12-11T10:40:55Z"
+github_close_reason: "Closed on GitHub as not_planned on 2026-12-11T10:40:55Z"
+github_closed_at: "2026-12-11T10:40:55Z"
+github_created_at: "2026-12-10T12:22:15Z"
+github_link_only: false
+github_number: 426
+github_release: ""
+github_state: closed
+github_state_reason: not_planned
+github_updated_at: "2026-12-11T10:40:55Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/426"
+body: "## Problem\n\n#421 makes the changelog date audit refuse generator-only flags passed to unrecognized executables. Two hook forms that main accepts are now refused, although neither launches anything. The orchestrator checked both against the built `dist/` of #421's final head cfca722 and of main 49de65b, each placed beside a compliant `pm-changelog --release-version-from-package --date-from-version`:\n\n| hook | main | cfca722 |\n| --- | --- | --- |\n| `for flag in --since-previous-tag; do echo \"$flag\"; done` | pass | refuse (unrecognized executable `\"for\"`) |\n| `rg -F -e RIPGREP_CONFIG_PATH -e --since-previous-tag -- package.json` | pass | refuse |\n\n1. **Iteration headers.** The parser marks the `for … in …` header as an iteration header, but `releaseHookCommand` keeps it, and the generator-only scan reads its word list as an executable's options. Reported by CodeRabbit on #421 (`release-changelog-options.ts:237`, Minor).\n2. **Configuration-name search patterns.** The ripgrep config-evidence rule counts any shell token that mentions `RIPGREP_CONFIG_PATH`. That includes a literal search pattern, which configures nothing. Reported by CodeRabbit (Minor) and Greptile on #421.\n\n## Expected\n\n- Iteration-header words are data for the generator-only check. The loop body is still audited, and a body that launches an unrecognized executable with `\"$flag\"` stays refused.\n- Only configuration-affecting tokens count as ripgrep config evidence. Those are an assignment (prefix, `env`, `export` and the other declaration builtins), a write to `$GITHUB_ENV` or another environment file, and workflow `env:` keys. A search operand or other quoted data does not count.\n- Each rule gets rows that fail against cfca722, in both directions. The existing main-refusal oracle and the over-refusal property test stay green.\n\n## Impact\n\nMinor. A fleet static audit of all 16 consumers' `package.json`, `.npmrc` and workflows shows 0 new failures at cfca722 (PR comment 7582997184 and the orchestrator's recheck on cfca722), so no consumer uses either form. Under the owner's rule, Minor-only findings merge with a follow-up, so #421 merged with this issue open.\n\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-10T23:46:30Z)\n>\n> PR #431 fixes the RIPGREP_CONFIG_PATH class of this issue. A config-name search pattern is data, while an assignment, export, read target, loop binder, environment-file write, or workflow env key still counts as config evidence.\n> \n> The loop-header class is declined by design. A sound exception would have to prove shell data flow, including uses after `done`. None of the 16 audited consumers uses the declined form. The verifier keeps the fail-closed behavior of `3dbd88b`.\n> \n> Keep generator-only flags out of `for` and `select` word lists. Pass them literally in the generator invocation instead:\n> \n> ```sh\n> pm-changelog --release-version-from-package --since-previous-tag --date-from-version\n> ```\n> \n\n> **@unbraind** (2026-12-11T10:40:55Z)\n>\n> Closing as not planned. Fix attempt #431 is closed unmerged; its closing comment explains why. Both forms stay refused fail-closed, no consumer uses them (0/16 in the fleet audit), and every narrowed exemption reopened a fail-open path that main refuses. The workaround is in #431's closing comment."

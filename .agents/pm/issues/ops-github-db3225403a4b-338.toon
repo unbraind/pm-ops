@@ -1,13 +1,16 @@
 id: ops-github-db3225403a4b-338
 title: Changelog wrapper rejects a CRLF-only checkout after rendering
-description: "GH issue #338: https://github.com/unbraind/pm-ops/issues/338 · author @unbraind · created 2026-11-29T17:31:56Z · updated 2026-11-29T17:31:56Z"
+description: "GH issue #338: https://github.com/unbraind/pm-ops/issues/338 · author @unbraind · state reason completed · created 2026-11-29T17:31:56Z · updated 2026-11-30T21:12:31Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#338","github_author:unbraind"
 created_at: "2026-11-29T17:31:56Z"
-updated_at: "2026-11-30T20:21:54.795Z"
+updated_at: "2026-12-12T03:25:36.312Z"
+closed_at: "2026-11-30T21:12:31Z"
+completed_at: "2026-11-30T21:12:31Z"
 author: pm-github
+release: v2026.12.03
 comments[7]{created_at,author,text}:
   "2026-11-30T20:01:42.398Z",codex-agent,"Inspect the wrapper on the base revision, reproduce with a Git CRLF checkout, then verify both render modes against unchanged bytes and a real release edit."
   "2026-11-30T20:03:10.192Z",codex-agent,"Reproduced on the unchanged wrapper in both replace and prepend. Git indexed the generated LF changelog and checked it out with core.autocrlf=true. The CRLF bytes were verified and both checks returned 1 for the otherwise identical content. Normalize CRLF at the destination read, before prepend merge and final comparison against rendered output."
@@ -23,14 +26,15 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/changelog-sections.test.ts,project,600,codex-agent,"2026-11-30T20:05:37.502Z",local_mutation,fix/changelog-wrapper-crlf-checkout
 docs[1]{path,scope,note}:
   README.md,project,CRLF check contract for replace and prepend
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-11-30T21:12:31Z; closing PR https://github.com/unbraind/pm-ops/pull/348 (\"Accept CRLF-only checkouts in the changelog wrapper\")"
+github_close_reason: "Closed on GitHub as completed on 2026-11-30T21:12:31Z; closing PR https://github.com/unbraind/pm-ops/pull/348 (\"Accept CRLF-only checkouts in the changelog wrapper\")"
+github_closed_at: "2026-11-30T21:12:31Z"
 github_created_at: "2026-11-29T17:31:56Z"
 github_link_only: false
 github_number: 338
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-11-29T17:31:56Z"
+github_release: v2026.12.03
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-11-30T21:12:31Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/338"
 body: "The pm-ops changelog wrapper compares its rendered Markdown with the raw destination. A checkout with CRLF line endings therefore fails even when every line matches. The comparison happens after pm-ops applies its own rendering policy. [Wrapper comparison](https://github.com/unbraind/pm-ops/blob/e5c9fd92c1877e70a66f8c61eee467f825cce475/scripts/pm-changelog.ts#L43-L53)\n\nReproduced with that revision and a synthetic completed feature in a plain directory. The wrapper generated the file and passed its own check. After converting only LF to CRLF, the same wrapper check exited 1. The corrected pm-changelog CLI from the work for unbraind/pm-changelog#363 accepted the same file and reported `changed: false`.\n\nThe wrapper should accept CRLF-only differences without modifying the file and still fail on a real release edit. Exercise both replace and prepend modes and retain the pm-ops wording for empty releases. unbraind/pm-changelog#385 tracks a separate Unreleased-section behavior in downstream wrappers."

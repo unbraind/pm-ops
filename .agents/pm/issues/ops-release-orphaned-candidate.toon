@@ -6,8 +6,8 @@ status: closed
 priority: 1
 tags[2]: "area:release","gh:unbraind/pm-ops#358"
 created_at: "2026-12-05T01:28:26.328Z"
-updated_at: "2026-12-05T11:31:42.074Z"
-closed_at: "2026-12-05T11:31:42.058Z"
+updated_at: "2026-12-12T03:25:54.254Z"
+closed_at: "2026-12-05T05:53:43Z"
 completed_at: "2026-12-05T11:31:42.058Z"
 author: codex-sol
 severity: high
@@ -15,7 +15,9 @@ repro_steps: "Retire unpublished intent, then request the same release version w
 resolution: "Fixed by unbraind/pm-ops#366, merged as 38a9833."
 expected_result: "The fix for GitHub issue #358 lands with regressions that fail on revert, and exact-head CI passes."
 actual_result: unbraind/pm-ops#366 merged as 38a9833 with exact-head CI green and the evidence recorded on this item; issue #358 is closed.
-comments[19]{created_at,author,text}:
+comments[21]{created_at,author,text}:
+  "2026-12-02T10:25:42Z","coderabbitai[bot]","<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated issue plan by CodeRabbit -->\n<details>\n<summary>🔗 Related PRs</summary>\n<dl>\n<dd>\n<br>\n\nunbraind/pm-ops#250 - Free release runners while protected PR checks run [merged]\n</dd>\n</dl>\n</details>\n\n---\n<details>\n<summary>📝 Issue Planner</summary>\n<dl>\n<dd>\n<br>\n\n<sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n\n- [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n</dd>\n</dl>\n</details>\n\n\n---\n<details>\n<summary> 🧪 Issue enrichment is currently in open beta.</summary>\n<dl>\n<dd>\n<br>\n\n\nYou can configure auto-planning by selecting labels in the issue_enrichment configuration.\n\nTo disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n```yaml\nissue_enrichment:\n  auto_enrich:\n    enabled: false\n```\n</dd>\n</dl>\n</details>\n\n💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n<!-- pm-github:comment:7342454070 -->"
+  "2026-12-02T10:38:07Z",unbraind,"Second instance on 2026-12-02: pm-linear `release/2026.11.27` at `75d805d7` (bot commit from 2026-11-29) while its PRs #245 and #247 merged with heads `4da2f522` and `411f8677`. Run 46852660002 failed the same way; the branch was deleted by hand and the release re-dispatched.\n\n<!-- pm-github:comment:7342758553 -->"
   "2026-12-05T01:28:29.675Z",codex-sol,"Read issue #358 and both comments. Extend decideReceiptTransition and its generated matrix. Verify bot release history, exact branch head, missing version tag and trusted retirement time before recording and removing a candidate."
   "2026-12-05T01:35:33.420Z",codex-sol,"Public metadata confirms both old PR retirements predated the orphan commits. A successful explicit retirement now records a dedicated step even if no active PR remains. Request checks its exact workflow and attempt, snapshots PR and tag state, preserves the head under an archive ref, then removes the original with an exact-head Git lease. The incident fixtures project the new retirement step onto the historical run metadata."
   "2026-12-05T01:40:18.829Z",codex-sol,"Behavioral revert proofs passed. Each isolated mutation made the named continuation suite fail: archive admission, open and merged ownership at head, bot-only history, main ancestry, tag absence, retirement age, human-author and non-release transport history, successful retirement step, exact remedy annotation, archive receipt confirmation, fresh main evidence, retirement workflow step scope, source deletion lease and empty replacement lease. Restored source and workflow after every mutation."
@@ -60,6 +62,14 @@ docs[2]{path,scope}:
   docs/release-migration.md,project
   docs/reusable-release.md,project
 close_reason: Merged in unbraind/pm-ops#366 (38a9833); GitHub issue #358 closed by that PR. github_url linked so the gated importer updates this item instead of creating a duplicate mirror.
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T05:53:43Z; closing PR https://github.com/unbraind/pm-ops/pull/366 (\"Archive orphaned Daily Release candidates after retirement\")"
+github_closed_at: "2026-12-05T05:53:43Z"
+github_created_at: "2026-12-02T10:25:04Z"
+github_link_only: false
 github_number: 358
+github_release: v2026.12.05
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T05:53:44Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/358"
 body: ""

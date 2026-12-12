@@ -2,11 +2,13 @@ id: ops-followup-386
 title: Release-hook shell subset follow-ups
 description: "Five shell subset gaps remain in optional renderer relay locations, stdin-overridden pipelines, initial if conditions, stdout self-duplication, and Bash fixture startup."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[1]: "gh:unbraind/pm-ops#386"
 created_at: "2026-12-07T09:00:16.945Z"
-updated_at: "2026-12-07T11:37:30.925Z"
+updated_at: "2026-12-12T03:25:40.207Z"
+closed_at: "2026-12-07T13:24:27Z"
+completed_at: "2026-12-07T13:24:27Z"
 author: codex-sol
 repro_steps: "Check optional renderer decisions with an env relay, an input-redirected filter, an initial if condition, and stdout self-duplication. Run the Bash fixture with an inherited startup file."
 comments[10]{created_at,author,text}:
@@ -53,6 +55,14 @@ tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "npm run build:test",project,codex-sol,"2026-12-07T11:31:07.647Z",local_mutation,fix/release-hook-subset-386
 docs[1]{path,scope}:
   docs/release-hook-shell-subset.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-07T13:24:27Z; closing PR https://github.com/unbraind/pm-ops/pull/388 (\"Correct release-hook shell subset output and diagnostics\")"
+github_closed_at: "2026-12-07T13:24:27Z"
+github_created_at: "2026-12-07T07:52:39Z"
+github_link_only: false
 github_number: 386
+github_release: v2026.12.07
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-07T13:24:27Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/386"
 body: ""

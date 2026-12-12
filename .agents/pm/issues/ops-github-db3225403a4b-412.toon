@@ -1,0 +1,27 @@
+id: ops-github-db3225403a4b-412
+title: Release planner refuses custom changelog renderers that end with --dependency-updates
+description: "GH issue #412: https://github.com/unbraind/pm-ops/issues/412 · author @unbraind · state reason completed · created 2026-12-09T11:53:41Z · updated 2026-12-09T13:42:06Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#412","github_author:unbraind"
+created_at: "2026-12-09T11:53:41Z"
+updated_at: "2026-12-12T03:25:49.085Z"
+closed_at: "2026-12-09T13:42:06Z"
+completed_at: "2026-12-09T13:42:06Z"
+author: pm-github
+release: v2026.12.10
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-renderer-dependency-updates-412,related,"2026-12-12T03:25:49.048Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-09T13:42:06Z; closing PR https://github.com/unbraind/pm-ops/pull/413 (\"Accept pm-changelog's --dependency-updates switch in custom release renderers (fixes #412)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T13:42:06Z; closing PR https://github.com/unbraind/pm-ops/pull/413 (\"Accept pm-changelog's --dependency-updates switch in custom release renderers (fixes #412)\")"
+github_closed_at: "2026-12-09T13:42:06Z"
+github_created_at: "2026-12-09T11:53:41Z"
+github_link_only: false
+github_number: 412
+github_release: v2026.12.10
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T13:42:06Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/412"
+body: "## Problem\n\nSince 2026.12.4, the release planner refuses a custom changelog renderer whose last flag is pm-changelog's `--dependency-updates` switch, or one where that flag is followed by `--include-empty` or `--`:\n\n```\nrelease_hook_unsupported_construct: Ambiguous custom renderer operand for --dependency-updates in hook \"changelog:full\". Simplify the hook to the supported forms, or move the logic into a script file.\n```\n\n`customRendererOptions` in `release-changelog-options.ts` treats every flag outside `RENDERER_SWITCHES` and `VALUE_OPTIONS` as possibly taking an operand. `--dependency-updates` is a boolean switch of the pm-changelog generator, but it isn't in `RENDERER_SWITCHES`.\n\n## Impact\n\npm-review moved to the v2026.12.04 pin on 12-07. Every Daily Release preparation has failed since then; see [run 48291863079](https://github.com/unbraind/pm-review/actions/runs/48291863079). The last pm-review release is v2026.12.03.\n\nI ran `includeEmptyCustomHook` from v2026.12.04 and from current main against each fleet repo's package.json scripts. Five more repos are refused, and they break as soon as their pin moves past v2026.11.27, which the #409 fix now unblocks:\n\n| Repo | Pin | Refused hooks |\n| --- | --- | --- |\n| pm-changelog | v2026.11.27 | `changelog:full`, `changelog:check` |\n| pm-gantt-chart | v2026.11.27 | `changelog`, `changelog:full`, `changelog:check`, `release:notes` |\n| pm-graph | v2026.11.27 | same four |\n| pm-hypothesis | v2026.11.22 | same four plus `changelog:automation` |\n| pm-vcs | v2026.11.27 | `postrelease:changelog`, through its own `--staged` switch in `self-host:write` |\n\n## Fix\n\nAdd `--dependency-updates` to `RENDERER_SWITCHES`, since it is a documented pm-changelog boolean switch. Cover it with a test row that fails on revert: a custom renderer ending in `--include-empty --dependency-updates` must be accepted. `--staged` is pm-vcs's own renderer switch, so pm-vcs should get a local hook fix rather than a planner exception.\n\n## Workaround\n\nMove `--dependency-updates` so another option follows it. pm-review's fix moves it to the front of each hook; both planner versions accept the result, and the regenerated CHANGELOG.md is byte-identical.\n\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-09T11:54:36Z)\n>\n> pm-vcs note: `--staged` is pm-vcs's own renderer switch, so the planner should keep refusing it. pm-vcs needs a local hook fix when its pin moves past v2026.11.27; its releases are owner-blocked anyway (trusted publisher). An agent is queued for the `--dependency-updates` fix.\n\n> **@unbraind** (2026-12-09T13:33:41Z)\n>\n> I compared published PM Ops 2026.12.9 with #413's exact merge preview `9d88dfe` using 20 current hook declarations from the five repositories named here and the planner's `includeEmptyCustomHook` helper. Fourteen previously refused declarations now parse, four remain accepted, and two still refuse. The known pm-vcs `--staged` refusal is unchanged. The other is new evidence for **pm-changelog**: `changelog:full` now passes, but `changelog:check` moves from an ambiguous `--dependency-updates` to an ambiguous `--check-links`. Its [actual manifest at `5bad758`](https://github.com/unbraind/pm-changelog/blob/5bad758bb3599dd83cd7462fff4dc68f519b2022/package.json) forwards `--check --check-links --include-empty` to the custom renderer. [PM Changelog declares `--check-links` as a boolean flag](https://github.com/unbraind/pm-changelog/blob/5bad758bb3599dd83cd7462fff4dc68f519b2022/src/cli.ts). A follow-up should preserve link checking and the existing unknown-flag refusal; the real caller hook is a useful acceptance fixture before moving its Ops pin. This was an isolated parser comparison, not a workflow dispatch or release."

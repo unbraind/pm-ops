@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-407
+title: "Release retirement follow-ups from #405: record absence when observed, crash tests at later writes, main re-read before abort, restore docs"
+description: "GH issue #407: https://github.com/unbraind/pm-ops/issues/407 · author @unbraind · created 2026-12-09T05:16:32Z · updated 2026-12-09T05:16:32Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#407","github_author:unbraind"
+created_at: "2026-12-09T05:16:32Z"
+updated_at: "2026-12-12T03:25:42.428Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-09T05:16:32Z"
+github_link_only: false
+github_number: 407
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-09T05:16:32Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/407"
+body: "Follow-ups from the reviews of #405 (closes #404) at head ad66be4. All are Minor and fail closed. They were accepted as follow-ups under the repository's Minor-only merge policy, so the release-retirement work stops looping on one PR.\n\n1. **Record the confirmed absence as soon as it is observed** (`confirmRetirementTagRemoval`, `scripts/release-continuation.ts`). The absence record is written only on the safe path, after the probes and the stale-main recheck. In the unsafe path, the run has already observed the exact ref absent before it tries to restore the tag. If that automatic restore then fails and the operator restores the tag by hand (the case the docs describe), no confirmed absence exists, the abort row never matches, and the plan stays pending. Write the absence record right after the post-delete exact-ref read confirms absence, before the unsafe and stale-main branches. (Found by the orchestrator in its review of ad66be4.)\n2. **Crash tests stop at the new absence write** (Greptile, PRRT_kwDOTOTl1M7BkDtO, `scripts/release-continuation.ts:1687`). The absence comment became write number two, so both existing crash tests (`failWriteAt = 2`) now fail there and never reach `retireReceipt`. Keep the absence-write case and add failures at the later retirement writes (legacy body, retirement journal), with the same single-delete assertions.\n3. **Re-read `main` before recording the restored-tag abort** (CodeRabbit, PRRT_kwDOTOTl1M7Bk0pZ, `scripts/release-continuation.ts:2105`). `result.mainSha` is captured before the retirement probes, so a `main` advance during them still passes the `triggerSha === mainSha` guard. Re-read `main` after the probes and leave the plan pending if it moved. Add a case that advances `main` during inspection.\n4. **Docs: a retry can delete a manually restored tag** (CodeRabbit, PRRT_kwDOTOTl1M7Bk0pP, `docs/release-migration.md:20`). If the delete succeeded but the run stopped before recording absence, the documented manual restore recreates the tag, and a later `retire-unpublished` run can delete it again and retire the receipt. Item 1 narrows this window. Document the remaining outcome explicitly.\n\nAcceptance: each item comes with a table row or test that fails without the change, coverage stays at 100% from one full run, and the changelog is generated, not hand-edited."

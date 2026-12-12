@@ -2,11 +2,13 @@ id: ops-retire-unpublished-auto-merge
 title: Retire unpublished release candidates with or without auto-merge
 description: ""
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#373"
 created_at: "2026-12-06T07:12:26.014Z"
-updated_at: "2026-12-06T07:31:17.643Z"
+updated_at: "2026-12-12T03:25:39.629Z"
+closed_at: "2026-12-06T08:23:52Z"
+completed_at: "2026-12-06T08:23:52Z"
 author: codex-sol
 repro_steps: Run retire-unpublished for a stale open release pull request with auto-merge on or off.
 resolution: "Gate cancellation on live auto-merge and grant contents write only to reconcile for the GraphQL mutation. Confirm disarm, write the receipt while the PR is discoverable, and close."
@@ -33,6 +35,14 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/release-migration.md,project
   docs/reusable-release.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-06T08:23:52Z; closing PR https://github.com/unbraind/pm-ops/pull/376 (\"Fix retirement of armed and unarmed release candidates\")"
+github_closed_at: "2026-12-06T08:23:52Z"
+github_created_at: "2026-12-06T05:25:13Z"
+github_link_only: false
 github_number: 373
+github_release: v2026.12.06
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-06T08:23:52Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/373"
 body: ""

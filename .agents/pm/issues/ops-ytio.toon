@@ -2,11 +2,13 @@ id: ops-ytio
 title: Classify npm bootstrap glob words and preserve cloned source spans
 description: ""
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#390"
 created_at: "2026-12-07T16:00:57.879Z"
-updated_at: "2026-12-07T16:35:34.694Z"
+updated_at: "2026-12-12T03:25:40.586Z"
+closed_at: "2026-12-07T17:06:43Z"
+completed_at: "2026-12-07T17:06:43Z"
 author: codex-sol-ops-390
 repro_steps: Scan npm exec calls with an unquoted positional glob or a quoted echo payload ending in /npm.
 expected_result: Treat expandable argv as unresolved and inspect quoted payloads as child shell source.
@@ -28,6 +30,14 @@ tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test test/shell-command-scan.test.ts,project,300,codex-sol-ops-390,"2026-12-07T16:21:27.585Z",local_mutation,fix/npm-bootstrap-word-expansion-390
 docs[1]{path,scope,note}:
   README.md,project,Pinned npm contract test prerequisites
+github_close_reason: "Closed on GitHub as completed on 2026-12-07T17:06:43Z; closing PR https://github.com/unbraind/pm-ops/pull/394 (\"Preserve npm bootstrap word expansion provenance\")"
+github_closed_at: "2026-12-07T17:06:43Z"
+github_created_at: "2026-12-07T12:24:39Z"
+github_link_only: false
 github_number: 390
+github_release: v2026.12.07
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-07T17:06:43Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/390"
 body: ""
