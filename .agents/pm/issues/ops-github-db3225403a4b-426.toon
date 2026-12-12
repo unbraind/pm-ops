@@ -6,17 +6,18 @@ status: canceled
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#426","github_author:unbraind"
 created_at: "2026-12-10T12:22:15Z"
-updated_at: "2026-12-12T03:25:45.825Z"
+updated_at: "2026-12-12T15:42:31.181Z"
 closed_at: "2026-12-11T10:40:55Z"
 completed_at: "2026-12-11T10:40:55Z"
 author: pm-github
+release: v2026.12.12
 close_reason: "Closed on GitHub as not_planned on 2026-12-11T10:40:55Z"
 github_close_reason: "Closed on GitHub as not_planned on 2026-12-11T10:40:55Z"
 github_closed_at: "2026-12-11T10:40:55Z"
 github_created_at: "2026-12-10T12:22:15Z"
 github_link_only: false
 github_number: 426
-github_release: ""
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: not_planned
 github_updated_at: "2026-12-11T10:40:55Z"

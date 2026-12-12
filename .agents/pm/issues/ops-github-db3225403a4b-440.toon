@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-440
+title: "Release prepare pins --date-fallback in changelog:full/check and release:notes but leaves the prepend 'changelog' script on --date-from-version"
+description: "GH issue #440: https://github.com/unbraind/pm-ops/issues/440 · author @unbraind · created 2026-12-12T10:01:33Z · updated 2026-12-12T10:01:33Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#440","github_author:unbraind"
+created_at: "2026-12-12T10:01:33Z"
+updated_at: "2026-12-12T15:42:32.263Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-12T10:01:33Z"
+github_link_only: false
+github_number: 440
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-12T10:01:33Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/440"
+body: "## Observed\npm-starter#271 and pm-todos#256 re-prepared a retired candidate whose version day differs from the release day (version 2026.12.11, released 2026-12-12). Following the documented rule in `release-changelog-date.ts`, preparation replaced `--date-from-version` with `--date-fallback 2026-12-12` in `changelog:full`, `changelog:check` and `release:notes`. The prepend `changelog` script kept `--date-from-version`. A maintainer who runs `npm run changelog` for the pending version therefore generates a `2026-12-11` heading that disagrees with the committed one. Sourcery flagged this on both PRs.\n\nThe release gate itself is unaffected: `changelog:check` uses the pinned day and passes.\n\n## Expected\nWhile the version is pending, every generator invocation that renders the pending release heading uses the same pinned day, including the prepend `changelog` script. Alternatively, the date verifier explains why that script is exempt. A test row should cover a manifest with all four scripts."
