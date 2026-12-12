@@ -1,0 +1,27 @@
+id: ops-github-db3225403a4b-415
+title: Export the changelog date verifier so consumers stop carrying copies that refuse the pinned --date-fallback day (16 repositories)
+description: "GH issue #415: https://github.com/unbraind/pm-ops/issues/415 · author @unbraind · state reason completed · created 2026-12-09T14:04:07Z · updated 2026-12-10T00:04:57Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#415","github_author:unbraind"
+created_at: "2026-12-09T14:04:07Z"
+updated_at: "2026-12-12T03:25:49.263Z"
+closed_at: "2026-12-10T00:04:56Z"
+completed_at: "2026-12-10T00:04:56Z"
+author: pm-github
+release: v2026.12.10
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-00aq,related,"2026-12-12T03:25:49.229Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-10T00:04:56Z; closing commit https://github.com/unbraind/pm-ops/commit/474a4d086734de039cc214ba51650266d189a131"
+github_close_reason: "Closed on GitHub as completed on 2026-12-10T00:04:56Z; closing commit https://github.com/unbraind/pm-ops/commit/474a4d086734de039cc214ba51650266d189a131"
+github_closed_at: "2026-12-10T00:04:56Z"
+github_created_at: "2026-12-09T14:04:07Z"
+github_link_only: false
+github_number: 415
+github_release: v2026.12.10
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-10T00:04:57Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/415"
+body: "## Problem\n\nSince #295, the reusable `daily-release.yml` pins a late release's heading. When a release's version day differs from its commit day (a re-prepared stranded release), the **Prepare npm changelog hooks** step rewrites `--date-from-version` in the configured hooks to `--date-fallback <ISO day>`. pm-ops' own `scripts/verify-release-changelog-date.ts` was updated in #295 to accept that pinned day. The consumer copies of the verifier were not. They still require `--date-from-version` on every generator invocation, so a re-prepared stranded release fails **Run release checks** about 70 minutes in, on the scripts the release tools just wrote.\n\nThis hit twice on 12-09:\n- **pm-ts-starter v2026.12.07:** run 48234410983 failed. Fixed in pm-ts-starter#264, re-prepared, and published as 2026.12.7.\n- **pm-github v2026.12.07:** its shell variant would fail the same way. The fix is in progress in pm-github#384.\n\nThe daily nudge's prepare rule (companion) now skips repos whose main version is unpublished and logs them for hand recovery. Each such recovery currently needs a verifier fix first.\n\n## Repositories still carrying an unpatched copy\n\n- `scripts/verify-release-changelog-date.ts` (15): pm-ado, pm-beads, pm-changelog, pm-context, pm-csv, pm-gantt-chart, pm-graph, pm-jira, pm-linear, pm-presets, pm-slack, pm-slack-standup, pm-todos, pm-vcs, pm-web\n- `scripts/verify-release-changelog-date.sh` (1): pm-github (#384 open)\n\nThe copies have diverged: 12 different TS hashes across the 15 repositories.\n\n## Proposal\n\nExport the verifier from pm-ops (for example `pm-ops/release-changelog-date`, with the `verify(root, today)` contract the copies already share), so consumers import the canonical rules instead of carrying copies. The same pattern is already used for the publish-attestation gate, which consumers test as \"the gate is the resolved package export, not a local copy\". Each consumer then replaces its copy with a thin launcher on its next toolchain-touching change, and the rules can no longer drift from the callee that rewrites the hooks.\n\n## Acceptance\n\n- pm-ops exports the verifier with its existing table, and a test proves the export accepts both pinned spellings and refuses a bare `--date-fallback` and a non-calendar day.\n- A fleet probe, read-only from each repo's main, lists the copies; the follow-up migrations are tracked per repository."

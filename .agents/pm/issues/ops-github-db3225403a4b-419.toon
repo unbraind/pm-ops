@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-419
+title: "Changelog lifecycle audit: model which npm config files load (global mode, userconfig, prefix) before trusting the project .npmrc"
+description: "GH issue #419: https://github.com/unbraind/pm-ops/issues/419 · author @unbraind · created 2026-12-09T23:51:02Z · updated 2026-12-09T23:51:02Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#419","github_author:unbraind"
+created_at: "2026-12-09T23:51:02Z"
+updated_at: "2026-12-12T03:25:44.564Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-09T23:51:02Z"
+github_link_only: false
+github_number: 419
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-09T23:51:02Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/419"
+body: "The changelog verifier's lifecycle audit (`npmLifecycle` in `release-changelog-options.ts`) always reads the project `.npmrc`. npm 11.21.0 only loads that file in some situations, and nothing on main or in #417 models which config files npm actually loads.\n\nA codex review of #417 reproduced the problem. With `npm_config_location=global` in the workflow environment, npm reports the project config as \"(global mode enabled, ignored)\" (`loadProjectConfig` in `workspaces/config/lib/index.js`). A project `ignore-scripts=true` then has no effect, and `npm run render` still runs the local `prerender` hook. The verifier, reading `ignore-scripts=true`, concludes that the hook is skipped and passes the audit.\n\nThese inputs also change which config files npm loads:\n- `global: true` or `location: global`, set through the step env (`npm_config_global`, `npm_config_location`, any case, `_` or `-`), a command-prefix assignment, or CLI flags (`-g`, `--global`, `--location=global`, `--location global`);\n- `userconfig` resolving to the project `.npmrc` (npm then loads it as user config instead) and a CLI `--prefix` that moves the local prefix away from the repository root;\n- `globalconfig` or `userconfig` files that set `ignore-scripts` themselves. The CI home is clean, but a workflow can point at a committed file.\n\n**Proposal.** The verifier should record which config source it relies on. Any of the inputs above that appears anywhere (env, command prefix, argv) without a literal value it can resolve makes the result `unknown`, so the audit refuses as it already does for unclear `.npmrc` lines. Each input gets a row that fails on revert, checked against npm 11.21.0 itself, not a hand-written model.\n\nThis is not caused by #417: main has the same gap, and #417 keeps the behaviour unchanged."

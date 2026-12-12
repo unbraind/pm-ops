@@ -1,0 +1,27 @@
+id: ops-github-db3225403a4b-418
+title: "Changelog date verifier: fail closed on unknown launchers, trust dist/cli.js only in pm-changelog, linear workflow selector"
+description: "GH issue #418: https://github.com/unbraind/pm-ops/issues/418 · author @unbraind · state reason completed · created 2026-12-09T22:41:25Z · updated 2026-12-10T12:23:40Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#418","github_author:unbraind"
+created_at: "2026-12-09T22:41:25Z"
+updated_at: "2026-12-12T03:25:49.446Z"
+closed_at: "2026-12-10T12:23:40Z"
+completed_at: "2026-12-10T12:23:40Z"
+author: pm-github
+release: v2026.12.11
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-a6x8,related,"2026-12-12T03:25:49.409Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-10T12:23:40Z; closing PR https://github.com/unbraind/pm-ops/pull/421 (\"Harden the changelog date verifier: unknown launchers fail closed, pm-changelog-only dist fallback, linear selector scan (fixes #418)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-10T12:23:40Z; closing PR https://github.com/unbraind/pm-ops/pull/421 (\"Harden the changelog date verifier: unknown launchers fail closed, pm-changelog-only dist fallback, linear selector scan (fixes #418)\")"
+github_closed_at: "2026-12-10T12:23:40Z"
+github_created_at: "2026-12-09T22:41:25Z"
+github_link_only: false
+github_number: 418
+github_release: v2026.12.11
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-10T12:23:40Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/418"
+body: "A fallback review of #417 (pm-ops/release-changelog-date export, run because CodeRabbit was rate-limited) found four weaknesses in the changelog date verifier. All four were moved verbatim from `scripts/verify-release-changelog-date.ts` on main, and the 15 consumer copies carry the same code, so #417 does not introduce them. Now that the verifier is a shared export, each is worth fixing once at the source.\n\n1. **Unknown launchers audit nothing.** A command whose program the scan does not recognize is not treated as a generator, even when it carries generator flags. Example: a workflow sets `CHANGELOG_CLI` to the generator path and runs `deno run -A \"$CHANGELOG_CLI\" --release-version-from-package`, without a date policy, beside a compliant manifest call, and the audit passes. Proposal: any command carrying a generator-only flag (`--release-version-from-package`, `--since-previous-tag`, `--until-release-tag`) through an unrecognized program fails closed as `release_hook_unsupported_construct`.\n2. **The generator fallback trusts any `dist/cli.js`.** When `node_modules/.bin/pm-changelog` is absent, `resolveGenerator` runs `<root>/dist/cli.js`. That suits pm-changelog's own repository, but a consumer whose generator is hoisted elsewhere then runs its own unrelated CLI in both behavioural probes and gets a misleading result. Proposal: use `dist/cli.js` only when the root `package.json` names `pm-changelog`. Otherwise fall back to `npx pm-changelog` or fail with a clear message.\n3. **The workflow-selector regex is super-linear on unmatched `${{` openers.** In `maySelectRootProject`, `directory.split(/\\$\\{\\{(?:'[^']*'|[^'}])*\\}\\}/)` rescans the rest of the input from every unmatched `${{`. The reviewer measured about 5 s on a 48 KB `npm-project-dir` value. Inputs are the repository's own workflows, but the gate should stay linear. Proposal: tokenize `${{ … }}` with a single left-to-right scan.\n4. **Workflow paths containing a newline** are skipped by the configured-hook path regex, although `git ls-files -z` (since #417) preserves them. This is low impact: the fix is to refuse such paths explicitly rather than skip them silently.\n\nAcceptance: each item gets a row that fails on revert. Item 1 lists its generator-only flags. Item 3 includes a timing assertion over a 64 KB pathological input."

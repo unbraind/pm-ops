@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#404","github_author:unbraind"
 created_at: "2026-12-08T23:51:09.298Z"
-updated_at: "2026-12-09T05:32:55.751Z"
+updated_at: "2026-12-12T03:25:41.972Z"
 closed_at: "2026-12-09T05:32:55.636Z"
 completed_at: "2026-12-09T05:32:55.636Z"
 author: pi-glm
@@ -33,4 +33,14 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[1]{path,scope}:
   docs/release-migration.md,project
 close_reason: "Delivered by #405 (merged as d397de3); CI green at the PR head; verified by the orchestrator (revert proofs and one full coverage run at 100%, recorded in this item)."
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T05:28:48Z; closing PR https://github.com/unbraind/pm-ops/pull/405 (\"Close the release retirement follow-ups from #401 (closes #404)\")"
+github_closed_at: "2026-12-09T05:28:48Z"
+github_created_at: "2026-12-08T08:05:04Z"
+github_link_only: true
+github_number: 404
+github_release: v2026.12.10
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T05:28:48Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/404"
 body: "Three Minor follow-ups accepted from the review of #401: (1) manual tag restore leaves the pending removal journal, so the next run should detect a verified manual restore and record the abort itself; (2) confirmRetirementTagRemoval reads main before the Release/npm/exact-ref probes and must recheck main after them, refusing on change; (3) the crash-recovery fake Git overwrites tag-push on every call, so record every push and assert exactly one delete across crash and retry. Each item needs a table row or test that fails on revert; coverage stays 100% from one full run; changelog generated."

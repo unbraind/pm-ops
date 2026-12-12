@@ -1,0 +1,27 @@
+id: ops-github-db3225403a4b-409
+title: "Caller contract still refuses 19 deployed release callers: accept the bare main-only guard on legacy pins (follow-up to #395)"
+description: "GH issue #409: https://github.com/unbraind/pm-ops/issues/409 · author @unbraind · state reason completed · created 2026-12-09T06:28:46Z · updated 2026-12-09T09:57:56Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#409","github_author:unbraind"
+created_at: "2026-12-09T06:28:46Z"
+updated_at: "2026-12-12T03:25:48.901Z"
+closed_at: "2026-12-09T09:57:56Z"
+completed_at: "2026-12-09T09:57:56Z"
+author: pm-github
+release: v2026.12.10
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-release-main-only-409,related,"2026-12-12T03:25:48.864Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-09T09:57:56Z; closing PR https://github.com/unbraind/pm-ops/pull/410 (\"Accept the bare main-only release guard on legacy pins (fixes #409)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T09:57:56Z; closing PR https://github.com/unbraind/pm-ops/pull/410 (\"Accept the bare main-only release guard on legacy pins (fixes #409)\")"
+github_closed_at: "2026-12-09T09:57:56Z"
+github_created_at: "2026-12-09T06:28:46Z"
+github_link_only: false
+github_number: 409
+github_release: v2026.12.10
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T09:57:56Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/409"
+body: "## Problem\n\n#398 (closes #395) accepts the legacy main-only `release-enabled` guard only together with **both** the repository check and the `PM_RELEASE_APPROVED` approval-variable check (`invalidPublicationGateOperand` in `release-continuation.ts`; test \"a main-only guard must keep both approval clauses on every caller path\"). Most deployed callers do not have that shape. Running `inspectReleaseCaller` from pm-ops 2026.12.9 over every fleet `release.yml` on main gives **15 verified and 19 refused**:\n\n- `${{ github.ref == 'refs/heads/main' }}` (15): pm-beads, pm-brief, pm-changelog, pm-context, pm-csv, pm-gantt-chart, pm-graph, pm-linear, pm-presets, pm-slack, pm-slack-standup, pm-starter, pm-todos, pm-ts-starter, pm-web\n- `${{ github.ref == 'refs/heads/main' && vars.PM_RELEASE_APPROVED == 'true' }}` (4): pm-case, pm-glossary, pm-reduce, pm-screen\n\nAll 19 get `release-enabled rejects operand \"main-only requires both repository and approval-variable checks and no other ref check\"`. `auditPublishAttestation` then reports `no npm publish invocation was found in any tracked file`. So every pm-toolchain bump to pm-ops >= 2026.12.4 still fails in these repositories. pm-case#70, for example, fails `daily release remains main-only and approval-gated with exact archived provenance publishing` even with pm-ops 2026.12.9 installed. The 15 bare-guard repositories have **no** `PM_RELEASE_APPROVED` variable, so adding the approval clause to their callers would silently stop their releases.\n\n## Why the stricter rule protects nothing\n\nThe canonical grammar already accepts `release-enabled: true` and an omitted `release-enabled`, and both publish from any ref with no repository or approval check. A bare main-only guard is strictly narrower than either of them. A fork cannot publish under any of these shapes, because npm trusted publishing is bound to the canonical repository. #395's own goal was to accept the shapes the pinned callees still run without a hand edit across 33 repositories.\n\n## Expected\n\nFor legacy (non-strict) pins, accept the exact main-only ref guard alone or with either or both of the repository and approval-variable checks, each at most once. Report the existing tag-continuation note.\n\nKeep refusing:\n- a main-only guard mixed with the main-or-release-tag guard or any other ref check;\n- duplicated operands;\n- the main-only guard on strict (continuation-capable) pins.\n\nUpdate the table in `test/release-caller.test.ts`, flipping rows `[mainGuard]`, `[mainGuard, approvalGuard]` and `[repositoryGuard, mainGuard]` to accepted with the note, and add an attestation test proving a bare main-only legacy caller is recognized as the canonical delegation.\n\n## Acceptance\n\n- Each new row fails when the change is reverted.\n- 100% coverage from one full run; changelog generated.\n- After release: `inspectReleaseCaller` verifies all 34 fleet callers on main."

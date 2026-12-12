@@ -2,15 +2,18 @@ id: ops-publication-attempts-321
 title: Journal each npm publish retry before dispatch
 description: Retrying npm publish without another journal entry shortens the retirement settlement window.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#321"
 created_at: "2026-12-07T18:54:56.170Z"
-updated_at: "2026-12-07T19:06:51.952Z"
+updated_at: "2026-12-12T03:25:54.494Z"
+closed_at: "2026-12-07T20:23:47Z"
+completed_at: "2026-12-07T20:23:47Z"
 author: codex-sol
 acceptance_criteria: Every publish call has a prior journal entry; the first admission is unchanged; retirement requires a fresh npm 404 after the newest attempt settles.
 repro_steps: "Start three publish calls, delay the last one, then check npm after the first window but within ten minutes of the last attempt."
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
+  "2026-11-25T00:20:15Z","coderabbitai[bot]","<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated issue plan by CodeRabbit -->\n<details>\n<summary>🔗 Related PRs</summary>\n<dl>\n<dd>\n<br>\n\nunbraind/pm-ops#303 - Allow operator retirement after failed npm publish attempts [merged]\n</dd>\n</dl>\n</details>\n\n---\n<details>\n<summary>📝 Issue Planner</summary>\n<dl>\n<dd>\n<br>\n\n<sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n\n- [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n</dd>\n</dl>\n</details>\n\n\n---\n<details>\n<summary> 🧪 Issue enrichment is currently in open beta.</summary>\n<dl>\n<dd>\n<br>\n\n\nYou can configure auto-planning by selecting labels in the issue_enrichment configuration.\n\nTo disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n```yaml\nissue_enrichment:\n  auto_enrich:\n    enabled: false\n```\n</dd>\n</dl>\n</details>\n\n💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n<!-- pm-github:comment:7148403250 -->"
   "2026-12-07T18:55:20.695Z",codex-sol,The retirement reader already uses the maximum journal timestamp. Keep the first publish admission unchanged and authorize additional journal writes only within that admitted workflow run attempt.
   "2026-12-07T19:05:04.715Z",codex-sol,"The workflow fixture verifies attempt and publish events alternate, and a journal write failure stops the next publish. Restoring the original workflow fails that ordering assertion. Forcing the reader to keep only the first of three recorded attempts removes the expected retirement refusal inside the late final attempt window. Both regressions pass after restoring the fix."
   "2026-12-07T19:06:48.210Z",codex-sol,"Linked node --test run passed all 501 workflow and adapter tests with zero failures or skips using npm 11.21.0. Build, test typecheck, package typecheck and lint passed. The first call still requires normal publication admission; a retry requires the same workflow run and attempt, an exact active merged receipt and the existing publication journal."
@@ -23,6 +26,14 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts,project,codex-sol,"2026-12-07T18:59:59.113Z",local_mutation,fix/release-retirement-retry-314-321
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-07T20:23:47Z; closing PR https://github.com/unbraind/pm-ops/pull/399 (\"Resume Daily Release retirement and journal each npm publish\")"
+github_closed_at: "2026-12-07T20:23:47Z"
+github_created_at: "2026-11-25T00:19:50Z"
+github_link_only: false
 github_number: 321
+github_release: v2026.12.07
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-07T20:23:47Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/321"
 body: ""

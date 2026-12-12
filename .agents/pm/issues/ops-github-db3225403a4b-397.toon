@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-397
+title: "Release-hook exec classification: builtin exec redirects and attached -a names"
+description: "GH issue #397: https://github.com/unbraind/pm-ops/issues/397 · author @unbraind · created 2026-12-07T17:06:47Z · updated 2026-12-07T17:53:59Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#397","github_author:unbraind"
+created_at: "2026-12-07T17:06:47Z"
+updated_at: "2026-12-12T03:25:41.474Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-07T17:06:47Z"
+github_link_only: false
+github_number: 397
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-07T17:53:59Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/397"
+body: "Two more variants in the release-hook notes proof (#391). Each needs a regression that fails on revert. Fix them through the exec classification table, not as special cases.\n\n1. **Commandless `builtin exec` redirects are lost** (`shell-scan.ts` ~477). `releaseShellExec` returns `undefined` for a commandless `builtin exec`, so `releaseDescriptorStates` does not carry its persistent redirect forward, and a later renderer is treated as writing to inherited stdout. Classify `builtin exec >file` like `exec >file`.\n2. **An attached `-a` option hides replacement** (~471). For `exec -aalias true`, `releaseShellExec` consumes the next word as `-a`'s name although the name is attached, so the command is classified as a redirect-only exec. `releaseShellTerminator` then misses the shell replacement, and a later renderer counts as reachable. Parse the `-aNAME` and `-a NAME` forms (and other attached-option forms Bash accepts) through one option table.\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-07T17:53:59Z)\n>\n> 3. **A generator inside a compound pipeline stage keeps the old stdout** (`release-hook-grammar.ts` ~71, from Greptile on #396). In `exec 3>&1 >/dev/null; { pm-changelog --stdout; } | head 1>&3; npm run --if-present missing`, only the closing `}` receives `\"pipe-out\"`, so the generator keeps `\"file\"`, is marked hidden, and preparation rejects a hook that does produce visible notes (fail-closed). Apply the pipeline stage's streams to its compound body before each command's own redirects. Regression: that hook is accepted, and the same hook without the `1>&3` is still rejected."

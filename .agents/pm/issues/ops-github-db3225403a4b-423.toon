@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-423
+title: "Changelog date verifier: opaque Node/Bun entries carrying generator-only flags still audit nothing"
+description: "GH issue #423: https://github.com/unbraind/pm-ops/issues/423 · author @unbraind · created 2026-12-10T06:00:07Z · updated 2026-12-10T06:00:07Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#423","github_author:unbraind"
+created_at: "2026-12-10T06:00:07Z"
+updated_at: "2026-12-12T03:25:45.015Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-10T06:00:07Z"
+github_link_only: false
+github_number: 423
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-10T06:00:07Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/423"
+body: "#421 (fixing #418) makes generator-only flags (`--release-version-from-package`, `--since-previous-tag`, `--until-release-tag`) fail closed when they pass through an unrecognized executable such as `deno` or `python`. It deliberately keeps main's rules for Node and Bun launches, and one gap remains there.\n\n**Gap.** `node \"$CHANGELOG_CLI\" --release-version-from-package`, with an entry variable not bound in the scripts and no date policy, still audits nothing. Placed beside a compliant direct call, it passes the release check. #421's test pins this as accepted (`node \"$CHANGELOG_CLI\" --release-version-from-package` in the \"idle\" list). At runtime the generator would then run without `--date-from-version` or a pinned `--date-fallback`.\n\n**Why #421 left it.** Main's binding-precision rows in `test/release-hook-grammar.test.ts` (around lines 744–754 on main) require `node \"$GEN_SUFFIX\" <standing flags>` and `node '$GEN' <standing flags>` not to throw. They guard the inherited-binding check against over-matching a variable that only resembles the bound `GEN`. Refusing every opaque Node/Bun entry that carries generator-only flags changes those rows, so it needs a deliberate decision rather than a side effect.\n\n**Proposal.** A Node or Bun launch whose entry is an unresolved word (variable, command substitution) and which carries a generator-only flag fails closed with `release_hook_unsupported_construct` (\"opaque entry … use a literal path to the pm-changelog CLI\"). The binding-precision rows keep testing what they test: the binding reason must not fire. They move from `doesNotThrow` to \"throws, but not with the binding reason\". First rerun #417's read-only fleet proof to confirm that no consumer uses this shape.\n\n**Acceptance.** The new rows fail on revert. The binding-precision intent stays covered. The fleet proof shows no new consumer failures, or each one is filed in its repository."

@@ -1,0 +1,27 @@
+id: ops-github-db3225403a4b-425
+title: "Changelog date verifier export: adopt the vendored same-day probe and control-heading shape checks"
+description: "GH issue #425: https://github.com/unbraind/pm-ops/issues/425 · author @unbraind · state reason completed · created 2026-12-10T12:18:40Z · updated 2026-12-10T18:23:15Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#425","github_author:unbraind"
+created_at: "2026-12-10T12:18:40Z"
+updated_at: "2026-12-12T03:25:49.626Z"
+closed_at: "2026-12-10T18:23:15Z"
+completed_at: "2026-12-10T18:23:15Z"
+author: pm-github
+release: v2026.12.11
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-changelog-date-probe-425,related,"2026-12-12T03:25:49.589Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-10T18:23:15Z; closing PR https://github.com/unbraind/pm-ops/pull/428 (\"Changelog date verifier export: probe the same-day follow-up version and bound the control heading (#425)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-10T18:23:15Z; closing PR https://github.com/unbraind/pm-ops/pull/428 (\"Changelog date verifier export: probe the same-day follow-up version and bound the control heading (#425)\")"
+github_closed_at: "2026-12-10T18:23:15Z"
+github_created_at: "2026-12-10T12:18:40Z"
+github_link_only: false
+github_number: 425
+github_release: v2026.12.11
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-10T18:23:15Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/425"
+body: "## Problem\n\nThree consumers' vendored `scripts/verify-release-changelog-date.ts` copies check more than the shared `pm-ops/release-changelog-date` export in pm-ops 2026.12.10. When those consumers switch to the export, as the open migration PRs do, they lose these checks. CodeRabbit flagged the loss in the migration reviews.\n\n- **Same-day follow-up probe.** The vendored copies in pm-beads and pm-csv also run the behavioural heading audit on `2026.1.2-2`, the exact same-day follow-up shape that a second release on one day emits (\"Exercise the exact same-day follow-up shape emitted by the release\"). The export only probes `2026.1.2`. A generator that mishandles the `-N` suffix therefore still passes.\n- **Control-heading shape.** pm-linear's copy bounds the unflagged control heading with `controlShape(probe)`: it must be one of the heading forms a correct generator can emit for that probe version. The export accepts any control heading that differs from the flagged one, so `## <probe>.3`, `## <probe>-rc1` or `## <probe> - garbage` pass as controls.\n\n## Expected\n\nThe export carries both checks, so no consumer loses coverage by delegating to it:\n- audit both `2026.1.2` and `2026.1.2-2`;\n- bound the control heading by the probe version's valid heading shapes.\n\nEach needs rows that fail against 2026.12.10.\n\n## Context\n\n- Export introduced in #417 (fixing #415).\n- Migration PRs that delegate to it: unbraind/pm-beads#273, unbraind/pm-csv#322, unbraind/pm-linear#262, plus the eight other consumers. They merge with this issue as their follow-up, because the findings are Minor and the export fixes the pinned `--date-fallback` refusal they exist for."
