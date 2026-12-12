@@ -2,11 +2,29 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  changelogArguments, includeEmptyCustomHook, includeEmptyForwardedGenerators, resolveChangelogHooks, rewriteReleaseHookDates,
-  visitChangelogScriptCommands,
+  changelogArguments, DATE_FLAG, FALLBACK_DATE_FLAG, includeEmptyCustomHook, includeEmptyForwardedGenerators,
+  type NpmLifecyclePolicy, optionPositions, resolveChangelogHooks, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { assertProjectNpmScriptShell, npmLifecycleEvidence, projectNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
 import { appendReleaseReceipts, assertDistinctReleaseReceipt, plainReleasePath, writeFileWithReceipts } from "./release-file-receipts.ts";
+
+/** Recognize the managed date policy on the optional manual entry point and its forwards. */
+function hasManualChangelogDatePolicy(scripts: ReadonlyMap<string, string>, lifecycle: NpmLifecyclePolicy): boolean {
+  let managed = false;
+  visitChangelogScriptCommands(scripts, ({ configuredHook, effective, name, names }) => {
+    if (managed || !configuredHook) return;
+    try {
+      const args = changelogArguments(effective, names, name) ?? [];
+      managed = optionPositions(args).some(index => {
+        const [flag] = args[index].value.split("=", 1);
+        return flag === DATE_FLAG || flag === FALLBACK_DATE_FLAG;
+      });
+    } catch {
+      // The date verifier reports ambiguous invocations in optional scripts.
+    }
+  }, undefined, undefined, new Set(["changelog"]), { lifecycle });
+  return managed;
+}
 
 try {
   const manifest = resolve("package.json");
@@ -23,7 +41,9 @@ try {
   const allScripts = new Map(Object.entries(pkg.scripts).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   // The manual prepend entry point shares the heading policy of the release hooks.
   const dateHooks = new Set(hooks);
-  if (allScripts.get("changelog")?.trim()) dateHooks.add("changelog");
+  if (allScripts.get("changelog")?.trim() && hasManualChangelogDatePolicy(allScripts, lifecycle)) {
+    dateHooks.add("changelog");
+  }
   const datedHooks = rewriteReleaseHookDates(allScripts, [...dateHooks], headingDate, lifecycle, pkg.version);
   // The date visitor has no commands to edit in a comment-only hook.
   const forwardedHooks = includeEmptyForwardedGenerators(new Map([...allScripts, ...datedHooks]), hooks, lifecycle);

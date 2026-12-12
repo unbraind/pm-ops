@@ -1247,11 +1247,14 @@ test("prepend date preparation follows Bun forwards and preserves the caller che
     replace: hooks.replace.replace("--date-from-version", "--date-fallback " + day),
   };
   assert.deepEqual(prepare(), expected);
-  const withoutPolicy = {
-    changelog: "bun run prepend -- --title 'Release preview'",
-    prepend: "pm-changelog --mode prepend --output CHANGELOG.md",
-  };
-  assert.deepEqual(prepare(withoutPolicy), { ...expected, ...withoutPolicy });
+  for (const changelog of [
+    "bun run prepend -- --title 'Release preview'",
+    "bun run prepend -- --pm-arg --date-from-version",
+    "printf 'Generating changelog\\n' && node scripts/changelog.js",
+    "node scripts/changelog.js --release-version-from-package --date-from-version",
+  ]) {
+    assert.deepEqual(prepare({ changelog }), { ...expected, changelog });
+  }
 });
 
 test("preparation refuses a stale all-tags cutoff without writing any hooks", () => {
