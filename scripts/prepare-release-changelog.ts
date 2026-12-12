@@ -21,13 +21,15 @@ try {
   const resolved = resolveChangelogHooks(pkg.scripts, hooks, lifecycle);
   assertProjectNpmScriptShell(".", resolved, hooks, lifecycle);
   const allScripts = new Map(Object.entries(pkg.scripts).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  const datedHooks = rewriteReleaseHookDates(allScripts, hooks, headingDate, lifecycle, pkg.version);
+  // The manual prepend entry point shares the heading policy of the release hooks.
+  const dateHooks = new Set(hooks);
+  if (allScripts.get("changelog")?.trim()) dateHooks.add("changelog");
+  const datedHooks = rewriteReleaseHookDates(allScripts, [...dateHooks], headingDate, lifecycle, pkg.version);
   // The date visitor has no commands to edit in a comment-only hook.
   const forwardedHooks = includeEmptyForwardedGenerators(new Map([...allScripts, ...datedHooks]), hooks, lifecycle);
-  const preparedScripts = new Map(resolved);
-  for (const [name, script] of resolved) {
-    const dated = datedHooks.get(name) ?? script;
-    if (dated !== script) {
+  const preparedScripts = new Map([...resolved, ...datedHooks]);
+  for (const [name, dated] of preparedScripts) {
+    if (dated !== allScripts.get(name)) {
       const policy = headingDate ? "pins the heading to " + headingDate : "restores the version-derived heading policy";
       console.log(`::notice::Release commit ${policy} in package.json script "${name}".`);
     }
@@ -56,7 +58,7 @@ try {
   }
   for (const hook of configured) prepareCustomHook(hook);
   for (const [name, prepared] of preparedScripts) {
-    if (prepared !== resolved.get(name)) {
+    if (prepared !== allScripts.get(name)) {
       pkg.scripts[name] = prepared;
       changed = true;
     }
