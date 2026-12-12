@@ -9,12 +9,11 @@ import { execFileSync, spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 import { appendReleaseReceipts, assertDistinctReleaseReceipt, plainReleasePath, writeFileWithReceipts } from "./release-file-receipts.ts";
 
-/** Normalize rendered line endings and retain empty dated releases. */
-export function describeEmptyReleases(markdown: string): string {
+/** Normalize rendered line endings and omit an empty Unreleased placeholder. */
+export function normalizeChangelogMarkdown(markdown: string): string {
   return markdown
     .replaceAll("\r\n", "\n")
-    .replace(/^## Unreleased\n\nNo changes\.\n\n(?=## \d)/m, "")
-    .replace(/(^## [^\n]+\n\n)No changes\.\n(?=\n## |$)/gm, "$1No tracked changes.\n");
+    .replace(/^## Unreleased\n\nNo changes\.\n\n(?=## \d)/m, "");
 }
 
 /** Validate the merged bytes using the same tracker selection as pm-changelog. */
@@ -102,6 +101,10 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   if (summaryPath && outputPath) assertDistinctReleaseReceipt(summaryPath, outputPath);
   if (!stdout && !check && !summaryPath && !outputPath) plainReleasePath(requested);
   if (report) forwarded.push("--mode", mode);
+  // Use the writer's Git-backed release blocks for a full file rebuild.
+  if (!stdout && !separateReport && mode === "replace" && positions.some(index => args[index] === "--all-release-tags")) {
+    forwarded.push("--check-preview");
+  }
   const fileReport = !stdout && !separateReport && (stepOutput || json);
   if (fileReport && !json) forwarded.push("--json");
   const rendered = execFileSync(process.execPath, [generator, ...forwarded, "--output", destination, "--stdout"], { cwd, env, encoding: "utf8" });
@@ -111,7 +114,7 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   } : undefined;
   const original = !report && existsSync(destination) ? readFileSync(destination, "utf8") : "";
   const existing = separateReport ? original : original.replaceAll("\r\n", "\n");
-  const markdown = report || separateReport ? rendered : describeEmptyReleases(generation?.markdown ?? rendered);
+  const markdown = report || separateReport ? rendered : normalizeChangelogMarkdown(generation?.markdown ?? rendered);
   const merged = !report && !separateReport && mode === "prepend" ? mergeChangelog(existing, markdown, { title }) : undefined;
   const result = merged?.markdown ?? markdown;
   if (checkMerged) {

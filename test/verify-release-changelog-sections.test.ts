@@ -66,7 +66,7 @@ test("every historical subset and pending coordinate requires every section befo
         // the production normalizer and inventory builder.
         const expected = [...new Set([...historical.map(coordinate => coordinate.version), pending.version])];
         writeFileSync(join(root, "package.json"), JSON.stringify({ version: pending.package }));
-        const sections = expected.map(version => `## ${version}\n\nNo tracked changes.\n`);
+        const sections = expected.map(version => `## ${version}\n\n${version === pending.version ? "No changes." : "No tracked changes."}\n`);
         writeFileSync(join(root, "CHANGELOG.md"), sections.join("\n"));
         const valid = verify(root, tags);
         assert.deepEqual(valid.failures, [], `mask ${mask}, pending ${pending.package}`);
@@ -103,7 +103,7 @@ test("npm and Bun verifier commands refuse untagged missing, duplicated and empt
     // Execute the real CLI guard and reporter against the disposable checkout.
     writeFileSync(join(root, "gate.ts"), `import { runIfMain } from ${JSON.stringify(script.href)};\nrunIfMain([process.execPath, ${JSON.stringify(fileURLToPath(script))}], ${JSON.stringify(script.href)}, import.meta.dirname);\n`);
     const previous = "## 2026.10.28\n\nNo tracked changes.\n";
-    const pending = "## 2026.10.29\n\nNo tracked changes.\n";
+    const pending = "## 2026.10.29\n\nNo changes.\n";
     for (const executable of ["npm", "bun"]) {
       for (const [text, expected] of [[previous, 1], [previous + pending + pending, 1], [previous + "## 2026.10.29\n\n", 1], [previous + pending, 0]] as const) {
         writeFileSync(join(root, "CHANGELOG.md"), text);

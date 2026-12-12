@@ -673,12 +673,14 @@ and validate those requirements separately.
 
 The release job and local changelog scripts retain empty release windows with
 `--include-empty`. `scripts/pm-changelog.ts` delegates selection and release
-membership to the pinned generator, then renders empty sections as
-`No tracked changes.` for file generation, drift checks and release notes. The
-generator currently hardcodes `No changes.` and has no empty-message option.
-Replace and prepend checks accept a CRLF checkout when the rendered content
-matches. Checks leave the changelog file untouched and fail on content drift
-within the sections they regenerate.
+membership to the pinned generator. New empty release sections and release
+notes use the generator's `No changes.` wording. Published sections retain
+their committed text, including historical `No tracked changes.` sections.
+`npm run changelog:check` calls the pinned generator's read-only check directly.
+It accepts pending notes, verifies published sections against their committed
+release blocks, and accepts a CRLF checkout when the content matches.
+`npm run changelog:full` uses the generator's file preview to retain the
+published release blocks in a full rebuild.
 Every tag gets one section, including consecutive empty releases and same-day
 suffixes; a pending release also gets its section before its tag exists.
 The adapter omits an empty `Unreleased` window above release history, so creating
