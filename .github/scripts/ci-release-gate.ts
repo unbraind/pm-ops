@@ -1,4 +1,4 @@
-/** Run one standalone CI release gate with invocation-owned scratch. */
+/** Run standalone CI release checks with invocation-owned scratch. */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,7 @@ function scratchUsage(scratch: string, units: "--block-size=1" | "--inodes"): st
 }
 
 /** Scope temp and both default caches to the child, then reclaim only its directory. */
-function runGate(manager: "npm" | "bun", args: string[]): number {
+function runWithScratch(label: "npm" | "bun" | "release-lock", command: string, args: string[]): number {
   const root = process.env.RUNNER_TEMP || tmpdir();
   const before = freeSpace(root);
   const scratch = mkdtempSync(join(root, "pm-ci-release-"));
@@ -42,7 +42,7 @@ function runGate(manager: "npm" | "bun", args: string[]): number {
     for (const key of Object.keys(inherited)) {
       if (key.toLowerCase() === "npm_config_cache") delete inherited[key];
     }
-    const result = spawnSync(manager, args, {
+    const result = spawnSync(command, args, {
       stdio: "inherit",
       env: {
         ...inherited,
@@ -63,15 +63,22 @@ function runGate(manager: "npm" | "bun", args: string[]): number {
       if (status === 0) status = 1;
     } finally {
       const after = freeSpace(root);
-      console.log(`CI release gate storage ${manager} scratch_bytes=${bytes} scratch_inodes=${inodes} free_before_bytes=${before.bytes} free_before_inodes=${before.inodes} free_after_bytes=${after.bytes} free_after_inodes=${after.inodes}`);
+      console.log(`CI release gate storage ${label} scratch_bytes=${bytes} scratch_inodes=${inodes} free_before_bytes=${before.bytes} free_before_inodes=${before.inodes} free_after_bytes=${after.bytes} free_after_inodes=${after.inodes}`);
     }
   }
   return status;
 }
 
-// The runner passes its temporary step script as the custom shell's argument.
-const [manager, ...args] = readFileSync(process.argv[2], "utf8").trimEnd().split(" ");
-if ((manager !== "npm" && manager !== "bun") || args.length !== 2 || args[0] !== "run" || args[1] !== "release:check") {
-  throw new Error("Expected npm or bun followed by run release:check");
+/** Dispatch the runner's step file with the shell behavior declared by the workflow. */
+function runStep(stepOrMode: string, lockStep: string): number {
+  if (stepOrMode === "release-lock") {
+    return runWithScratch("release-lock", "bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", lockStep]);
+  }
+  const [manager, ...args] = readFileSync(stepOrMode, "utf8").trimEnd().split(" ");
+  if ((manager !== "npm" && manager !== "bun") || args.length !== 2 || args[0] !== "run" || args[1] !== "release:check") {
+    throw new Error("Expected npm or bun followed by run release:check");
+  }
+  return runWithScratch(manager, manager, args);
 }
-process.exitCode = runGate(manager, args);
+
+process.exitCode = runStep(process.argv[2], process.argv[3]);

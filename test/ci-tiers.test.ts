@@ -143,3 +143,69 @@ for (const [workflow, job, name, manager, condition] of [
     }
   });
 }
+
+for (const [name, invalidProject, status] of [
+  ["valid locks", undefined, 0],
+  ["invalid root lock", ".", 1],
+  ["invalid private runtime lock", ".github/release-runtime", 1],
+] as const) {
+  test(`release-lock reclaims copied projects and reports storage with ${name}`, { skip: process.platform !== "linux" }, (t) => {
+    const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as {
+      jobs: Record<string, { steps: { name?: string; run?: string; shell?: string }[] }>;
+    };
+    const step = ci.jobs["release-lock"].steps.find((candidate) => candidate.name === "Install committed locks exactly as release tools do");
+    assert.ok(step?.run);
+    assert.equal(step.shell, 'node .github/scripts/ci-release-gate.ts release-lock "{0}"');
+
+    const root = mkdtempSync(join(tmpdir(), "ci-release-lock-test-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const runner = join(root, "runner temp");
+    const inherited = join(root, "inherited");
+    const cache = join(root, "inherited cache");
+    const stepScript = join(runner, "step script");
+    for (const directory of [runner, inherited, cache]) {
+      mkdirSync(directory);
+      writeFileSync(join(directory, "keep"), "sentinel");
+    }
+    mkdirSync(join(root, ".github", "scripts"), { recursive: true });
+    copyFileSync(".github/scripts/ci-release-gate.ts", join(root, ".github", "scripts", "ci-release-gate.ts"));
+    copyFileSync("subprocess.ts", join(root, "subprocess.ts"));
+    writeFileSync(stepScript, step.run);
+
+    const locks = new Map<string, string>();
+    for (const [directory, packageName] of [[".", "root-lock-fixture"], [".github/release-runtime", "runtime-lock-fixture"]]) {
+      const project = join(root, directory);
+      const manifest = { name: packageName, version: "1.0.0" };
+      mkdirSync(project, { recursive: true });
+      writeFileSync(join(project, "package.json"), JSON.stringify(manifest));
+      const lock = directory === invalidProject
+        ? "{ invalid-lock"
+        : JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { "": manifest } });
+      const lockPath = join(project, "package-lock.json");
+      writeFileSync(lockPath, lock);
+      locks.set(lockPath, lock);
+    }
+
+    const result = runBashFixture(step.shell.replace("{0}", "$STEP_SCRIPT"), {
+      cwd: root, encoding: "utf8", timeout: testTime(30_000),
+      env: {
+        PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS, HOME: inherited,
+        RUNNER_TEMP: runner, STEP_SCRIPT: stepScript,
+        TMPDIR: inherited, TMP: inherited, TEMP: inherited,
+        NPM_CONFIG_USERCONFIG: devNull, NPM_CONFIG_OFFLINE: "true",
+        NPM_CONFIG_CACHE: cache, npm_config_cache: cache, NpM_CoNfIg_CaChE: cache,
+      },
+    }, ["-e"]);
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
+    if (invalidProject) assert.match(result.stderr, /EUSAGE/);
+    assert.deepEqual(readdirSync(runner).sort(), ["keep", "step script"], "release-lock scratch must be reclaimed before returning to the job");
+    assert.deepEqual(readdirSync(inherited), ["keep"]);
+    assert.deepEqual(readdirSync(cache), ["keep"]);
+    for (const directory of [runner, inherited, cache]) assert.equal(readFileSync(join(directory, "keep"), "utf8"), "sentinel");
+    for (const [path, lock] of locks) assert.equal(readFileSync(path, "utf8"), lock);
+    const summaries = result.stdout.split("\n").filter((line) => line.startsWith("CI release gate storage "));
+    assert.equal(summaries.length, 1);
+    assert.match(summaries[0], /^CI release gate storage release-lock scratch_bytes=[1-9]\d{0,19} scratch_inodes=[1-9]\d{0,19} free_before_bytes=\d{1,20} free_before_inodes=\d{1,20} free_after_bytes=\d{1,20} free_after_inodes=\d{1,20}$/);
+  });
+}

@@ -47,6 +47,10 @@ outputs stay in the checkout for later steps. Each invocation logs one storage
 line with scratch bytes and inodes measured before cleanup and free runner
 capacity measured before the gate and after cleanup.
 
+The release-lock job uses the same custom shell for its fresh root and private
+runtime lock installs. The shell measures the copied projects and npm cache
+together before reclaiming the step's directory, even if an install fails.
+
 Unset depth retains all 500 cases. Quick retains the first 50 without changing
 seeds, assertions, or coverage thresholds. Watchdogs use validated positive finite
 scales and integer milliseconds; product deadlines remain unchanged. Linear-time

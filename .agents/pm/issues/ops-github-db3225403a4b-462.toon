@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-462
+title: "Isolate standalone release-gate scratch in pm-github, pm-context, and pm-changelog"
+description: "GH issue #462: https://github.com/unbraind/pm-ops/issues/462 · author @unbraind · created 2026-12-13T08:59:07Z · updated 2026-12-13T08:59:07Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#462","github_author:unbraind"
+created_at: "2026-12-13T08:59:07Z"
+updated_at: "2026-12-13T08:59:31.659Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-13T08:59:07Z"
+github_link_only: false
+github_number: 462
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-13T08:59:07Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/462"
+body: "Refs #459\n\nThe peer workflow work remains open under #459 after the pm-ops release-lock change. The current workflow definitions still contain these standalone entry points:\n\n- [pm-github Quick](https://github.com/unbraind/pm-github/blob/main/.github/workflows/ci.yml) now runs split npm release checks around the shard coverage merge. The [Deep workflow](https://github.com/unbraind/pm-github/blob/main/.github/workflows/ci-deep.yml) runs the full npm and Bun checks.\n- [pm-context Quick](https://github.com/unbraind/pm-context/blob/main/.github/workflows/ci.yml) and [Deep](https://github.com/unbraind/pm-context/blob/main/.github/workflows/ci-deep.yml) call the release checks directly.\n- [pm-changelog Quick](https://github.com/unbraind/pm-changelog/blob/main/.github/workflows/ci.yml) and [Deep](https://github.com/unbraind/pm-changelog/blob/main/.github/workflows/ci-deep.yml) call the release checks directly. [PR #481](https://github.com/unbraind/pm-changelog/pull/481) also edits Quick CI.\n\nVerify the current workflow entry points before translating the pattern in pm-ops #460. Give each release-gate invocation ownership of its temp and default package-manager caches, reclaim scratch on success and failure, and report a bounded byte and inode summary. Preserve the gate status, build outputs, coverage evidence, and thresholds. For pm-github Quick, preserve the shard receipts and coverage merge. Exercise both outcomes in each package's workflow regression tests."

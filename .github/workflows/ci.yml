@@ -324,18 +324,17 @@ jobs:
 
       - name: Install committed locks exactly as release tools do
         if: steps.changes.outputs.code == 'true'
-        shell: bash
+        shell: node .github/scripts/ci-release-gate.ts release-lock "{0}"
         run: |
           set -euo pipefail
           # Fresh directories ensure existing dependencies cannot hide a stale lock.
           for project in . .github/release-runtime; do
-            scratch="$(mktemp -d)"
+            scratch="$(mktemp -d "$TMPDIR/release-lock.XXXXXX")"
             cp "$project/package.json" "$project/package-lock.json" "$scratch/"
             (
               cd "$scratch"
               npm ci --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund
             )
-            rm -rf -- "$scratch"
           done
       - name: Check private runtime engines at the Node floor
         if: ${{ steps.changes.outputs.code == 'true' && matrix.node-version == '22.18.0' }}

@@ -6,8 +6,21 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#459","github_author:unbraind"
 created_at: "2026-12-13T08:04:34Z"
-updated_at: "2026-12-13T08:05:18.185Z"
+updated_at: "2026-12-13T09:05:45.308Z"
 author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-12-13T08:57:09.873Z",codex-agent,"Baseline reproduction: executed the unmodified release-lock step against a disposable package with a malformed package-lock.json. Real npm ci exited 1 with EUSAGE and left one copied manifest/lock pair in inherited temp. Scope is the two copied installs in the release-lock job. Reuse the standalone CI scratch wrapper from #460 so the job retains the exact install flags, reports scratch bytes and inodes, and reclaims the copy before returning on success or failure."
+  "2026-12-13T09:00:22.390Z",codex-agent,"Verified peer main workflow definitions by read-only inspection. Follow-up #462 tracks pm-context and pm-changelog Quick and Deep, plus pm-github Deep and its current split Quick gate around sharded coverage. pm-changelog PR #481 touches Quick CI. No peer changes are part of this PR."
+  "2026-12-13T09:02:09.010Z",codex-agent,"Behavioral reverts in disposable copies with npm 11.21.0: disabling cleanup only on failure failed both malformed-lock tests and retained their scratch; disabling cleanup only on success failed the valid-lock test. Reverting invocation temp, npm cache, the storage summary, or workflow wiring each failed all three new tests. Swallowing npm failure failed both malformed-lock tests. Restoring the wrapper and workflow passed all three."
+  "2026-12-13T09:05:41.477Z",codex-agent,"Local verification with npm 11.21.0: typecheck, build, build:test, CI helper typecheck, lint, and release changelog date passed. The five targeted test files reported 247 passed, 2 skipped opt-in real-data cases, and 0 failures under clean Git config. The linked CI workflow command reported 9 passed and 0 skipped through the pinned CLI in a disposable tracker. The release-lock copy step now has one owner for both fresh copies and npm scratch. Hosted CI will certify the full gates at their existing thresholds."
+files[3]{path,scope}:
+  .github/scripts/ci-release-gate.ts,project
+  .github/workflows/ci.yml,project
+  test/ci-tiers.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/ci-tiers.test.ts,project,codex-agent,"2026-12-13T09:00:20.722Z",local_mutation,fix/release-lock-scratch-1213
+docs[1]{path,scope}:
+  docs/ci-tiers.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T08:04:34Z"
