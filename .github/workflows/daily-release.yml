@@ -64,7 +64,7 @@ on:
         required: false
         default: changelog:full
       changelog-check-script:
-        description: pm-changelog verification npm script that receives --check-pending during preparation
+        description: npm script that resolves to one pm-changelog invocation and receives --check-pending during preparation
         type: string
         required: false
         default: changelog:check
@@ -778,6 +778,11 @@ jobs:
               npm run "$BUILD_SCRIPT"
             fi
           fi
+      - name: Validate npm publication changelog check
+        if: steps.decide.outputs.should_release == 'true' && !inputs.rust
+        working-directory: ${{ env.NPM_PROJECT_PATH }}
+        shell: bash
+        run: node "${CONTINUATION_SCRIPT%/scripts/*}/scripts/verify-publication-changelog-check.ts"
       - name: Prepare npm changelog hooks
         id: changelog
         if: steps.decide.outputs.should_release == 'true' && !inputs.rust

@@ -195,7 +195,7 @@ The `resume_merged` job uses `GITHUB_TOKEN` to read the owned PR, create the rel
 | `build-script` | string | `build` | npm build script; empty skips the build |
 | `verify-script` | string | `release:check` | Required npm gate for release preparation |
 | `changelog-script` | string | `changelog:full` | pm-changelog generation npm script |
-| `changelog-check-script` | string | `changelog:check` | pm-changelog verification npm script. Preparation passes `--check-pending` to the selected hook. |
+| `changelog-check-script` | string | `changelog:check` | Single pm-changelog verification invocation. Preparation passes `--check-pending` to the selected hook. |
 | `notes-script` | string | `release:notes` | pm-changelog release notes npm script |
 | `publish-script` | string | `(empty)` | Optional npm hook for extra publish targets, after npm and before GitHub Release creation |
 | `post-release-script` | string | `(empty)` | Optional npm hook after GitHub Release creation, e.g. upload self-host bundle |
@@ -212,11 +212,20 @@ The reusable workflow's `recover` job can repair a missing GitHub Release using 
 
 For `release-files`, use exact repository-relative filenames, one per line. Modified tracked metadata, extension sources and committed dist in the selected project are included automatically; additional outputs need explicit paths. Keep generated binary/cache files ignored; a bundle upload hook should produce local artifacts and attach them to the existing GitHub Release, rather than commit them.
 
+The `changelog-check-script` must resolve to one direct `pm-changelog`
+invocation, a declared `npm run <script> -- ...` delegation, or a supported
+Node wrapper that forwards argv and the generator's exit status. The supported
+wrapper entry points are `scripts/changelog.ts`, `scripts/generate-changelog.ts`,
+`scripts/pm-changelog.ts`, and `scripts/project-changelog.ts`. Preparation
+refuses compound lists (`&&`, `||`, `;` or another command on a new line),
+pipelines, subshells, and trailing commands in the selected script or any
+delegated script. The forwarded `--check-pending` must arrive at the generator.
+
 Preparation refuses hooks that require `pipefail` when npm selects a shell that differs from the durable release configuration. Values written to `GITHUB_ENV` apply only within their job.
 
 The `prepare-script` hook covers pm-todos' `release:update-version` and other package metadata. `verify-script` retains pm-vcs' existing self-host acceptance; `post-release-script` can build/upload its bundle. pm-ops carries its completeness command through `audit-script`, preserving the existing explicit repair arguments and its unconditional daily schedule. pm-web sets `postgres: true`. A package whose changelog CLI is self-hosted keeps its scripts and uses `changelog-script`, `changelog-check-script`, and `notes-script`. Set `build-script: ''` only for a package without a dist build. Explicit approval-variable expressions must be carried into `release-enabled`; do not replace them with literal true during migration.
 
-During npm release preparation, the workflow runs the selected changelog check with `--check-pending` before capturing release notes. A direct pm-changelog check or a script such as `npm run changelog:full -- --check` receives the strict flag at runtime. Custom verification hooks forward it to their renderer. Ordinary issue sync can continue using `changelog:check` to accept drift confined to pending notes.
+Daily Release runs the validated check with `--check-pending` before capturing release notes. The ordinary `changelog:check` can still accept drift confined to pending notes during issue sync.
 
 GitHub documents that [`workflow_dispatch` creates a run even with `GITHUB_TOKEN`](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow), and the [dispatch endpoint requires Actions write](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event). Redispatch covers the separate request runner queue without duplicating the preparation steps or requiring paid orchestration. The caller already grants that permission. The restart job never writes a release branch or publishes.
 

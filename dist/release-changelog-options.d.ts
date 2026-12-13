@@ -88,6 +88,10 @@ interface NpmLifecycleInputs {
     lifecycle: NpmLifecyclePolicy;
     /** Inspect only explicitly invoked scripts when classifying the configured main command. */
     mainOnly?: boolean;
+    /** Require a single command to receive the Daily Release check argument at each hop. */
+    publicationCheck?: {
+        selfHosted: boolean;
+    };
     /** Count stdout as notes only when the generator runs unconditionally. */
     unconditionalOutput?: boolean;
     /** Hooks also invoked by a reusable release caller under the project configuration. */
@@ -95,6 +99,8 @@ interface NpmLifecycleInputs {
     /** Static environment of each standalone workflow step. */
     workflowSteps?: ReadonlyMap<string, WorkflowReleaseStep>;
 }
+/** Enforce the single-invocation contract for the configured Daily Release check hook. */
+export declare function assertPublicationChangelogCheck(scripts: ReadonlyMap<string, string>, hook: string, lifecycle: NpmLifecyclePolicy, selfHosted: boolean): void;
 /** Scan local scripts in invocation order and join forwarded argv at its actual destination. */
 export declare function visitChangelogScriptCommands(scripts: ReadonlyMap<string, string>, inspect: (entry: ChangelogScriptCommand) => void, hooks?: readonly string[], resolved?: Map<string, string>, entryPoints?: ReadonlySet<string>, npm?: NpmLifecycleInputs): void;
 type DateOption = {

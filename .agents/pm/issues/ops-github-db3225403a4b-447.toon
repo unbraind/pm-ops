@@ -1,0 +1,37 @@
+id: ops-github-db3225403a4b-447
+title: Refuse compound changelog-check hooks at the Daily Release publication boundary
+description: "GH issue #447: https://github.com/unbraind/pm-ops/issues/447 · author @unbraind · created 2026-12-12T21:05:57Z · updated 2026-12-12T21:16:02Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#447","github_author:unbraind"
+created_at: "2026-12-12T21:05:57Z"
+updated_at: "2026-12-13T00:16:56.590Z"
+author: pm-github
+comments[5]{created_at,author,text}:
+  "2026-12-12T23:51:39.150Z",codex-agent,"Reproduced on main at 2e7e860 with an isolated real tracker and pinned pm-changelog. Preparation accepted both scripts. npm appended --check-pending to true, which exited 0 while the generator reported pending_only for stale notes. With fresh notes and a trailing file test, npm appended the flag to test and exited 2 with an unexpected operator. The fix will reuse the planner argv visitor and validate the selected check before preparation edits."
+  "2026-12-12T23:58:46.984Z",codex-agent,"Behavioral revert in a disposable copy restored only the original command visitor. The refusal selection failed 25 of 28 cases, including both reported compound hooks, delegated compounds, pipelines and subshells. The three pre-existing refusals remained green. Removing the workflow guard failed its wiring test. Restoring either guide from main independently failed the documentation test. The fixed tree passed all 41 linked tests via the pinned CLI."
+  "2026-12-12T23:59:36.408Z",codex-agent,"Current-main manifest dry runs passed for pm-github, pm-csv, pm-brand, pm-review, pm-gantt-chart, pm-starter, pm-unit and pm-presets. Every changelog:check stayed byte-identical. pm-starter used its existing heading pin. The configured pm-presets changelog:check:release also passed unchanged with its existing strict flag. The pm-slack wrapper passed the same dry run and pm-changelog self-hosting passed the guard. Package-owned checkout lifecycles are covered by existing follow-up #445."
+  "2026-12-13T00:14:58.655Z",codex-agent,"Targeted packed continuation acceptance passed under both npm and Bun. Each consumer passed 192 SDK, caller and attestation cases, 12 CLI JSON/TOON checks, and 64 handoff cases with 256 tamper refusals, using a non-Git tracker."
+  "2026-12-13T00:16:51.950Z",codex-agent,"Targeted local gate on npm 11.21.0 passed 2550 tests across 27 referenced and identity/privacy files, with 2 skips and zero failures. Typecheck, build, test compilation and lint passed. Exact-head PR CI owns coverage and the release gates. The package-owned lifecycle follow-up remains #445."
+files[4]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  release-changelog-options.ts,project
+  scripts/verify-publication-changelog-check.ts,project
+  test/publication-changelog-check.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/publication-changelog-check.test.ts,project,codex-agent,"2026-12-12T23:55:43.085Z",local_mutation,fix/single-invocation-check-hook-1213
+docs[2]{path,scope}:
+  docs/reusable-release.md,project
+  README.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-12T21:05:57Z"
+github_link_only: false
+github_number: 447
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-12T21:16:02Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/447"
+body: "Follow-up to #444 / #446 (review thread on #446).\n\n#446 runs `npm run \"$CHANGELOG_CHECK_SCRIPT\" -- --check-pending` during preparation. npm appends forwarded arguments to the end of the script string. For a compound hook such as `pm-changelog ... --check && true`, the flag reaches `true`, the generator still runs the lenient `--check`, and stale notes pass as `pending_only`. That was also true before #446, so it isn't a regression, but the publication boundary should fail closed.\n\n**Proposal:** at preparation, refuse a check hook whose effective command is not a single pm-changelog invocation, either direct or `npm run <script> -- ...` delegation. Refuse compound lists (`&&`, `||`, `;`, pipes) and trailing commands with a clear message, and reuse the planner's existing hook parsing (`release-changelog-options.ts`).\n\n**Fleet impact (checked 2026-12-12):** no fleet caller uses a compound `changelog:check`. The forms in use are:\n- `npm run changelog:full -- --check`\n- direct `pm-changelog ... --check`\n- `node scripts/{changelog,pm-changelog}.ts ...` wrappers that forward argv to pm-changelog (pm-review, pm-slack, pm-gantt-chart)\n- pm-presets' `changelog:check:release`, which already passes `--check-pending`\n\nA duplicate `--check-pending` is accepted (verified on pm-presets). Every pm-changelog release since 2026.11.27 supports the flag."

@@ -730,6 +730,14 @@ classes and the typed refusals.
   in supported forms. npm's implicit `env` target is refused on release paths.
   A declared `scripts.env` entry follows the same rules as any other script.
 
+The Daily Release `changelog-check-script` must resolve to a single direct
+`pm-changelog` command, a declared `npm run <script> -- ...` delegation, or a
+supported Node wrapper that
+forwards argv and the generator's exit status. For example, the fleet uses
+`node scripts/changelog.ts` and `node scripts/pm-changelog.ts`. Preparation
+refuses compound lists, pipelines, subshells, and trailing commands at every
+delegation hop so `--check-pending` reaches the generator.
+
 Keep generator option names literal. Put dynamic scalar values in a quoted
 operand, for example `--title "$TITLE"`. Literal evaluator bodies are checked
 against the same subset, but preparation does not rewrite a generator hidden
