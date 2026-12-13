@@ -1,12 +1,12 @@
 id: ops-github-db3225403a4b-465
-title: Adopt the release-gate action in pm-github and pm-changelog after the pilot
+title: "Coordinate release-gate action adoption in pm-context, pm-github and pm-changelog"
 description: "GH issue #465: https://github.com/unbraind/pm-ops/issues/465 · author @unbraind · created 2026-12-13T10:00:25Z · updated 2026-12-13T10:00:25Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#465","github_author:unbraind"
 created_at: "2026-12-13T10:00:25Z"
-updated_at: "2026-12-13T17:18:48.608Z"
+updated_at: "2026-12-13T17:23:00.297Z"
 closed_at: "2026-12-13T17:18:48.512Z"
 completed_at: "2026-12-13T17:18:48.512Z"
 author: pm-github
