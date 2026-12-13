@@ -926,16 +926,30 @@ async function recordRetirementSnapshot(repository: string): Promise<void> {
 /** Require the independent operator snapshot to contain this exact branch head. */
 async function retirementSnapshotIncludes(repository: string, run: ReleaseRunIdentity, name: string, target: ReleaseBranchHead, api: ReleaseApi): Promise<boolean> {
   const directory = mkdtempSync(join(required("RUNNER_TEMP"), "release-retirement-"));
+  let cleanupFailure: { error: unknown } | undefined;
+  let downloaded = false;
+  let matched = false;
   try {
     try {
       execFileSync("gh", ["run", "download", String(run.id), "--repo", repository, "--name", name, "--dir", directory], { stdio: "pipe" });
+      downloaded = true;
     } catch (error) {
-      if (await namedRunArtifact(`repos/${repository}`, run, name, api) === null) return false;
-      throw error;
+      if (await namedRunArtifact(`repos/${repository}`, run, name, api) !== null) throw error;
     }
-    const heads = JSON.parse(readFileSync(join(directory, retirementSnapshotFile), "utf8")) as ReleaseBranchHead[];
-    return heads.some(entry => entry.branch === target.branch && entry.head === target.head);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+    if (downloaded) {
+      const heads = JSON.parse(readFileSync(join(directory, retirementSnapshotFile), "utf8")) as ReleaseBranchHead[];
+      matched = heads.some(entry => entry.branch === target.branch && entry.head === target.head);
+    }
+  } finally {
+    // gh extracts and closes the artifact in its own process before returning.
+    try { rmSync(directory, { recursive: true, force: true }); }
+    catch (error) {
+      console.error("release continuation: could not remove retirement snapshot scratch.");
+      cleanupFailure = { error };
+    }
+  }
+  if (cleanupFailure) throw cleanupFailure.error;
+  return matched;
 }
 
 /** Prove an explicit retirement of the observed head even if there was no active PR. */

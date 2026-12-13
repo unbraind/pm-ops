@@ -141,6 +141,7 @@ function installLockedRuntime(args: string[], cwd: string): void {
   const options = { cwd, env, timeout: 180_000, encoding: "utf8" as const };
   const expected = "11.21.0";
   let prefix: string | undefined;
+  let cleanupFailure: { error: unknown } | undefined;
   try {
     const command = process.execPath;
     let leading = [npmCli()];
@@ -153,9 +154,18 @@ function installLockedRuntime(args: string[], cwd: string): void {
     }
     execFileSync(command, [...leading, ...args], { ...options, stdio: "inherit" });
   } finally {
-    if (prefix !== undefined) rmSync(prefix, { recursive: true, force: true });
-    rmSync(cache, { recursive: true, force: true });
+    // These are registry installs with scripts disabled. The synchronous npm
+    // commands drain their writes before returning. Attempt both removals.
+    for (const [label, directory] of [["prefix", prefix], ["cache", cache]] as const) {
+      if (directory === undefined) continue;
+      try { rmSync(directory, { recursive: true, force: true }); }
+      catch (error) {
+        console.error(`release runtime: could not remove private npm ${label}.`);
+        cleanupFailure ??= { error };
+      }
+    }
   }
+  if (cleanupFailure) throw cleanupFailure.error;
 }
 
 /** Install the private verifier only for a pending publication, never for an empty probe. */

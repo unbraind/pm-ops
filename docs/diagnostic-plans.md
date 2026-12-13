@@ -20,3 +20,9 @@ if (process.env.SELECTED_DIAGNOSTIC_PLAN === plan.id) {
 ```
 
 Plan inputs must be regular JSON files at most 16 KiB. Input reading and scope resolution consume the shared execution deadline; special files refuse promptly with `invalid_plan` and a remedy. Other artifact inputs use the shared 16 MiB regular-file limit.
+
+The fixed SDK worker writes only inside its own disposable tracker copy. The
+parent waits for the worker to exit before removing the copy, including when a
+timeout terminates the worker. If removal fails, stderr gets a fixed diagnostic
+and JSON and TOON keep their existing receipt shape. An otherwise verified
+probe reports `probe_failed`. A timeout or output-limit receipt remains intact.

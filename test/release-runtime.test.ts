@@ -2,7 +2,8 @@
 import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cpSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { cpSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { devNull, tmpdir } from "node:os";
 import { delimiter, dirname, join, relative } from "node:path";
@@ -99,6 +100,65 @@ test("runtime installs only locked production dependencies without lifecycle scr
     ensureReleaseRuntime(root, () => { throw new Error("already installed"); });
     assert.equal(existsSync(join(root, "node_modules")), false);
   } finally { restoreNpm(); removeRuntimeFixture(root); }
+});
+
+test("runtime keeps the npm failure and cleans both owned paths after npm exits", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "release-runtime-teardown-"));
+  const environment = new Map(["TMPDIR", "TMP", "TEMP"].map(key => [key, process.env[key]]));
+  const restoreNpm = interceptRuntimeNpm(root, `
+    const fs = require("node:fs"), path = require("node:path");
+    const args = process.argv.slice(2);
+    if (args[0] === "--version") {
+      console.log(fs.readFileSync("version", "utf8"));
+    } else {
+      process.once("exit", () => {
+        fs.writeFileSync(path.join(process.env.NPM_CONFIG_CACHE, "child-exited"), "done");
+        if (args[0] === "install") fs.writeFileSync("child-exited", "done");
+      });
+      if (args[0] === "install") {
+        console.error("synthetic npm bootstrap diagnostic");
+        process.exitCode = 27;
+      }
+    }
+  `);
+  const privateRoot = join(root, ".github/release-runtime");
+  mkdirSync(privateRoot, { recursive: true });
+  const peer = mkdtempSync(join(root, "pm-ops-npm-"));
+  writeFileSync(join(peer, "peer"), "preserve");
+  const failure = new Error("synthetic npm cleanup failure");
+  const remove = fs.rmSync;
+  try {
+    for (const key of environment.keys()) process.env[key] = root;
+    for (const mode of ["prefix", "prefix and cache", "cache after success"] as const) {
+      const npmSucceeded = mode === "cache after success";
+      writeFileSync(join(privateRoot, "version"), npmSucceeded ? "11.21.0" : "10.9.3");
+      const removals: string[] = [];
+      const errors = t.mock.method(console, "error", () => {});
+      const removal = t.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
+        const directory = String(path);
+        assert.equal(dirname(directory), root);
+        assert.notEqual(directory, peer);
+        assert.equal(readFileSync(join(directory, "child-exited"), "utf8"), "done");
+        removals.push(directory);
+        if (mode !== "prefix" || !directory.includes("pm-ops-npm-cache-")) throw failure;
+        return remove(path, options);
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(() => ensureReleaseRuntime(root), (error: unknown) =>
+          npmSucceeded ? error === failure : error instanceof Error && "status" in error && error.status === 27);
+        assert.equal(removals.length, npmSucceeded ? 1 : 2);
+        assert.match(removals.at(-1)!, /pm-ops-npm-cache-/);
+        assert.equal(existsSync(removals.at(-1)!), mode !== "prefix");
+        assert.equal(readFileSync(join(peer, "peer"), "utf8"), "preserve");
+        assert.equal(errors.mock.callCount(), mode === "prefix and cache" ? 2 : 1);
+      } finally { errors.mock.restore(); removal.mock.restore(); syncBuiltinESMExports(); }
+    }
+  } finally {
+    restoreNpm();
+    for (const [key, prior] of environment) { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; }
+    removeRuntimeFixture(root);
+  }
 });
 
 test("an empty native probe works with no installed runtime dependencies and never invokes npm", () => {

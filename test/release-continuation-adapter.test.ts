@@ -3,11 +3,12 @@ import { scratchRemovalOptions } from "./support/scratch.ts";
 import "./provenance-trust-fixture.ts";
 import assert from "node:assert/strict";
 import { after, mock, test } from "node:test";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { gitFixtureEnv, isolateFixtureGitEnv } from "./git-fixture.ts";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { resolveReleaseContext } from "pm-changelog";
@@ -365,6 +366,7 @@ interface OrphanReplayOptions {
   originalRetirement?: "missing" | "wrong run" | "wrong attempt" | "wrong head" | "wrong event" | "wrong branch" | "failed uploader";
   localCaller?: boolean;
   commitCount?: 1 | 2;
+  cleanupFailure?: "success" | "download failure";
 }
 
 /** Replay the public incidents through the actual retired-branch workflow entry point. */
@@ -429,7 +431,7 @@ case "$7" in
   *) exit 9 ;;
 esac
 echo "$attempt" >> "$RELEASE_FIXTURE/snapshot-downloads"
-cp "$RELEASE_FIXTURE/operator-snapshot-$attempt.json" "$9/pm-ops-release-retirement.json"
+${options.cleanupFailure === "download failure" ? 'echo "synthetic retirement download diagnostic" >&2\nexit 29' : 'cp "$RELEASE_FIXTURE/operator-snapshot-$attempt.json" "$9/pm-ops-release-retirement.json"'}
 `);
     const referenced_workflows = local && defect !== "wrong local reference" ? undefined
       : [{ path: `unbraind/pm-ops/.github/workflows/${local ? "other" : "daily-release"}.yml@${toolsSha}`, sha: toolsSha }];
@@ -554,6 +556,39 @@ cp "$RELEASE_FIXTURE/operator-snapshot-$attempt.json" "$9/pm-ops-release-retirem
       assert.equal(init?.method, "GET", "the adapter only observes refs");
       return new Response(JSON.stringify(payload), { status: payload === null ? 404 : 200 });
     };
+    if (options.cleanupFailure) {
+      const peer = mkdtempSync(join(f.root, "release-retirement-peer-"));
+      writeFileSync(join(peer, "peer"), "preserve");
+      const failure = new Error("synthetic retirement cleanup failure");
+      const remove = fs.rmSync;
+      const failedDownload = options.cleanupFailure === "download failure";
+      const removals = mock.method(fs, "rmSync", (path: fs.PathLike, config?: fs.RmOptions) => {
+        const directory = String(path);
+        if (dirname(directory) !== f.root || !basename(directory).startsWith("release-retirement-")) return remove(path, config);
+        assert.notEqual(directory, peer);
+        assert.equal(readFileSync(join(f.root, "snapshot-downloads"), "utf8"), "1\n");
+        assert.equal(existsSync(join(directory, "pm-ops-release-retirement.json")), !failedDownload);
+        throw failure;
+      });
+      const errors = mock.method(console, "error", () => {});
+      const stderr = mock.method(process.stderr, "write", () => true);
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(() => runReleaseContinuation("retired-branch"), (error: Error) => {
+          assert.match(error.message, /Unverified retired release branch/);
+          if (failedDownload) {
+            assert.match(error.message, /synthetic retirement download diagnostic/);
+            assert.equal((error.cause as { status: number }).status, 29);
+          } else assert.equal(error.cause, failure);
+          return true;
+        });
+        assert.equal(removals.mock.callCount(), 1);
+        assert.equal(errors.mock.callCount(), 1);
+        assert.equal(readFileSync(join(peer, "peer"), "utf8"), "preserve");
+        assert.equal(existsSync(join(f.root, "summary")), false);
+      } finally { stderr.mock.restore(); errors.mock.restore(); removals.mock.restore(); syncBuiltinESMExports(); }
+      return;
+    }
     const confirmRefuses = tag?.afterPreserve || ["tag appeared", "PR appeared", "head moved", "main moved", "missing receipt"].includes(defect ?? "");
     const admits = confirmRefuses || (!tag && !multipleCommits && rerun !== "at cutoff" && !originalRetirement
       && (legacy ? validLegacy : !defect || hasLateReceipt || ["older open PR", "queued before preparation", "disappearing artifact", "expired artifact", "local caller", "wide commit tag", "other suffixed tag"].includes(defect)));
@@ -607,6 +642,12 @@ test("orphaned candidate replay refuses incomplete evidence and changed state be
 test("operator retirement must start strictly after the preparation artifact was uploaded", async () => {
   await replayOrphanedBranch(orphanedBranchReplays[0], "same age as retirement");
   await replayOrphanedBranch(orphanedBranchReplays[0]);
+});
+
+test("operator retirement preserves download failure and refuses successful evidence when cleanup fails", async () => {
+  for (const cleanupFailure of ["success", "download failure"] as const) {
+    await replayOrphanedBranch(orphanedBranchReplays[0], undefined, { cleanupFailure });
+  }
 });
 
 test("operator retirement checks the uploading attempt across partial reruns", async t => {

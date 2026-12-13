@@ -144,6 +144,12 @@ GitHub documents that [`job.workflow_sha`](https://docs.github.com/en/actions/re
 
 The reconciliation probe plans from live metadata: run/attempt, immutable artifact ID, availability and source/protection evidence. It does not download or hash the payload and its planned action does not authorize publication by itself. After download, every executing continuation transition (`verify`, `attempt`, `post-hook`, `complete`) calls `verifyReleaseHandoff` before remote reads or effects. That is the handoff byte-binding boundary: exact candidate JSON, notes SHA-256, package SHA-256 and package SHA-512 integrity must agree. TypeScript packages verify their tarball even with npm publication disabled; Rust verifies the canonical empty package payload recorded during preparation. Registry provenance remains an independent binding of already-published bytes.
 
+The runtime bootstrap waits for each script-disabled npm command and then
+attempts to remove both its private prefix and cache. Retirement verification
+reads the private snapshot only after `gh run download` finishes extraction.
+Removal failures are reported separately from npm or download failures and
+stop the workflow when its command would otherwise have succeeded.
+
 ## Job permissions
 
 These are the explicit job permission requests in `.github/workflows/daily-release.yml`. Workflow-wide permissions are empty; unspecified scopes have no grant. The caller remains the permission ceiling. See [GitHub's job permission reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idpermissions).

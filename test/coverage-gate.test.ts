@@ -7,7 +7,7 @@ import { scratchRemovalOptions, waitForScratchChildren } from "./support/scratch
 import assert from "node:assert/strict";
 import { spawn, type SpawnSyncReturns } from "node:child_process";
 import { spawnSync } from "../subprocess.ts";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -16,8 +16,10 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import test, { after, before } from "node:test";
@@ -287,6 +289,136 @@ test("real c8 discovers newly tested modules and rejects an unimported module by
   assert.match(incomplete.stderr, /does not meet threshold \(100%\) for src\/unimported\.ts/);
   assert.strictEqual(readFileSync(sentinel, "utf8"), "preserve parent counters");
   assert.deepStrictEqual(readdirSync(join(directory, "coverage")).sort(), ["tmp"]);
+});
+
+test("coverage rewalks its own counters after a detached descendant flushes during removal", (context) => {
+  const directory = fixture("late-counter", {
+    sources: ["src"], tests: ["test/late.test.mjs"], ignore: [],
+    thresholds: { statements: 100, lines: 100, branches: 100, functions: 100 },
+  });
+  symlinkSync(resolve(import.meta.dirname, "../node_modules"), join(directory, "node_modules"), "junction");
+  mkdirSync(join(directory, "test"));
+  const trigger = join(directory, "flush");
+  const done = join(directory, "flushed");
+  const writer = `
+    const fs = require("node:fs"), v8 = require("node:v8");
+    const poll = setInterval(() => {
+      if (!fs.existsSync(process.argv[1])) return;
+      clearInterval(poll);
+      v8.takeCoverage();
+      v8.stopCoverage();
+      fs.writeFileSync(process.argv[2], "flushed");
+    }, 5);
+    setTimeout(() => process.exit(2), 15000).unref();
+  `;
+  writeFileSync(join(directory, "test", "late.test.mjs"), `
+    import { spawn } from "node:child_process";
+    import { value } from "../src/index.ts";
+    import { worker } from "../src/nested/worker.ts";
+    if (value + worker !== 3) throw new Error("fixture sources unavailable");
+    spawn(process.execPath, ["-e", ${JSON.stringify(writer)}, ${JSON.stringify(trigger)}, ${JSON.stringify(done)}],
+      { detached: true, stdio: "ignore" }).unref();
+  `);
+  const peer = join(directory, "coverage", "run-peer");
+  mkdirSync(peer, { recursive: true });
+  writeFileSync(join(peer, "counter"), "peer");
+  let owned = "";
+  const spawnGate = ((_command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+    owned = args[args.indexOf("--reports-dir") + 1];
+    const env = { ...options.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, [join(directory, "node_modules/c8/bin/c8.js"), ...args.slice(1)], {
+      cwd: directory, env, encoding: "utf8", timeout: 30_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  }) as typeof spawnSync;
+  let raced = false;
+  const remove = fs.rmSync;
+  context.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
+    if (path === owned && !raced) {
+      raced = true;
+      const counters = join(owned, "tmp");
+      assert.equal(existsSync(done), false, "direct c8 command already exited");
+      // Stop at the last rmdir of the recursive walk, independent of Node's
+      // JavaScript or native rmSync implementation.
+      for (const file of readdirSync(counters)) unlinkSync(join(counters, file));
+      writeFileSync(trigger, "");
+      const timer = new Int32Array(new SharedArrayBuffer(4));
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(done) && Date.now() < deadline) Atomics.wait(timer, 0, 0, 5);
+      assert.ok(existsSync(done), "detached writer flushed");
+      assert.ok(readdirSync(counters).some(file => file.endsWith(".json")), "real late V8 counters");
+      try { fs.rmdirSync(counters); } catch (error) {
+        assert.equal((error as NodeJS.ErrnoException).code, "ENOTEMPTY");
+        throw error;
+      }
+    }
+    return remove(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    runCoverageGate({ repoRoot: directory, spawn: spawnGate, exit });
+    assert.equal(raced, true);
+    assert.equal(existsSync(owned), false);
+    assert.equal(readFileSync(join(peer, "counter"), "utf8"), "peer");
+    assert.ok(existsSync(join(directory, "coverage", "lcov.info")));
+  } finally { context.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test("coverage reports persistent cleanup failure once and preserves the runner result", (context) => {
+  const messages: string[] = [];
+  context.mock.method(console, "error", (message: string) => messages.push(message));
+  const delays: number[] = [];
+  context.mock.method(Atomics, "wait", (_timer: Int32Array, _index: number, _value: number, delay: number) => {
+    delays.push(delay);
+    return "timed-out";
+  });
+  const remove = fs.rmSync;
+  const launchFailure = new Error("original runner diagnostic");
+  for (const [mode, code, attempts] of [["runner", "ENOTEMPTY", 4], ["success", "EACCES", 1], ["exception", undefined, 1]] as const) {
+    const directory = fixture(`cleanup-${mode}`);
+    const canonical = join(directory, "coverage", "lcov.info");
+    const peer = join(directory, "coverage", "run-peer");
+    mkdirSync(peer, { recursive: true });
+    writeFileSync(join(peer, "counter"), "peer");
+    let owned = "";
+    let removals = 0;
+    const removal = context.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
+      if (path === owned) {
+        removals++;
+        throw Object.assign(new Error("synthetic scratch removal failure"), { code });
+      }
+      if (mode === "runner" && owned && path === canonical) throw new Error("synthetic report invalidation failure");
+      return remove(path, options);
+    });
+    syncBuiltinESMExports();
+    const spawnGate = ((_command: string, args: string[]) => {
+      owned = args[args.indexOf("--reports-dir") + 1];
+      if (mode === "exception") throw launchFailure;
+      if (mode === "runner") {
+        console.error("runner failed before cleanup");
+        return spawnResult({ status: 23 });
+      }
+      writeLcov(directory, includedSources(args), args);
+      return spawnResult();
+    }) as typeof spawnSync;
+    const start = messages.length;
+    const firstDelay = delays.length;
+    try {
+      assert.throws(() => runCoverageGate({ repoRoot: directory, spawn: spawnGate, exit }), (error: unknown) =>
+        mode === "exception" ? error === launchFailure : error instanceof GateExit && error.code === (mode === "runner" ? 23 : 1));
+      assert.equal(removals, attempts);
+      assert.deepEqual(delays.slice(firstDelay), mode === "runner" ? [100, 200, 300] : []);
+      assert.equal(existsSync(canonical), false);
+      assert.equal(readFileSync(join(peer, "counter"), "utf8"), "peer");
+      assert.deepEqual(messages.slice(start), [
+        ...(mode === "runner" ? ["runner failed before cleanup"] : []),
+        "coverage-gate: could not remove this run's scratch directory: Error: synthetic scratch removal failure",
+        ...(mode === "runner" ? ["coverage-gate: could not invalidate the failed report: Error: synthetic report invalidation failure"] : []),
+      ]);
+    } finally { removal.mock.restore(); syncBuiltinESMExports(); }
+  }
 });
 
 test("coverage gate defaults to its package root and includes the independent package inventory", () => {

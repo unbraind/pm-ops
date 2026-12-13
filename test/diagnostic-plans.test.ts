@@ -137,6 +137,37 @@ test("raw child output and failures never leak and invalid transport output neve
   }
 });
 
+test("diagnostic cleanup preserves timeout and output limits and refuses a dirty success", async (t) => {
+  const plan = await createDiagnosticPlan(tracker, ["schema_unreadable"], budget);
+  const realSpawn = childProcess.spawnSync;
+  for (const [mode, code] of [["timeout", "time_budget"], ["overflow", "output_limit"], ["success", "probe_failed"]] as const) {
+    let owned = "";
+    let removals = 0;
+    t.mock.method(childProcess, "spawnSync", (file: string, args: string[], options: childProcess.SpawnSyncOptions) => {
+      owned = args.at(-1)!;
+      if (mode === "success") return realSpawn(file, args, options);
+      return { status: null, error: Object.assign(new Error("private diagnostic"), { code: mode === "timeout" ? "ETIMEDOUT" : "ENOBUFS" }) };
+    });
+    t.mock.method(fs, "rmSync", (path: fs.PathLike) => {
+      assert.equal(path, owned);
+      assert.notEqual(path, tracker);
+      if (mode === "success") assert.ok(existsSync(join(owned, "settings.json")), "the real probe finished copying settings");
+      removals++;
+      throw Object.assign(new Error("private cleanup path"), { code: "EACCES" });
+    });
+    const messages = t.mock.method(console, "error", () => {});
+    syncBuiltinESMExports();
+    try {
+      const run = await executeDiagnosticPlan(tracker, plan, plan.id);
+      assert.equal(run.rows[0]!.code, code);
+      assert.equal(run.ok, false);
+      assert.equal(removals, 1);
+      assert.deepEqual(messages.mock.calls.map(call => call.arguments), [["ops diagnose: could not remove diagnostic scratch."]]);
+      assert.ok(!JSON.stringify(run).includes("private"));
+    } finally { restore(t); if (owned) rmSync(owned, scratchRemovalOptions); }
+  }
+});
+
 test("invalid observations and ceilings refuse before executing or resolving supplied paths", async () => {
   for (const limits of [null, { ...budget, processes: -1 }, { ...budget, processes: 5 }, { ...budget, processes: 0.5 }, { ...budget, network: -1 }, { ...budget, network: 2 }, { ...budget, network: 0.5 }, { ...budget, time_ms: 0 }, { ...budget, time_ms: 60001 }, { ...budget, time_ms: 1.5 }]) {
     await assert.rejects(createDiagnosticPlan("missing", allLocal, limits as DiagnosticBudget), /invalid_options/);
