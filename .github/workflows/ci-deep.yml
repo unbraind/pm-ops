@@ -77,13 +77,15 @@ jobs:
 
       - name: Full npm release gate
         if: matrix.package-manager == 'npm'
-        shell: node .github/scripts/ci-release-gate.ts "{0}"
-        run: npm run release:check
+        uses: ./.github/actions/release-gate
+        with:
+          command: npm run release:check
 
       - name: Full Bun release gate
         if: matrix.package-manager == 'bun'
-        shell: node .github/scripts/ci-release-gate.ts "{0}"
-        run: bun run release:check
+        uses: ./.github/actions/release-gate
+        with:
+          command: bun run release:check
 
       - name: Private provenance runtime
         run: |

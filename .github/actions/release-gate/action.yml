@@ -1,0 +1,18 @@
+name: Isolated release gate
+description: Run a release check with invocation-owned scratch and report its storage use.
+inputs:
+  command:
+    description: Trusted workflow command. Use npm or bun run <script> in release mode, or Bash source in release-lock mode.
+    required: true
+  mode:
+    description: Use release for a package script, or release-lock for a Bash lock-install step.
+    default: release
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PM_RELEASE_GATE_MODE: ${{ inputs.mode }}
+        PM_RELEASE_GATE_COMMAND: ${{ inputs.command }}
+      run: node "$GITHUB_ACTION_PATH/ci-release-gate.ts" "$PM_RELEASE_GATE_MODE" "$PM_RELEASE_GATE_COMMAND"

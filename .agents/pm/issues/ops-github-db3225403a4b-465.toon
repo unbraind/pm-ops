@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-465
+title: Adopt the release-gate action in pm-github and pm-changelog after the pilot
+description: "GH issue #465: https://github.com/unbraind/pm-ops/issues/465 · author @unbraind · created 2026-12-13T10:00:25Z · updated 2026-12-13T10:00:25Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#465","github_author:unbraind"
+created_at: "2026-12-13T10:00:25Z"
+updated_at: "2026-12-13T10:00:58.123Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-13T10:00:25Z"
+github_link_only: false
+github_number: 465
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-13T10:00:25Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/465"
+body: "Refs #462\n\nAdopt the pm-ops release-gate composite action in pm-github and pm-changelog after the pm-context pilot. Pin the action using a full merged pm-ops SHA and a version comment. Both jobs need Node setup before the action, including the Bun matrix leg.\n\n- pm-github Quick calls `npm run release:check:before-coverage` and `npm run release:check:after-coverage` around its three-shard merge. Wrap each script while preserving the shard receipts, merge, summary, and coverage thresholds. Deep has direct npm and Bun release gates.\n- pm-changelog Quick has a direct npm gate, and Deep has direct npm and Bun gates. Coordinate the Quick workflow edit with [pm-changelog PR #481](https://github.com/unbraind/pm-changelog/pull/481).\n- In each package, exercise success and failure and verify the exit status, scratch cleanup, bounded byte and inode summary, and retained build and coverage evidence."

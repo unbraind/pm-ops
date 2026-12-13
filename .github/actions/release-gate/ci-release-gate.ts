@@ -1,8 +1,8 @@
 /** Run standalone CI release checks with invocation-owned scratch. */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync, spawnSync } from "../../subprocess.ts";
 
 /** Read a bounded storage probe, leaving the gate result independent of probe availability. */
 function readStorage(command: "df" | "du", args: string[]): string {
@@ -69,16 +69,17 @@ function runWithScratch(label: "npm" | "bun" | "release-lock", command: string, 
   return status;
 }
 
-/** Dispatch the runner's step file with the shell behavior declared by the workflow. */
-function runStep(stepOrMode: string, lockStep: string): number {
-  if (stepOrMode === "release-lock") {
-    return runWithScratch("release-lock", "bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", lockStep]);
+/** Execute an explicit package script or the workflow's Bash lock-install body. */
+function runStep(mode: string, command: string): number {
+  if (mode === "release-lock" && command.trim()) {
+    return runWithScratch("release-lock", "bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", command]);
   }
-  const [manager, ...args] = readFileSync(stepOrMode, "utf8").trimEnd().split(" ");
-  if ((manager !== "npm" && manager !== "bun") || args.length !== 2 || args[0] !== "run" || args[1] !== "release:check") {
-    throw new Error("Expected npm or bun followed by run release:check");
+  if (mode !== "release") throw new Error("Expected release mode or release-lock mode with a Bash command");
+  const [manager, verb, script, ...rest] = command.trimEnd().split(" ");
+  if ((manager !== "npm" && manager !== "bun") || verb !== "run" || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]*$/.test(script ?? "") || rest.length !== 0) {
+    throw new Error("Expected npm or bun followed by run and a package script name");
   }
-  return runWithScratch(manager, manager, args);
+  return runWithScratch(manager, manager, [verb, script]);
 }
 
 process.exitCode = runStep(process.argv[2], process.argv[3]);

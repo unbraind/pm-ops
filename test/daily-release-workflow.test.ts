@@ -31,6 +31,8 @@ interface Step {
   if?: string;
   /** Data passed without shell interpolation. */
   env?: Record<string, string>;
+  /** Inputs to the workflow step's action. */
+  with?: Record<string, string>;
 }
 
 const source = readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8");
@@ -1676,16 +1678,28 @@ test("PR lock gate uses both committed locks and the exact script-disabled relea
   const command = "npm ci --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund";
   const gate = job.steps.find(s => s.name === "Install committed locks exactly as release tools do")!;
   assert.equal(gate.if, "steps.changes.outputs.code == 'true'");
-  assert.match(gate.run!, /for project in \. \.github\/release-runtime/);
-  assert.match(gate.run!, /cp "\$project\/package.json" "\$project\/package-lock.json" "\$scratch\/"/);
-  assert.ok(gate.run!.includes(command));
+  assert.equal(gate.uses, "./.github/actions/release-gate");
+  assert.equal(gate.with?.mode, "release-lock");
+  assert.equal(gate.with.command, [
+    "set -euo pipefail",
+    "# Fresh directories ensure existing dependencies cannot hide a stale lock.",
+    "for project in . .github/release-runtime; do",
+    '  scratch="$(mktemp -d "$TMPDIR/release-lock.XXXXXX")"',
+    '  cp "$project/package.json" "$project/package-lock.json" "$scratch/"',
+    "  (",
+    '    cd "$scratch"',
+    `    ${command}`,
+    "  )",
+    "done",
+    "",
+  ].join("\n"));
   const helper = readFileSync(new URL("../scripts/release-runtime.ts", import.meta.url), "utf8");
   assert.equal(helper.split(JSON.stringify(command.split(" ").slice(1)).replaceAll(",", ", ")).length - 1, 2);
   for (const entry of Object.values(ci.jobs)) {
     const setup = entry.steps.findIndex(s => s.name === "Install npm 11.21.0");
     assert.ok(setup >= 0);
     assert.match(entry.steps[setup].run!, /npm --version/);
-    const firstInstall = entry.steps.findIndex(s => /npm ci/.test(s.run ?? ""));
+    const firstInstall = entry.steps.findIndex(s => /npm ci/.test(s.run ?? s.with?.command ?? ""));
     assert.ok(firstInstall > setup);
   }
 });
