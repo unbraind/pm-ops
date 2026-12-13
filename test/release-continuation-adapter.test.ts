@@ -831,12 +831,17 @@ test("operator redispatch closes an exact retired PR body only after rechecking 
   });
 });
 
+/** Prepare open unpublished intent with the selected receipt format on current main. */
+async function openCandidateForRetirement(f: ReturnType<typeof remoteFixture> & { root: string }, journal: boolean): Promise<void> {
+  if (journal) await promoteRefreshFixture(f);
+  else setMergeState(f, false);
+  f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+  process.env.RETIRE_UNPUBLISHED = "true";
+}
+
 test("operator retry does not write again when the exact retired PR closes during discovery", async () => {
   for (const journal of [false, true]) await withAdapter(async f => {
-    if (journal) await promoteRefreshFixture(f);
-    else setMergeState(f, false);
-    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
-    process.env.RETIRE_UNPUBLISHED = "true";
+    await openCandidateForRetirement(f, journal);
     f.control.failWriteAt = f.control.writes + (journal ? 2 : 3);
     await assert.rejects(runReleaseContinuation("probe"), /refused PATCH.*404/);
     const writes = f.control.writes;
@@ -893,12 +898,10 @@ async function snapshotFromProbe(probe: string): Promise<void> {
 
 test("#407 retires an open unpublished candidate and records its branch and tag state", async t => {
   for (const journal of [false, true]) await t.test(journal ? "refresh journal" : "legacy body", async () => withAdapter(async f => {
-    if (journal) await promoteRefreshFixture(f);
-    else setMergeState(f, false);
-    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
-    process.env.RETIRE_UNPUBLISHED = "true";
-    f.pr.auto_merge = { merge_method: "squash" };
-    const branch = { branch: f.pr.head.ref, head: f.c.headSha };
+    await openCandidateForRetirement(f, journal);
+    const { pr } = f;
+    pr.auto_merge = { merge_method: "squash" };
+    const branch = { branch: pr.head.ref, head: f.c.headSha };
     const transport = globalThis.fetch;
     let tagChecked = false;
     let advanceMain = true;
@@ -923,6 +926,7 @@ test("#407 retires an open unpublished candidate and records its branch and tag 
     assert.equal(f.pr.auto_merge?.merge_method, "squash");
 
     advanceMain = false;
+    tagChecked = false;
     f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
     const probe = await probeOutput(f);
     assert.match(probe, /^pending=false\naction=retire\nretired=true\n/);
@@ -1181,7 +1185,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
         }
         const response = await transport(input, init);
         if (response.status === 404 && init?.method && init.method !== "GET") {
-          failedWrite = JSON.parse(String(init.body)).body;
+          failedWrite = (JSON.parse(String(init.body)) as { body?: string }).body;
         }
         return response;
       };
