@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-468
 title: Packed compatibility acceptance teardown races a late telemetry write (ENOTEMPTY)
 description: "GH issue #468: https://github.com/unbraind/pm-ops/issues/468 · author @unbraind · created 2026-12-13T13:52:28Z · updated 2026-12-13T13:52:28Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#468","github_author:unbraind"
 created_at: "2026-12-13T13:52:28Z"
-updated_at: "2026-12-13T14:57:51.173Z"
+updated_at: "2026-12-13T15:12:59.935Z"
+closed_at: "2026-12-13T15:12:59.924Z"
+completed_at: "2026-12-13T15:12:59.924Z"
 author: pm-github
+repro_steps: "Run test/compatibility-packed.acceptance.ts on Node 22 while a packed pm child writes runtime telemetry state into the scratch tree during teardown; rmSync(recursive, force) without retries fails with ENOTEMPTY on .../global-state/runtime/telemetry (seen on pm-ops#467 CI test (22))."
+resolution: Implemented and merged in #470 (16241cb).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #470 as 16241cb; checks successful at head fb6cdec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[6]{created_at,author,text}:
   "2026-12-13T14:10:32.900Z",codex-agent,"Red-first reproduction: Node 22.23.4, real child writes a new file under bun-global/global-state/runtime/telemetry after the recursive walk unlinks the seed and before its final rmdir. With the original recursive/force options, the final rmdir returned ENOTEMPTY and the remover exited 1. PR #467 first-attempt Node 22 job shows the same error after all packed assertions passed."
   "2026-12-13T14:17:18.796Z",codex-agent,"The packed consumer launchers disable detached telemetry and Sentry before launch, then wait for direct commands to exit. Scratch teardown uses bounded retries. The remaining production and CI script cleanup call sites are tracked separately in #469."
@@ -70,6 +76,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/scratch-teardown.test.ts,project,codex-agent,"2026-12-13T14:18:28.269Z",local_mutation,test/teardown-race-1213
 docs[1]{path,scope}:
   docs/compatibility-validation.md,project
+close_reason: "Delivered by #470 \"Prevent packed compatibility teardown races\" (merged as 16241cb). Checks successful at the PR head fb6cdec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T13:52:28Z"
