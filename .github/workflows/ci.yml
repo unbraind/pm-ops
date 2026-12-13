@@ -138,6 +138,7 @@ jobs:
 
       - name: Quick npm release gate
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        shell: node .github/scripts/ci-release-gate.ts "{0}"
         run: npm run release:check
 
       - name: Verify private provenance runtime

@@ -35,9 +35,17 @@ Deep runs main pushes, dispatch and daily at 02:11 UTC, separate from release
 and weekly CodeQL. Four jobs `deep (22, npm)`, `deep (22, bun)`,
 `deep (26, npm)`, `deep (26, bun)` each run one original full release gate.
 Each has a 120-minute ceiling, per-ref cancellation, full depth and time scale 3.
-The local pool is selected unless `PM_LOCAL_DEEP=off`; its persistent npm cache
-and preinstalled Bun avoid redundant WAN downloads. Hosted fallback uses setup
-Bun and npm cache restoration. The Bun version is always logged.
+The local pool is selected unless `PM_LOCAL_DEEP=off`. Dependency setup can
+reuse the local npm cache and preinstalled Bun. Hosted fallback uses setup Bun
+and npm cache restoration. The Bun version is always logged.
+
+Quick npm and Deep npm/Bun each give the release gate its own directory under
+the runner's temp directory, including the default npm and Bun caches. The
+step's custom shell reads the original command from the runner's script file. Cleanup
+runs before the gate step returns on success or failure. Coverage and build
+outputs stay in the checkout for later steps. Each invocation logs one storage
+line with scratch bytes and inodes measured before cleanup and free runner
+capacity measured before the gate and after cleanup.
 
 Unset depth retains all 500 cases. Quick retains the first 50 without changing
 seeds, assertions, or coverage thresholds. Watchdogs use validated positive finite
