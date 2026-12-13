@@ -1,5 +1,5 @@
 /** Run one standalone CI release gate with invocation-owned scratch. */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "../../subprocess.ts";
@@ -69,7 +69,8 @@ function runGate(manager: "npm" | "bun", args: string[]): number {
   return status;
 }
 
-const [manager, ...args] = process.argv.slice(2);
+// The runner passes its temporary step script as the custom shell's argument.
+const [manager, ...args] = readFileSync(process.argv[2], "utf8").trimEnd().split(" ");
 if ((manager !== "npm" && manager !== "bun") || args.length !== 2 || args[0] !== "run" || args[1] !== "release:check") {
   throw new Error("Expected npm or bun followed by run release:check");
 }

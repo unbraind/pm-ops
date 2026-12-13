@@ -6,17 +6,19 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#452","github_author:unbraind"
 created_at: "2026-12-13T01:31:51Z"
-updated_at: "2026-12-13T08:09:58.720Z"
+updated_at: "2026-12-13T08:26:24.829Z"
 author: pm-github
 repro_steps: "Run each standalone gate command in a disposable package whose release-check fixture writes temp and npm/Bun cache files, with exit statuses 0 and 42."
 resolution: Wrap the three standalone release gates in invocation-owned scratch and verify the workflow steps with real npm and Bun fixture scripts.
 expected_result: "Both statuses reclaim invocation scratch before the step returns, retain build and coverage evidence, and emit one scratch and runner capacity summary."
 actual_result: Each baseline gate leaves test allocations in the inherited temp and package-manager caches after both exits.
-comments[4]{created_at,author,text}:
+comments[6]{created_at,author,text}:
   "2026-12-13T01:33:38.374Z",codex-agent,Found while auditing the scope of issue #355. CI Quick and CI Deep still invoke their full gates with job-wide scratch and default caches. CI Deep separates the managers in a matrix. The reusable Daily Release preparation adapter and the pm-vcs CI incident have separate ownership.
   "2026-12-13T07:59:24.511Z",codex-agent,"Reproduced from the three current workflow run values in a disposable package, using real npm and Bun with a fixture script. Quick npm, Deep npm and Deep Bun each left a file in inherited temp, npm cache and Bun cache on both exit 0 and forced exit 42. Plan: use one CI-scoped runner for the same commands, measure only its owned scratch separately from runner capacity, and retain checkout evidence and the child status."
   "2026-12-13T08:05:52.908Z",codex-agent,"Revert proof in disposable workflow and script copies: removing cleanup failed all 3 gate tests, including when removal applied only to exit 42. Restoring inherited temp or removing either cache override, deleting coverage or build evidence, swallowing gate failure, and omitting the storage summary each failed all 3. Reverting Quick wiring failed 1 test and reverting Deep wiring failed 3. Lowering a coverage threshold failed its contract assertion. Restored implementation passed all 6 tests. Follow-up #459 tracks the peer workflows and the reproduced release-lock temporary-project leak."
   "2026-12-13T08:09:53.251Z",codex-agent,"Targeted gates: 223 of 223 tests passed with npm 11.21.0 and isolated Git config, including the four identity/privacy tests. Pinned PM linked execution passed 1 of 1 commands and all 6 workflow tests in a disposable tracker. Typecheck, test typecheck, CI runner typecheck, lint, docstrings (664 declarations), duplication (185 sources, zero clone pairs), and regenerated changelog check passed. PR CI certifies the Quick full gate; CI Deep has its existing main and scheduled triggers."
+  "2026-12-13T08:23:06.335Z",codex-agent,"Both Linux jobs on the initial head failed the checkout-wide changelog date audit. The original positional wrapper prefix was refused in all three workflow run commands. The refusal also reproduced with the targeted verify:release-changelog-date command. Move isolation to a custom Actions shell and keep the original run scalar verbatim so the unchanged auditor still discovers and evaluates the release script."
+  "2026-12-13T08:26:21.311Z",codex-agent,"Custom-shell revision: 324 of 324 targeted tests passed with npm 11.21.0, including the checkout-wide changelog date and section suites. The standalone date verifier, changelog sections, publish-attestation, lifecycle policy, typecheck, test typecheck, runner typecheck, lint, docstrings, and zero-duplication check passed. The linked command passed all 6 tests. In fresh disposable copies, removing cleanup failed all 3 gate tests, even when bypassed only on failure. Reverting any temp/cache scope, coverage/build retention, status propagation, or bounded summary failed all 3. Removing Quick and Deep shell wiring failed 1 and 2 tests respectively. Lowering a threshold failed 1 test. The restored suite passed all 6."
 files[4]:
   - path: .github/scripts/ci-release-gate.ts
     scope: project

@@ -22,8 +22,8 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
   assert.deepEqual(deep.jobs.deep.strategy.matrix, { "node-version": [22, 26], "package-manager": ["npm", "bun"] });
   const gates = deep.jobs.deep.steps.filter((step: { run?: string }) => step.run?.endsWith("run release:check"));
   assert.deepEqual(gates.map((step: { run: string; if: string }) => [step.run, step.if]), [
-    ["node .github/scripts/ci-release-gate.ts npm run release:check", "matrix.package-manager == 'npm'"],
-    ["node .github/scripts/ci-release-gate.ts bun run release:check", "matrix.package-manager == 'bun'"],
+    ["npm run release:check", "matrix.package-manager == 'npm'"],
+    ["bun run release:check", "matrix.package-manager == 'bun'"],
   ]);
   assert.equal(deep.jobs.deep.env.PM_TEST_DEPTH, "full");
   assert.equal(deep.jobs.deep.env.PM_TEST_TIME_SCALE, 3);
@@ -62,12 +62,13 @@ for (const [workflow, job, name, manager, condition] of [
 ] as const) {
   test(`${name} owns and reclaims scratch on success and failure`, { skip: process.platform !== "linux" }, () => {
     const { jobs } = parse(readFileSync(join(".github/workflows", workflow), "utf8")) as {
-      jobs: Record<string, { steps: { name?: string; run?: string; if?: string }[] }>;
+      jobs: Record<string, { steps: { name?: string; run?: string; if?: string; shell?: string }[] }>;
     };
     const step = jobs[job].steps.find((candidate) => candidate.name === name);
     assert.ok(step);
     assert.equal(step.if, condition);
-    assert.equal(step.run, `node .github/scripts/ci-release-gate.ts ${manager} run release:check`);
+    assert.equal(step.run, `${manager} run release:check`);
+    assert.equal(step.shell, 'node .github/scripts/ci-release-gate.ts "{0}"');
 
     const root = mkdtempSync(join(tmpdir(), "ci-release-gate-test-"));
     try {
@@ -75,6 +76,8 @@ for (const [workflow, job, name, manager, condition] of [
       const sentinel = join(runner, "unrelated");
       const inherited = join(root, "inherited");
       for (const directory of [sentinel, inherited, join(root, ".github", "scripts")]) mkdirSync(directory, { recursive: true });
+      const stepScript = join(runner, "step script");
+      writeFileSync(stepScript, step.run + "\n");
       writeFileSync(join(sentinel, "keep"), "runner sentinel");
       writeFileSync(join(inherited, "keep"), "inherited sentinel");
       copyFileSync(".github/scripts/ci-release-gate.ts", join(root, ".github", "scripts", "ci-release-gate.ts"));
@@ -100,11 +103,11 @@ for (const [workflow, job, name, manager, condition] of [
 
       let previousScratch: string | undefined;
       for (const status of [0, 42]) {
-        const result = runBashFixture(step.run, {
+        const result = runBashFixture(step.shell.replace("{0}", "$STEP_SCRIPT"), {
           cwd: root, encoding: "utf8", timeout: testTime(30_000),
           env: {
             PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS,
-            RUNNER_TEMP: runner, GATE_STATUS: String(status),
+            RUNNER_TEMP: runner, STEP_SCRIPT: stepScript, GATE_STATUS: String(status),
             TMPDIR: inherited, TMP: inherited, TEMP: inherited,
             NPM_CONFIG_USERCONFIG: devNull, NPM_CONFIG_CACHE: inherited, npm_config_cache: inherited,
             NpM_CoNfIg_CaChE: inherited, BUN_INSTALL_CACHE_DIR: inherited,
@@ -120,7 +123,7 @@ for (const [workflow, job, name, manager, condition] of [
         previousScratch = scratch;
         assert.deepEqual(paths, [scratch, scratch, scratch, join(scratch, "npm-cache"), join(scratch, "npm-cache"), join(scratch, "bun-cache"), null]);
         assert.equal(existsSync(scratch), false, "gate scratch must be reclaimed before returning to the job");
-        assert.deepEqual(readdirSync(runner), ["unrelated"]);
+        assert.deepEqual(readdirSync(runner).sort(), ["step script", "unrelated"]);
         assert.deepEqual(readdirSync(inherited), ["keep"]);
         assert.equal(readFileSync(join(sentinel, "keep"), "utf8"), "runner sentinel");
         assert.equal(readFileSync(join(inherited, "keep"), "utf8"), "inherited sentinel");

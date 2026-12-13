@@ -40,7 +40,8 @@ reuse the local npm cache and preinstalled Bun. Hosted fallback uses setup Bun
 and npm cache restoration. The Bun version is always logged.
 
 Quick npm and Deep npm/Bun each give the release gate its own directory under
-the runner's temp directory, including the default npm and Bun caches. Cleanup
+the runner's temp directory, including the default npm and Bun caches. The
+step's custom shell reads the original command from the runner's script file. Cleanup
 runs before the gate step returns on success or failure. Coverage and build
 outputs stay in the checkout for later steps. Each invocation logs one storage
 line with scratch bytes and inodes measured before cleanup and free runner
