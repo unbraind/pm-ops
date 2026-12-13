@@ -41,6 +41,10 @@ export const VERSION_INPUTS = [PACKAGE_VERSION_FLAG, "--release-version", "--ver
 const GENERATOR_ONLY_FLAGS = [PACKAGE_VERSION_FLAG, "--since-previous-tag", "--until-release-tag"] as const;
 /** The runtime launchers whose entry-file rules the audit models. */
 const AUDITED_LAUNCHERS = new Set(["node", "node.exe", "bun"]);
+/** Identity distinguishes the workflow's argument from an existing copy in a script. */
+const PUBLICATION_CHECK_FLAG: ShellToken = { value: "--check-pending", quoted: false, startsQuoted: false };
+/** Additional fleet Node entry points whose contract forwards the generator argv. */
+const PUBLICATION_CHECK_WRAPPERS = /(?:^|\/)scripts\/(?:changelog|generate-changelog|project-changelog)\.ts$/;
 const INDIRECT_RELEASE_OPTIONS = new Set<string>([...VERSION_INPUTS, DATE_FLAG, FALLBACK_DATE_FLAG, UNTIL_FLAG]);
 
 /** Detect option expansions whose literal prefix could name a version input. */
@@ -1145,6 +1149,8 @@ interface NpmLifecycleInputs {
   lifecycle: NpmLifecyclePolicy;
   /** Inspect only explicitly invoked scripts when classifying the configured main command. */
   mainOnly?: boolean;
+  /** Require a single command to receive the Daily Release check argument at each hop. */
+  publicationCheck?: { selfHosted: boolean };
   /** Count stdout as notes only when the generator runs unconditionally. */
   unconditionalOutput?: boolean;
   /** Hooks also invoked by a reusable release caller under the project configuration. */
@@ -1195,6 +1201,40 @@ function forwardedBindingProblem(words: ShellCommand, bindings: ReadonlySet<stri
 
 /** One parsed body shared by reachability, policy rewriting, and date verification. */
 type ParsedReleaseScript = ReturnType<typeof parseReleaseHook> & { text: string; scope: ReleaseShellScope };
+
+/** Require the workflow's appended flag to reach a direct generator or a supported Node entry point. */
+function assertPublicationCheckRecipient(words: ShellCommand, selfHosted: boolean): void {
+  const invocation = releaseHookCommand(words);
+  const problem = "The appended --check-pending argument does not reach a supported pm-changelog invocation";
+  if (!invocation) refuseHook(problem);
+  const node = ["node", "node.exe"].includes(basename(invocation[0].value));
+  const index = node ? generatorEntryIndex(invocation) : 0;
+  const entry = invocation[index];
+  const recognized = entry && !entry.unresolved && (node
+    ? PUBLICATION_CHECK_WRAPPERS.test(entry.value)
+      || (generatorCommand(invocation) && (!entry.value.endsWith("/cli.js")
+        || /(?:^|\/)pm-changelog\/dist\/cli\.js$/.test(entry.value)
+        || (selfHosted && /^(?:\.\/)?dist\/cli\.js$/.test(entry.value))))
+    : /^pm-changelog(?:@[^/]+)?$/.test(basename(entry.value)));
+  if (!recognized) refuseHook(problem);
+  const args = invocation.slice(index + 1);
+  const positions = optionPositions(args);
+  if (!positions.some(index => args[index] === PUBLICATION_CHECK_FLAG)
+    || positions.some(index => args[index].value === "--")) {
+    refuseHook(problem);
+  }
+}
+
+/** Enforce the single-invocation contract for the configured Daily Release check hook. */
+export function assertPublicationChangelogCheck(
+  scripts: ReadonlyMap<string, string>, hook: string, lifecycle: NpmLifecyclePolicy, selfHosted: boolean,
+): void {
+  try {
+    visitChangelogScriptCommands(scripts, () => {}, [hook], undefined, undefined, { lifecycle, publicationCheck: { selfHosted } });
+  } catch (error) {
+    throw new Error(`Daily Release changelog-check-script hook ${JSON.stringify(hook)} must resolve to a single pm-changelog invocation. Use pm-changelog directly, npm run <script> -- ... delegation, or a supported argv-forwarding Node wrapper. ${(error as Error).message}`, { cause: error });
+  }
+}
 
 /** Scan local scripts in invocation order and join forwarded argv at its actual destination. */
 export function visitChangelogScriptCommands(
@@ -1267,6 +1307,9 @@ export function visitChangelogScriptCommands(
       if (!recipients.has(name)) recipients.set(name, commandReceivingArguments(text, commands, spans));
       recipient = recipients.get(name);
     }
+    if (npm.publicationCheck && (commands.length !== 1 || isIsolatedReleaseCommand(commands[0]) || recipient !== commands[0])) {
+      refuseHook(`Script ${JSON.stringify(name)} must be one shell command that receives the appended argument. Compound lists, pipelines, subshells, and trailing commands are unsupported`);
+    }
     const audit = releasePath || scope === "workflow" ? scope : "manifest";
     const shellConstruct = !unprovedLifecycle && inspectReleaseHookSubset(script, text, step?.label ?? name, audit, words => {
       if (releasePath) return true;
@@ -1330,6 +1373,13 @@ export function visitChangelogScriptCommands(
       const effective = words === recipient ? [...words, ...args] : words;
       mayHaveChanged ||= mayChangeNpmConfig(effective);
       const forward = forwardToScript(effective);
+      if (npm.publicationCheck) {
+        if (!forward) assertPublicationCheckRecipient(effective, npm.publicationCheck.selfHosted);
+        else if (forward.runner !== "npm" || !forward.target || !names.has(forward.target)
+          || forward.unsupported || !forward.args.includes(PUBLICATION_CHECK_FLAG)) {
+          refuseHook(`Script ${JSON.stringify(name)} must forward --check-pending through a declared npm script using --`);
+        }
+      }
       const implicitEnv = forward && isImplicitNpmEnv(forward, parsed.get("env")?.text);
       const implicitEnvProblem = implicitEnv && (checkContext || configuredHook || step)
         ? describeUnsupportedReleaseHook("npm's implicit env", step?.label ?? name) : undefined;
@@ -1419,7 +1469,9 @@ export function visitChangelogScriptCommands(
   for (const hook of hooks ?? entryPoints) {
     if (!hooks && !names.has(hook)) continue;
     const stepPolicies = entryLifecycles.get(hook) ?? [];
-    if (stepPolicies.length === 0 || npm.projectEntryPoints?.has(hook)) visitSequence(hook, [], projectPolicy, true, true);
+    if (stepPolicies.length === 0 || npm.projectEntryPoints?.has(hook)) {
+      visitSequence(hook, [], projectPolicy, true, true, npm.publicationCheck ? [PUBLICATION_CHECK_FLAG] : []);
+    }
     for (const policy of stepPolicies) {
       visitSequence(hook, [], policy, true, true);
     }
