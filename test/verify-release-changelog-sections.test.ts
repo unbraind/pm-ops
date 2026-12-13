@@ -220,7 +220,8 @@ test("the release gate chain runs the section check before a release starts", ()
   assert.equal(scripts["prepublishOnly"], "npm run release:check && npm run changelog:check -- --check-pending");
   const workflow = readFileSync(resolve(".github/workflows/daily-release.yml"), "utf8");
   const gate = workflow.slice(workflow.indexOf("- name: Run release checks"), workflow.indexOf("- name: Commit release files"));
-  assert.match(gate, /npm run "\$VERIFY_SCRIPT"/);
+  assert.match(gate, /node --input-type=module - "\$VERIFY_SCRIPT"/);
+  assert.match(gate, /verifyReleaseScripts\(process.argv\[2\]\)/);
   assert.match(workflow, /verify-script:[^]*?default: release:check/);
 });
 

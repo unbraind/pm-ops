@@ -4,9 +4,9 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { parse } from "yaml";
@@ -627,8 +627,10 @@ test("release guides describe the executable caller refs and scoped credential",
   }
   assert.equal(workflow.on.workflow_call.secrets, undefined);
   assert.doesNotMatch(source, /secrets\.|pm-ops-publication-policy/);
-  const npmGateJobs = Object.entries(workflow.jobs).filter(([, job]) => job.steps.some(step => step.run?.includes('npm run "$VERIFY_SCRIPT"')));
-  assert.deepEqual(npmGateJobs.map(([id]) => id), ["prepare"]);
+  const verificationJobs = Object.entries(workflow.jobs).filter(([, job]) =>
+    job.steps.some(step => step.run?.includes("verifyReleaseScripts(process.argv[2])")));
+  assert.deepEqual(verificationJobs.map(([id]) => id), ["prepare"]);
+  assert.doesNotMatch(source, /npm run "\$VERIFY_SCRIPT"/);
   assert.match(guide, /`verify-script`[^\n]*Required npm gate for release preparation/);
   assert.doesNotMatch(source, /run before commit and at merged main/);
   for (const docs of [guide, migration]) {
@@ -889,8 +891,115 @@ test("every declared package input is typed and wired into executable jobs", () 
     assert.ok(jobSource.includes(`inputs.${name}`), `unwired input ${name}`);
   }
   for (const hook of ["PREPARE_SCRIPT", "VERIFY_SCRIPT", "PUBLISH_SCRIPT", "BUNX_SCRIPT"]) assert.ok(steps.some(s => s.run?.includes(`$${hook}`)), hook);
-  assert.match(step("Run release checks").run, /npm run "\$VERIFY_SCRIPT"/);
-  assert.match(step("Run release checks").run, /verifyBunScript\(process.env.VERIFY_SCRIPT\)/);
+  assert.match(step("Run release checks").run, /node --input-type=module - "\$VERIFY_SCRIPT"/);
+  assert.match(step("Run release checks").run, /verifyReleaseScripts\(process.argv\[2\]\)/);
+});
+
+/** Execute the real preparation step with a verification script that records its scratch usage. */
+function runScratchFixture(t: TestContext, failure: number, options: { sourceAdapter?: boolean; brokenProbe?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "daily-release-scratch-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const runner = join(root, "runner temp");
+  const ambient = join(runner, "ambient");
+  const handoff = join(runner, "release-artifact");
+  const project = join(root, "project");
+  const dist = join(project, "dist");
+  for (const dir of [ambient, handoff, dist]) mkdirSync(dir, { recursive: true });
+  const sentinels = [join(ambient, "keep"), join(handoff, "package.tgz"), join(dist, "index.js")];
+  for (const file of sentinels) writeFileSync(file, "retained");
+  initializeWorkflowRepository(project, "dist/index.js");
+  writeFileSync(join(project, "package.json"), JSON.stringify({ scripts: { verify: "node verify.cjs" } }));
+  writeFileSync(join(project, "verify.cjs"), `
+    const { execFileSync } = require("node:child_process");
+    const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+    const { join } = require("node:path");
+    const { TMPDIR, TMP, TEMP, NPM_CONFIG_CACHE, npm_config_cache, BUN_INSTALL_CACHE_DIR, FAIL_AT } = process.env;
+    const residual = join(TMPDIR, "fixture-allocation");
+    const previous = existsSync(residual);
+    const ordinal = existsSync("verification-log") ? 2 : 1;
+    appendFileSync("verification-log", JSON.stringify({
+      TMPDIR, TMP, TEMP, NPM_CONFIG_CACHE, npm_config_cache, BUN_INSTALL_CACHE_DIR, previous,
+      effectiveNpmCache: execFileSync("npm", ["config", "get", "cache"], { encoding: "utf8" }).trim(),
+      earlierScratchRetired: ordinal === 1 || !existsSync(JSON.parse(readFileSync("verification-log", "utf8").trim()).TMPDIR)
+    }) + "\\n");
+    writeFileSync(residual, Buffer.alloc(32768, 1));
+    for (const cache of [NPM_CONFIG_CACHE, BUN_INSTALL_CACHE_DIR]) {
+      mkdirSync(cache, { recursive: true });
+      writeFileSync(join(cache, "cache-entry"), "cache");
+    }
+    if (ordinal === Number(FAIL_AT)) process.exitCode = 7;
+  `);
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  if (options.brokenProbe) {
+    writeFileSync(join(bin, "du"), '#!/bin/sh\necho fixture-allocation >&2\n[ "$2" = "--block-size=1" ] && echo invalid\n', { mode: 0o755 });
+  }
+  // The trusted workflow loads dist. Exercise the same entry point from source
+  // in selected cases so source-only instrumentation can observe both paths.
+  const module = options.sourceAdapter ? "../daily-release.ts" : "../dist/daily-release.js";
+  const result = runBashFixture(step("Run release checks").run, {
+    cwd: project, encoding: "utf8",
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, NODE_OPTIONS: process.env.NODE_OPTIONS,
+      NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, NPM_CONFIG_USERCONFIG: devNull,
+      IS_RUST: "false", RUNNER_TEMP: runner, VERIFY_SCRIPT: "verify", FAIL_AT: String(failure),
+      PM_OPS_MODULE: fileURLToPath(new URL(module, import.meta.url)),
+      TMPDIR: ambient, TMP: ambient, TEMP: ambient, NPM_CONFIG_CACHE: ambient,
+      npm_config_cache: ambient, NpM_cOnFiG_CaChE: ambient, BUN_INSTALL_CACHE_DIR: ambient },
+  });
+  const runs = readFileSync(join(project, "verification-log"), "utf8").trim().split("\n").map(line => JSON.parse(line) as {
+    TMPDIR: string; TMP: string; TEMP: string; NPM_CONFIG_CACHE: string; npm_config_cache: string;
+    BUN_INSTALL_CACHE_DIR: string; effectiveNpmCache: string; previous: boolean; earlierScratchRetired: boolean;
+  });
+  return { runner, sentinels, result, runs };
+}
+
+test("Daily Release scratch starts clean for both npm and Bun", t => {
+  const { runner, result, runs } = runScratchFixture(t, 0, { sourceAdapter: true });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(runs.map(run => run.previous), [false, false], "Bun inherited npm's allocation");
+  assert.deepEqual(runs.map(run => run.earlierScratchRetired), [true, true]);
+  assert.notEqual(runs[0].TMPDIR, runs[1].TMPDIR);
+  for (const run of runs) {
+    assert.equal(dirname(run.TMPDIR), runner);
+    assert.equal(run.TMP, run.TMPDIR);
+    assert.equal(run.TEMP, run.TMPDIR);
+    assert.equal(run.effectiveNpmCache, run.NPM_CONFIG_CACHE);
+    for (const cache of [run.NPM_CONFIG_CACHE, run.npm_config_cache, run.BUN_INSTALL_CACHE_DIR]) {
+      assert.equal(dirname(cache), run.TMPDIR);
+    }
+  }
+});
+
+for (const [label, failure] of [["success", 0], ["npm failure", 1], ["Bun failure", 2]] as const) {
+  test(`Daily Release scratch is reclaimed after ${label} with dist and pack evidence intact`, t => {
+    const { runner, sentinels, result, runs } = runScratchFixture(t, failure);
+    assert.equal(runs.length, failure || 2, "npm failure must stop the Bun invocation");
+    assert.deepEqual(runs.map(run => existsSync(run.TMPDIR)), runs.map(() => false), "verification left its scratch behind");
+    assert.equal(result.status, failure ? 7 : 0, result.stdout + result.stderr);
+    assert.deepEqual(readdirSync(runner).sort(), ["ambient", "release-artifact"]);
+    for (const file of sentinels) assert.equal(readFileSync(file, "utf8"), "retained");
+  });
+}
+
+test("Daily Release scratch diagnostics report bounded byte and inode measurements for both gates", t => {
+  const { result } = runScratchFixture(t, 2);
+  const lines = result.stdout.split("\n").filter(line => line.startsWith("verification storage "));
+  assert.equal(lines.length, 2);
+  for (const [index, runtime] of ["npm", "bun"].entries()) {
+    const match = new RegExp(`^verification storage ${runtime} scratch_bytes=(\\d+) scratch_inodes=(\\d+) free_before_bytes=\\d+ free_before_inodes=\\d+ free_after_bytes=\\d+ free_after_inodes=\\d+$`).exec(lines[index]);
+    assert.ok(match, lines[index]);
+    assert.ok(Number(match[1]) >= 32768);
+    assert.ok(Number(match[2]) >= 3);
+    assert.ok(lines[index].length <= 256);
+  }
+});
+
+test("Daily Release scratch still retires a failed gate when usage diagnostics fail", t => {
+  const { result, runs } = runScratchFixture(t, 1, { sourceAdapter: true, brokenProbe: true });
+  assert.match(result.stdout, /^verification storage npm scratch_bytes=unavailable scratch_inodes=unavailable free_before_bytes=\d+ free_before_inodes=\d+ free_after_bytes=\d+ free_after_inodes=\d+$/m);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-allocation/);
+  assert.equal(result.status, 7);
+  assert.ok(!existsSync(runs[0].TMPDIR));
 });
 
 test("workflow version resolution peels annotated tags, normalizes dates and rejects ambiguity or missing releases", () => {
