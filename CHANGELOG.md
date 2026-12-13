@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Preserve subprocess failures during cleanup in other scratch-owning components ([ops-github-db3225403a4b-472](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-472.toon))
 - Coordinate release-gate action adoption in pm-context, pm-github and pm-changelog ([ops-github-db3225403a4b-465](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-465.toon))
 - Harden cleanup of runtime scratch directories populated by subprocesses ([ops-github-db3225403a4b-469](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-469.toon))
 - Packed compatibility acceptance teardown races a late telemetry write (ENOTEMPTY) ([ops-github-db3225403a4b-468](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-468.toon))
