@@ -1,4 +1,5 @@
 /** Exercise the post-install verifier with local Bun installs and a real PM CLI. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -16,7 +17,7 @@ const module = 'console.log("library entry ran"); export const value = 42;';
 /** Install a synthetic package with Bun in a separate, non-git consumer. */
 function fixture(t: TestContext, manifest: object, files: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), "pm-ops-bun-verifier-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const pkg = join(root, "artifact");
   const cwd = join(root, "consumer");
   const home = join(root, "home");

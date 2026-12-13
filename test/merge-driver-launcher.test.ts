@@ -1,3 +1,4 @@
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ before(() => {
 });
 
 after(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, scratchRemovalOptions);
 });
 
 /**

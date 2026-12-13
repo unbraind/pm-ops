@@ -1,4 +1,5 @@
 /** Native Windows real-consumer controls: independently revert each launcher and refuse npm 10. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -66,5 +67,5 @@ try {
   assert.doesNotMatch(refused.stdout + refused.stderr, /npm pack PASS|candidate tarball sha256/);
   console.log("actual npm 10.9.4 rejected before packing");
 } finally {
-  rmSync(prefix, { recursive: true, force: true });
+  rmSync(prefix, scratchRemovalOptions);
 }

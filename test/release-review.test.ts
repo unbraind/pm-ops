@@ -1,4 +1,5 @@
 /** Execute review-sensitive workflow fragments and the published migration command. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import assert from "node:assert/strict";
 import { type SpawnSyncReturns } from "node:child_process";
@@ -48,7 +49,7 @@ esac
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.ok(result.stdout.includes(`organization 'example-org', repository 'example-package', workflow '${filename}', no environment.`), result.stdout);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 const oidcWorkflow = parse(read(".github/workflows/daily-release.yml")) as {
@@ -170,7 +171,7 @@ esac
         } else {
           assert.throws(() => readFileSync(publicArgs), { code: "ENOENT" });
         }
-      } finally { rmSync(root, { recursive: true, force: true }); }
+      } finally { rmSync(root, scratchRemovalOptions); }
     });
   }
 }

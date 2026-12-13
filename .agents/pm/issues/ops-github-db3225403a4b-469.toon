@@ -1,0 +1,26 @@
+id: ops-github-db3225403a4b-469
+title: Harden cleanup of runtime scratch directories populated by subprocesses
+description: "GH issue #469: https://github.com/unbraind/pm-ops/issues/469 · author @unbraind · created 2026-12-13T14:15:22Z · updated 2026-12-13T14:15:22Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#469","github_author:unbraind"
+created_at: "2026-12-13T14:15:22Z"
+updated_at: "2026-12-13T14:18:41.728Z"
+author: pm-github
+files[4]{path,scope}:
+  diagnostic-plans.ts,project
+  scripts/coverage-gate.ts,project
+  scripts/release-continuation.ts,project
+  scripts/release-runtime.ts,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-13T14:15:22Z"
+github_link_only: false
+github_number: 469
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-13T14:15:22Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/469"
+body: "Related to #468, which covers test-harness teardown.\n\nThe following runtime and CI-tool paths delete directories that subprocesses populate using recursive `rmSync` with no explicit retry policy.\n\n- `diagnostic-plans.ts` removes the disposable tracker populated by the diagnostic probe.\n- `scripts/coverage-gate.ts` removes the per-invocation c8 report and counter directory.\n- `scripts/release-runtime.ts` removes the temporary npm install prefix and cache.\n- `scripts/release-continuation.ts` removes the retirement snapshot downloaded by `gh run download`.\n\nTheir direct commands use synchronous capture. The Node 22 late-write reproduction for #468 establishes the cleanup failure mode. Each runtime path needs its own writer-lifetime review and regression before changing its behavior.\n\nAcceptance\n\n- Verify each command and its descendants have finished with their scratch tree before cleanup.\n- Add a bounded retry for transient removal failures where applicable, with a deterministic late-write regression.\n- Preserve the original command's status and diagnostics on teardown failure, and preserve ownership of other invocations' files."

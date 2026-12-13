@@ -1,4 +1,5 @@
 /** Bootstrap exact source tools without relying on publication of their declared package version. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cpSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -123,7 +124,7 @@ test("an empty native probe works with no installed runtime dependencies and nev
     assert.equal(readFileSync(join(root, "output"), "utf8"), "pending=false\n");
     assert.equal(existsSync(join(root, "npm-invoked")), false);
     assert.equal(existsSync(join(root, "node_modules")), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 
@@ -294,7 +295,7 @@ test("POSIX npm symlink discovery does not depend on the host Node layout", { sk
 
 test("lifecycle discovery skips a non-executable npm and stops at an executable shim", { skip: process.platform === "win32" }, t => {
   const root = mkdtempSync(join(tmpdir(), "release-path-policy-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const probe = join(workflowToolsRoot, "scripts/project-npm-lifecycle.ts");
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_/i.test(key)));
   const fallback = join(root, "fallback");
@@ -425,7 +426,7 @@ test("the fallback probe clears the same environment key as npm on each platform
 
 test("the npm shell probe resolves empty and relative PATH entries from the project", { skip: process.platform === "win32" }, t => {
   const root = mkdtempSync(join(tmpdir(), "project-npm-path-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const cli = realpathSync(npmCli());
   const bin = join(root, "bin");
   mkdirSync(bin);

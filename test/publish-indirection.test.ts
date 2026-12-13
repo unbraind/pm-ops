@@ -1,4 +1,5 @@
 /** Real shell executions prove that indirect publishers cannot borrow sibling evidence. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
@@ -197,7 +198,7 @@ for (const [index, fixture] of [...unsafe.map(/** Retain all original unsafe exe
       const audit = auditPublishAttestation([{ file: "scripts/release.sh", text: script }]);
       assert.equal(audit.failures.length > 0, refused, `scope verdict disagrees: ${script}\n${calls.join("\n")}\n${audit.failures.join("\n")}`);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, scratchRemovalOptions);
     }
   });
 }

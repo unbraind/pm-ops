@@ -1,3 +1,4 @@
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -135,7 +136,7 @@ test("generated npm options, aliases and groups agree with the pinned CLI across
 
 test("the pinned npm exec usage refusal never runs a positional target or a call payload", t => {
   const root = mkdtempSync(join(tmpdir(), "npm-argv-usage-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   for (const args of [
     ["exec", "--call=node --version", "ci"],
     ["exec", "fixture", "--call=fixture"],

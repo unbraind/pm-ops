@@ -1,4 +1,5 @@
 /** Exercise acceptance cleanup without rerunning the nested release gate. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 /** Isolate each acceptance invocation and its executable fixtures. */
 function gateFixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "release-heading-test-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const bin = join(root, "bin");
   const scratch = join(root, "scratch");
   mkdirSync(bin);

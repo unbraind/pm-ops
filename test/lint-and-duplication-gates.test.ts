@@ -1,3 +1,4 @@
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -17,7 +18,7 @@ before(() => {
 });
 
 after(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, scratchRemovalOptions);
 });
 
 /** Exit sentinel used to assert the duplication gate's non-zero contract. */

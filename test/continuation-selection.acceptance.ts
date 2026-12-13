@@ -1,4 +1,5 @@
 /** Prove selector admission through one packed artifact's real npm and native Bun consumers. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
@@ -132,4 +133,4 @@ for (const row of JSON.parse(fs.readFileSync("cases.json", "utf8"))) {
   }
   assert.equal(createHash("sha256").update(fs.readFileSync(archive)).digest("hex"), digest);
   console.log(`Exact tarball sha256 ${digest}; both consumers PASS`);
-} finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+} finally { fs.rmSync(scratch, scratchRemovalOptions); }

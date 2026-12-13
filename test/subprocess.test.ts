@@ -1,4 +1,5 @@
 /** Real child processes prove every capture adapter rejects overflow without leaking partial output. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import childProcess, { type ExecFileSyncOptions, type SpawnSyncOptions } from "node:child_process";
 import fs, { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -137,7 +138,7 @@ test("descriptor output streams bulk bytes while stderr remains bounded", () => 
   try {
     assert.equal(defaultExec(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(5 * 1024 * 1024, 255))"], { stdoutFd: fd }), "");
     assert.equal(readFileSync(path).length, 5 * 1024 * 1024);
-  } finally { closeSync(fd); rmSync(root, { recursive: true, force: true }); }
+  } finally { closeSync(fd); rmSync(root, scratchRemovalOptions); }
 });
 
 test("package and test capture inventory uses bounded adapters or inherited stdio", () => {

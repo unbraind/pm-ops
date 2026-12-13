@@ -1,4 +1,5 @@
 /** Exercise the release hook language at the same boundaries as npm and GitHub Actions. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -58,7 +59,7 @@ function withoutNpmLifecycleEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 test("npm runs the prepared pre/main/post hooks with separate argument lists", t => {
   const root = mkdtempSync(join(tmpdir(), "release-hook-npm-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const scripts = {
     "prechangelog:full": "npm run writer -- CHANGELOG.md",
     "changelog:full": "npm run render -- --stdout",
@@ -103,7 +104,7 @@ test("npm runs the prepared pre/main/post hooks with separate argument lists", t
 
 test("preparation and npm agree when the project disables lifecycle hooks", t => {
   const root = mkdtempSync(join(tmpdir(), "release-hook-npmrc-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const scripts = {
     hook: "node ./pm-changelog.ts " + standing + " --stdout",
@@ -1363,7 +1364,7 @@ test("implicit empty lifecycle scripts are skipped at release roots and in forwa
 
 test("preparation refuses invalid days and version mismatches before changing any manifest script", t => {
   const root = mkdtempSync(join(tmpdir(), "release-hook-invalid-date-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const scripts = { hook: "pm-changelog " + standing };
   const manifest = join(root, "package.json");
   const before = JSON.stringify({ version: "2026.11.17", scripts });
@@ -1771,7 +1772,7 @@ test("shell here-document input is refused even when its text only names a helpe
 
 test("release fixtures can invoke npm without a platform launcher on PATH", t => {
   const root = mkdtempSync(join(tmpdir(), "release-npm-launcher-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", scripts: { ready: "echo ready" } }));
   const options = { cwd: root, encoding: "utf8" as const, env: { ...process.env, PATH: "", npm_config_script_shell: process.env.ComSpec || "/bin/sh", npm_config_cache: join(root, "cache") } };
   const cli = npmCli();
@@ -1954,7 +1955,7 @@ test("timeout preserve-status aliases take a duration and leave generator policy
 
 test("workspace preparation records only a resolved npm lifecycle setting", t => {
   const root = mkdtempSync(join(tmpdir(), "release-hook-workspace-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const member = join(root, "member");
   mkdirSync(member);
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", workspaces: ["member"] }));
@@ -2152,7 +2153,7 @@ test("a reset after opaque echo data is independent of that record", () => {
 
 test("nounset preserves uncertainty about an overwrite for consumers that can run after failure", t => {
   const root = mkdtempSync(join(tmpdir(), "release-env-nounset-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "environment");
   const run = [
     'echo npm_config_ignore_scripts=false >> "$GITHUB_ENV"',
@@ -2258,7 +2259,7 @@ test("npm lifecycle commands forward generator arguments and respect the pre-hoo
 
 test("environment-file overwrites after a failed read require a successful producer", t => {
   const root = mkdtempSync(join(tmpdir(), "release-env-overwrite-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "environment");
   const previous = { run: 'echo npm_config_ignore_scripts=false >> "$GITHUB_ENV"' };
   const overwrite = 'echo npm_config_ignore_scripts=true > "$GITHUB_ENV"';
@@ -2298,7 +2299,7 @@ test("environment-file overwrites after a failed read require a successful produ
 
 test("an unquoted runner environment read can stop a producer before it writes", t => {
   const root = mkdtempSync(join(tmpdir(), "release-env-read-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "runner environment");
   const startup = join(root, "bash-startup");
   writeFileSync(startup, 'cat() { command cat "$@" 2>/dev/null || { echo "fixture read failure" >&2; return 66; }; }\n');
@@ -2388,7 +2389,7 @@ test("npm restores the configured setting after a parent overrides ignore-script
 
 test("npm preserves invocation-local aliases when clearing its canonical lifecycle key", { skip: process.platform === "win32" }, t => {
   const root = mkdtempSync(join(tmpdir(), "release-npm-local-fallback-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const npm = npmCli(true);
   const manifest = join(root, "package.json");
   const env = isolatedNpmConfig(root);
@@ -2491,7 +2492,7 @@ test("Round GU the default Windows npm fixture uses only portable shell syntax",
 
 test("preparation and real npm reload project policy when a nested override clears the inherited env setting", t => {
   const root = mkdtempSync(join(tmpdir(), "release-npm-cli-default-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const bin = join(root, "bin");
   mkdirSync(bin);
   const cli = npmCli();
@@ -2733,7 +2734,7 @@ test("env passes hyphenated npm lifecycle keys but shell prefixes require identi
 
 test("the selected npm honors a hyphenated lifecycle environment key", t => {
   const root = mkdtempSync(join(tmpdir(), "hyphenated-npm-lifecycle-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", scripts: { prewriter: "echo before", writer: "echo main" } }));
   writeFileSync(join(root, ".npmrc"), "ignore-scripts=false\n");
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_config_/i.test(name)));
@@ -2884,7 +2885,7 @@ test("npm lifecycle fingerprints bind the ordered aliases without exposing non-b
 
 test("heading verification re-establishes the alias-clearing policy recorded at preparation", { skip: process.platform === "win32" }, t => {
   const root = mkdtempSync(join(tmpdir(), "release-policy-evidence-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const hook = "release:notes";
   const env = { ...isolatedNpmConfig(root), ...gitFixtureEnv({}),
     NPM_PROJECT_PATH: root, CHANGELOG_SCRIPT: hook, CHANGELOG_CHECK_SCRIPT: hook, NOTES_SCRIPT: hook,
@@ -2912,7 +2913,7 @@ test("heading verification re-establishes the alias-clearing policy recorded at 
 
 test("continuation independently reloads the npm fallback with only a recorded active setting", t => {
   const root = mkdtempSync(join(tmpdir(), "continued-npm-fallback-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const sentinel = join(root, "sentinel");
   mkdirSync(sentinel);
   const sentinelOptions = { cwd: sentinel, env: gitFixtureEnv(), encoding: "utf8" as const };
@@ -2965,7 +2966,7 @@ function runEnvFileProbe(run: string, cwd: string, env: NodeJS.ProcessEnv): stri
 
 test("environment-file writes reflect redirect quoting and the producer's success condition", t => {
   const root = mkdtempSync(join(tmpdir(), "release env file "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "environment");
   const inspect = (steps: object[], condition?: string) => {
     const source = { file: ".github/workflows/release.yml", text: stringify({ jobs: { release: {
@@ -3043,7 +3044,7 @@ function isolatedNpmConfig(root: string): NodeJS.ProcessEnv {
 
 test("repeated npm lifecycle assignments preserve environment entry order", { skip: process.platform === "win32" }, t => {
   const root = mkdtempSync(join(tmpdir(), "release-npm-assignment-order-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const name = "npm_config_ignore_scripts", alias = "npm_config_ignore-scripts";
   const env = isolatedNpmConfig(root);
   const npm = npmCli(true);
@@ -3137,7 +3138,7 @@ test("a separate trailing status list keeps the selected notes renderer", t => {
   assert.throws(() => includeEmptyCustomHook(conditional + "; false || true", new Map()), /alternative renderers/);
 
   const root = mkdtempSync(join(tmpdir(), "release-trailing-status-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const hook = "release:notes";
   const manifest = join(root, "package.json");
   const source = JSON.stringify({ name: "fixture", version: "2026.11.17", scripts: { [hook]: generator + "; true" } });
@@ -3149,7 +3150,7 @@ test("a separate trailing status list keeps the selected notes renderer", t => {
 
 test("preparation rejects npm configuration that selects workspace hooks", t => {
   const root = mkdtempSync(join(tmpdir(), "release-root-workspace-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const member = join(root, "member");
   mkdirSync(member);
   const env = { ...isolatedNpmConfig(root), CHANGELOG_SCRIPT: "hook", CHANGELOG_CHECK_SCRIPT: "hook", NOTES_SCRIPT: "hook", RELEASE_HEADING_DATE: day };
@@ -3184,7 +3185,7 @@ test("preparation rejects npm configuration that selects workspace hooks", t => 
 
 test("implicit member selection rejects root inclusion while allowing a member-only run", t => {
   const root = mkdtempSync(join(tmpdir(), "release-implicit-workspace-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const member = join(root, "member");
   mkdirSync(member);
   const manifest = join(member, "package.json");
@@ -3207,7 +3208,7 @@ test("implicit member selection rejects root inclusion while allowing a member-o
 
 test("preparation uses npm's parsed lifecycle boolean for one environment spelling", t => {
   const root = mkdtempSync(join(tmpdir(), "release-npm-parsed-boolean-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const scripts = { hook: "echo main", posthook: "cp draft.md CHANGELOG.md" };
   writeFileSync(manifest, JSON.stringify({ name: "fixture", scripts }));
@@ -3429,7 +3430,7 @@ test("Bash declarations of lifecycle variables cannot hide implicit npm writers"
 
 test("loop conditions preserve the renderer that can run before a zero-iteration body", t => {
   const root = mkdtempSync(join(tmpdir(), "release-loop-renderer-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "fallback.mjs"), 'console.log("fallback");');
   writeFileSync(join(root, "notes.mjs"), 'import { unlinkSync } from "node:fs"; unlinkSync("marker"); console.log("notes");');
   for (const condition of ["while test -f marker", "until test ! -f marker"]) {
@@ -3507,7 +3508,7 @@ test("Round GQ option-shaped operands do not satisfy custom renderer policy", ()
 
 test("Round GS loop control leaves the single notes renderer and its arguments intact", t => {
   const root = mkdtempSync(join(tmpdir(), "release-loop-control-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "notes.mjs"), 'console.log(process.argv.slice(2).join(" "));');
   for (const control of ["", "; break", "; continue", "; command -- break", "; builtin continue", "; break 1"]) {
     const hook = "for turn in first; do node notes.mjs" + control + "; done";
@@ -3549,7 +3550,7 @@ test("Round GS loop control leaves the single notes renderer and its arguments i
 
 test("Round GS a failed runner environment read can skip a later lifecycle export", t => {
   const root = mkdtempSync(join(tmpdir(), "release-runner-read-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "environment file");
   writeFileSync(file, "");
   const unquoted = "cat $GITHUB_ENV";
@@ -3595,7 +3596,7 @@ test("Round GS a failed runner environment read can skip a later lifecycle expor
 
 test("Round GU runner environment status follows a final branch or redirect", async t => {
   const root = mkdtempSync(join(tmpdir(), "release-runner-status-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "optional"), "");
   const file = join(root, "environment file");
   const writer = { run: 'echo npm_config_ignore_scripts=true >> "$GITHUB_ENV"' };
@@ -3666,7 +3667,7 @@ test("Round GU exit preserves renderers reached before a skipped AND-list suffix
 
 test("Round GU custom renderer separators occupy option positions", t => {
   const root = mkdtempSync(join(tmpdir(), "release-renderer-separator-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "notes.mjs"), "console.log(JSON.stringify(process.argv.slice(2)))");
   for (const [args, expected] of [
     ["--pm-arg --", "--pm-arg -- --include-empty"],
@@ -5127,7 +5128,7 @@ const subsetSpellings = {
       "environment-file probe ignores caller startup": t => {
         if (process.platform === "win32") return t.skip("Requires Bash");
         const root = mkdtempSync(join(tmpdir(), "release env startup "));
-        t.after(() => rmSync(root, { recursive: true, force: true }));
+        t.after(() => rmSync(root, scratchRemovalOptions));
         const startup = join(root, "startup.sh");
         writeFileSync(startup, "exit 79\n");
         assert.equal(runEnvFileProbe("echo ready", root, { ...process.env, BASH_ENV: startup, LC_ALL: "C" }).trim(), "ready");

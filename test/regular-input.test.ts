@@ -1,4 +1,5 @@
 /** Behavioral input-boundary regressions; never leave a blocking read in the test process. */
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import test from "node:test";
@@ -41,7 +42,7 @@ async function refuseInChild(root: string, path: string): Promise<void> {
     process.send('ready');`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script, path, join(root, "policy.json")], {
     cwd: root, stdio: ["ignore", "ignore", "inherit", "ipc"],
-    env: { ...process.env, PATH: "", GIT_CEILING_DIRECTORIES: dirname(root) },
+    env: { ...process.env, ...scratchTelemetryOff, PATH: "", GIT_CEILING_DIRECTORIES: dirname(root) },
   });
   await new Promise<void>((resolve, reject) => {
     let failure: Error | undefined;
@@ -83,7 +84,7 @@ test("all artifact readers refuse a writerless FIFO, socket, device, directory a
   const socket = createServer();
   try {
     const init = spawnSync(process.execPath, [resolve("node_modules/@unbrained/pm-cli/dist/cli.js"), "init", "--defaults", "--agent-guidance", "skip", "--prefix", "bounded"], {
-      cwd: root, encoding: "utf8", env: { ...process.env, PM_PATH: join(root, ".agents/pm"), GIT_CEILING_DIRECTORIES: dirname(root) },
+      cwd: root, encoding: "utf8", env: { ...process.env, ...scratchTelemetryOff, PM_PATH: join(root, ".agents/pm"), GIT_CEILING_DIRECTORIES: dirname(root) },
     });
     assert.equal(init.status, 0, init.stderr);
     writeFileSync(join(root, "policy.json"), JSON.stringify({ version: 1, claims: [{ id: "health", kind: "health", receipt: { gate_id: "gate", assertion_id: "health", tree_id: "tree", evaluated_at: "2026-10-24T00:00:00.000Z" }, scope: { kind: "all" }, max_age_seconds: 1, versions: { package: "1" } }] }));
@@ -97,7 +98,7 @@ test("all artifact readers refuse a writerless FIFO, socket, device, directory a
     }
     await refuseInChild(root, root);
     const big = join(root, "big.json"); writeFileSync(big, " ".repeat(16 * 1024 * 1024 + 1)); await refuseInChild(root, big);
-  } finally { if (socket.listening) await new Promise<void>((done, reject) => { socket.close((error) => error ? reject(error) : done()); }); rmSync(root, { recursive: true, force: true }); }
+  } finally { if (socket.listening) await new Promise<void>((done, reject) => { socket.close((error) => error ? reject(error) : done()); }); rmSync(root, scratchRemovalOptions); }
 });
 
 test("regular reads retain valid empty/text input and refuse missing input without echoing its path", () => {

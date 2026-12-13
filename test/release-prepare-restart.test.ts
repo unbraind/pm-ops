@@ -1,4 +1,5 @@
 /** Test restart admission and the real dispatch adapter against synthetic GitHub run history. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -208,7 +209,7 @@ test("CLI parses environment, prints and appends summary, and reports failure ex
     assert.match(err, /JSON/);
     await runPrepareRestartCli(env, fixture().api, { ...io, out: () => { throw "output failed"; } });
     assert.match(err, /output failed/);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, scratchRemovalOptions); }
 });
 
 test("identity, main, history and publication guards reject each malformed boundary", async () => {

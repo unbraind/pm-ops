@@ -2,7 +2,8 @@ import { testTime } from "./support/time.ts";
 /** Packed SDK and command acceptance across isolated npm/Bun global, local and x launchers. */
 import assert from "node:assert/strict";
 import * as disk from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join, dirname } from "node:path";
 import { tmpdir, devNull } from "node:os";
 import { decode } from "@toon-format/toon";
 import { spawnSync } from "../subprocess.ts";
@@ -11,9 +12,9 @@ import { developmentCliVersion } from "./dependency-contract.ts";
 import { adversarialRangePackets, assertRangePackets } from "./compatibility-range-corpus.ts";
 import { compileReverificationPlan } from "../reverification-plans.ts";
 import { repairFixture } from "./reverification-fixtures.ts";
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 
 const source = process.cwd();
-const scratch = disk.mkdtempSync(join(tmpdir(), "compat-packed-"));
 const hostVersion = developmentCliVersion(source);
 const selectedMode = process.argv[2];
 assert.ok(selectedMode === undefined || ["npm-local", "npm-global", "bun-local", "bun-global"].includes(selectedMode));
@@ -22,19 +23,20 @@ metadata.requirements[0]!.manifest = { pm_min_version: "1.0.0" };
 const packets = [metadata, ...adversarialRangePackets()];
 const expected = packets.map(explainCompatibility);
 assertRangePackets(expected.slice(1));
+const scratch = disk.mkdtempSync(join(tmpdir(), "compat-packed-"));
 const baseEnvironment = { ...process.env, HOME: join(scratch, "home"), NPM_CONFIG_USERCONFIG: devNull, PM_AUTHOR: "codex-agent",
   GIT_CEILING_DIRECTORIES: dirname(scratch), PM_OPS_OFFLINE: "1" };
-disk.mkdirSync(baseEnvironment.HOME);
 for (const key of Object.keys(baseEnvironment)) if (/TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY|^NPM_MEDIA_SERVER$/i.test(key)) delete (baseEnvironment as NodeJS.ProcessEnv)[key];
 
-/** Execute a real consumer command with a bounded deadline and sanitized failure reporting. */
+/** Wait for one consumer command to exit, with a bounded deadline and telemetry disabled. */
 function execute(cwd: string, program: string, args: string[], extra: NodeJS.ProcessEnv = {}): string {
-  const launched = spawnSync(program, args, { cwd, env: { ...baseEnvironment, ...extra }, encoding: "utf8", timeout: testTime(240000), maxBuffer: 4 * 1024 * 1024 });
+  const launched = spawnSync(program, args, { cwd, env: { ...baseEnvironment, ...extra, ...scratchTelemetryOff }, encoding: "utf8", timeout: testTime(240000), maxBuffer: 4 * 1024 * 1024 });
   assert.equal(launched.status, 0, `${program}: ${launched.stderr}\n${launched.stdout}`);
   return launched.stdout;
 }
 
 try {
+  disk.mkdirSync(baseEnvironment.HOME);
   execute(source, "npm", ["pack", "--ignore-scripts", "--pack-destination", scratch]);
   const archive = join(scratch, disk.readdirSync(scratch).find((entry) => entry.endsWith(".tgz"))!);
   let accepted = 0;
@@ -99,4 +101,4 @@ try {
   assert.equal(reverificationFormats, accepted * 2);
   console.log(`${accepted} launch modes, ${formatChecks} format checks, ${sdkConsumers} SDK consumers / ${sdkConsumers * packets.length} SDK cases: PASS`);
   console.log(`Re-verification: ${accepted} launch modes, ${reverificationFormats} format checks, ${sdkConsumers} SDK consumers: PASS`);
-} finally { disk.rmSync(resolve(scratch), { recursive: true, force: true }); }
+} finally { await rm(scratch, scratchRemovalOptions); }

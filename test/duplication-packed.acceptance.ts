@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { testTime } from "./support/time.ts";
 /** Verify packed duplication gates in npm and native Bun consumers without fast-glob. */
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import { npmLauncher } from "./npm-launcher.ts";
 
 const source = process.cwd();
 const root = mkdtempSync(join(tmpdir(), "pm-ops-packed-duplication-"));
-const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+const env: NodeJS.ProcessEnv = { ...process.env, ...scratchTelemetryOff, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
 delete env.PM_PATH;
 delete env.PM_AUTHOR;
 env.NPM_CONFIG_USERCONFIG = devNull;
@@ -57,5 +58,5 @@ try {
     console.log(`${runtime}: packed clean gate PASS; duplicate gate refuses PASS; fast-glob/braces absent PASS`);
   }
 } finally {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, scratchRemovalOptions);
 }

@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { testDepth } from "./support/depth.ts";
 /** Exact joint conflicts, native admission agreement, boundary fuzzing and observational replay. */
 import assert from "node:assert/strict";
@@ -193,7 +194,7 @@ function verifyModel(input: CompatibilityInput): void {
 test("500 seeded operation sequences replay JSON/TOON/CRLF inputs and preserve all SDK-read native fields and relationships", async () => {
   const root = fileSystem.mkdtempSync(paths.join(tmpdir(), "compat-model-")); const tracker = paths.join(root, ".agents", "pm");
   const cli = paths.resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
-  const env = { ...process.env, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: paths.dirname(root) };
+  const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: paths.dirname(root) };
   try {
     for (const args of [["init", "--defaults", "--agent-guidance", "skip", "--prefix", "compat"],
       ["create", "task", "Relation target", "--id", "compat-a", "--parent", "none"],
@@ -233,7 +234,7 @@ test("500 seeded operation sequences replay JSON/TOON/CRLF inputs and preserve a
     }
     assert.throws(() => readCompatibilityReasons(root), CompatibilityRefusal);
     assert.throws(() => readCompatibilityReasons(paths.join(root, "absent")), CompatibilityRefusal);
-  } finally { fileSystem.rmSync(root, { recursive: true, force: true }); }
+  } finally { fileSystem.rmSync(root, scratchRemovalOptions); }
 });
 
 test("CLI JSON and TOON agree with SDK outside Git with no git executable; refusals have remedies", async () => {
@@ -246,7 +247,7 @@ test("CLI JSON and TOON agree with SDK outside Git with no git executable; refus
     assert.deepEqual((await harness.runCommand({ command: "ops compatibility", options: { input }, global: { json: true }, pmRoot: root })).result, { pmOpsRendered: true, output: JSON.stringify(explainCompatibility(packet)) });
     await assert.rejects(harness.runCommand({ command: "ops compatibility", options: {}, pmRoot: root }), /Supply --input/);
     const cli = paths.resolve("node_modules/@unbrained/pm-cli/dist/cli.js"); const tracker = paths.join(root, ".agents", "pm");
-    const env = { ...process.env, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: paths.dirname(root), PATH: "" };
+    const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: paths.dirname(root), PATH: "" };
     const invoke = (args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8" });
     assert.equal(invoke(["init", "--defaults", "--agent-guidance", "skip"]).status, 0);
     const shim = paths.join(root, "extension"); fileSystem.mkdirSync(shim);
@@ -270,5 +271,5 @@ test("CLI JSON and TOON agree with SDK outside Git with no git executable; refus
       assertRangePackets(reports);
     }
     const missing = invoke(["ops", "compatibility"]); assert.equal(missing.status, 2); assert.match(missing.stderr, /Supply --input/);
-  } finally { await harness.deactivate(); fileSystem.rmSync(root, { recursive: true, force: true }); }
+  } finally { await harness.deactivate(); fileSystem.rmSync(root, scratchRemovalOptions); }
 });

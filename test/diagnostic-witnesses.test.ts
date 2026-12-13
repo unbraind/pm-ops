@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -118,7 +119,7 @@ test("500 seeded model-based sequences replay old inputs and exact CRLF/whitespa
   const root = mkdtempSync(join(tmpdir(), "witness-model-"));
   const tracker = join(root, ".agents", "pm");
   const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
-  const env = { ...process.env, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
+  const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
   try {
     for (const args of [["init", "--defaults", "--agent-guidance", "skip", "--prefix", "witness"], ["create", "task", "Read-only relation target", "--id", "witness-a"],
       ["create", "task", "Exact  whitespace\r\nbody", "--id", "witness-b", "--parent", "witness-a", "--description", "  exact\r\ntext  ", "--tags", "synthetic,model"]]) {
@@ -162,7 +163,7 @@ test("500 seeded model-based sequences replay old inputs and exact CRLF/whitespa
     for (const raw of ["{", " ".repeat(65537), Buffer.from([0xff])]) { writeFileSync(join(root, "input.json"), raw); assert.throws(() => readDiagnosticWitnesses(join(root, "input.json")), /witness_input_unreadable/); }
     assert.throws(() => readDiagnosticWitnesses(root), WitnessRefusal);
     assert.throws(() => readDiagnosticWitnesses(join(root, "missing")), WitnessRefusal);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("CLI and SDK agree in a non-git tracker with no git executable, including typed refusals", async () => {
@@ -174,7 +175,7 @@ test("CLI and SDK agree in a non-git tracker with no git executable, including t
     await assert.rejects(harness.runCommand({ command: "ops witnesses", options: {}, pmRoot: root }), /Supply --input/);
     const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
     const tracker = join(root, ".agents", "pm");
-    const env = { ...process.env, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
+    const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
     const invoke = (args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: root, env: { ...env, PATH: "" }, encoding: "utf8" });
     const init = invoke(["init", "--defaults", "--agent-guidance", "skip"]); assert.equal(init.status, 0, init.stderr);
     const shim = join(root, "extension"); mkdirSync(shim);
@@ -188,7 +189,7 @@ test("CLI and SDK agree in a non-git tracker with no git executable, including t
       assert.equal(result.status, 0, result.stderr); assert.deepEqual(json ? JSON.parse(result.stdout) : decode(result.stdout), reduceDiagnosticWitnesses(selection()));
       assert.ok(Buffer.byteLength(result.stdout) < 1600);
     }
-  } finally { await harness.deactivate(); rmSync(root, { recursive: true, force: true }); }
+  } finally { await harness.deactivate(); rmSync(root, scratchRemovalOptions); }
 });
 
 

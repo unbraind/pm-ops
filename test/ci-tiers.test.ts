@@ -1,4 +1,5 @@
 /** Assert the intentional hosted PR / local deep workflow contract. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -193,7 +194,7 @@ for (const [workflow, job, name, manager, condition] of [
         assert.ok(Number(summary[3]) >= 6, "scratch usage includes the fixture inodes");
       }
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, scratchRemovalOptions);
     }
   });
 }
@@ -202,7 +203,7 @@ test("the standalone action accepts split package scripts and refuses invalid mo
   assert.equal(action.inputs.command.required, true);
   assert.equal(action.inputs.mode.default, "release");
   const root = mkdtempSync(join(tmpdir(), "ci-release-gate-inputs-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const actionPath = installAction(root);
   const runner = join(root, "runner temp");
   mkdirSync(runner);
@@ -244,7 +245,7 @@ for (const [name, invalidProject, status] of [
     assert.equal(step.with.mode, "release-lock");
 
     const root = mkdtempSync(join(tmpdir(), "ci-release-lock-test-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    t.after(() => rmSync(root, scratchRemovalOptions));
     const runner = join(root, "runner temp");
     const inherited = join(root, "inherited");
     const cache = join(root, "inherited cache");

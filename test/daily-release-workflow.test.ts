@@ -1,4 +1,5 @@
 /** Parse the executable workflow and assert its privilege and publication wiring. */
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { runBashFixture, stepOutputs } from "./bash-fixture.ts";
 import { gitFixtureEnv } from "./git-fixture.ts";
 import assert from "node:assert/strict";
@@ -109,7 +110,7 @@ test("both stale-base guards expose only the rejected base and a fresh attempt a
     assert.equal(queued.status, 1);
     assert.match(queued.stdout, /main advanced from .* while preparing the release/);
     assert.equal(readFileSync(output, "utf8"), `restart_base=${oldHead}\n`);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("restart job survives failed dependencies, uses trusted tools and cannot admit recovery or retarget an artifact", () => {
@@ -423,7 +424,7 @@ exit 9
         assert.equal(readFileSync(join(root, "attempted"), "utf8"), "", label);
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("the release guide requires a moved base for fresh preparation under an outstanding lease", () => {
@@ -495,7 +496,7 @@ test("the workflow binds superseded targets to the exact planning snapshot", () 
         assert.match(result.stderr, /Missing prepared head for superseded release PR #41/);
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("prepare rebuilds and checks the trusted planner before loading it", () => {
@@ -519,7 +520,7 @@ test("prepare rebuilds and checks the trusted planner before loading it", () => 
 
 test("prepare rejects obsolete tracked tools and leaves the candidate checkout alone", t => {
   const candidate = mkdtempSync(join(tmpdir(), "trusted-planner-"));
-  t.after(() => rmSync(candidate, { recursive: true, force: true }));
+  t.after(() => rmSync(candidate, scratchRemovalOptions));
   const trusted = join(candidate, "tools");
   mkdirSync(join(trusted, "dist"), { recursive: true });
   mkdirSync(join(candidate, "dist"));
@@ -745,7 +746,7 @@ test("actual publication dates cap daily resumption as well as reviewed package 
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stdout, "true", policy);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("prepare registry lookup distinguishes an exact version, E404 and read failures and skips Rust/package policy", () => {
@@ -796,7 +797,7 @@ esac
       assert.equal(result.status, 0, result.stderr);
       assert.doesNotMatch(readFileSync(join(root, "npm-calls"), "utf8"), /view/);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("completeness audit follows release and recovery even on no-change days and exposes failures to alerting", () => {
@@ -882,7 +883,7 @@ esac
       if (fixture.mode === "unavailable") assert.match(result.stdout, /registry read failure, NOT proof/);
       if (fixture.integrity !== integrity) assert.match(result.stdout, /without matching commit and artifact provenance/);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("every declared package input is typed and wired into executable jobs", () => {
@@ -900,7 +901,7 @@ test("every declared package input is typed and wired into executable jobs", () 
 /** Execute the real preparation step with a verification script that records its scratch usage. */
 function runScratchFixture(t: TestContext, failure: number, options: { sourceAdapter?: boolean; brokenProbe?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "daily-release-scratch-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const runner = join(root, "runner temp");
   const ambient = join(runner, "ambient");
   const handoff = join(runner, "release-artifact");
@@ -1045,7 +1046,7 @@ test("workflow version resolution peels annotated tags, normalizes dates and rej
     } });
     assert.equal(self.status, 0, self.stdout + self.stderr);
     assert.equal(readFileSync(output, "utf8"), "PM_OPS_VERSION=2026.11.5\n");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 
@@ -1089,7 +1090,7 @@ test("release staging commits first-time outputs, declared release files and del
       assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
       assert.equal(execFileSync("git", ["diff", "--name-only", previous, "HEAD"], { cwd: root, env: gitFixtureEnv(), encoding: "utf8" }).trim(), ".github/pm-release-candidate.json");
 
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { rmSync(root, scratchRemovalOptions); }
   }
 });
 
@@ -1116,7 +1117,7 @@ test("pack guard refuses leftover untracked outputs anywhere in the package befo
       rmSync(join(root, path));
     }
     assert.equal(check().status, 0);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("pack validates CLI pins only when npm publication and Bun verification are both enabled", () => {
@@ -1174,7 +1175,7 @@ test("pack validates CLI pins only when npm publication and Bun verification are
         assert.doesNotMatch(outputs, /^(cli_version|commit|handoff)=/m);
         assert.equal(existsSync(join(runner, "pack.json")), false);
       }
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { rmSync(root, scratchRemovalOptions); }
   }
 });
 
@@ -1215,7 +1216,7 @@ test("recovery queries the exact npm coordinate while preserving the original Gi
       assert.equal(calls.length, 2);
       assert.match(calls[1], new RegExp(`^release create ${tag} --repo `));
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 
@@ -1241,12 +1242,12 @@ test("migration gap tracker never marks an inventoried package as unreadable", (
     const inventoried = new Set(Array.from(docs.matchAll(/^\| \[(pm-[\w-]+)\]/gm), match => match[1]));
     assert.ok(inventoried.size > 0);
     const result = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/@unbrained/pm-cli/dist/cli.js", import.meta.url)), "show", "ops-release-inventory-gaps", "--json"], {
-      encoding: "utf8", env: { ...process.env, PM_PATH: fileURLToPath(new URL("../.agents/pm", import.meta.url)), PM_GLOBAL_PATH: join(root, "global") },
+      encoding: "utf8", env: { ...process.env, ...scratchTelemetryOff, PM_PATH: fileURLToPath(new URL("../.agents/pm", import.meta.url)), PM_GLOBAL_PATH: join(root, "global") },
     });
     assert.equal(result.status, 0, result.stderr);
     const item = JSON.parse(result.stdout) as { item: { description: string } };
     for (const claim of item.item.description.matchAll(/cannot inspect (pm-[\w-]+)/g)) assert.ok(!inventoried.has(claim[1]), `Inventory already covers ${claim[1]}`);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 
@@ -1307,7 +1308,7 @@ esac
       assert.equal(result.status, scenario.status, result.stdout + result.stderr);
       assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), scenario.trace);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("prepare treats equivalent remote tags outside main as occupied without making them the baseline", () => {
@@ -1346,7 +1347,7 @@ test("prepare treats equivalent remote tags outside main as occupied without mak
       assert.match(readFileSync(out, "utf8"), tag ? /^should_release=false$/m : /^should_release=true$/m, tag ?? "absent");
       if (tag) git("push", "--quiet", "origin", `:refs/tags/${tag}`);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("all tool bootstraps use trusted source, and publication replays the recorded workflow SHA", () => {
@@ -1463,7 +1464,7 @@ test("every reusable and CI npm setup refuses failed installs and wrong active v
         }
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("failure reporting attempts its script after bootstrap or dependency installation fails", () => {
@@ -1485,7 +1486,7 @@ test("failure reporting attempts its script after bootstrap or dependency instal
       assert.equal(existsSync(join(root, "alert-ran")), true);
       assert.equal(readFileSync(join(root, "calls"), "utf8"), (ready === "true" ? "ci --ignore-scripts\n" : "") + "run release:alert\n");
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("failure alerts fall back without dependencies and deduplicate the run issue", () => {
@@ -1535,13 +1536,13 @@ esac
         assert.equal(existsSync(readFileSync(join(root, "body-path"), "utf8")), false, "clean fallback body on success and failure");
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 /** Substitute local artifacts for exact registry requests and execute the real Bun and PM checks. */
 function bunReleaseFixture(t: TestContext, manifest: object, files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), "release-bun-before-npm-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const artifact = join(root, "artifact");
   mkdirSync(artifact);
   const cli = fileURLToPath(new URL("../node_modules/@unbrained/pm-cli", import.meta.url));
@@ -1651,7 +1652,7 @@ test("Daily Release labels a broken Bun library export as bun-library-smoke", (t
 
 test("Daily Release reports Bun registry exhaustion after every exact retry", (t) => {
   const root = mkdtempSync(join(tmpdir(), "release-bun-exhausted-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "bun"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNNER_TEMP/bun-calls"\n[ "$1" = add ] && exit 1\nexit 0\n', { mode: 0o755 });
   writeFileSync(join(root, "sleep"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$RUNNER_TEMP/sleeps"\n', { mode: 0o755 });
   const env = {
@@ -1745,7 +1746,7 @@ test("private runtime floor gate rejects incompatible root and transitive engine
       assert.match(result.stderr, /EBADENGINE/, target);
       assert.equal(existsSync(join(runtime, "node_modules")), false, "engine refusal precedes dependency writes");
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("root engine floor gate refuses an incompatible root manifest before installation", () => {
@@ -1768,7 +1769,7 @@ test("root engine floor gate refuses an incompatible root manifest before instal
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /EBADENGINE/);
     assert.equal(existsSync(join(project, "node_modules")), false, "engine refusal precedes dependency writes");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("publication provenance expectation comes from the executing job independently of preparation outputs", () => {
@@ -1810,7 +1811,7 @@ test("decision checks the expected commit day even when the configured release c
         assert.equal(readFileSync(output, "utf8"), "", "no partial decision may escape");
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("continuation enforces the merge day before publish and still tags after midnight or during recovery", () => {
@@ -1914,7 +1915,7 @@ test("continuation enforces the merge day before publish and still tags after mi
       assert.equal(git("rev-list", "-n", "1", env.RELEASE_TAG), verified);
       assert.match(git("ls-remote", "--tags", "origin"), new RegExp(`^${verified}\\s+refs/tags/${env.RELEASE_TAG}$`));
       if (action === "recover") assert.match(result.stdout, /::warning::Could not verify the published release heading.*preceding diagnostic.*Continuing to tag/);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { rmSync(root, scratchRemovalOptions); }
   }
   assert.equal(tagStep.env?.MERGED_SHA, "${{ needs.reconcile.outputs.merged_sha }}");
 });

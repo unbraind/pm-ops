@@ -8,6 +8,7 @@
  * naive substring scan useless are handled: a publish spelled across a line
  * continuation, and a prose mention of the command inside a quoted string.
  */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { syncBuiltinESMExports } from "node:module";
 import test, { after } from "node:test";
@@ -429,7 +430,7 @@ test("a tracked path that cannot be opened is skipped rather than taking the gat
     assert.ok(!trackedPublishSources(root).includes("dangling"), "an unreadable tracked file is not a publish source");
     assert.deepEqual(verify(root).failures, [], "and it does not fail the gate either");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -469,7 +470,7 @@ test("trackedPublishSources asks git, so an untracked workflow copy cannot satis
     assert.deepEqual(trackedPublishSources(root).sort(), [".github/workflows/release.yml", "package.json"]);
     assert.deepEqual(verify(root).failures, [], "the untracked scratch copy must not be judged");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -489,7 +490,7 @@ test("a publish in any tracked executable is audited, not only workflows and the
     assert.equal(failures.length, 1, JSON.stringify(failures));
     assert.match(failures[0]!, /scripts\/ship\.sh/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -505,7 +506,7 @@ test("an extensionless tracked script is audited when its shebang says it execut
     assert.ok(!sources.includes("docs/notes"), "prose without a shebang is not a publish path");
     assert.equal(verify(root).failures.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -518,7 +519,7 @@ test("committed build output is not audited, because it is generated from source
     assert.deepEqual(trackedPublishSources(root), [".github/workflows/release.yml"]);
     assert.deepEqual(verify(root).failures, []);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -595,7 +596,7 @@ test("a Node script is not audited as shell, while a shell script still is", () 
   try {
     assert.deepEqual(verify(root).failures, [], "a Node script must not be tokenised as shell");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
   // The other direction: an extensionless SHELL script is still scanned, which
   // is the blind spot the shebang branch exists to close.
@@ -604,7 +605,7 @@ test("a Node script is not audited as shell, while a shell script still is", () 
   try {
     assert.equal(verify(shellRoot).failures.length, 1, "an extensionless shell script is still audited");
   } finally {
-    rmSync(shellRoot, { recursive: true, force: true });
+    rmSync(shellRoot, scratchRemovalOptions);
   }
 });
 
@@ -613,7 +614,7 @@ test("verify reads the tracked files and fails on an unattested one", () => {
   try {
     assert.equal(verify(root).failures.length, 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -650,11 +651,11 @@ test("runIfMain runs only as the entry point, and reports when it does", () => {
       );
       assert.equal(process.exitCode, 1, "an unattested tree must set a failing exit code");
     } finally {
-      rmSync(failing, { recursive: true, force: true });
+      rmSync(failing, scratchRemovalOptions);
     }
   } finally {
     process.exitCode = previous;
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 

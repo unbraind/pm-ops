@@ -1,0 +1,83 @@
+id: ops-github-db3225403a4b-468
+title: Packed compatibility acceptance teardown races a late telemetry write (ENOTEMPTY)
+description: "GH issue #468: https://github.com/unbraind/pm-ops/issues/468 · author @unbraind · created 2026-12-13T13:52:28Z · updated 2026-12-13T13:52:28Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#468","github_author:unbraind"
+created_at: "2026-12-13T13:52:28Z"
+updated_at: "2026-12-13T14:57:51.173Z"
+author: pm-github
+comments[6]{created_at,author,text}:
+  "2026-12-13T14:10:32.900Z",codex-agent,"Red-first reproduction: Node 22.23.4, real child writes a new file under bun-global/global-state/runtime/telemetry after the recursive walk unlinks the seed and before its final rmdir. With the original recursive/force options, the final rmdir returned ENOTEMPTY and the remover exited 1. PR #467 first-attempt Node 22 job shows the same error after all packed assertions passed."
+  "2026-12-13T14:17:18.796Z",codex-agent,"The packed consumer launchers disable detached telemetry and Sentry before launch, then wait for direct commands to exit. Scratch teardown uses bounded retries. The remaining production and CI script cleanup call sites are tracked separately in #469."
+  "2026-12-13T14:22:40.948Z",codex-agent,"Behavioral reverts in disposable copies: zero retries made the Node 22 late-write regression fail with ENOTEMPTY. Zero retry delay failed the cleanup contract. Disabling either opt-out independently made the actual acceptance child receive 0 and refuse. Reverting each sibling packed cleanup failed its cleanup assertion. Replacing the parallel drain with Promise.all surfaced the sibling failure before the real writer finished. The linked regression passes 3/3 after restoration."
+  "2026-12-13T14:39:45.228Z",codex-agent,"Targeted progress: typecheck, test typecheck, lint, linked scratch regression (3/3), and 666 additional fixture tests passed. Real packed compatibility passed all six launch modes, 108 compatibility JSON/TOON checks, 12 re-verification JSON/TOON checks, four SDK consumers and 36 compatibility SDK cases. The differential matched on one disposable non-Git tracker and left its source bytes unchanged."
+  "2026-12-13T14:56:47.802Z",codex-agent,"Final targeted results: 1845 passed and two platform-specific cases skipped in the 37-file batch, zero failures or cancellations. The additional and repeated affected-file batch passed 666 of 666. Build test typecheck, typecheck, lint, the linked 3/3 teardown tests, and all four packed acceptance scripts passed. The PR workflow runs Node 22 tests and the quick npm release gate. The full npm/Bun release matrix runs in CI Deep on main."
+  "2026-12-13T14:57:51.173Z",codex-agent,Correction to the skip classification. Both skips were opt-in real-data cases that require configured repositories through PM_OPS_TEST_REPOS. The 1845-pass count stands. The changelog is current after reopening and releasing the item.
+files[50]{path,scope}:
+  test/attestation-union.test.ts,project
+  test/backend-capabilities.test.ts,project
+  test/changelog-sections.test.ts,project
+  test/ci-tiers.test.ts,project
+  test/compatibility-packed.acceptance.ts,project
+  test/compatibility-reasons.test.ts,project
+  test/continuation-selection.acceptance.ts,project
+  test/coverage-gate.test.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/dependency-contract.test.ts,project
+  test/diagnostic-plans.test.ts,project
+  test/diagnostic-witnesses.test.ts,project
+  test/duplication-packed.acceptance.ts,project
+  test/evidence-expiry.test.ts,project
+  test/fixtures/packed-teardown-race.ts,project
+  test/job-local-npm.test.ts,project
+  test/lint-and-duplication-gates.test.ts,project
+  test/merge-driver-launcher.test.ts,project
+  test/merge-driver.test.ts,project
+  test/npm-bootstrap-contract.test.ts,project
+  test/ops.test.ts,project
+  test/pack-prepare.test.ts,project
+  test/packed-consumer.acceptance.ts,project
+  test/publish-indirection-corpus.test.ts,project
+  test/publish-indirection.test.ts,project
+  test/regular-input.test.ts,project
+  test/release-caller-attestation.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-heading-full-gate.test.ts,project
+  test/release-heading-snapshot.test.ts,project
+  test/release-hook-grammar.test.ts,project
+  test/release-prepare-restart.test.ts,project
+  test/release-renderer-switches.test.ts,project
+  test/release-repair.test.ts,project
+  test/release-review.test.ts,project
+  test/release-runtime-windows.test.ts,project
+  test/release-runtime.test.ts,project
+  test/reverification-plans.test.ts,project
+  test/root-dev-audit.test.ts,project
+  test/scratch-teardown.test.ts,project
+  test/sdk-adoption.differential.ts,project
+  test/subprocess.test.ts,project
+  test/support/scratch.ts,project
+  test/third-party-publish-wrappers.test.ts,project
+  test/verify-bun-install.test.ts,project
+  test/verify-lifecycle-policy.test.ts,project
+  test/verify-release-changelog-date.test.ts,project
+  test/verify-release-changelog-sections.test.ts,project
+  test/verify-release-completeness.test.ts,project
+  test/windows-consumers.proof.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/scratch-teardown.test.ts,project,codex-agent,"2026-12-13T14:18:28.269Z",local_mutation,test/teardown-race-1213
+docs[1]{path,scope}:
+  docs/compatibility-validation.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-13T13:52:28Z"
+github_link_only: false
+github_number: 468
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-13T13:52:28Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/468"
+body: "CI `test (22)` on #467 failed after 2 minutes with `Error: ENOTEMPTY: directory not empty, rmdir '/tmp/compat-packed-…/bun-global/global-state/runtime/telemetry'`. A rerun of the failed job was dispatched. The PR changes only tracker files and CHANGELOG.md.\n\n`test/compatibility-packed.acceptance.ts` removes its scratch directory in `finally` with `rmSync(scratch, { recursive: true, force: true })` and no retries. A packed `pm` process from the Bun global install can still be writing its runtime telemetry state when the directory is removed, so `rmdir` meets a file created after the walk.\n\nAcceptance:\n- The acceptance's child processes run with telemetry disabled (`PM_TELEMETRY_DISABLED=1` and `PM_SENTRY_DISABLED=1`) unless a case explicitly tests telemetry. Every spawned process is awaited before teardown.\n- Teardown uses `maxRetries`/`retryDelay` as a backstop, not as the fix.\n- A regression shows that a late write into the scratch tree during teardown no longer fails the suite.\n- Apply the same rule to the other `rmSync(… recursive, force)` teardowns in `test/` that remove directories child processes write to."

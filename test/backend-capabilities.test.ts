@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fsPromises from "node:fs/promises";
@@ -31,7 +32,7 @@ function snapshot(root: string): string {
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), "backend-test-"));
   const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
-  const env = { ...process.env, PM_PATH: join(root, ".agents", "pm"), GIT_CEILING_DIRECTORIES: dirname(root) };
+  const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: join(root, ".agents", "pm"), GIT_CEILING_DIRECTORIES: dirname(root) };
   for (const args of [["init", "--defaults", "--agent-guidance", "skip", "--prefix", "sample"], ["create", "task", "Read contract fixture", "--id", "sample-a"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -126,7 +127,7 @@ test("real directory snapshot and CLI work outside Git with no git executable an
     assert.equal(JSON.parse(probe.stdout).counts.supported, 3);
     assert.equal(snapshot(tracker), before);
     assert.equal(existsSync(join(root, ".git")), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("default command audits the host-resolved tracker independently of cwd and global path", async () => {
@@ -148,7 +149,7 @@ test("default command audits the host-resolved tracker independently of cwd and 
     assert.equal(existsSync(join(root, ".git")), false);
   } finally {
     await harness.deactivate();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -163,7 +164,7 @@ test("missing directories and unsafe snapshot links yield safe refusals", async 
     assert.equal((await auditConfiguredBackends(config("linked"), root)).rows[0]!.status, "invariant_failed");
     symlinkSync(join(tracker, "tasks", "sample-a.toon"), join(tracker, "tasks", "alias.toon"));
     assert.equal((await auditConfiguredBackends(config(tracker), root)).rows[0]!.status, "invariant_failed");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("database and MCP read bridges send GET only and redact transport errors", async () => {
@@ -209,7 +210,7 @@ test("directory parsing warnings fail list and mismatched physical identity fail
     writeFileSync(join(tracker, "tasks", "invalid.toon"), "invalid\n\tmalformed");
     const invalid = await auditConfiguredBackends(config, root);
     assert.equal(invalid.rows[0]!.status, "invariant_failed");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("canonical get classifies invalid documents and SDK reads preserve transport failures", async (t) => {
@@ -251,7 +252,7 @@ test("canonical get classifies invalid documents and SDK reads preserve transpor
         assert.equal(snapshot(tracker), before);
       } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("a configured nested folder blocked by a file refuses the snapshot", async () => {
@@ -266,7 +267,7 @@ test("a configured nested folder blocked by a file refuses the snapshot", async 
     const report = await auditConfiguredBackends([{ id: "dir", kind: "directory", root: tracker, operations: ["list", "schema"] }], root);
     assert.equal(report.rows[0]!.status, "unavailable");
     assert.equal(report.rows[2]!.status, "unavailable");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 
@@ -284,7 +285,7 @@ test("read-only source directories are unchanged and disposable copies are clean
   } finally {
     chmodSync(tracker, 0o755);
     for (const directory of directories) chmodSync(directory, 0o755);
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -334,5 +335,5 @@ test("snapshot cleanup always attempts removal and preserves evidence after file
         if (allocated) rmSync(allocated, { recursive: true, force: true });
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });

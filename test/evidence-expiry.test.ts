@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test, { before, after } from "node:test";
 import fsPromises from "node:fs/promises";
@@ -40,7 +41,7 @@ function policy(claims: readonly OperationalEvidenceClaim[] = [claim()]): Eviden
 before(async () => {
   root = mkdtempSync(join(tmpdir(), "evidence-expiry-test-"));
   tracker = join(root, ".agents", "pm");
-  const env = { ...process.env, PM_PATH: tracker, PM_AUTHOR: "expiry-test", GIT_CEILING_DIRECTORIES: dirname(root) };
+  const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, PM_AUTHOR: "expiry-test", GIT_CEILING_DIRECTORIES: dirname(root) };
   const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
   for (const args of [["init", "--defaults", "--agent-guidance", "skip", "--prefix", "expiry"], ["create", "task", "Operational evidence fixture", "--id", "expiry-owner"]]) {
     const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8" });
@@ -59,7 +60,7 @@ before(async () => {
   assert.equal(receipt.verdict, "pass");
   await recordAssuranceVerdict(tracker, receipt, { author: "expiry-test" });
 });
-after(() => { rmSync(root, { recursive: true, force: true }); });
+after(() => { rmSync(root, scratchRemovalOptions); });
 
 test("package/backend changes invalidate only the claims that bind those identities", async () => {
   const input = policy([
@@ -234,7 +235,7 @@ test("installed CLI parses agent flags, renders TOON/JSON and refuses invalid in
   writeFileSync(join(shim, "manifest.json"), JSON.stringify({ name: "pm-ops", version: "2026.10.21", pm_min_version: "2026.10.17", entry: "./index.mjs", capabilities: ["commands", "renderers", "schema", "parser", "services"] }));
   writeFileSync(join(shim, "index.mjs"), `export { default } from ${JSON.stringify(pathToFileURL(resolve("index.ts")).href)};`);
   const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
-  const env = { ...process.env, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
+  const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
   const installed = spawnSync(process.execPath, [cli, "package", "install", shim, "--project", "--json"], { cwd: root, env, encoding: "utf8" });
   assert.equal(installed.status, 0, installed.stderr);
   const input = ["ops", "evidence-expiry", "--policy", join(root, "policy.json"), "--versions", join(root, "versions.json"), "--now", now, "--limit", "1"];

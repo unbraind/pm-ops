@@ -1,3 +1,4 @@
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import {
@@ -31,7 +32,7 @@ before(() => {
 });
 
 after(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, scratchRemovalOptions);
 });
 
 /** Create an executable POSIX command fixture. */
@@ -310,7 +311,7 @@ test("the pinned pm binary writes merge.*.driver git config in a temp repo", { t
     assert.match(config, /merge\.pm-relationship\.driver /);
     assert.match(config, /merge\.pm-json\.driver /);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, scratchRemovalOptions);
   }
 });
 
