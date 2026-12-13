@@ -891,6 +891,63 @@ async function snapshotFromProbe(probe: string): Promise<void> {
   await runReleaseContinuation("retirement-snapshot");
 }
 
+test("#407 retires an open unpublished candidate and records its branch and tag state", async t => {
+  for (const journal of [false, true]) await t.test(journal ? "refresh journal" : "legacy body", async () => withAdapter(async f => {
+    if (journal) await promoteRefreshFixture(f);
+    else setMergeState(f, false);
+    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+    process.env.RETIRE_UNPUBLISHED = "true";
+    f.pr.auto_merge = { merge_method: "squash" };
+    const branch = { branch: f.pr.head.ref, head: f.c.headSha };
+    const transport = globalThis.fetch;
+    let tagChecked = false;
+    let advanceMain = true;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (path.endsWith("/git/matching-refs/heads/release/")) {
+        return Response.json([{ ref: "refs/heads/" + branch.branch, object: { sha: branch.head } }]);
+      }
+      if (path.endsWith("/git/ref/tags/" + f.c.tag)) tagChecked = true;
+      if (advanceMain && path.endsWith("/" + f.c.version) && path.startsWith("https://registry.npmjs.org/")) {
+        f.state.main = "9".repeat(40);
+      }
+      return transport(input, init);
+    };
+
+    assert.equal(f.pr.state, "open");
+    const writes = f.control.writes;
+    assert.match(await probeOutput(f), /^pending=true\naction=retire\nretired=false\n/);
+    assert.equal(f.state.main, "9".repeat(40));
+    assert.equal(f.control.writes, writes, "stale inspection must leave the open candidate untouched");
+    assert.equal(f.pr.state, "open");
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
+
+    advanceMain = false;
+    f.state.main = process.env.TRIGGER_SHA = f.c.baseSha;
+    const probe = await probeOutput(f);
+    assert.match(probe, /^pending=false\naction=retire\nretired=true\n/);
+    assert.equal(f.pr.state, "closed");
+    assert.equal(f.pr.merged, false);
+    assert.equal(f.pr.auto_merge, null);
+    assert.deepEqual(parseCandidateReceipt(journal ? f.state.comments.at(-1)!.body : f.pr.body!, true), f.receipt);
+    assert.ok(tagChecked, "the exact candidate tag is checked before retirement");
+    assert.ok(probe.split("\n").includes("tag=" + f.c.tag));
+    assert.equal(f.state.tag, null);
+    assert.doesNotMatch(probe, /^removed_tag(?:_sha)?=/m);
+    await snapshotFromProbe(probe);
+    assert.deepEqual(JSON.parse(readFileSync(join(f.root, "pm-ops-release-retirement.json"), "utf8")), [branch]);
+    assert.equal(existsSync(join(f.root, "pm-ops-release-retirement-tag.json")), false);
+  }));
+});
+
+test("#407 the migration guide explains that a retry can delete a manually restored tag", () => {
+  const guide = readFileSync(new URL("../docs/release-migration.md", import.meta.url), "utf8");
+  assert.match(guide, /If the delete succeeded but the run stopped before recording absence, .*retire-unpublished.*can delete the manually restored tag again and retire the receipt\./);
+  const operator = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8").split("## Operator retirement")[1];
+  assert.match(operator, /release-migration\.md#event-and-state-contract/);
+  assert.match(operator, /retry can delete a manually restored tag and retire\s+the receipt if the first delete succeeded and the run stopped before recording absence/);
+});
+
 test("#400 operator retirement leases the exact orphan tag and puts its deletion in the retirement artifact", async t => {
   const cutoff = Date.parse("2026-11-06T04:00:00Z") + publicationSettleMs;
   t.mock.method(Date, "now", () => cutoff + 1);
@@ -900,6 +957,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
   ]);
   const publicationRaces = new Map([
     ["Release appeared after delete", /GitHub Release appeared.*Restored/],
+    ["Release appeared and absence write failed", /GitHub Release appeared.*Restored/],
     ["Release appeared then main moved", /GitHub Release appeared.*Restored/],
     ["draft appeared after delete", /GitHub Release appeared.*Restored/],
     ["npm appeared after delete", /npm version appeared.*Restored/],
@@ -917,7 +975,8 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
   const definitiveRejections = new Set(["rule rejected with intact tag", "rule rejected with missing tag",
     "rule rejected with foreign tag", "rule rejected with unreadable tag", "replan after verified abort"]);
   const allowedScenarios = ["orphan", "completed", "merge is main", "no workflow directory", "unpinned workflow",
-    "same repo absent directory", "fork readable", "crash legacy", "crash journal", "later stranded branch", "longer PR tag", "dotted PR tag", "prefixed PR tag"];
+    "same repo absent directory", "fork readable", "crash absence", "crash legacy", "crash journal", "manual restore before absence write",
+    "later stranded branch", "longer PR tag", "dotted PR tag", "prefixed PR tag"];
   const refusedEvidence = new Map([
     ["fork 404", /workflow inventory for open PR #55 is unreadable/],
     ["unconfirmed delete plan", /retirement or completion was not confirmed/],
@@ -986,7 +1045,8 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
       const interrupted = ["unsettled recovery", "tag recreated during recovery"].includes(scenario);
       const rejected = ["lease rejected", "push transport failed"].includes(scenario) || definitiveRejections.has(scenario);
       const rulesLifted = join(f.root, "tag-rules-lifted");
-      const crash = scenario === "crash legacy" || scenario === "crash journal";
+      const manualBeforeAbsence = scenario === "manual restore before absence write";
+      const crash = ["crash absence", "crash legacy", "crash journal", "manual restore before absence write"].includes(scenario);
       const postDelete = ["PR appeared after delete", "pin appeared after delete", "main moved after delete",
         "fork became unreadable after delete", "inventory unavailable after delete", "restored ref differs",
         "restored object is annotated", "restored SHA differs", "restore POST failed"].includes(scenario) || publicationRaces.has(scenario);
@@ -995,7 +1055,12 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
       const planMarker = "<!-- pm-ops-orphan-tag-removal-v1\n";
       const abortMarker = "<!-- pm-ops-orphan-tag-removal-abort-v1\n";
       const absenceMarker = "<!-- pm-ops-orphan-tag-removal-absent-v1\n";
-      if (crash || interrupted) f.control.failWriteAt = 2;
+      let manuallyRestored = false;
+      let failedWrite: string | undefined;
+      const absenceWriteFailsDuringCompensation = scenario === "Release appeared and absence write failed";
+      if (scenario === "crash legacy") f.control.failWriteAt = 4;
+      else if (scenario === "crash journal") f.control.failWriteAt = 3;
+      else if (crash || interrupted || absenceWriteFailsDuringCompensation) f.control.failWriteAt = 2;
       if (scenario === "unconfirmed delete plan") f.control.ignoreComment = true;
       globalThis.fetch = async (input, init) => {
         const path = String(input);
@@ -1006,12 +1071,17 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
           if (scenario === "npm read failed after delete") return new Response("{}", { status: 503 });
         }
         if (deleted && !restores && path.endsWith("/releases/tags/" + tag)) {
-          if (["Release appeared after delete", "Release appeared then main moved"].includes(scenario)) return Response.json({ tag_name: tag });
+          if (["Release appeared after delete", "Release appeared then main moved", "Release appeared and absence write failed"].includes(scenario)) {
+            return Response.json({ tag_name: tag });
+          }
           if (scenario === "Release read failed after delete") return new Response("{}", { status: 503 });
         }
         if (path.endsWith("/git/refs") && init?.method === "POST") {
           assert.equal(deleted, true);
           assert.deepEqual(JSON.parse(String(init.body)), { ref, sha });
+          if (scenario === "restore POST failed") {
+            assert.ok(f.state.comments.some(comment => comment.body.startsWith(absenceMarker)), "absence is durable before attempting restoration");
+          }
           restores++;
           return scenario === "restore POST failed" ? new Response("{}", { status: 403 }) : Response.json({});
         }
@@ -1028,6 +1098,7 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
         }
         if (path.endsWith("/git/ref/tags/" + tag)) {
           tagReads++;
+          if (manuallyRestored) return Response.json({ ref, object: { type: "commit", sha } });
           if (attemptedDelete && scenario === "rule rejected with missing tag") return new Response("{}", { status: 404 });
           if ((attemptedDelete && scenario === "rule rejected with unreadable tag")
             || (deleted && scenario === "tag unreadable after delete")) return new Response("{}", { status: 503 });
@@ -1108,7 +1179,11 @@ test("#400 operator retirement leases the exact orphan tag and puts its deletion
             assert.ok(f.state.comments.some(comment => comment.body.startsWith(planMarker)), "a durable plan must precede the terminal receipt");
           }
         }
-        return transport(input, init);
+        const response = await transport(input, init);
+        if (response.status === 404 && init?.method && init.method !== "GET") {
+          failedWrite = JSON.parse(String(init.body)).body;
+        }
+        return response;
       };
       f.state.registry = scenario === "npm";
       const git = join(f.root, "git");
@@ -1121,13 +1196,19 @@ exit ${status}
       mockPush(scenario === "push transport failed" ? 2 : Number(rejected));
       const allowed = allowedScenarios.includes(scenario);
       if (crash || interrupted) {
-        await assert.rejects(runReleaseContinuation("probe"), /refused POST.*404/);
+        const activeBody = f.pr.body;
+        await assert.rejects(runReleaseContinuation("probe"), scenario === "crash legacy" ? /refused PATCH.*404/ : /refused POST.*404/);
         assert.equal(existsSync(push), true);
         assert.doesNotMatch(readFileSync(join(f.root, "output"), "utf8"), /removed_tag_sha/);
+        const lateCrash = scenario === "crash legacy" || scenario === "crash journal";
+        assert.ok(failedWrite?.includes(lateCrash ? "pm-ops-retired-candidate-v1" : absenceMarker), "the intended write failed");
+        assert.equal(f.state.comments.some(comment => comment.body.startsWith(absenceMarker)), lateCrash);
+        assert.equal(f.pr.body, activeBody);
         f.control.failWriteAt = 0;
         process.env.RETIRE_UNPUBLISHED = "false";
         await assert.rejects(runReleaseContinuation("probe"), /orphan tag retirement is pending/);
         process.env.RETIRE_UNPUBLISHED = "true";
+        if (manualBeforeAbsence) rmSync(push); // Recreate the exact ref before the absence record exists.
         recovering = true;
         if (scenario === "unsettled recovery") Object.assign(f.pr, { merged_at: null });
       }
@@ -1181,7 +1262,8 @@ exit ${status}
           assert.match(replay, /^pending=false$/m);
           assert.equal(f.control.writes, writes, "artifact replay must not rewrite a completed receipt");
           assert.equal(f.state.comments.filter(comment => comment.body.startsWith(planMarker)).length, 1, "retry reuses the plan");
-          assert.equal(readFileSync(join(f.root, "tag-push-count"), "utf8"), "push\n", "the crash and its retry must delete the tag exactly once");
+          assert.equal(readFileSync(join(f.root, "tag-push-count"), "utf8"), manualBeforeAbsence ? "push\npush\n" : "push\n",
+            "only a manually recreated tag without recorded absence can be deleted again");
           process.env.RETIRE_UNPUBLISHED = "false";
           assert.equal(await probeOutput(f), "pending=false\n", "ordinary reconciliation must not replay the operator artifact");
           assert.equal(f.control.writes, writes);
@@ -1189,7 +1271,10 @@ exit ${status}
       } else {
         const aborted = ["rule rejected with intact tag", "replan after verified abort"].includes(scenario) || (postDelete && !scenario.startsWith("restored ") && scenario !== "restore POST failed");
         const wrotePlan = postDelete || conflicts.has(scenario) || rejected || staleAfterProbes || scenario === "unconfirmed delete plan";
-        assert.equal(f.control.writes, interrupted ? 2 : Number(wrotePlan) + Number(aborted));
+        const observedAbsence = postDelete || staleAfterProbes;
+        assert.equal(f.state.comments.some(comment => comment.body.startsWith(absenceMarker)), observedAbsence && !absenceWriteFailsDuringCompensation);
+        if (absenceWriteFailsDuringCompensation) assert.ok(failedWrite?.startsWith(absenceMarker));
+        assert.equal(f.control.writes, interrupted ? 2 : Number(wrotePlan) + Number(aborted) + Number(observedAbsence));
         assert.doesNotMatch(readFileSync(join(f.root, "output"), "utf8"), /removed_tag/);
         assert.equal(parseCandidateReceipt(f.pr.body)?.artifactId, f.receipt.artifactId);
         if (wrotePlan || interrupted) {
@@ -1219,6 +1304,14 @@ exit ${status}
             }
           } else if (scenario !== "unconfirmed delete plan") {
             await assert.rejects(runReleaseContinuation("probe"), /orphan tag retirement is pending/);
+            if (scenario === "restore POST failed") {
+              manuallyRestored = true;
+              process.env.RETIRE_UNPUBLISHED = "true";
+              assert.match(await probeOutput(f), /^pending=true\naction=abort-removal\nretired=false\n/);
+              assert.ok(f.state.comments.some(comment => comment.body.startsWith(abortMarker)));
+              assert.equal(readFileSync(join(f.root, "tag-push-count"), "utf8"), "push\n");
+              assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
+            }
           }
           if (interrupted) assert.equal(readFileSync(join(f.root, "tag-push-count"), "utf8"), "push\n", "a recovery must not repeat the tag delete");
         }
@@ -1255,6 +1348,25 @@ test("#404 a verified manual restore clears the pending removal so ordinary reco
     assert.equal(f.state.comments.filter(comment => comment.body.startsWith(abortMarker)).length, 0,
       "the pending removal survives an old delivery");
     process.env.TRIGGER_SHA = f.e.triggerSha;
+    const restoredTransport = globalThis.fetch;
+    let mainUnreadable = false;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (path.includes("/contents/.github/workflows?")) f.state.main = "9".repeat(40);
+      if (mainUnreadable && path.endsWith("/git/ref/heads/main") && f.state.main !== f.e.triggerSha) {
+        return new Response("{}", { status: 404 });
+      }
+      return restoredTransport(input, init);
+    };
+    for (const unreadable of [false, true]) {
+      mainUnreadable = unreadable;
+      f.state.main = f.e.triggerSha;
+      assert.match(await probeOutput(f), /^pending=true\naction=abort-removal\nretired=false\n/);
+      assert.equal(f.state.main, "9".repeat(40), "main advanced during the tag reference probes");
+      assert.equal(f.control.writes, writes, "a stale or unreadable main must leave the plan pending");
+    }
+    globalThis.fetch = restoredTransport;
+    f.state.main = f.e.triggerSha;
     assert.match(await probeOutput(f), /action=abort-removal\n/);
     assert.doesNotMatch(readFileSync(join(f.root, "output"), "utf8"), /^pending=false$/m, "the receipt stays active");
     assert.equal(f.state.comments.filter(comment => comment.body.startsWith(abortMarker)).length, 1, "the run records the abort itself");

@@ -1617,13 +1617,19 @@ async function recordRetirementTagAbsence(pr: RestPr, receipt: CandidateReceipt,
   await recordTagRemovalJournal(pr, receipt, api, journal => journal.absence);
 }
 
+/** Read the live main SHA used to authorize retirement writes. */
+async function retirementMainSha(api: ReleaseApi, repository: string): Promise<string | undefined> {
+  const main = await api(`repos/${repository}/git/ref/heads/main`) as { object?: { sha: string } } | null;
+  return main?.object?.sha;
+}
+
 /** Apply only the tag deletion authorized by a second, current-main retirement read. */
 async function removeRetirementTag(tag: RemovedReleaseTag, receipt: CandidateReceipt, options: Parameters<typeof inspectCandidate>[1],
   pr: RestPr): Promise<void> {
   const current = await inspectCandidate(receipt, { ...options, prNumber: pr.number });
   const repository = options.repository;
-  const main = await githubApi(`repos/${repository}/git/ref/heads/main`) as { object?: { sha: string } } | null;
-  if (current.mainSha !== options.triggerSha || main?.object?.sha !== options.triggerSha
+  const main = await retirementMainSha(githubApi, repository);
+  if (current.mainSha !== options.triggerSha || main !== options.triggerSha
     || current.removeTag?.sha !== tag.sha) {
     throw new Error("Orphan release tag retirement evidence changed before removal. Retry reconciliation on current main.");
   }
@@ -1654,8 +1660,7 @@ async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, receipt: Cand
       throw new Error(typeof references === "number" ? "Workflow inventory is unreadable for open PR #" + references
         : "A reference to the orphan release tag appeared");
     }
-    const main = await api(repo + "/git/ref/heads/main") as { object?: { sha: string } } | null;
-    if (main?.object?.sha !== trigger) throw new Error("Main changed or became unreadable during orphan tag retirement");
+    if (await retirementMainSha(api, repository) !== trigger) throw new Error("Main changed or became unreadable during orphan tag retirement");
     if (await retirementReleaseAtTag(repo, tag.tag, api) !== null || await retirementReleaseInventory(repo, tag.tag, api) !== null) {
       throw new Error("A GitHub Release appeared during orphan tag retirement");
     }
@@ -1667,6 +1672,13 @@ async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, receipt: Cand
   // Do this outside the checks above so a conflicting or unreadable ref is never passed to restoration.
   if (await readExactReleaseTag(api, repository, tag.tag) !== null) {
     throw new Error(`Tag ref ${ref} exists after the orphan tag delete. It was left untouched. Inspect the ref and pending removal record before retrying.`);
+  }
+  // Persist the completed delete before any refusal or restoration can leave the plan pending.
+  try {
+    await recordRetirementTagAbsence(pr, receipt, api);
+  } catch (cause) {
+    // A journal failure must not prevent compensation when publication may already exist.
+    if (!unsafe) throw cause;
   }
   // A failed probe restores the tag before any stale-main recheck can refuse, so compensation never waits on unchanged main.
   if (unsafe) {
@@ -1680,11 +1692,9 @@ async function confirmRetirementTagRemoval(tag: RemovedReleaseTag, receipt: Cand
     throw new Error(String(cause) + ". Restored " + tag.tag + " at " + tag.sha + ". Retry retirement on current main.", { cause });
   }
   // Evidence is otherwise safe: a main advance between the bracketing reads makes the gathered probes stale evidence.
-  if ((await api(repo + "/git/ref/heads/main") as { object?: { sha: string } } | null)?.object?.sha !== trigger) {
+  if (await retirementMainSha(api, repository) !== trigger) {
     throw new Error(`Main advanced while the orphan tag retirement evidence was read. The pending removal record stays and ${ref} was left alone. Retry retirement on current main.`);
   }
-  // The observed absence of the exact ref is this plan's definitive completed-delete record.
-  await recordRetirementTagAbsence(pr, receipt, api);
 }
 
 /** Read package path as data; traversal and absolute paths are refused before API calls. */
@@ -2102,7 +2112,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   }
   let retired = false;
   if (result.action === "abort-removal" && mode === "probe") {
-    if (options.triggerSha === result.mainSha) {
+    if (options.triggerSha === result.mainSha && await retirementMainSha(githubApi, repository) === options.triggerSha) {
       // A confirmed delete plus a verified manual restore resolves the plan; the receipt stays active for reconciliation.
       await abortRetirementTagRemoval(live, receipt, githubApi);
       process.stdout.write(`::notice::Release PR #${live.number}: ${receipt.candidate.tag} was confirmed deleted and is verified back at its recorded merge, so the pending orphan tag removal was aborted. Reconcile publication on current main.\n`);
@@ -2111,7 +2121,9 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     }
   }
   if (["stranded", "retire", "occupied", "resume-close"].includes(result.action) && mode === "probe") {
-    if (options.triggerSha === result.mainSha) {
+    // Tag removal and recovery each check main as part of their own evidence reads.
+    if (options.triggerSha === result.mainSha && (result.removeTag || result.recoveredTag
+      || await retirementMainSha(githubApi, repository) === options.triggerSha)) {
       const checkedAt = Date.parse(options.now);
       const comments = await workflowCommentRecords(live, repository, githubApi);
       const lease = await readPushLease(live, repository, comments, checkedAt, githubApi);

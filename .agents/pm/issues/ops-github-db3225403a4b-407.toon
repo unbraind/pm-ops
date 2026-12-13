@@ -6,8 +6,21 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#407","github_author:unbraind"
 created_at: "2026-12-09T05:16:32Z"
-updated_at: "2026-12-12T03:25:42.428Z"
+updated_at: "2026-12-13T02:27:29.473Z"
 author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-12-13T01:56:08.084Z",codex-agent,"Reproducing the three retirement behavior and fault-injection findings on current main, plus the operator guide warning. Will exercise the open-candidate close and retirement snapshot flow alongside the merged orphan-tag cases."
+  "2026-12-13T01:59:49.563Z",codex-agent,"Reproduced on current main: the crash fixtures targeted the absence POST instead of either terminal write, an unsafe delete reached restoration without a durable absence observation, and main advancing during inspections allowed both a restored-tag abort and ordinary open-candidate retirement. The migration guide omitted the observed second delete when the ref is recreated before absence is recorded."
+  "2026-12-13T02:01:45.615Z",codex-agent,"Independent revert proofs on the fixed suite: move absence back to the safe-only path, 66/86 pass and 20 fail (including failed restore and stale-main confirmation); reset both late crash injections to write two, 83/86 pass and both boundary rows fail; remove the new main reads, 0/4 pass, including the restored-tag and both open-candidate receipt forms; restore either old guide, 0/1 pass per guide. Restored focused suite 91/91; linked pm test 1/1 commands passed with 91 Node cases. The package decision table already interprets confirmed absence, and the repository adapter owns GitHub writes and workflow outputs for both npm and Bun callers. No separate implementation of the defect was found."
+  "2026-12-13T02:27:21.235Z",codex-agent,"Local gates on pinned npm 11.21.0: typecheck, build, build:test and lint passed. Targeted Node suite passed 1742/1742 with zero skips, including identity and privacy. Command: node --test --test-concurrency=2 test/changelog-sections.test.ts test/daily-release-workflow.test.ts test/daily-release.test.ts test/identity-audit.test.ts test/publication-changelog-check.test.ts test/release-caller.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/release-discovery-evidence.test.ts test/release-hook-grammar.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-review.test.ts test/release-runtime.test.ts test/resume-merged-release.test.ts. Changelog generation was byte-identical and changelog:check passed. PR CI owns the unchanged npm and coverage gates. The full Bun release gate runs in the post-merge CI Deep workflow."
+files[2]{path,scope}:
+  scripts/release-continuation.ts,project
+  test/release-continuation-adapter.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 --test-name-pattern='#407|#400 operator retirement leases|#404 a verified manual restore' test/release-continuation-adapter.test.ts,project,codex-agent,"2026-12-13T01:59:54.403Z",local_mutation,fix/retirement-followups-1213
+docs[2]{path,scope}:
+  docs/release-migration.md,project
+  docs/reusable-release.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-09T05:16:32Z"
