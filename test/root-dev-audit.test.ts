@@ -1,4 +1,5 @@
 /** Root development lock and audit contract, isolated from live registry responses. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,6 +154,6 @@ test("the npm script audits the root lock and fails on blocked findings and unav
     assert.equal(unconfigured.status, 1);
     assert.match(unconfigured.stderr, /use npm run audit:dev/);
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    rmSync(fixture, scratchRemovalOptions);
   }
 });

@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test, { before, after, type TestContext } from "node:test";
 import childProcess from "node:child_process";
@@ -29,7 +30,7 @@ async function runDiagnosticProbe(command: DiagnosticCommand, tracker: string): 
 }
 /** Run the pinned host with a non-Git ceiling and an explicit tracker. */
 function pm(args: string[]) {
-  return spawnSync(process.execPath, [cli, ...args], { cwd: root, env: { ...process.env, PM_PATH: tracker, PM_AUTHOR: "diagnostic-test", GIT_CEILING_DIRECTORIES: dirname(root) }, encoding: "utf8" });
+  return spawnSync(process.execPath, [cli, ...args], { cwd: root, env: { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, PM_AUTHOR: "diagnostic-test", GIT_CEILING_DIRECTORIES: dirname(root) }, encoding: "utf8" });
 }
 /** Keep spawn mocks confined to process transport; every tracker uses the real SDK. */
 function restore(t: TestContext) { t.mock.restoreAll(); syncBuiltinESMExports(); }
@@ -41,7 +42,7 @@ before(() => {
     const result = pm(args); assert.equal(result.status, 0, result.stderr);
   }
 });
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => rmSync(root, scratchRemovalOptions));
 
 test("plans retain ordered command identity and scope across repeats without running any probes", async (t) => {
   const before = fingerprint(tracker);
@@ -302,7 +303,7 @@ test("installed pinned CLI renders compact native TOON and JSON in a non-Git tra
   writeFileSync(join(shim, "index.mjs"), `export { default } from ${JSON.stringify(pathToFileURL(resolve("dist/index.js")).href)};`);
   const installed = pm(["package", "install", shim, "--project", "--json"]); assert.equal(installed.status, 0, installed.stderr);
   for (const json of [true, false]) {
-    const result = spawnSync(process.execPath, [cli, "ops", "diagnose", "--failures", "items_unreadable,history_invalid", "--processes", "2", "--time-ms", "60000", ...(json ? ["--json"] : [])], { cwd: root, env: { ...process.env, PATH: "", PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) }, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [cli, "ops", "diagnose", "--failures", "items_unreadable,history_invalid", "--processes", "2", "--time-ms", "60000", ...(json ? ["--json"] : [])], { cwd: root, env: { ...process.env, ...scratchTelemetryOff, PATH: "", PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) }, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     const plan = parseDiagnosticPlan(json ? JSON.parse(result.stdout) : decode(result.stdout));
     assert.equal(plan.steps.length, 2); assert.equal(plan.budget.time_ms, 60000);

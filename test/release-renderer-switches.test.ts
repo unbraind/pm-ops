@@ -1,4 +1,5 @@
 /** Check custom release renderer option boundaries against PM Changelog. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -19,7 +20,7 @@ const includeEmpty = "--include-empty";
 
 test("PM Changelog's real full and check hooks plan successfully", t => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "release-renderer-switches-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   writeFileSync(manifest, JSON.stringify(changelogManifest));
   const result = spawnSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], {

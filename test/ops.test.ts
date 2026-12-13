@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test, { before, after } from "node:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync, chmodSync, symlinkSync } from "node:fs";
@@ -484,7 +485,7 @@ let fenceMissingLab: MergeReceiptLab;
 
 before(() => {
   process.env.PM_OPS_OFFLINE = "1";
-  process.env.PM_TELEMETRY_DISABLED = "1";
+  Object.assign(process.env, scratchTelemetryOff);
   tmpRoot = mkdtempSync(join(tmpdir(), "pm-ops-test-"));
   fixtureRepo = buildFixture(tmpRoot);
   // Real git + real driver merges are heavier than the package-less scan
@@ -498,7 +499,7 @@ before(() => {
 });
 
 after(() => {
-  try { rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  try { rmSync(tmpRoot, scratchRemovalOptions); } catch { /* ignore */ }
 });
 
 // ---------------------------------------------------------------------------
@@ -647,7 +648,7 @@ test("installed pm CLI routes --repos values to every fleet command", { timeout:
     PM_GLOBAL_PATH: join(root, "global-pm"),
     PM_OPS_OFFLINE: "1",
     PM_PATH: join(project, ".agents", "pm"),
-    PM_TELEMETRY_DISABLED: "1",
+    ...scratchTelemetryOff,
     TEMP: root,
     TMP: root,
     TMPDIR: root,

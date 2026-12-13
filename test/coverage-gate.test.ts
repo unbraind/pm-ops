@@ -3,6 +3,7 @@
  * fixture proving that newly authored, unimported modules cannot disappear from
  * the measured denominator. Fixture reports never represent release coverage.
  */
+import { scratchRemovalOptions, waitForScratchChildren } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawn, type SpawnSyncReturns } from "node:child_process";
 import { spawnSync } from "../subprocess.ts";
@@ -31,7 +32,7 @@ before(() => {
 });
 
 after(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, scratchRemovalOptions);
 });
 
 /** Exit sentinel used to assert fail-closed paths without terminating the suite. */
@@ -242,7 +243,7 @@ test("real c8 discovers newly tested modules and rejects an unimported module by
   assert.match(complete.stdout, /3 source file\(s\) reported/);
   assert.strictEqual(readFileSync(sentinel, "utf8"), "preserve parent counters");
 
-  const concurrent = await Promise.all([0, 1].map(() => new Promise<{
+  const concurrent = await waitForScratchChildren([0, 1].map(() => new Promise<{
     status: number | null; stdout: string; stderr: string;
   }>((resolveResult, reject) => {
     const child = spawn(process.execPath, [script, directory], { cwd: directory, env, timeout: 120_000 });

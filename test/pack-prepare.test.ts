@@ -1,4 +1,5 @@
 /** Packing must preserve clone-local Git configuration while installs still register drivers. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -93,7 +94,7 @@ test("real npm pack never mutates git config and npm install/ci still run prepar
       assert.match(execute(root, "git", ["config", "--local", "--get", "merge.fixture.driver"], env), /pm merge driver/);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -147,6 +148,6 @@ test("the copied canonical template registers actual pm drivers on install and c
     assert.match(assertBrokenInstall(root, env), /MODULE_NOT_FOUND/);
     assert.deepEqual(readFileSync(join(root, ".git/config")), unregistered);
   } finally {
-    rmSync(parent, { recursive: true, force: true });
+    rmSync(parent, scratchRemovalOptions);
   }
 });

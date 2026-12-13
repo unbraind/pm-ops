@@ -1,4 +1,5 @@
 /** Compare built implementations against disposable read-only copies of public trackers, outside Git. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,5 +57,5 @@ for (const [index, source] of trackers.entries()) {
     assert.equal(fingerprint(tracker), original, "Source tracker changed");
     assert.equal(existsSync(join(root, ".git")), false);
     console.log(JSON.stringify({ tracker: index + 1, identical: true, source_unchanged: true, result: current }));
-  } finally { permissions(root, false); rmSync(root, { recursive: true, force: true }); }
+  } finally { permissions(root, false); rmSync(root, scratchRemovalOptions); }
 }

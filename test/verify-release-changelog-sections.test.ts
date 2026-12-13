@@ -11,6 +11,7 @@
  * committedReleaseNotes, so what passes here is exactly what the repair can
  * take notes from later.
  */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
@@ -114,7 +115,7 @@ test("npm and Bun verifier commands refuse untagged missing, duplicated and empt
         if (expected !== 0) assert.match(result.stdout, /required release version 2026\.10\.29 has no usable changelog section/);
       }
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("unreadable or invalid package coordinates fail closed without modifying tracker inputs", () => {
@@ -210,7 +211,7 @@ test("the default inventory requires only release tags reachable from the checko
     const historical = verify(root).failures;
     assert.equal(historical.length, 1);
     assert.match(historical[0]!, /required release version 2026\.10\.18 has no usable changelog section/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("the release gate chain runs the section check before a release starts", () => {

@@ -1,4 +1,5 @@
 /** Real tracked repositories exercise dependency publishers without running their commands. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "../subprocess.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -47,7 +48,7 @@ function scratchAudit(file: string, text: string, check: (root: string) => void)
     check(root);
     assert.equal(existsSync(join(root, "execution-sentinel")), false, "auditing must never execute a source command");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 }
 

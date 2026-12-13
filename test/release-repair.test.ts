@@ -1,3 +1,4 @@
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import { testTime } from "./support/time.ts";
 /** Hermetic release recovery with a real pm tracker, local git remote, and recorded npm output shape. */
 import assert from "node:assert/strict";
@@ -102,7 +103,7 @@ async function fixture(options: { tag?: boolean; release?: boolean; version?: st
     },
     createRelease(_slug, queried, body) { writes.push(`release ${queried}`); bodies.push(body); releases.add(queried); },
   };
-  return { root, cwd, remote, commit, git, versions, releases, writes, bodies, evidence, fetcher, client, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, cwd, remote, commit, git, versions, releases, writes, bodies, evidence, fetcher, client, cleanup: () => rmSync(root, scratchRemovalOptions) };
 }
 
 test("report-only repeats the missing release; repair uses committed notes and is idempotent", async () => {

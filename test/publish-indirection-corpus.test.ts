@@ -1,4 +1,5 @@
 /** Behavioral provenance regressions through real shell, Git and pm fixtures. */
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
@@ -122,7 +123,7 @@ const cases: readonly IndirectionCase[] = [
 async function withReleaseFixture(use: (fixture: string) => Promise<void>): Promise<void> {
   const root = resolve(import.meta.dirname, "..");
   const fixture = mkdtempSync(resolve(tmpdir(), "pm-ops-publish-indirection-"));
-  const env: NodeJS.ProcessEnv = { ...process.env, PM_AUTHOR: "codex-sol", PM_TELEMETRY_DISABLED: "1", PM_GLOBAL_PATH: resolve(fixture, "global") };
+  const env: NodeJS.ProcessEnv = { ...process.env, PM_AUTHOR: "codex-sol", ...scratchTelemetryOff, PM_GLOBAL_PATH: resolve(fixture, "global") };
   env.PM_PATH = resolve(fixture, ".agents/pm");
   delete env.PM_SOURCE_PM_PATH;
   delete env.PM_SOURCE_WORKSPACE_ROOT;
@@ -146,7 +147,7 @@ async function withReleaseFixture(use: (fixture: string) => Promise<void>): Prom
     }
     await use(fixture);
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    rmSync(fixture, scratchRemovalOptions);
   }
 }
 

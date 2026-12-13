@@ -6,6 +6,7 @@
  * rule still FAILS on the defect it exists to catch -- including the two shapes
  * that defeated the previous line-oriented implementation.
  */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -594,7 +595,7 @@ console.log("## " + (tagged ? probe + date : (${headingExpression})));
     for (const verifyCheckout of [published.verify, verify]) check(verifyCheckout(root, today));
   } finally {
     restoreGitEnv();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 }
 
@@ -1010,7 +1011,7 @@ test("#415 tracked release files keep names Git would quote", () => {
       ".github/workflows/release.yml", ".github/workflows/with space.yaml", ".github/workflows/édition.yml", "package.json",
     ].sort());
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
     restoreGitEnv();
   }
 });
@@ -1267,7 +1268,7 @@ test("#418 a tracked workflow path containing a line break is refused, not skipp
       assert.ok(tracked.includes(name), `the -z listing keeps the ${JSON.stringify(lineBreak)} name`);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
     restoreGitEnv();
   }
 });

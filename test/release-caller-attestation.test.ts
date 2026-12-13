@@ -1,4 +1,5 @@
 /** A migrated consumer keeps the canonical attestation gate without a private publisher copy. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "../subprocess.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -56,7 +57,7 @@ test("the real tracked-source verifier accepts a consumer migration and catches 
     assert.deepEqual(verify(root).failures, []);
     writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { "release:check": "node check.cjs", unsafe: "npm publish" } }));
     assert.ok(verify(root).failures.some(failure => failure.includes("package.json")));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 

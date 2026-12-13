@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { testDepth } from "./support/depth.ts";
 /** Exact optimization, strict boundaries, replay, native-state preservation and real command integration. */
 import assert from "node:assert/strict";
@@ -32,7 +33,7 @@ before(async () => {
   reader = new PmClient({ pmRoot: tracker, noExtensions: true, author: "codex-agent" });
   await reader.init("repair", { defaults: true, agentGuidance: "skip" });
   const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
-  const environment = { ...process.env, PM_PATH: tracker, PM_AUTHOR: "codex-agent", GIT_CEILING_DIRECTORIES: dirname(root), PATH: "" };
+  const environment = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, PM_AUTHOR: "codex-agent", GIT_CEILING_DIRECTORIES: dirname(root), PATH: "" };
   const seed = spawnSync(process.execPath, [cli, "create", "task", "  native\r\nfields  ", "--id", "repair-owner", "--parent", "none", "--goal", "none", "--objective", "none", "--description", " spaced\r\nbody ", "--tags", "synthetic,model"], { cwd: root, env: environment, encoding: "utf8" });
   assert.equal(seed.status, 0, seed.stderr);
   const second = spawnSync(process.execPath, [cli, "create", "task", "Relationship", "--id", "repair-child", "--parent", "repair-owner", "--goal", "none", "--objective", "none", "--dep", "type=depends_on,id=repair-owner"], { cwd: root, env: environment, encoding: "utf8" });
@@ -49,7 +50,7 @@ before(async () => {
   disk.writeFileSync(policyFile, JSON.stringify({ version: 1, claims: ["health", "coverage", "recovery"].map((id) => ({ id, kind: id,
     receipt: { gate_id: "operational", tree_id: "snapshot-v1", evaluated_at: captured, assertion_id: id }, scope: { kind: "all" }, max_age_seconds: 3600, versions: { backend: "v1" } })) }));
 });
-after(() => disk.rmSync(root, { recursive: true, force: true }));
+after(() => disk.rmSync(root, scratchRemovalOptions));
 
 test("exact closure beats every check, deduplicates shared prerequisites and preserves conditional evidence", () => {
   const input = repairFixture(); const plan = compileReverificationPlan(input);

@@ -9,6 +9,7 @@
  * and GitHub Releases a partial release leaves behind - while a complete triple
  * passes. The three lists are injected so no test reaches the network.
  */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -411,7 +412,7 @@ test("verify refuses missing lookup identity before querying registries", () => 
     fetcher.remoteUrl = () => "https://notgithub.com/owner/repo";
     assert.match(verify(root, fetcher).failures[0]!, /origin repository: origin does not identify a GitHub repository/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -436,7 +437,7 @@ test("packageNameFromManifest reads the name, and yields empty when the manifest
     writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
     assert.equal(packageNameFromManifest(root), "");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 

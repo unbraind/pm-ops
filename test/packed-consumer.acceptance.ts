@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import { testTime } from "./support/time.ts";
 /**
  * Accept the tarball under npm/Node and native Bun using disposable consumers.
@@ -27,7 +28,6 @@ const env: NodeJS.ProcessEnv = {
   HOME: join(root, "home"),
   NPM_CONFIG_USERCONFIG: devNull,
   NPM_CONFIG_CACHE: join(homedir(), ".npm"),
-  PM_TELEMETRY_DISABLED: "1",
   PM_AUTHOR: "codex-sol",
   PM_OPS_OFFLINE: "1",
   ...(process.platform === "win32" ? {
@@ -44,7 +44,7 @@ mkdirSync(env.HOME!);
 
 /** Run one bounded consumer operation, retaining stdout for behavioral assertions. */
 function run(cwd: string, program: string, args: string[], extra: NodeJS.ProcessEnv = {}): string {
-  const childEnv = { ...env, ...extra };
+  const childEnv = { ...env, ...extra, ...scratchTelemetryOff };
   const launch = program === "npm" || program === "npx"
     ? npmLauncher(program, args, childEnv) : { executable: program, args };
   const result = spawnSync(launch.executable, launch.args, {
@@ -156,5 +156,5 @@ console.log("packed nested auditor and actual SDK activation PASS");
     console.log(runtime, `SDK ${cliVersion}; create, validate, strict merge-driver health; npm 11 pack and npm 10 ignore-scripts config byte identity PASS`);
   }
 } finally {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, scratchRemovalOptions);
 }

@@ -11,6 +11,7 @@
  * is built self-contained under `os.tmpdir()` so the fixture asserts nothing
  * about any directory above it.
  */
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -65,7 +66,7 @@ function pm(
     // Suppress Node's own warning preamble (e.g. `(node:NNNN) ExperimentalWarning`
     // under the floor Node 22) so a refusal's `--json` error envelope on stderr
     // parses cleanly rather than colliding with a warning line.
-    env: { ...process.env, NODE_NO_WARNINGS: "1" },
+    env: { ...process.env, ...scratchTelemetryOff, NODE_NO_WARNINGS: "1" },
   });
   return {
     status: result.status ?? 1,
@@ -321,7 +322,7 @@ test("non-vacuity: the pinned pm refuses a violating item and closes a compliant
     ]);
     assert.equal(closed.status, 0, "a compliant close must succeed");
   } finally {
-    rmSync(cwd, { recursive: true, force: true });
+    rmSync(cwd, scratchRemovalOptions);
   }
 });
 
@@ -361,7 +362,7 @@ test("non-vacuity: verify detects a mutated installed policy effect", () => {
       /policy completeness-feature: effect is "advise", canonical requires "refuse"/,
     );
   } finally {
-    rmSync(cwd, { recursive: true, force: true });
+    rmSync(cwd, scratchRemovalOptions);
   }
 });
 
@@ -394,7 +395,7 @@ function initIssueSyncTracker(cwd: string): string {
 
 test("gated issue sync refreshes the labels of an already closed GitHub mirror", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "lifecycle-policy-sync-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, scratchRemovalOptions));
   const git = spawnSync("git", ["init", "-q", "-b", "main"], { cwd, encoding: "utf8" });
   assert.equal(git.status, 0, git.stderr);
   const pmRoot = initIssueSyncTracker(cwd);
@@ -457,7 +458,7 @@ test("gated issue sync refreshes the labels of an already closed GitHub mirror",
 
 test("native closed creation and closure still require all three Issue evidence fields", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "lifecycle-policy-manual-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, scratchRemovalOptions));
   initIssueSyncTracker(cwd);
   const author = ["--author", "pm-github"];
   const create = ["create", "Issue", "--title", "Manual issue", "--tags", "gh:example/tracker#1", ...author];

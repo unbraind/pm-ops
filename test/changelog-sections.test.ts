@@ -1,4 +1,5 @@
 /** Release-window cardinality properties and real CLI policy integration. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import fs, { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -189,7 +190,7 @@ function fixtureScriptShell(): string {
 
 test("workflow npm uses the fixture shell even with inherited script-shell aliases", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-fixture-shell-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", scripts: { reset: "echo root" } }));
   for (const name of ["NPM_CONFIG_SCRIPT_SHELL", "npm_config_script-shell", "NpM_CoNfIg_ScRiPt_ShElL"]) {
     const env = releaseStepEnv(root, { ...process.env, [name]: "./missing-script-shell" });
@@ -235,7 +236,7 @@ test("all 64 item-presence combinations retain one ordered section per real tag 
         else assert.equal(notes, "No changes.\n");
       });
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("full, check, prepend, pending release and notes share the policy over a real tracker", () => {
@@ -268,7 +269,7 @@ test("full, check, prepend, pending release and notes share the policy over a re
     const notes = execFileSync(process.execPath, [script, ...args("release:notes")], { cwd: root, env: { ...env, GITHUB_STEP_SUMMARY: summary }, encoding: "utf8" });
     assert.equal(committedReleaseNotes(notes, "2026.10.23"), "No changes.\n");
     assert.equal(readFileSync(summary, "utf8"), notes);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("the adapter writes short and long output options to the same targets used by lifecycle detection", () => {
@@ -293,12 +294,12 @@ test("the adapter writes short and long output options to the same targets used 
       assert.equal(readFileSync(join(root, filename), "utf8"), "stale preview");
       assert.equal(readFileSync(changelog, "utf8"), "original");
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("stdout JSON and step reports identify the selected file without changing it", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const step = join(root, "outputs");
   for (const [file, options] of [["preview.md", ["-o", "preview.md"]], ["-o=preview.md", ["--output", "-o=preview.md"]], ["CHANGELOG.md", []]] as const) {
     const path = join(root, file);
@@ -315,7 +316,7 @@ test("stdout JSON and step reports identify the selected file without changing i
 
 test("prepend stdout preserves JSON reports and the plain Markdown policy", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   execFileSync(process.execPath, [pm, "create", "task", "Fixture summary item", "--id", "sample-summary"], { cwd: root, env });
   const path = join(root, "preview.md");
   const history = "# Changelog\n\n## 2026.1.1 - 2026-01-01\n\nPreview history.\n";
@@ -364,12 +365,12 @@ test("inline and separate prepend mode preserve the selected output history", ()
       assert.equal(readFileSync(join(root, "CHANGELOG.md"), "utf8"), defaultHistory);
     }
     assert.throws(() => runChangelog(["--mode="], root, env), /--mode requires a value/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("prepend uses the last requested title when history has no level-one heading", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const path = join(root, "CHANGELOG.md");
   const history = "## 2026.1.1 - 2026-01-01\n\nExisting history.\n";
   const cli = ["--mode=prepend", "--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22"];
@@ -386,7 +387,7 @@ test("prepend uses the last requested title when history has no level-one headin
 
 test("Round GI prepend checks retained links before writing, while replace checks its own output", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const base = "https://example.invalid/tracker";
   const path = join(root, "preview.md");
   const history = "# Changelog\n\n## 2026.1.1 - 2026-01-01\n\n[history](" + base + "/sample-history.toon)\n";
@@ -439,7 +440,7 @@ test("each explicit adapter mode must be valid before the last valid mode wins",
     assert.match(readFileSync(path, "utf8"), /Previous release/);
     assert.equal(runChangelog([...common, "--mode", "prepend", "--mode=replace"], root, env), 0);
     assert.doesNotMatch(readFileSync(path, "utf8"), /Previous release/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 for (const [mode, command] of [["replace", "changelog:check"], ["prepend", "changelog"]] as const) {
@@ -490,7 +491,7 @@ for (const [mode, command] of [["replace", "changelog:check"], ["prepend", "chan
       assert.equal(runChangelog([...generateArgs, "--github-output"], root, { ...env, GITHUB_OUTPUT: stepOutput }), 0);
       assert.equal(readFileSync(output, "utf8"), rendered, "generation must use consistent line endings");
       assert.match(readFileSync(stepOutput, "utf8"), /^action=replaced\nchanged=true$/m);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { rmSync(root, scratchRemovalOptions); }
   });
 }
 
@@ -516,7 +517,7 @@ test("tag generation refuses a plain tracker clearly while item generation works
     assert.equal(readFileSync(output, "utf8"), crlf);
     assert.deepEqual(verifySections(root, []).failures, [], "an explicit empty historical inventory still checks the pending version without Git");
     assert.match(verifySections(root).failures[0]!, /git repository/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("release commits stay current before and after tagging, including empty and same-day releases", () => {
@@ -549,12 +550,12 @@ test("release commits stay current before and after tagging, including empty and
     const later = readFileSync(join(root, "CHANGELOG.md"), "utf8");
     assert.match(later, /^## Unreleased\n\n### Other\n\n- Work completed after the tag/m);
     assert.equal(nativeCheck(root, env), 0);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("the npm changelog check accepts gated mirrors and rejects edits to published notes", async (t) => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   releaseTags(root, env);
   const version = "2026.10.24";
   const shipped = "Task shipped before the release tag";
@@ -655,7 +656,7 @@ test("publication refuses stale prepared notes that ordinary issue sync accepts"
   const version = "2026.10.24";
   const shipped = "Current prepared release note";
   const { root, env } = tracker("publication-pending-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   releaseTags(root, env);
   const cli = createRequire(import.meta.url).resolve("pm-changelog/cli");
   /** Run the configured hook arguments with the pinned CLI in the fixture. */
@@ -784,7 +785,7 @@ test("dependency-only release windows support forwarded generators and custom no
     writeFileSync(join(root, "package.json"), prepared);
     commitAndTag(root, env, "v2026.10.23", "2026-10-23T14:00:00Z");
     execFileSync(process.execPath, npmRunArgs("release:check"), { cwd: root, env: releaseEnv });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("package changelog entry points retain published dependency updates", () => {
@@ -804,7 +805,7 @@ test("package changelog entry points retain published dependency updates", () =>
 
 test("custom notes keep the saved option before shell terminators and comments", t => {
   const root = mkdtempSync(join(temporaryRoot, "custom-notes-shell-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const env = releaseStepEnv(root, process.env);
   const pathKey = process.platform === "win32" ? "Path" : "PATH";
@@ -841,7 +842,7 @@ test("custom notes keep the saved option before shell terminators and comments",
 
 test("custom notes receive the saved argument through npm independently of pre/post generators", t => {
   const root = mkdtempSync(join(temporaryRoot, "custom-notes-argv-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const inherited = { ...process.env, npm_config_ignore_scripts: "false", NPM_CONFIG_IGNORE_SCRIPTS: "true" };
   const env = { ...isolatedNpmReleaseEnv(root, inherited), npm_config_ignore_scripts: "false" };
@@ -891,7 +892,7 @@ test("custom notes receive the saved argument through npm independently of pre/p
 
 test("preparation keeps a status-only changelog check and routes the flag to a renderer", t => {
   const root = mkdtempSync(join(temporaryRoot, "status-only-changelog-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const env = isolatedNpmReleaseEnv(root, process.env);
   const prepare = [resolve("scripts/prepare-release-changelog.ts")];
   const status = "git diff --check -- CHANGELOG.md";
@@ -919,7 +920,7 @@ test("preparation keeps a status-only changelog check and routes the flag to a r
 
 test("a notes generator pipes its output through filters without forwarding generator options to them", t => {
   const root = mkdtempSync(join(temporaryRoot, "notes-pipeline-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const env = releaseStepEnv(root, process.env);
   const generator = "node pm-changelog.ts --release-version-from-package --date-from-version --stdout";
   const pipeline = generator + " | head -n 1";
@@ -1023,7 +1024,7 @@ test("prepare commits the heading its tag produces, for same-day and resumed rel
           assert.ok(!restoredScripts[name]!.includes("--date-fallback"), `${name} must not keep a stale pin`);
         }
       }
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { rmSync(root, scratchRemovalOptions); }
   }
 });
 
@@ -1073,7 +1074,7 @@ test("a resumed release passes preparation, continuation and post-tag checks acr
     assert.match(refused.stderr, /2026-10-23 differs from verified merge commit day 2026-10-24/);
     execFileSync("git", ["tag", "--no-sign", plan.tag], { cwd: root, env });
     execFileSync(process.execPath, npmRunArgs("changelog:check"), { cwd: root, env: releaseEnv });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("preparation and continuation audit the generator reached through Bun and pnpm forwards", () => {
@@ -1113,7 +1114,7 @@ test("preparation and continuation audit the generator reached through Bun and p
       assert.notEqual(result.status, 0, script);
       assert.match(result.stderr, /2026-10-23 differs from verified merge commit day 2026-10-24/);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("Bun execution switches preserve direct generator detection and package script resolution", () => {
@@ -1170,12 +1171,12 @@ test("prepare pins forwarded options and continuation refuses their stale merge 
     const result = spawnSync(process.execPath, verify, { cwd: root, env, encoding: "utf8" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /2026-11-16 differs from verified merge commit day 2026-11-17/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("release preparation pins the prepend, full, check and notes headings together", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   releaseTags(root, env);
   const version = "2026.11.16";
   const day = "2026-11-17";
@@ -1221,7 +1222,7 @@ test("release preparation pins the prepend, full, check and notes headings toget
 
 test("prepend date preparation follows Bun forwards and preserves the caller check form", t => {
   const root = mkdtempSync(join(temporaryRoot, "prepend-hook-date-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const day = "2026-11-17";
   const manifest = join(root, "package.json");
   const hooks = {
@@ -1355,12 +1356,12 @@ test("preparation refuses a stale all-tags cutoff without writing any hooks", ()
     execFileSync(process.execPath, npmRunArgs("changelog:full"), { cwd: root, env: releaseEnv });
     assert.equal(committedReleaseNotes(readFileSync(changelog, "utf8"), version), committedReleaseNotes(committed, version));
     assert.doesNotMatch(committedReleaseNotes(committed, version), /Completed after preparation/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("preparation keeps custom fallback renderers with an existing empty-section option", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-prepared-fallback-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const env = isolatedNpmReleaseEnv(root, process.env);
   const manifest = join(root, "package.json");
   const prepare = [resolve("scripts/prepare-release-changelog.ts")];
@@ -1462,7 +1463,7 @@ test("preparation rewrites every date policy without consuming a following flag"
       assert.equal(prepared.scripts["changelog:full"], `${call(expected!)} && ${call(expected!)}`);
       assert.equal(prepared.scripts["changelog:check"], `${call(heading ? "--date-fallback " + heading : "--date-from-version")} && ${call(expected!)}`);
       assert.equal(prepared.scripts["release:notes"], `${call(expected!)} --stdout`);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { rmSync(root, scratchRemovalOptions); }
   }
 });
 
@@ -1530,7 +1531,7 @@ test("preparation adds empty-section policy to each generator and preserves shel
     });
     execFileSync(process.execPath, [resolve("scripts/prepare-release-changelog.ts")], { cwd: root, env: releaseStepEnv(root, process.env) });
     assert.equal(readFileSync(path, "utf8"), prepared);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
   assert.throws(() => includeEmptyReleaseSections("out=$(pm-changelog --stdout)"), /substitution.*Use a direct/i);
   assert.throws(() => includeEmptyReleaseSections("eval 'pm-changelog --stdout'"), /Unrecognized wrapper.*Use a direct/);
 });
@@ -1558,7 +1559,7 @@ test("preparation follows two forwards and keeps an already-flagged shared gener
     });
     execFileSync(process.execPath, prepare, { cwd: root, env });
     assert.equal(readFileSync(path, "utf8"), prepared);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("preparation refuses unresolved, cyclic and overlong forwards before writing the manifest", () => {
@@ -1598,7 +1599,7 @@ test("preparation refuses unresolved, cyclic and overlong forwards before writin
       assert.match(result.stderr, diagnostic);
       assert.equal(readFileSync(path, "utf8"), before);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("the publication heading check validates standing calendar coordinates without changing pinned hooks", () => {
@@ -1670,12 +1671,12 @@ test("shared writers keep preview date operands and refuse an incompatible resto
     writeFileSync(manifest, JSON.stringify({ scripts: prepared }));
     execFileSync(process.execPath, prepare, { cwd: root, env: { ...env, RELEASE_HEADING_DATE: "" } });
     assert.match(JSON.parse(readFileSync(manifest, "utf8")).scripts.changes, /--date-from-version$/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("mixed generation and check hooks deliver the saved option to their finishing program", t => {
   const root = mkdtempSync(join(temporaryRoot, "mixed-release-hooks-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const env = releaseStepEnv(root, process.env);
   const generator = "node pm-changelog.ts --release-version-from-package --date-from-version";
   const scripts = { "changelog:full": generator + " && node finish.mjs", "changelog:check": generator + " && node finish.mjs", "release:notes": generator };
@@ -1693,7 +1694,7 @@ test("mixed generation and check hooks deliver the saved option to their finishi
 
 test("prepared lifecycle and notes hooks pass include-empty to a caller-supplied generator entrypoint", t => {
   const root = mkdtempSync(join(temporaryRoot, "forwarded-generator-entry-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const env = { ...isolatedNpmReleaseEnv(root, process.env), npm_config_ignore_scripts: "false" };
   mkdirSync(join(root, "scripts"));
@@ -1739,7 +1740,7 @@ test("prepared lifecycle and notes hooks pass include-empty to a caller-supplied
 
 test("generation refuses lifecycle drift and preserves nested npm behavior under a stable policy", t => {
   const root = mkdtempSync(join(temporaryRoot, "prepared-notes-policy-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const config = join(root, "user.npmrc");
   const env = releaseStepEnv(root, { ...process.env, "NpM_cOnFiG_Ignore-Scripts": "true", NPM_CONFIG_IGNORE_SCRIPTS: "true" });
   for (const name of Object.keys(env)) if (/^npm_config_(?:ignore[-_]scripts|userconfig)$/i.test(name)) delete env[name];
@@ -1775,7 +1776,7 @@ test("generation refuses lifecycle drift and preserves nested npm behavior under
 
 test("generation detects drift in the nested npm fallback with the active setting held fixed", t => {
   const root = mkdtempSync(join(temporaryRoot, "prepared-npm-fallback-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const env = isolatedNpmReleaseEnv(root, process.env);
   const config = env.NPM_CONFIG_USERCONFIG!;
   if (process.platform !== "win32") {
@@ -1812,7 +1813,7 @@ test("generation detects drift in the nested npm fallback with the active settin
 
 test("notes preparation requires a definite nested lifecycle after a helper runs", t => {
   const root = mkdtempSync(join(temporaryRoot, "prepared-notes-nested-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const env = isolatedNpmReleaseEnv(root, process.env);
   writeFileSync(join(root, ".npmrc"), "ignore-scripts=true\n");
   writeFileSync(join(root, "check.mjs"), "");
@@ -1862,7 +1863,7 @@ test("Round GQ fixture commands decode quoted flags and operands", () => {
 
 test("Round GS preparation preserves its manifest when the lifecycle receipt cannot be written", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-preparation-receipt-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const writer = "pm-changelog --release-version-from-package --date-from-version";
   const original = JSON.stringify({ name: "sample", version: "2026.11.22", scripts: {
@@ -1900,7 +1901,7 @@ test("Round GS preparation preserves its manifest when the lifecycle receipt can
 
 test("Round GS GitHub output failure preserves the existing changelog", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const destination = join(root, "CHANGELOG.md");
   const original = "# Changelog\n\nOriginal changelog.\n";
   const cli = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22"];
@@ -1918,7 +1919,7 @@ test("Round GS GitHub output failure preserves the existing changelog", t => {
 
 test("Round GS relative GitHub receipt paths resolve from the changelog project", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const receipts = "changelog-receipts";
   mkdirSync(join(root, receipts));
   const output = join(receipts, "outputs");
@@ -1937,7 +1938,7 @@ test("Round GS relative GitHub receipt paths resolve from the changelog project"
 
 test("Round GQ GitHub file outputs report the written changelog", t => {
   const { root, env } = tracker("changelog-sections=output-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const destination = join(root, "CHANGELOG.md");
   const step = join(root, "step-outputs");
   const history = "# Changelog\n\n## 2026.1.1 - 2026-01-01\n\nRetained history.\n";
@@ -1972,7 +1973,7 @@ test("Round GQ GitHub file outputs report the written changelog", t => {
 
 test("Round GQ forwarded custom renderers receive exactly one include-empty option", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-custom-renderer-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const env = isolatedNpmReleaseEnv(root, process.env);
   writeFileSync(join(root, "notes.mjs"), 'const flags = process.argv.slice(2); if (flags.length !== 1 || flags[0] !== "--include-empty") process.exit(1);');
@@ -2001,7 +2002,7 @@ test("Round GQ forwarded custom renderers receive exactly one include-empty opti
 
 test("Round GU prepend reports whitespace normalization as replacement", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const path = join(root, "CHANGELOG.md");
   const receipt = join(root, "outputs");
   const clean = "# Changelog\n\n## 2026.1.1 - 2026-01-01\n\nRetained history.\n";
@@ -2019,7 +2020,7 @@ test("Round GU prepend reports whitespace normalization as replacement", t => {
 
 test("Round GU failed changelog creation leaves existing GitHub receipts intact", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const receipt = join(root, "outputs");
   writeFileSync(receipt, "previous=value\n");
   const summary = join(root, "summary");
@@ -2045,7 +2046,7 @@ test("Round GU failed changelog creation leaves existing GitHub receipts intact"
 
 test("Round GW configured forwarding delivers the renderer flag exactly once in either hook order", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const prepare = resolve("scripts/prepare-release-changelog.ts");
   writeFileSync(join(root, "notes.mjs"), [
@@ -2088,7 +2089,7 @@ test("Round HA the fixture preserves option-shaped title operands", () => {
 
 test("Round HA a staging cleanup error cannot undo committed receipts", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-receipt-cleanup-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const changelog = join(root, "CHANGELOG.md");
   const summary = join(root, "summary");
   const output = join(root, "output");
@@ -2133,7 +2134,7 @@ test("Round HA a staging cleanup error cannot undo committed receipts", t => {
 
 test("Round HA preparation refuses shell pipefail before editing the manifest", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-hook-pipefail-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const manifest = join(root, "package.json");
   const command = "node notes.mjs";
   const env = isolatedNpmReleaseEnv(root, process.env);
@@ -2190,7 +2191,7 @@ test("Round HA preparation refuses shell pipefail before editing the manifest", 
 /** Isolate the prepare and release jobs while using real npm and a committed package tree. */
 function pipefailReleaseFixture(t: TestContext) {
   const root = mkdtempSync(join(temporaryRoot, "release-durable-shell-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const day = "2026-10-24", manifest = join(root, "package.json");
   const env: NodeJS.ProcessEnv & { GITHUB_ENV: string } = {
     ...isolatedNpmReleaseEnv(root, process.env, day), NPM_PROJECT_PATH: root,
@@ -2255,7 +2256,7 @@ test("committed npmrc proves pipefail in both jobs while prepare-only edits are 
 
 test("Round HC a summary-only stdout write can append without staging access", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const path = join(root, "summary");
   writeFileSync(path, "prior");
   const realStage = fs.mkdtempSync;
@@ -2275,7 +2276,7 @@ test("Round HC a summary-only stdout write can append without staging access", t
 
 test("Round HC release receipts cannot alias the manifest or changelog", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const path = join(root, "CHANGELOG.md");
   const alias = join(root, "alias");
   const summary = join(root, "summary");
@@ -2321,7 +2322,7 @@ test("Round HC release receipts cannot alias the manifest or changelog", t => {
 
 test("Round HC a dangling receipt symlink cannot become an alias after changelog creation", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const release = join(root, "CHANGELOG.md");
   const receipt = join(root, "step-summary");
   try { symlinkSync("CHANGELOG.md", receipt, "file"); } catch (error) {
@@ -2342,7 +2343,7 @@ test("Round HC a dangling receipt symlink cannot become an alias after changelog
 
 test("Round HC output receipts separate an unterminated record and summary appends raw bytes", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const output = join(root, "output");
   const summary = join(root, "summary");
   const args = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22", "--github-step-summary", "--github-output"];
@@ -2386,7 +2387,7 @@ test("Round HC fixture argument quoting preserves literal titles with Windows pa
 
 test("Round HE receipt writes refuse a dangling changelog symlink before staging", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-receipt-link-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const changelog = join(root, "CHANGELOG.md");
   const target = join(root, "docs", "CHANGELOG.md");
   mkdirSync(dirname(target));
@@ -2405,7 +2406,7 @@ test("Round HE receipt writes refuse a dangling changelog symlink before staging
 
 test("Round HE receipt name collisions are refused before the changelog is installed", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const changelog = join(root, "CHANGELOG.md");
   const alias = join(root, "changelog.md");
   const summary = join(root, "summary.md");
@@ -2426,7 +2427,7 @@ test("Round HE receipt name collisions are refused before the changelog is insta
 
 test("HF prepend checks links in the retained title", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "CHANGELOG.md");
   const base = "https://example.invalid/tracker";
   const args = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22", "--item-url-base", base];
@@ -2445,7 +2446,7 @@ test("HF prepend checks links in the retained title", t => {
 
 test("HF step summary receives Markdown with either stdout format", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const summary = join(root, "summary");
   const args = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--include-empty", "--version", "2026.10.22"];
   for (const extra of [[], ["--json"]]) {
@@ -2463,7 +2464,7 @@ test("HF step summary receives Markdown with either stdout format", t => {
 
 test("HF receipts reject independent hard links without modifying either name", t => {
   const root = mkdtempSync(join(temporaryRoot, "receipt-path-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "CHANGELOG.md");
   let receipts = 0;
   const write = (target: string) => writeFileWithReceipts(target, "new", () => { receipts++; });
@@ -2483,7 +2484,7 @@ test("HF receipts reject independent hard links without modifying either name", 
 
 test("HF directory symlinks before dot-dot and dangling targets refuse every receipt", t => {
   const root = mkdtempSync(join(temporaryRoot, "receipt-directory-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "CHANGELOG.md");
   const sent: string[] = [];
   const write = (target: string) => writeFileWithReceipts(target, "new", () => { sent.push(target); });
@@ -2511,7 +2512,7 @@ test("HF directory symlinks before dot-dot and dangling targets refuse every rec
 
 test("Round HG direct changelog writes require a plain single-link path", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "CHANGELOG.md");
   const linked = join(root, "linked.md");
   const original = "# Before\n";
@@ -2542,7 +2543,7 @@ test("Round HG direct changelog writes require a plain single-link path", t => {
 
 test("Round HG manifest preparation without a receipt guards the destination", t => {
   const root = mkdtempSync(join(temporaryRoot, "release-manifest-path-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const file = join(root, "package.json");
   const original = JSON.stringify({ scripts: { notes: "node notes.mjs", check: "true" } });
   const previous = join(root, "previous.json");
@@ -2573,7 +2574,7 @@ test("Round HG manifest preparation without a receipt guards the destination", t
 
 test("Round HG compact text reports are appended before stdout and leave the changelog intact", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const summary = join(root, "summary");
   const changelog = join(root, "CHANGELOG.md");
   writeFileSync(summary, "prior\n");
@@ -2606,7 +2607,7 @@ test("Round HG compact text reports are appended before stdout and leave the cha
 
 test("Round HG a release date flag passed through pm-arg is refused by the pinned PM CLI", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const direct = ["--stdout", "--pm-bin", pm];
   assert.throws(() => runChangelog([...direct, "--pm-arg", "--date-from-version"], root, env), /unknown_option/);
   assert.equal(runChangelog([...direct, "--pm-arg", "--output-budget", "--pm-arg", "unbounded"], root, env), 0);
@@ -2615,7 +2616,7 @@ test("Round HG a release date flag passed through pm-arg is refused by the pinne
 
 test("Round HG workspace shell probes and shell changes fail closed with npm", { skip: process.platform === "win32" }, t => {
   const root = mkdtempSync(join(temporaryRoot, "release-shell-policy-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const child = join(root, "child");
   mkdirSync(child);
   const unsupported = join(root, "no-pipefail");
@@ -2653,7 +2654,7 @@ test("Round HG workspace shell probes and shell changes fail closed with npm", {
 
 test("#359 help bypasses the structured report decoder and file preparation", t => {
   const root = mkdtempSync(join(temporaryRoot, "changelog-help-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const cli = resolve("scripts/pm-changelog.ts");
   for (const spelling of ["--help", "-h"]) {
     const result = spawnSync(process.execPath, [cli, "--stdout", "--json", spelling], { cwd: root, encoding: "utf8" });
@@ -2665,7 +2666,7 @@ test("#359 help bypasses the structured report decoder and file preparation", t 
 
 test("#359 structured file output in prepend mode replaces stale bytes and checks the result", t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const output = join(root, "preview.json");
   const stale = '{"releases":[]}\n';
   const base = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--version", "2026.10.22", "--include-empty", "--output", "preview.json"];
@@ -2683,7 +2684,7 @@ test("#359 structured file output in prepend mode replaces stale bytes and check
 
 test("#359 an output path with a line break is refused before any write", { skip: process.platform === "win32" }, t => {
   const { root, env } = tracker();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const receipt = join(root, "receipt");
   writeFileSync(receipt, "old\n");
   const flags = ["--pm-root", ".agents/pm", "--pm-bin", pm, "--version", "2026.10.22", "--include-empty", "--github-output"];
@@ -2699,7 +2700,7 @@ test("#359 an output path with a line break is refused before any write", { skip
 
 test("#359 receipt preflight refuses a second name for the same single-link file", t => {
   const root = mkdtempSync(join(temporaryRoot, "receipt-alias-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const first = join(root, "release-output"), alias = join(root, "REL-OU~1");
   writeFileSync(first, "old");
   writeFileSync(alias, "old");
@@ -2715,7 +2716,7 @@ test("#359 receipt preflight refuses a second name for the same single-link file
 
 test("#359 a failed receipt rollback names both failures and preserves previous bytes", t => {
   const root = mkdtempSync(join(temporaryRoot, "receipt-recovery-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const target = join(root, "release-output");
   writeFileSync(target, "old");
   const rename = fs.renameSync;
@@ -2739,7 +2740,7 @@ test("#359 a failed receipt rollback names both failures and preserves previous 
 
 test("#359 a failed receipt rollback does not claim a backup for a new file", t => {
   const root = mkdtempSync(join(temporaryRoot, "receipt-recovery-new-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const target = join(root, "new-output");
   const remove = fs.rmSync;
   const failingRemove = t.mock.method(fs, "rmSync", (path: string, options?: fs.RmOptions) => {

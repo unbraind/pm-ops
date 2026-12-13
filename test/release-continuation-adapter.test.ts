@@ -1,4 +1,5 @@
 /** Execute the workflow adapter against synthetic, authoritative REST and registry boundaries. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import "./provenance-trust-fixture.ts";
 import assert from "node:assert/strict";
 import { after, mock, test } from "node:test";
@@ -162,7 +163,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     return new Response(JSON.stringify(data), { status: data === null ? 404 : 200 });
   };
   try { await callback({ ...f, root, handoff, refresh, control }); }
-  finally { Object.assign(globalThis, { fetch: originalFetch }); for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true, force: true }); }
+  finally { Object.assign(globalThis, { fetch: originalFetch }); for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, scratchRemovalOptions); }
 }
 
 test("the merge fixture changes only the named repository and PR at the requested squash head", async () => {
@@ -1717,7 +1718,7 @@ test("actual protected-PR request shell exits while CI is pending and never read
       assert.equal(readFileSync(join(root, "push-args"), "utf8"), preserve + deletion +
         (deleteStatus ? "" : `push --force-with-lease=${ref}: origin HEAD:${ref}\n`));
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("initial PR creation resumes only the exact owned head after an interrupted push", async () => {
@@ -1856,7 +1857,7 @@ test("publication CLI refuses stale candidate, notes and changed ignored shipped
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stderr, new RegExp(`Stale ${scenario === "notes" ? "release notes" : scenario === "package" ? "package artifact" : "candidate artifact"}`));
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });
 
 test("every executing transition rejects every handoff binding before remote reads or effects in all package modes", async () => {
@@ -5314,7 +5315,7 @@ test("heading-date continuation mirrors the generator at the committer offset de
       if (saved !== undefined) process.env[key] = saved;
       else delete process.env[key];
     });
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
     t.mock.timers.reset();
   }
 });

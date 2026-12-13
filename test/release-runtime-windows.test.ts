@@ -1,4 +1,5 @@
 /** Exercise native Windows npm probing, local bootstrap and locked installation. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -27,5 +28,5 @@ test("native Windows installs a locked runtime without npm.cmd or lifecycle exec
     assert.equal(existsSync(join(runtime, "dependency/dependency-lifecycle-ran")), false);
     assert.equal(readFileSync(join(runtime, "package-lock.json"), "utf8"), lock);
     assert.equal(existsSync(join(runtime, "lifecycle-ran")), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, scratchRemovalOptions); }
 });

@@ -1,3 +1,4 @@
+import { scratchRemovalOptions, waitForScratchChildren } from "./support/scratch.ts";
 import { workflowGlobalNpmInstalls } from './global-npm-guard.ts';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -121,7 +122,7 @@ test("npm isolation ignores hostile environment and file configuration", () => {
     assert.equal(readFileSync(hostileGlobal, "utf8"), "location=global\n");
   } finally {
     process.env = saved;
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
 
@@ -175,7 +176,7 @@ test("overlapping pinned installs into separate prefixes leave the shared npm un
   try {
     for (const round of ["cold", "warm"] as const) {
       const prefixes = [join(root, round, "first"), join(root, round, "second")];
-      const [first, second] = await Promise.all(prefixes.map(prefix => installInto(prefix, root, prefixes)));
+      const [first, second] = await waitForScratchChildren(prefixes.map(prefix => installInto(prefix, root, prefixes)));
       for (const [label, result] of [["first", first], ["second", second]] as const) {
         assert.equal(result.status, 0, `${round}/${label} install failed: ${result.stderr}`);
       }
@@ -197,6 +198,6 @@ test("overlapping pinned installs into separate prefixes leave the shared npm un
       assert.equal(npmDigest(cli), sharedDigest, `${round}: the entire shared npm package must remain byte-identical`);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });

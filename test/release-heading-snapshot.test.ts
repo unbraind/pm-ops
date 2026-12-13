@@ -1,4 +1,5 @@
 /** Verify disposable release candidates preserve the reviewed source snapshot. */
+import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ import { mirrorTrackedSnapshot } from "./release-heading-snapshot-fixture.ts";
 /** Seed independent source and candidate checkouts with the same committed files. */
 function snapshotFixture(t: TestContext, files: string[]) {
   const root = mkdtempSync(join(tmpdir(), "heading-snapshot-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, scratchRemovalOptions));
   const source = join(root, "source"), candidate = join(root, "candidate");
   const globalConfig = join(root, "host-gitconfig");
   writeFileSync(globalConfig, "[core]\nautocrlf = true\n");

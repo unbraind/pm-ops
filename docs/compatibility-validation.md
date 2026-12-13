@@ -75,6 +75,9 @@ plus the installed typed SDK entrypoint with native manifest checks. Native SDK
 acquisition is lazy and resolves the public authoring export from the installed
 package graph, independent of executable paths. A real unsupported Node loader
 configuration returns a typed SDK refusal and remedy. CI runs it after both release gates.
+Every child command runs with PM telemetry and Sentry disabled and finishes before
+the scratch tree is removed. Cleanup allows a bounded retry for transient
+filesystem errors. The teardown regression forces a child write during removal.
 Full-package npm/Bun release counts and behavioral revert evidence are recorded
 in the linked pm item and PR; coverage/duplication thresholds remain unchanged.
 

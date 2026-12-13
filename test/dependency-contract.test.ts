@@ -1,4 +1,5 @@
 /** Exercise dependency agreement and compatibility refusal on a real disposable tracker. */
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -32,7 +33,7 @@ test("dependency contract accepts the real installed pin and rejects every incon
   try {
     symlinkSync(join(source, "node_modules"), join(root, "node_modules"), "junction");
     const pmRoot = join(root, ".agents/pm");
-    const env: NodeJS.ProcessEnv = { ...process.env, PM_PATH: pmRoot, PM_GLOBAL_PATH: join(root, "global"), PM_AUTHOR: "dependency-fixture", PM_TELEMETRY_DISABLED: "1" };
+    const env: NodeJS.ProcessEnv = { ...process.env, PM_PATH: pmRoot, PM_GLOBAL_PATH: join(root, "global"), PM_AUTHOR: "dependency-fixture", ...scratchTelemetryOff };
     delete env.NODE_TEST_CONTEXT;
     const cli = join(source, "node_modules/@unbrained/pm-cli/dist/cli.js");
     for (const args of [
@@ -88,6 +89,6 @@ test("dependency contract accepts the real installed pin and rejects every incon
     assert.notEqual(stale.status, 0, stale.stderr + stale.stdout);
     assert.match(stale.stdout, /installed CLI version differs/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, scratchRemovalOptions);
   }
 });
