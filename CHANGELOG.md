@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2026.12.13 - 2026-12-13
 
 ### Closed
 
 - Closed: Daily gated issue sync is failing ([ops-github-db3225403a4b-328](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-328.toon))
+
+### Dependencies
+
+- Bump taiki-e/install-action from 2.90.12 to 2.90.18 ([#457](https://github.com/unbraind/pm-ops/pull/457))
+- Bump the codeql-actions group with 2 updates ([#455](https://github.com/unbraind/pm-ops/pull/455))
+- Bump the pm-github-workflows group with 2 updates ([#456](https://github.com/unbraind/pm-ops/pull/456))
 
 ## 2026.12.12 - 2026-12-12
 
