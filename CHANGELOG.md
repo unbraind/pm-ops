@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Isolate full release gate scratch in standalone CI workflows ([ops-github-db3225403a4b-452](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-452.toon))
+
 ## 2026.12.13 - 2026-12-13
 
 ### Closed
