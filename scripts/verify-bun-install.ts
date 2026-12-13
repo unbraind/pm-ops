@@ -2,12 +2,13 @@
 import { PM_PACKAGE_CONVENTIONAL_RESOURCE_ROOTS } from "@unbrained/pm-cli/sdk/authoring";
 import {
   closeSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync,
-  realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
+  realpathSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "semver";
+import { removeScratchTree, withCleanup } from "../scratch-cleanup.ts";
 import { execFileSync } from "../subprocess.ts";
 
 /** Run one check and leave the underlying command diagnostics visible. */
@@ -34,7 +35,8 @@ function artifactPath(root: string, path: string, subject: string): string {
 function smokeImport(cwd: string, root: string, name: string): void {
   const probe = mkdtempSync(join(tmpdir(), "pm-ops-bun-smoke-"));
   const flags = ["--no-install", "--no-env-file", "--eval"];
-  try {
+  // The installed entry point can launch a detached writer that inherits probe as cwd.
+  withCleanup(() => {
     // The probe shares the installed graph, without the caller's project aliases.
     writeFileSync(join(probe, "tsconfig.json"), "{}");
     writeFileSync(join(probe, "package.json"), '{"private":true,"type":"module"}');
@@ -44,9 +46,7 @@ function smokeImport(cwd: string, root: string, name: string): void {
     }).trim();
     const entry = artifactPath(root, fileURLToPath(resolved), `Bun entry for ${name}`);
     run("bun", [...flags, `import ${JSON.stringify(pathToFileURL(entry).href)};`], { cwd: probe });
-  } finally {
-    rmSync(probe, { recursive: true, force: true });
-  }
+  }, () => removeScratchTree(probe));
 }
 
 /** Recognize a JSON object used as metadata. */
@@ -210,5 +210,6 @@ try {
   if (process.env.GITHUB_ACTIONS === "true") {
     console.error(`::error title=${phase}::Bun post-install verification failed. See the verifier output for details.`);
   }
-  process.exitCode = 1;
+  const status = phase === "bun-library-smoke" && error instanceof Error && "status" in error ? error.status : undefined;
+  process.exitCode = typeof status === "number" && Number.isInteger(status) && status > 0 ? status : 1;
 }

@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, matchesGlob, relative, resolve, sep } from "node:path";
+import { withCleanup } from "./scratch-cleanup.js";
 import { spawnSync } from "./subprocess.js";
 /**
  * Default globs scanned by the duplication gate: every authored TypeScript
@@ -385,7 +386,8 @@ function resolveJscpdEntry(repoRoot) {
  */
 function analyzeWithBinary(installation, repoRoot, pattern, minTokens, matchedSources) {
     const outputDir = mkdtempSync(join(tmpdir(), "pm-ops-jscpd-"));
-    try {
+    // The stock jscpd launcher waits for the Rust scanner and its JSON reporter.
+    return withCleanup(() => {
         const scanArguments = jscpdScanArguments(repoRoot, pattern, matchedSources, outputDir);
         const run = (tokens) => {
             // The package gate owns its threshold; an ambient .jscpd.json must not
@@ -426,10 +428,7 @@ function analyzeWithBinary(installation, repoRoot, pattern, minTokens, matchedSo
             cloneCount: reported.duplicates.length,
             clones: reported.duplicates.map((clone) => mapReportedClone(repoRoot, clone)),
         };
-    }
-    finally {
-        rmSync(outputDir, { recursive: true, force: true });
-    }
+    }, () => rmSync(outputDir, { recursive: true, force: true }));
 }
 /** Return the fail-closed diagnostic for an empty or partially analyzed scope. */
 export function duplicationGateDiagnostic(report) {

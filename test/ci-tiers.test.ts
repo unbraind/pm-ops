@@ -1,4 +1,5 @@
 /** Assert the intentional hosted PR / local deep workflow contract. */
+import { assertLateScratchReclaimed, assertScratchGateResult, scratchFaultEnv, scratchFaultPreload, setupScratchGate } from "./support/release-scratch.ts";
 import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -63,9 +64,11 @@ function runReleaseStep(inputs: Record<string, string>, root: string, runner: st
 
 /** Install the dependency-free runner into a path like a downloaded remote action. */
 function installAction(root: string): string {
-  const actionPath = join(root, "downloaded action");
-  mkdirSync(actionPath);
+  const actionRoot = join(root, "downloaded action");
+  const actionPath = join(actionRoot, actionDirectory);
+  mkdirSync(actionPath, { recursive: true });
   copyFileSync(join(actionDirectory, "ci-release-gate.ts"), join(actionPath, "ci-release-gate.ts"));
+  copyFileSync("scratch-cleanup.ts", join(actionRoot, "scratch-cleanup.ts"));
   return actionPath;
 }
 
@@ -287,3 +290,28 @@ for (const [name, invalidProject, status] of [
     assert.match(summaries[0], /^CI release gate storage release-lock scratch_bytes=[1-9]\d{0,19} scratch_inodes=[1-9]\d{0,19} free_before_bytes=\d{1,20} free_before_inodes=\d{1,20} free_after_bytes=\d{1,20} free_after_inodes=\d{1,20}$/);
   });
 }
+
+test("the CI wrapper rewalks after detached writes and preserves a failed script status", { skip: process.platform !== "linux" }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ci-scratch-race-"));
+  t.after(() => rmSync(root, scratchRemovalOptions));
+  const actionPath = installAction(root);
+  const runner = setupScratchGate(root, "original CI script diagnostic");
+  for (const [inputs, mode, status, expected, attempts] of [
+    [{ command: "npm run proof", mode: "release" }, "late", 0, 0, 2],
+    [{ command: "bun run proof", mode: "release" }, "late", 42, 42, 2],
+    [{ command: "node gate.mjs", mode: "release-lock" }, "late", 0, 0, 2],
+    [{ command: "npm run proof", mode: "release" }, "ENOTEMPTY", 42, 42, 4],
+    [{ command: "npm run proof", mode: "release" }, "EACCES", 0, 1, 1],
+  ] as const) {
+    const result = runReleaseStep(inputs, root, runner, actionPath, {
+      ...scratchFaultEnv("pm-ci-release-", mode, root),
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${scratchFaultPreload}`.trim(),
+      GATE_STATUS: String(status),
+    });
+    assertScratchGateResult(result, expected, attempts);
+    assert.equal(result.stdout.match(/CI release gate storage/g)?.length, 1);
+    if (status) assert.match(result.stderr, /original CI script diagnostic[\s\S]*owned scratch removal attempt/);
+    if (mode === "late") assertLateScratchReclaimed(result.stderr, runner); else assert.match(result.stderr, /Could not reclaim CI release gate scratch/);
+    assert.equal(readFileSync(join(runner, "peer"), "utf8"), "unrelated");
+  }
+});

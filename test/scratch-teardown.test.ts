@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import fs, { type PathLike, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -60,4 +60,28 @@ test("a failed fixture child cannot race a sibling that still owns the scratch t
     child.stdin.end();
     try { await closed; } finally { rmSync(parent, scratchRemovalOptions); }
   }
+});
+
+test("the documented scratch backstop relies on drained writers with synchronous Node 22 removal", (t) => {
+  const support = readFileSync(new URL("support/scratch.ts", import.meta.url), "utf8");
+  assert.match(support, /Backstop after fixtures disable background telemetry and await their writers/);
+  assert.match(support, /synchronous retries repeat the final rmdir without rewalking the tree/);
+  const root = mkdtempSync(join(tmpdir(), "scratch-backstop-"));
+  const seed = join(root, "seed");
+  const late = join(root, "late");
+  writeFileSync(seed, "");
+  const rmdir = fs.rmdirSync;
+  // Node 22 has a JS rimraf with an interceptable final rmdir. Later Node
+  // versions may implement the walk natively, so keep the proof on Node 22.
+  if (process.versions.node.startsWith("22.")) {
+    t.mock.method(fs, "rmdirSync", (path: PathLike) => {
+      if (String(path) === root && !existsSync(seed) && !existsSync(late)) writeFileSync(late, "");
+      return rmdir(path);
+    });
+    try {
+      assert.throws(() => rmSync(root, scratchRemovalOptions), { code: "ENOTEMPTY" });
+      assert.deepEqual(readdirSync(root), ["late"]);
+    } finally { t.mock.restoreAll(); rmSync(root, scratchRemovalOptions); }
+  } else rmSync(root, scratchRemovalOptions);
+  assert.equal(existsSync(root), false);
 });

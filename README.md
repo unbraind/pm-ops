@@ -166,7 +166,7 @@ GitHub tag lookup returns typed `github_release_absent` evidence for HTTP 404 wi
 
 All incomplete candidates are validated before the first write. Missing provenance, unsupported provenance schemas, unreadable inventories, unpublished tags, conflicting commits or identities, and absent/ambiguous changelog sections refuse repair. Existing complete remote triples require no provenance read or write. Remote tags and release existence are checked again before writes; uncertain write responses are accepted only after the intended state can be read back. Failures after a successful write remain visible and can be retried. Repair never publishes to npm, moves a tag, edits an existing release, changes the latest-release designation, or changes branch history. Concurrent actors must preserve immutable release refs; the GitHub API cannot atomically bind release creation to a tag SHA.
 
-The adapter needs git, gh authentication with repository contents write permission, and an npm CLI supporting `--include-attestations`. npm downloads and signature verification can fail without authorizing a repair. Applications may import `pm-ops/release-repair` to supply an injected `RepairClient` and `CompletenessFetcher`; hermetic tests use recorded npm response fixtures and local git remotes with real scratch pm trackers.
+The adapter needs git, gh authentication with repository contents write permission, and an npm CLI supporting `--include-attestations`. npm downloads and signature verification can fail without authorizing a repair. The repair adapter completes its foreground commands before removing their scratch. It preserves npm, archive, and release-command failures if removal also fails. A cleanup failure after a successful command is reported, including when a GitHub Release was already created. Retrying the audit checks the existing release before any write. Applications may import `pm-ops/release-repair` to supply an injected `RepairClient` and `CompletenessFetcher`; hermetic tests use recorded npm response fixtures and local git remotes with real scratch pm trackers.
 
 ---
 
@@ -428,6 +428,8 @@ alternatives is refused with a clear error, so a hostile configured glob
 cannot slow the gate down or explode memory.
 
 ### Consumers
+
+The duplication gate waits for the jscpd scanner and JSON reporter before its one removal attempt. It keeps the scan status and stderr if cleanup also fails, and reports a cleanup failure after successful scans.
 
 The quality exports use optional peer dependencies so installing `pm-ops` as a
 `pm` extension does not download tooling that the extension surface does not

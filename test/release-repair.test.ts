@@ -4,13 +4,14 @@ import { testTime } from "./support/time.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "../subprocess.ts";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { type PathLike, type RmOptions, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tarball, type TarMember } from "./tar-fixtures.ts";
 import { TarballRefusal } from "../canonical-tar.ts";
 import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
+import { syncBuiltinESMExports } from "node:module";
 import { create, init } from "@unbrained/pm-cli/sdk";
 import { auditReleaseCompleteness, defaultExec, makeFetcher, verify, type CompletenessFetcher } from "../release-completeness.ts";
 import { repairReleaseCompleteness as repairBuiltPackage } from "../dist/release-repair.js";
@@ -601,4 +602,125 @@ test("seeded real npm tarball mutation fuzz refuses every class before repair (4
       }
     }
   } finally { f.cleanup(); }
+});
+
+test("repair preserves subprocess errors through evidence, archive, manifest and notes cleanup", (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "repair-cleanup-proof-"));
+  const previousTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+  Object.assign(process.env, { TMPDIR: parent, TMP: parent, TEMP: parent });
+  const peer = join(parent, "peer");
+  writeFileSync(peer, "unrelated");
+  const source = tarball([{ path: "package/package.json", body: Buffer.from("{}") }]);
+  const signedIntegrity = `sha512-${createHash("sha512").update(source).digest("base64")}`;
+  const commit = "a".repeat(40);
+  const remove = fs.rmSync;
+  const close = fs.closeSync;
+  try {
+    for (const [prefix, failure, commandFails] of [
+      ["pm-ops-provenance-", "install", true], ["pm-ops-provenance-", "audit", true],
+      ["pm-ops-provenance-", "audit", false], ["pm-ops-tree-", "archive", true],
+      ["pm-ops-tree-", "extract", true], ["pm-ops-tree-", "pack", true],
+      ["pm-ops-tree-", "archive", false], [".pm-ops-manifest-", "gunzip", true],
+      [".pm-ops-manifest-", "gunzip", false], ["pm-ops-release-notes-", "release", true],
+      ["pm-ops-release-notes-", "release", false],
+    ] as const) {
+      let archiveFd: number | undefined;
+      let removalCount = 0;
+      let primary: unknown;
+      const secondary = Object.assign(new Error("repair scratch removal failed"), { code: "ENOTEMPTY" });
+      const tryRemove = t.mock.method(fs, "rmSync", (path: PathLike, options?: RmOptions) => {
+        if (!basename(String(path)).startsWith(prefix)) return remove(path, options);
+        assert.equal(String(path).startsWith(parent), true);
+        removalCount++;
+        throw secondary;
+      });
+      const tryClose = t.mock.method(fs, "closeSync", (fd: number) => {
+        close(fd);
+        if (fd === archiveFd) throw new Error("archive output close failed");
+      });
+      syncBuiltinESMExports();
+      const exec: RepairExecutor = (command, args, options = {}) => {
+        const step = command === "tar" ? "extract" : command === process.execPath ? "gunzip" : args[0];
+        if (commandFails && step === failure) {
+          archiveFd = options.stdoutFd;
+          try {
+            return defaultExec(process.execPath, ["-e", 'console.error("original command stderr"); process.exit(23)'], options);
+          } catch (error) { primary = error; throw error; }
+        }
+        if (step === "view") return JSON.stringify({ name, version, gitHead: commit, dist: { integrity: signedIntegrity } });
+        if (step === "audit") return auditOutput(commit, (record) => {
+          record.statement.subject[0]!.digest.sha512 = Buffer.from(signedIntegrity.slice(7), "base64").toString("hex");
+        });
+        if (step === "pack") {
+          writeFileSync(join(options.cwd!, "artifact.tgz"), source);
+          return JSON.stringify([{ filename: "artifact.tgz", integrity: signedIntegrity }]);
+        }
+        if (step === "gunzip") return defaultExec(command, args, options);
+        return "";
+      };
+      try {
+        const client = makeRepairClient(exec);
+        const run = () => {
+          if (prefix === "pm-ops-release-notes-") return client.createRelease(slug, tag, "notes");
+          const evidence = client.npmEvidence(name, version);
+          if (prefix !== "pm-ops-provenance-") client.verifyTarball(parent, commit, evidence);
+        };
+        assert.throws(run, (error: unknown) => {
+          if (commandFails) {
+            assert.equal(error, primary);
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /original command stderr/);
+            assert.equal((error as Error & { status: number }).status, 23);
+          } else {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /repair scratch removal failed/);
+          }
+          return true;
+        }, failure);
+        assert.equal(removalCount, 1, failure);
+        if (prefix === "pm-ops-provenance-" && !commandFails) {
+          assert.throws(() => client.verifyTarball(parent, commit, evidenceFromAudit(name, version, commit, auditOutput(commit), integrity)),
+            /requires verified npm evidence/);
+        }
+        assert.equal(readFileSync(peer, "utf8"), "unrelated");
+      } finally { tryRemove.mock.restore(); tryClose.mock.restore(); syncBuiltinESMExports(); }
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previousTmp)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    remove(parent, scratchRemovalOptions);
+  }
+});
+
+test("repair reports dirty release-notes cleanup even when the release is already visible", async (t) => {
+  const f = await fixture();
+  const owned: string[] = [];
+  const remove = fs.rmSync;
+  const adapter = makeRepairClient((_command, args) => {
+    const notesFile = args[args.indexOf("--notes-file") + 1]!;
+    owned.push(resolve(notesFile, ".."));
+    assert.match(readFileSync(notesFile, "utf8"), /Committed recovery notes/);
+    f.releases.add(tag);
+    return "";
+  });
+  t.mock.method(fs, "rmSync", (path: PathLike, options?: RmOptions) => {
+    if (owned.includes(String(path))) throw new Error("release notes cleanup failed");
+    return remove(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    const client = { ...f.client, createRelease: adapter.createRelease };
+    const result = repairReleaseCompleteness(f.cwd, f.fetcher, client);
+    assert.deepEqual(result.failures, ["release repair refused: Could not remove release repair scratch: Error: release notes cleanup failed"]);
+    assert.ok(f.releases.has(tag));
+    assert.deepEqual(repairReleaseCompleteness(f.cwd, f.fetcher, client).failures, []);
+    assert.equal(owned.length, 1, "the next invocation observes the release without writing it again");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    for (const directory of owned) remove(directory, scratchRemovalOptions);
+    f.cleanup();
+  }
 });
