@@ -2,16 +2,18 @@ id: ops-github-db3225403a4b-452
 title: Isolate full release gate scratch in standalone CI workflows
 description: "GH issue #452: https://github.com/unbraind/pm-ops/issues/452 · author @unbraind · created 2026-12-13T01:31:51Z · updated 2026-12-13T01:31:51Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#452","github_author:unbraind"
 created_at: "2026-12-13T01:31:51Z"
-updated_at: "2026-12-13T08:26:24.829Z"
+updated_at: "2026-12-13T08:45:55.067Z"
+closed_at: "2026-12-13T08:45:55.056Z"
+completed_at: "2026-12-13T08:45:55.056Z"
 author: pm-github
 repro_steps: "Run each standalone gate command in a disposable package whose release-check fixture writes temp and npm/Bun cache files, with exit statuses 0 and 42."
-resolution: Wrap the three standalone release gates in invocation-owned scratch and verify the workflow steps with real npm and Bun fixture scripts.
+resolution: Implemented and merged in #460 (2bfdb77).
 expected_result: "Both statuses reclaim invocation scratch before the step returns, retain build and coverage evidence, and emit one scratch and runner capacity summary."
-actual_result: Each baseline gate leaves test allocations in the inherited temp and package-manager caches after both exits.
+actual_result: "Merged in #460 as 2bfdb77; checks successful at head c28564f: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[6]{created_at,author,text}:
   "2026-12-13T01:33:38.374Z",codex-agent,Found while auditing the scope of issue #355. CI Quick and CI Deep still invoke their full gates with job-wide scratch and default caches. CI Deep separates the managers in a matrix. The reusable Daily Release preparation adapter and the pm-vcs CI incident have separate ownership.
   "2026-12-13T07:59:24.511Z",codex-agent,"Reproduced from the three current workflow run values in a disposable package, using real npm and Bun with a fixture script. Quick npm, Deep npm and Deep Bun each left a file in inherited temp, npm cache and Bun cache on both exit 0 and forced exit 42. Plan: use one CI-scoped runner for the same commands, measure only its owned scratch separately from runner capacity, and retain checkout evidence and the child status."
@@ -34,6 +36,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/ci-tiers.test.ts,project,codex-agent,"2026-12-13T08:04:16.026Z",local_mutation,fix/ci-gate-scratch-1213
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
+close_reason: "Delivered by #460 \"Isolate standalone CI release gate scratch\" (merged as 2bfdb77). Checks successful at the PR head c28564f: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T01:31:51Z"
