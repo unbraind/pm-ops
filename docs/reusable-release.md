@@ -549,6 +549,9 @@ If the check starts too soon, wait out the window and rerun retirement. If npm i
 unavailable, retry when the exact version can be checked. If npm shows the
 version, verify provenance and reconcile publication. If a tag, GitHub Release
 or post-release hook journal exists, verify and reconcile the existing evidence.
+For an orphaned handoff tag, see the [tag removal and manual restore procedure](release-migration.md#event-and-state-contract)
+before retrying retirement. The retry can delete a manually restored tag and retire
+the receipt if the first delete succeeded and the run stopped before recording absence.
 If the attempt journal is unreadable or does not match the candidate, verify
 the journal and its timestamp before retrying. Successful retirement preserves the
 candidate receipt and allows fresh preparation on a later run. If GitHub did
