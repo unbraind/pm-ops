@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-472
 title: Preserve subprocess failures during cleanup in other scratch-owning components
 description: "GH issue #472: https://github.com/unbraind/pm-ops/issues/472 · author @unbraind · created 2026-12-13T15:28:25Z · updated 2026-12-13T15:28:25Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#472","github_author:unbraind"
 created_at: "2026-12-13T15:28:25Z"
-updated_at: "2026-12-13T20:21:19.140Z"
+updated_at: "2026-12-13T21:06:59.125Z"
+closed_at: "2026-12-13T21:06:59.101Z"
+completed_at: "2026-12-13T21:06:59.101Z"
 author: pm-github
+repro_steps: "Make a scratch-owning command fail (for example npm exiting 23) and let cleanup hit EACCES, or let a late writer add a file after the recursive walk on Node 22; the teardown error replaced the original command failure, and native rmSync retries never re-walk the tree."
+resolution: Implemented and merged in #477 (82db8ae).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #477 as 82db8ae; checks successful at head 02468d2: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[6]{created_at,author,text}:
   "2026-12-13T19:28:11.616Z",codex-agent,"Reproduced on Node 22.23.4 before source changes. The npm gate printed its diagnostic and exited 23, then an injected EACCES from invocation-owned cleanup replaced the command error. A real late file inserted after the recursive walk survived all four native final rmdir attempts with ENOTEMPTY. The npm/Bun script runners and Bun import can leave descendant writers. Stock jscpd waits for its Rust binary, and repair uses foreground scripts-disabled npm, git/tar, a fixed gunzip pipeline and gh reading notes. These use one removal attempt."
   "2026-12-13T19:34:29.316Z",codex-agent,"Verified neighboring receipt-staging dirty success separately and filed #476, tracked as ops-github-db3225403a4b-476. The scoped repair keeps a cleanup failure after successful gh release creation visible, while the next audit recognizes the existing release and does not recreate it. The shared test removal options are documented as a backstop after drained writers."
@@ -40,6 +46,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[2]{path,scope}:
   docs/reusable-release.md,project
   README.md,project
+close_reason: "Delivered by #477 \"Preserve subprocess failures during scratch cleanup\" (merged as 82db8ae). Checks successful at the PR head 02468d2: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T15:28:25Z"
