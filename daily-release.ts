@@ -150,7 +150,7 @@ export function stampExtensionVersion(source: string, version: string): string {
 
 export { verifyPublishedProvenance } from "./release-provenance.ts";
 
-export { verifyBunScript } from "./release-verification.ts";
+export { verifyBunScript, verifyReleaseScripts } from "./release-verification.ts";
 
 /** Stamp the package table's literal Cargo version while preserving dependency and metadata versions. */
 export function stampCargoVersion(source: string, version: string): string {

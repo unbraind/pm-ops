@@ -108,7 +108,7 @@ export function stampExtensionVersion(source, version) {
     return source;
 }
 export { verifyPublishedProvenance } from "./release-provenance.js";
-export { verifyBunScript } from "./release-verification.js";
+export { verifyBunScript, verifyReleaseScripts } from "./release-verification.js";
 /** Stamp the package table's literal Cargo version while preserving dependency and metadata versions. */
 export function stampCargoVersion(source, version) {
     const header = /^\[package\][ \t]*(?:#[^\n]*)?\r?$/m.exec(source);

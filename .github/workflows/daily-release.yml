@@ -853,11 +853,15 @@ jobs:
           if [[ "$IS_RUST" == true ]]; then
             just release-check
           else
-            npm run "$VERIFY_SCRIPT"
-            node --input-type=module <<'NODE'
+            node --input-type=module - "$VERIFY_SCRIPT" <<'NODE'
           import {createRequire} from 'node:module';
-          const {verifyBunScript} = createRequire(import.meta.url)(process.env.PM_OPS_MODULE);
-          verifyBunScript(process.env.VERIFY_SCRIPT);
+          const {verifyReleaseScripts} = createRequire(import.meta.url)(process.env.PM_OPS_MODULE);
+          try {
+            verifyReleaseScripts(process.argv[2]);
+          } catch (error) {
+            if (!Number.isInteger(error?.status) || error.status <= 0) throw error;
+            process.exitCode = error.status;
+          }
           NODE
           fi
       - name: Commit release files

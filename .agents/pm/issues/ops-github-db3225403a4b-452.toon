@@ -1,0 +1,26 @@
+id: ops-github-db3225403a4b-452
+title: Isolate full release gate scratch in standalone CI workflows
+description: "GH issue #452: https://github.com/unbraind/pm-ops/issues/452 · author @unbraind · created 2026-12-13T01:31:51Z · updated 2026-12-13T01:31:51Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#452","github_author:unbraind"
+created_at: "2026-12-13T01:31:51Z"
+updated_at: "2026-12-13T01:33:38.374Z"
+author: pm-github
+comments[1]{created_at,author,text}:
+  "2026-12-13T01:33:38.374Z",codex-agent,Found while auditing the scope of issue #355. CI Quick and CI Deep still invoke their full gates with job-wide scratch and default caches. CI Deep separates the managers in a matrix. The reusable Daily Release preparation adapter and the pm-vcs CI incident have separate ownership.
+files[2]{path,scope,note}:
+  .github/workflows/ci-deep.yml,project,Standalone CI release gate entry points
+  .github/workflows/ci.yml,project,Standalone CI release gate entry points
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-13T01:31:51Z"
+github_link_only: false
+github_number: 452
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-13T01:31:51Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/452"
+body: "The standalone pm-ops CI jobs run the full release gate with the runner's inherited temp and package-manager cache configuration. The release gate can leave test allocations visible to subsequent steps on the same runner. The reusable Daily Release preparation job has its own fix in #355. This issue covers the separate CI workflow entry points.\n\n- [CI Quick npm release gate](https://github.com/unbraind/pm-ops/blob/2d0a764/.github/workflows/ci.yml#L139-L141)\n- [CI Deep npm and Bun release gates](https://github.com/unbraind/pm-ops/blob/2d0a764/.github/workflows/ci-deep.yml#L78-L84)\n\nThe CI Deep matrix already runs npm and Bun in separate jobs. The remaining gap is invocation-owned storage that is reclaimed before any subsequent steps in each job, with measurements that distinguish scratch bytes and inodes from overall runner capacity. No ENOSPC incident has been attributed to these pm-ops CI jobs.\n\nAcceptance\n\n- Give each full gate a dedicated scratch directory and scope the temp and default package-manager caches to it.\n- Reclaim the directory on success and failure. Preserve coverage evidence used by later steps or artifacts, the build outputs used by packed acceptance, and the gate's exit status.\n- Emit a single bounded byte/inode usage and free-capacity summary per invocation. Add a regression that writes disposable scratch and checks cleanup and preserved evidence on both success and failure.\n- Keep the npm/Bun coverage and release thresholds unchanged."
