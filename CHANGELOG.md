@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Harden cleanup of runtime scratch directories populated by subprocesses ([ops-github-db3225403a4b-469](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-469.toon))
 - Packed compatibility acceptance teardown races a late telemetry write (ENOTEMPTY) ([ops-github-db3225403a4b-468](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-468.toon))
 - Isolate release-gate scratch in a reusable composite action ([ops-github-db3225403a4b-462](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-462.toon))
 - Reclaim release-lock CI scratch on failed installs ([ops-github-db3225403a4b-459](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-459.toon))

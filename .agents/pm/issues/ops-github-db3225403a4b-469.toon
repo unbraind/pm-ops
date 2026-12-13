@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-469
 title: Harden cleanup of runtime scratch directories populated by subprocesses
 description: "GH issue #469: https://github.com/unbraind/pm-ops/issues/469 · author @unbraind · created 2026-12-13T14:15:22Z · updated 2026-12-13T14:15:22Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#469","github_author:unbraind"
 created_at: "2026-12-13T14:15:22Z"
-updated_at: "2026-12-13T16:02:42.384Z"
+updated_at: "2026-12-13T16:22:22.118Z"
+closed_at: "2026-12-13T16:22:22.106Z"
+completed_at: "2026-12-13T16:22:22.106Z"
 author: pm-github
+repro_steps: "On Node 22, let a detached child write into scripts/coverage-gate.ts run directory after the recursive walk and before the final rmdir; rmSync(recursive, force, maxRetries) fails with ENOTEMPTY because the built-in retry only repeats the final rmdir."
+resolution: Implemented and merged in #473 (0f6e633).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #473 as 0f6e633; checks successful at head 8cf33bd: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[9]{created_at,author,text}:
   "2026-12-13T15:21:01.494Z",codex-agent,"Reviewing the four subprocess-owned scratch boundaries for writer lifetime, cleanup ordering, error precedence and invocation ownership before changing behavior. Each retry will require a real late-write regression."
   "2026-12-13T15:22:55.773Z",codex-agent,"Red reproduction on Node 22.23.4: a launcher exited after starting an unreferenced child. The child created a real file after recursive removal deleted the seed and before the final rmdir. Native rmSync reported ENOTEMPTY with zero retries and again with maxRetries 3 and retryDelay 100, because Node 22 retries the final rmdir without rewalking. The first Node 22 job on #467 independently recorded the test-harness ENOTEMPTY. Coverage must retry the full walk for a descendant that inherits NODE_V8_COVERAGE. The diagnostic SDK uses awaited in-process file writes, npm runs the locked registry installs with scripts disabled, and gh extracts and closes files in-process."
@@ -39,6 +45,7 @@ docs[3]{path,scope}:
   docs/diagnostic-plans.md,project
   docs/reusable-release.md,project
   README.md,project
+close_reason: "Delivered by #473 \"Harden cleanup after runtime and CI subprocesses\" (merged as 0f6e633). Checks successful at the PR head 8cf33bd: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T14:15:22Z"
