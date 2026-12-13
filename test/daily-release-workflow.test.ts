@@ -896,7 +896,7 @@ test("every declared package input is typed and wired into executable jobs", () 
 });
 
 /** Execute the real preparation step with a verification script that records its scratch usage. */
-function runScratchFixture(t: TestContext, failure: number, brokenProbe = false) {
+function runScratchFixture(t: TestContext, failure: number, options: { sourceAdapter?: boolean; brokenProbe?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "daily-release-scratch-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const runner = join(root, "runner temp");
@@ -931,15 +931,18 @@ function runScratchFixture(t: TestContext, failure: number, brokenProbe = false)
   `);
   const bin = join(root, "bin");
   mkdirSync(bin);
-  if (brokenProbe) {
+  if (options.brokenProbe) {
     writeFileSync(join(bin, "du"), '#!/bin/sh\necho fixture-allocation >&2\n[ "$2" = "--block-size=1" ] && echo invalid\n', { mode: 0o755 });
   }
+  // The trusted workflow loads dist. Exercise the same entry point from source
+  // in selected cases so source-only instrumentation can observe both paths.
+  const module = options.sourceAdapter ? "../daily-release.ts" : "../dist/daily-release.js";
   const result = runBashFixture(step("Run release checks").run, {
     cwd: project, encoding: "utf8",
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, NODE_OPTIONS: process.env.NODE_OPTIONS,
       NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, NPM_CONFIG_USERCONFIG: devNull,
       IS_RUST: "false", RUNNER_TEMP: runner, VERIFY_SCRIPT: "verify", FAIL_AT: String(failure),
-      PM_OPS_MODULE: fileURLToPath(new URL("../dist/daily-release.js", import.meta.url)),
+      PM_OPS_MODULE: fileURLToPath(new URL(module, import.meta.url)),
       TMPDIR: ambient, TMP: ambient, TEMP: ambient, NPM_CONFIG_CACHE: ambient,
       npm_config_cache: ambient, NpM_cOnFiG_CaChE: ambient, BUN_INSTALL_CACHE_DIR: ambient },
   });
@@ -951,7 +954,7 @@ function runScratchFixture(t: TestContext, failure: number, brokenProbe = false)
 }
 
 test("Daily Release scratch starts clean for both npm and Bun", t => {
-  const { runner, result, runs } = runScratchFixture(t, 0);
+  const { runner, result, runs } = runScratchFixture(t, 0, { sourceAdapter: true });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(runs.map(run => run.previous), [false, false], "Bun inherited npm's allocation");
   assert.deepEqual(runs.map(run => run.earlierScratchRetired), [true, true]);
@@ -992,7 +995,7 @@ test("Daily Release scratch diagnostics report bounded byte and inode measuremen
 });
 
 test("Daily Release scratch still retires a failed gate when usage diagnostics fail", t => {
-  const { result, runs } = runScratchFixture(t, 1, true);
+  const { result, runs } = runScratchFixture(t, 1, { sourceAdapter: true, brokenProbe: true });
   assert.match(result.stdout, /^verification storage npm scratch_bytes=unavailable scratch_inodes=unavailable free_before_bytes=\d+ free_before_inodes=\d+ free_after_bytes=\d+ free_after_inodes=\d+$/m);
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-allocation/);
   assert.equal(result.status, 7);
