@@ -138,8 +138,9 @@ jobs:
 
       - name: Quick npm release gate
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
-        shell: node .github/scripts/ci-release-gate.ts "{0}"
-        run: npm run release:check
+        uses: ./.github/actions/release-gate
+        with:
+          command: npm run release:check
 
       - name: Verify private provenance runtime
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
@@ -324,18 +325,20 @@ jobs:
 
       - name: Install committed locks exactly as release tools do
         if: steps.changes.outputs.code == 'true'
-        shell: node .github/scripts/ci-release-gate.ts release-lock "{0}"
-        run: |
-          set -euo pipefail
-          # Fresh directories ensure existing dependencies cannot hide a stale lock.
-          for project in . .github/release-runtime; do
-            scratch="$(mktemp -d "$TMPDIR/release-lock.XXXXXX")"
-            cp "$project/package.json" "$project/package-lock.json" "$scratch/"
-            (
-              cd "$scratch"
-              npm ci --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund
-            )
-          done
+        uses: ./.github/actions/release-gate
+        with:
+          mode: release-lock
+          command: |
+            set -euo pipefail
+            # Fresh directories ensure existing dependencies cannot hide a stale lock.
+            for project in . .github/release-runtime; do
+              scratch="$(mktemp -d "$TMPDIR/release-lock.XXXXXX")"
+              cp "$project/package.json" "$project/package-lock.json" "$scratch/"
+              (
+                cd "$scratch"
+                npm ci --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+              )
+            done
       - name: Check private runtime engines at the Node floor
         if: ${{ steps.changes.outputs.code == 'true' && matrix.node-version == '22.18.0' }}
         run: npm ci --prefix .github/release-runtime --omit=dev --ignore-scripts --legacy-peer-deps --engine-strict --no-audit --no-fund

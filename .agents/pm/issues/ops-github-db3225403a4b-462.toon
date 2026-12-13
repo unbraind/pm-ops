@@ -6,8 +6,25 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#462","github_author:unbraind"
 created_at: "2026-12-13T08:59:07Z"
-updated_at: "2026-12-13T08:59:31.659Z"
+updated_at: "2026-12-13T10:07:02.391Z"
 author: pm-github
+comments[5]{created_at,author,text}:
+  "2026-12-13T09:57:42.380Z",codex-agent,"Reproduced current pm-context Quick npm and Deep npm/Bun commands in a disposable package. Each command returned 0 and then 42 as requested by the fixture while leaving allocations in all three inherited locations (temp, npm cache, and Bun cache). Coverage and build stayed in the checkout. Plan: expose the existing pm-ops scratch runner as a composite action and invoke it locally from the four pm-ops steps. The peer pilot requires the merged SHA."
+  "2026-12-13T10:01:59.684Z",codex-agent,"The four pm-ops callers now use the same local composite action, with setup-node before all uses including the Bun matrix leg. The action accepts explicit npm or Bun package scripts, including split coverage hooks, and runs its lock mode with the existing Bash script. The downloaded action works independently of the caller repository dependencies. The post-pilot pm-github and pm-changelog adoption is tracked in #465."
+  "2026-12-13T10:02:24.892Z",codex-agent,"Disposable behavioral reverts failed as expected: old Quick/lock wiring 4 tests, old Deep wiring 2, missing Deep setup-node 2, missing downloaded-action path 6, failure-path cleanup 5, temp/npm/Bun cache scope 3 each, swallowed exit status 5, omitted storage summary 6, removal of coverage or build evidence 3 each, rejection of split scripts 1, lowered coverage threshold 1. Compared parsed command bytes for all four workflow steps against main, including all 373 bytes of the lock script."
+  "2026-12-13T10:06:17.291Z",codex-agent,"Local targeted gate on npm 11.21.0 passed 310 of 312 tests, with the two opt-in external fleet scenarios skipped and zero failures. The pinned PM CLI ran the linked workflow suite in a disposable tracker: 1 linked command passed with 10 tests, zero skips or failures. Package and test typechecks, standalone action TypeScript check, lint, docstrings, duplication, and release changelog date verification passed. Full coverage and the release checks are delegated to CI at the existing thresholds. PR CI for this branch: https://github.com/unbraind/pm-ops/actions?query=branch%3Afeat%2Frelease-gate-action-1213. The pm-context pilot remains gated on the merged action SHA."
+  "2026-12-13T10:06:58.944Z",codex-agent,"The workflow suite also passed 10 of 10 on the Node 22.18.0 floor with npm 11.21.0. Disabling cleanup only on success failed four tests, and accepting an invalid mode failed the input-contract test."
+files[6]{path,scope}:
+  .github/actions/release-gate/action.yml,project
+  .github/actions/release-gate/ci-release-gate.ts,project
+  .github/workflows/ci-deep.yml,project
+  .github/workflows/ci.yml,project
+  test/ci-tiers.test.ts,project
+  test/daily-release-workflow.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/ci-tiers.test.ts,project,codex-agent,"2026-12-13T10:01:57.444Z",local_mutation,feat/release-gate-action-1213
+docs[1]{path,scope}:
+  docs/ci-tiers.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T08:59:07Z"

@@ -41,15 +41,31 @@ and npm cache restoration. The Bun version is always logged.
 
 Quick npm and Deep npm/Bun each give the release gate its own directory under
 the runner's temp directory, including the default npm and Bun caches. The
-step's custom shell reads the original command from the runner's script file. Cleanup
-runs before the gate step returns on success or failure. Coverage and build
-outputs stay in the checkout for later steps. Each invocation logs one storage
-line with scratch bytes and inodes measured before cleanup and free runner
-capacity measured before the gate and after cleanup.
+composite action accepts the original command as an input and runs it from the
+caller checkout. Cleanup runs before the gate step returns on success or failure.
+Coverage and build outputs stay in the checkout for later steps. Each invocation
+logs one storage line with scratch bytes and inodes measured before cleanup and
+free runner capacity measured before the gate and after cleanup.
 
-The release-lock job uses the same custom shell for its fresh root and private
-runtime lock installs. The shell measures the copied projects and npm cache
-together before reclaiming the step's directory, even if an install fails.
+The release-lock job uses the action's `release-lock` mode for its fresh root
+and private runtime lock installs. The runner measures the copied projects and
+npm cache together before reclaiming the step's directory, even if an install fails.
+
+Fleet callers on Linux can use the same action after checkout, `setup-node`
+(Node 22.18.0 or newer), and Bun setup when running a Bun gate. Pin it to a
+merged pm-ops commit SHA with its version comment. The default `release` mode
+accepts a single `npm run <script>` or `bun run <script>` command, so jobs
+with separate coverage steps can wrap each package script independently.
+
+```yaml
+- name: Quick npm release gate
+  uses: unbraind/pm-ops/.github/actions/release-gate@<40-character-commit-sha> # vYYYY.MM.DD
+  with:
+    command: npm run release:check
+```
+
+Pass workflow-owned command text to the action. The `release-lock` mode
+executes its input as Bash source.
 
 Unset depth retains all 500 cases. Quick retains the first 50 without changing
 seeds, assertions, or coverage thresholds. Watchdogs use validated positive finite

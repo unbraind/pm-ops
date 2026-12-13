@@ -8,16 +8,64 @@ import { parse } from "yaml";
 import { runBashFixture } from "./bash-fixture.ts";
 import { testTime } from "./support/time.ts";
 
-/** Run the workflow's custom shell with an isolated step environment. */
-function runReleaseStep(shell: string, root: string, runner: string, stepScript: string, env: NodeJS.ProcessEnv) {
-  return runBashFixture(shell.replace("{0}", "$STEP_SCRIPT"), {
+const actionDirectory = ".github/actions/release-gate";
+const localAction = `./${actionDirectory}`;
+const action = parse(readFileSync(join(actionDirectory, "action.yml"), "utf8")) as {
+  inputs: Record<string, { required?: boolean; default?: string }>;
+  runs: { using: string; steps: { shell: string; "working-directory": string; env: Record<string, string>; run: string }[] };
+};
+
+/** Step metadata needed to exercise a workflow action and its setup order. */
+interface WorkflowStep {
+  /** Step name used to select the actual workflow call. */
+  name?: string;
+  /** GitHub action reference. */
+  uses?: string;
+  /** Execution guard on a matrix leg. */
+  if?: string;
+  /** Composite-action inputs passed by the workflow. */
+  with?: Record<string, string>;
+}
+
+/** Confirm each caller sets up Node before running the native TypeScript launcher. */
+function assertActionSetup(steps: WorkflowStep[], gate: WorkflowStep): void {
+  const setup = steps.findIndex(step => step.uses?.startsWith("actions/setup-node@"));
+  assert.ok(setup >= 0 && setup < steps.indexOf(gate), "setup-node must precede the release gate");
+  const setupCondition = steps[setup].if;
+  if (setupCondition) assert.equal(setupCondition, gate.if, "conditional setup-node must run whenever the gate runs");
+  assert.equal(gate.uses, localAction);
+}
+
+/** Execute the actual composite step with its script installed outside the caller checkout. */
+function runReleaseStep(inputs: Record<string, string>, root: string, runner: string, actionPath: string, env: NodeJS.ProcessEnv) {
+  assert.equal(action.runs.using, "composite");
+  assert.equal(action.runs.steps.length, 1);
+  const [step] = action.runs.steps;
+  assert.equal(step.shell, "bash");
+  assert.equal(step["working-directory"], "${{ github.workspace }}");
+  const inputEnv = Object.fromEntries(Object.entries(step.env).map(([key, expression]) => {
+    const binding = /^\$\{\{ inputs\.(\w+) \}\}$/.exec(expression);
+    assert.ok(binding, expression);
+    const [, name] = binding;
+    assert.ok(Object.hasOwn(action.inputs, name), name);
+    return [key, inputs[name] ?? action.inputs[name].default ?? ""];
+  }));
+  return runBashFixture(step.run, {
     cwd: root, encoding: "utf8", timeout: testTime(30_000),
     env: {
       PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS,
-      RUNNER_TEMP: runner, STEP_SCRIPT: stepScript, NPM_CONFIG_USERCONFIG: devNull,
-      ...env,
+      RUNNER_TEMP: runner, GITHUB_ACTION_PATH: actionPath, NPM_CONFIG_USERCONFIG: devNull,
+      PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1", ...inputEnv, ...env,
     },
-  }, ["-e"]);
+  }, ["-e", "-o", "pipefail"]);
+}
+
+/** Install the dependency-free runner into a path like a downloaded remote action. */
+function installAction(root: string): string {
+  const actionPath = join(root, "downloaded action");
+  mkdirSync(actionPath);
+  copyFileSync(join(actionDirectory, "ci-release-gate.ts"), join(actionPath, "ci-release-gate.ts"));
+  return actionPath;
 }
 
 test("required jobs remain hosted and exhaustive jobs use a four-leg local matrix", () => {
@@ -32,8 +80,8 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
   assert.match(deep.jobs.deep["runs-on"], /PM_LOCAL_DEEP.*self-hosted.*pm-local.*ubuntu-latest/);
   assert.equal(deep.jobs.deep["timeout-minutes"], 120);
   assert.deepEqual(deep.jobs.deep.strategy.matrix, { "node-version": [22, 26], "package-manager": ["npm", "bun"] });
-  const gates = deep.jobs.deep.steps.filter((step: { run?: string }) => step.run?.endsWith("run release:check"));
-  assert.deepEqual(gates.map((step: { run: string; if: string }) => [step.run, step.if]), [
+  const gates = (deep.jobs.deep.steps as WorkflowStep[]).filter(step => step.uses === localAction);
+  assert.deepEqual(gates.map(step => [step.with?.command, step.if]), [
     ["npm run release:check", "matrix.package-manager == 'npm'"],
     ["bun run release:check", "matrix.package-manager == 'bun'"],
   ]);
@@ -74,28 +122,27 @@ for (const [workflow, job, name, manager, condition] of [
 ] as const) {
   test(`${name} owns and reclaims scratch on success and failure`, { skip: process.platform !== "linux" }, () => {
     const { jobs } = parse(readFileSync(join(".github/workflows", workflow), "utf8")) as {
-      jobs: Record<string, { steps: { name?: string; run?: string; if?: string; shell?: string }[] }>;
+      jobs: Record<string, { steps: WorkflowStep[] }>;
     };
-    const step = jobs[job].steps.find((candidate) => candidate.name === name);
-    assert.ok(step);
+    const steps = jobs[job].steps;
+    const step = steps.find((candidate) => candidate.name === name);
+    assert.ok(step?.with);
+    assertActionSetup(steps, step);
     assert.equal(step.if, condition);
-    assert.equal(step.run, `${manager} run release:check`);
-    assert.equal(step.shell, 'node .github/scripts/ci-release-gate.ts "{0}"');
+    assert.deepEqual(step.with, { command: `${manager} run release:check` });
 
     const root = mkdtempSync(join(tmpdir(), "ci-release-gate-test-"));
     try {
       const runner = join(root, "runner temp");
       const sentinel = join(runner, "unrelated");
       const inherited = join(root, "inherited");
-      for (const directory of [sentinel, inherited, join(root, ".github", "scripts")]) mkdirSync(directory, { recursive: true });
-      const stepScript = join(runner, "step script");
-      writeFileSync(stepScript, step.run + "\n");
+      const checkout = join(root, "caller checkout");
+      for (const directory of [sentinel, inherited, checkout]) mkdirSync(directory, { recursive: true });
+      const actionPath = installAction(root);
       writeFileSync(join(sentinel, "keep"), "runner sentinel");
       writeFileSync(join(inherited, "keep"), "inherited sentinel");
-      copyFileSync(".github/scripts/ci-release-gate.ts", join(root, ".github", "scripts", "ci-release-gate.ts"));
-      copyFileSync("subprocess.ts", join(root, "subprocess.ts"));
-      writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module", scripts: { "release:check": "node gate.mjs" } }));
-      writeFileSync(join(root, "gate.mjs"), `
+      writeFileSync(join(checkout, "package.json"), JSON.stringify({ type: "module", scripts: { "release:check": "node gate.mjs" } }));
+      writeFileSync(join(checkout, "gate.mjs"), `
         import { mkdirSync, writeFileSync } from "node:fs";
         import { join } from "node:path";
         const keys = ["TMPDIR", "TMP", "TEMP", "npm_config_cache", "NPM_CONFIG_CACHE", "BUN_INSTALL_CACHE_DIR", "NpM_CoNfIg_CaChE"];
@@ -115,14 +162,14 @@ for (const [workflow, job, name, manager, condition] of [
 
       let previousScratch: string | undefined;
       for (const status of [0, 42]) {
-        const result = runReleaseStep(step.shell, root, runner, stepScript, {
+        const result = runReleaseStep(step.with, checkout, runner, actionPath, {
           GATE_STATUS: String(status), TMPDIR: inherited, TMP: inherited, TEMP: inherited,
           NPM_CONFIG_CACHE: inherited, npm_config_cache: inherited,
           NpM_CoNfIg_CaChE: inherited, BUN_INSTALL_CACHE_DIR: inherited,
         });
         assert.ifError(result.error);
         assert.equal(result.status, status, result.stderr);
-        const paths = JSON.parse(readFileSync(join(root, "paths.json"), "utf8")) as (string | null)[];
+        const paths = JSON.parse(readFileSync(join(checkout, "paths.json"), "utf8")) as (string | null)[];
         const [scratch] = paths;
         assert.ok(scratch);
         assert.equal(dirname(scratch), runner);
@@ -130,12 +177,12 @@ for (const [workflow, job, name, manager, condition] of [
         previousScratch = scratch;
         assert.deepEqual(paths, [scratch, scratch, scratch, join(scratch, "npm-cache"), join(scratch, "npm-cache"), join(scratch, "bun-cache"), null]);
         assert.equal(existsSync(scratch), false, "gate scratch must be reclaimed before returning to the job");
-        assert.deepEqual(readdirSync(runner).sort(), ["step script", "unrelated"]);
+        assert.deepEqual(readdirSync(runner), ["unrelated"]);
         assert.deepEqual(readdirSync(inherited), ["keep"]);
         assert.equal(readFileSync(join(sentinel, "keep"), "utf8"), "runner sentinel");
         assert.equal(readFileSync(join(inherited, "keep"), "utf8"), "inherited sentinel");
-        assert.equal(readFileSync(join(root, "coverage", "lcov.info"), "utf8"), `coverage ${status}`);
-        assert.equal(readFileSync(join(root, "dist", "index.js"), "utf8"), `build ${status}`);
+        assert.equal(readFileSync(join(checkout, "coverage", "lcov.info"), "utf8"), `coverage ${status}`);
+        assert.equal(readFileSync(join(checkout, "dist", "index.js"), "utf8"), `build ${status}`);
 
         const summaries = result.stdout.split("\n").filter((line) => line.startsWith("CI release gate storage "));
         assert.equal(summaries.length, 1);
@@ -151,6 +198,36 @@ for (const [workflow, job, name, manager, condition] of [
   });
 }
 
+test("the standalone action accepts split package scripts and refuses invalid modes and commands", { skip: process.platform !== "linux" }, (t) => {
+  assert.equal(action.inputs.command.required, true);
+  assert.equal(action.inputs.mode.default, "release");
+  const root = mkdtempSync(join(tmpdir(), "ci-release-gate-inputs-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const actionPath = installAction(root);
+  const runner = join(root, "runner temp");
+  mkdirSync(runner);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: {
+    "release:check:before-coverage": "printf before > before.txt",
+    "release:check:after-coverage": "printf after > after.txt",
+  } }));
+  for (const phase of ["before", "after"]) {
+    const result = runReleaseStep({ command: `npm run release:check:${phase}-coverage` }, root, runner, actionPath, {});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(root, `${phase}.txt`), "utf8"), phase);
+  }
+  for (const [inputs, diagnostic] of [
+    [{ command: "npm run release:check:after-coverage", mode: "typo" }, /Expected release mode/],
+    [{ command: "npm run release:check:after-coverage; touch unexpected" }, /Expected npm or bun/],
+  ] as const) {
+    const result = runReleaseStep(inputs, root, runner, actionPath, {});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, diagnostic);
+    assert.doesNotMatch(result.stdout, /CI release gate storage/);
+    assert.equal(existsSync(join(root, "unexpected")), false);
+  }
+  assert.deepEqual(readdirSync(runner), []);
+});
+
 for (const [name, invalidProject, status] of [
   ["valid locks", undefined, 0],
   ["invalid root lock", ".", 1],
@@ -158,30 +235,29 @@ for (const [name, invalidProject, status] of [
 ] as const) {
   test(`release-lock reclaims copied projects and reports storage with ${name}`, { skip: process.platform !== "linux" }, (t) => {
     const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as {
-      jobs: Record<string, { steps: { name?: string; run?: string; shell?: string }[] }>;
+      jobs: Record<string, { steps: WorkflowStep[] }>;
     };
-    const step = ci.jobs["release-lock"].steps.find((candidate) => candidate.name === "Install committed locks exactly as release tools do");
-    assert.ok(step?.run);
-    assert.equal(step.shell, 'node .github/scripts/ci-release-gate.ts release-lock "{0}"');
+    const steps = ci.jobs["release-lock"].steps;
+    const step = steps.find((candidate) => candidate.name === "Install committed locks exactly as release tools do");
+    assert.ok(step?.with?.command);
+    assertActionSetup(steps, step);
+    assert.equal(step.with.mode, "release-lock");
 
     const root = mkdtempSync(join(tmpdir(), "ci-release-lock-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const runner = join(root, "runner temp");
     const inherited = join(root, "inherited");
     const cache = join(root, "inherited cache");
-    const stepScript = join(runner, "step script");
     for (const directory of [runner, inherited, cache]) {
       mkdirSync(directory);
       writeFileSync(join(directory, "keep"), "sentinel");
     }
-    mkdirSync(join(root, ".github", "scripts"), { recursive: true });
-    copyFileSync(".github/scripts/ci-release-gate.ts", join(root, ".github", "scripts", "ci-release-gate.ts"));
-    copyFileSync("subprocess.ts", join(root, "subprocess.ts"));
-    writeFileSync(stepScript, step.run);
+    const actionPath = installAction(root);
+    const checkout = join(root, "caller checkout");
 
     const locks = new Map<string, string>();
     for (const [directory, packageName] of [[".", "root-lock-fixture"], [".github/release-runtime", "runtime-lock-fixture"]]) {
-      const project = join(root, directory);
+      const project = join(checkout, directory);
       const manifest = { name: packageName, version: "1.0.0" };
       mkdirSync(project, { recursive: true });
       writeFileSync(join(project, "package.json"), JSON.stringify(manifest));
@@ -193,14 +269,14 @@ for (const [name, invalidProject, status] of [
       locks.set(lockPath, lock);
     }
 
-    const result = runReleaseStep(step.shell, root, runner, stepScript, {
+    const result = runReleaseStep(step.with, checkout, runner, actionPath, {
       HOME: inherited, TMPDIR: inherited, TMP: inherited, TEMP: inherited, NPM_CONFIG_OFFLINE: "true",
       NPM_CONFIG_CACHE: cache, npm_config_cache: cache, NpM_CoNfIg_CaChE: cache,
     });
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stderr);
     if (invalidProject) assert.match(result.stderr, /EUSAGE/);
-    assert.deepEqual(readdirSync(runner).sort(), ["keep", "step script"], "release-lock scratch must be reclaimed before returning to the job");
+    assert.deepEqual(readdirSync(runner), ["keep"], "release-lock scratch must be reclaimed before returning to the job");
     assert.deepEqual(readdirSync(inherited), ["keep"]);
     assert.deepEqual(readdirSync(cache), ["keep"]);
     for (const directory of [runner, inherited, cache]) assert.equal(readFileSync(join(directory, "keep"), "utf8"), "sentinel");
