@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-459
 title: Reclaim standalone CI scratch in peer packages and the release-lock job
 description: "GH issue #459: https://github.com/unbraind/pm-ops/issues/459 · author @unbraind · created 2026-12-13T08:04:34Z · updated 2026-12-13T08:04:34Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#459","github_author:unbraind"
 created_at: "2026-12-13T08:04:34Z"
-updated_at: "2026-12-13T09:15:09.164Z"
+updated_at: "2026-12-13T09:35:53.660Z"
+closed_at: "2026-12-13T09:35:53.650Z"
+completed_at: "2026-12-13T09:35:53.650Z"
 author: pm-github
+repro_steps: "Run the CI release-lock step against a disposable package whose package-lock.json is malformed: npm ci exits 1 (EUSAGE) and the copied lock project stays in the inherited temp directory."
+resolution: Implemented and merged in #463 (53585f2).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #463 as 53585f2; checks successful at head d89ec63: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[6]{created_at,author,text}:
   "2026-12-13T08:57:09.873Z",codex-agent,"Baseline reproduction: executed the unmodified release-lock step against a disposable package with a malformed package-lock.json. Real npm ci exited 1 with EUSAGE and left one copied manifest/lock pair in inherited temp. Scope is the two copied installs in the release-lock job. Reuse the standalone CI scratch wrapper from #460 so the job retains the exact install flags, reports scratch bytes and inodes, and reclaims the copy before returning on success or failure."
   "2026-12-13T09:00:22.390Z",codex-agent,"Verified peer main workflow definitions by read-only inspection. Follow-up #462 tracks pm-context and pm-changelog Quick and Deep, plus pm-github Deep and its current split Quick gate around sharded coverage. pm-changelog PR #481 touches Quick CI. No peer changes are part of this PR."
@@ -23,6 +29,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/ci-tiers.test.ts,project,codex-agent,"2026-12-13T09:00:20.722Z",local_mutation,fix/release-lock-scratch-1213
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
+close_reason: "Delivered by #463 \"Reclaim release-lock CI scratch on failed installs\" (merged as 53585f2). Checks successful at the PR head d89ec63: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T08:04:34Z"
