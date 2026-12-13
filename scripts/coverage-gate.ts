@@ -367,11 +367,12 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
       } catch (error) {
         if (attempt === 3 || !transient.has((error as NodeJS.ErrnoException).code ?? "")) {
           console.error(`coverage-gate: could not remove this run's scratch directory: ${String(error)}`);
-          return false;
+          break;
         }
         Atomics.wait(timer, 0, 0, 100 * (attempt + 1));
       }
     }
+    return false;
   }
 
   /** Measure and publish a complete report, retaining the original failure status. */
