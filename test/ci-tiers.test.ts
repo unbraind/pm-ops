@@ -8,6 +8,18 @@ import { parse } from "yaml";
 import { runBashFixture } from "./bash-fixture.ts";
 import { testTime } from "./support/time.ts";
 
+/** Run the workflow's custom shell with an isolated step environment. */
+function runReleaseStep(shell: string, root: string, runner: string, stepScript: string, env: NodeJS.ProcessEnv) {
+  return runBashFixture(shell.replace("{0}", "$STEP_SCRIPT"), {
+    cwd: root, encoding: "utf8", timeout: testTime(30_000),
+    env: {
+      PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS,
+      RUNNER_TEMP: runner, STEP_SCRIPT: stepScript, NPM_CONFIG_USERCONFIG: devNull,
+      ...env,
+    },
+  }, ["-e"]);
+}
+
 test("required jobs remain hosted and exhaustive jobs use a four-leg local matrix", () => {
   const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
   const deep = parse(readFileSync(".github/workflows/ci-deep.yml", "utf8"));
@@ -103,16 +115,11 @@ for (const [workflow, job, name, manager, condition] of [
 
       let previousScratch: string | undefined;
       for (const status of [0, 42]) {
-        const result = runBashFixture(step.shell.replace("{0}", "$STEP_SCRIPT"), {
-          cwd: root, encoding: "utf8", timeout: testTime(30_000),
-          env: {
-            PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS,
-            RUNNER_TEMP: runner, STEP_SCRIPT: stepScript, GATE_STATUS: String(status),
-            TMPDIR: inherited, TMP: inherited, TEMP: inherited,
-            NPM_CONFIG_USERCONFIG: devNull, NPM_CONFIG_CACHE: inherited, npm_config_cache: inherited,
-            NpM_CoNfIg_CaChE: inherited, BUN_INSTALL_CACHE_DIR: inherited,
-          },
-        }, ["-e"]);
+        const result = runReleaseStep(step.shell, root, runner, stepScript, {
+          GATE_STATUS: String(status), TMPDIR: inherited, TMP: inherited, TEMP: inherited,
+          NPM_CONFIG_CACHE: inherited, npm_config_cache: inherited,
+          NpM_CoNfIg_CaChE: inherited, BUN_INSTALL_CACHE_DIR: inherited,
+        });
         assert.ifError(result.error);
         assert.equal(result.status, status, result.stderr);
         const paths = JSON.parse(readFileSync(join(root, "paths.json"), "utf8")) as (string | null)[];
@@ -186,16 +193,10 @@ for (const [name, invalidProject, status] of [
       locks.set(lockPath, lock);
     }
 
-    const result = runBashFixture(step.shell.replace("{0}", "$STEP_SCRIPT"), {
-      cwd: root, encoding: "utf8", timeout: testTime(30_000),
-      env: {
-        PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS, HOME: inherited,
-        RUNNER_TEMP: runner, STEP_SCRIPT: stepScript,
-        TMPDIR: inherited, TMP: inherited, TEMP: inherited,
-        NPM_CONFIG_USERCONFIG: devNull, NPM_CONFIG_OFFLINE: "true",
-        NPM_CONFIG_CACHE: cache, npm_config_cache: cache, NpM_CoNfIg_CaChE: cache,
-      },
-    }, ["-e"]);
+    const result = runReleaseStep(step.shell, root, runner, stepScript, {
+      HOME: inherited, TMPDIR: inherited, TMP: inherited, TEMP: inherited, NPM_CONFIG_OFFLINE: "true",
+      NPM_CONFIG_CACHE: cache, npm_config_cache: cache, NpM_CoNfIg_CaChE: cache,
+    });
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stderr);
     if (invalidProject) assert.match(result.stderr, /EUSAGE/);
