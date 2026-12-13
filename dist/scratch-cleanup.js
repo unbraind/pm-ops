@@ -3,17 +3,19 @@ import { rmSync } from "node:fs";
 const transient = new Set(["EBUSY", "EMFILE", "ENFILE", "ENOTEMPTY", "EPERM"]);
 /** Retry the full tree walk after late writes. Node 22 retries only the final rmdir. */
 export function removeScratchTree(path) {
-    for (let attempt = 0;; attempt++) {
+    const options = { recursive: true, force: true };
+    for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-            rmSync(path, { recursive: true, force: true });
+            rmSync(path, options);
             return;
         }
         catch (error) {
-            if (attempt === 3 || !transient.has(error.code ?? ""))
+            if (!transient.has(error.code ?? ""))
                 throw error;
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (attempt + 1));
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * attempt);
         }
     }
+    rmSync(path, options);
 }
 /** Run synchronous cleanup on either outcome, preserving the original exception if both fail. */
 export function withCleanup(run, cleanup) {

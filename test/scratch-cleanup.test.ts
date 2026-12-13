@@ -25,6 +25,17 @@ test("whole-tree removal retries only transient errors, at most three times", (t
       }
       rm.mock.restore();
     }
+    for (const failures of [0, 1, 3]) {
+      let attempts = 0;
+      const rm = t.mock.method(fs, "rmSync", () => {
+        if (attempts++ < failures) throw Object.assign(new Error("transient removal failure"), { code: "EBUSY" });
+      });
+      syncBuiltinESMExports();
+      removeScratchTree("owned-scratch");
+      assert.deepEqual(delays.splice(0), [100, 200, 300].slice(0, failures));
+      assert.equal(rm.mock.callCount(), failures + 1);
+      rm.mock.restore();
+    }
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });
 
