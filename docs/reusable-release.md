@@ -55,6 +55,13 @@ The pinned fleet contains 142 release hooks and 144 reachable script bodies acro
 | A PATH-selected Node wrapper with behavior that depends on its symlink invocation path | The lifecycle probe reports `unknown` if the wrapper cannot run through its real path | Use the Node installation selected by the reusable workflow. |
 | Changelog, manifest, or receipt destination with a symlink component, multiple hard links, a non-file target, or colliding receipt names | The error names the path and reason | Choose distinct filenames below existing real directories. An absent file or regular file with one link is supported. |
 
+When changelog generation or manifest preparation reports that output and receipts
+committed but staging cleanup failed, the command exits nonzero. All files that
+the invocation intended to write are already committed. Verify those files,
+restore removal access, then remove only the staging directories named in the error.
+Retrying removal alone avoids appending another receipt. If a separate write or
+rollback failed, use that diagnostic. Preserve any original file named for recovery.
+
 ## Diagnose an npm OIDC exchange 404
 
 The `request` and `release` jobs fail when the authenticated npm OIDC token exchange returns HTTP 404. Each checks public package metadata separately with an unauthenticated GET. HTTP 200 confirms the registry returned a document. The document must identify the requested package and show a currently published version before the jobs advise checking trusted publishing.

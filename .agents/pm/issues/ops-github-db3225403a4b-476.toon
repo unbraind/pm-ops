@@ -6,12 +6,25 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#476","github_author:unbraind"
 created_at: "2026-12-13T19:32:30Z"
-updated_at: "2026-12-13T19:52:54.220Z"
+updated_at: "2026-12-13T21:40:37.209Z"
 author: pm-github
-comments[1]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-13T19:52:54.220Z",codex-agent,The existing receipt-staging regression in test/changelog-sections.test.ts explicitly expects a successful write after injected cleanup failure. Carry that committed-output and receipt-integrity contract into the follow-up while reporting the cleanup failure separately from the write outcome.
-files[1]{path,scope}:
+  "2026-12-13T21:18:54.571Z",codex-agent,Start with an EACCES injection against the real receipt staging tree. Trace the changelog and manifest callers and verify nested receipt rollback before changing cleanup.
+  "2026-12-13T21:19:21.501Z",codex-agent,"Red test on main: Round HA injected permanent EACCES from rmSync against a real nested receipt staging directory. The old code printed the warning and returned successfully; Node recorded 0 passed and 1 failed with Missing expected exception. The two repository commands need a common cleanup boundary after all nested writes finish so teardown errors cannot trigger rollback of committed files."
+  "2026-12-13T21:24:48.013Z",codex-agent,"The shared withCleanup helper runs teardown once after the complete write or rollback. The changelog and manifest adapters enlist their runner receipts in the same scope, including standalone receipts for previews and unchanged manifests. The JSON success record is emitted only after teardown; the read-only TOON audit does not stage files. The reusable release guide covers removal-only recovery. A separate verified teardown-precedence issue in the published tagged schema reader is tracked by ops-3dj1 and unbraind/pm-changelog#494."
+  "2026-12-13T21:26:44.993Z",codex-agent,"Disposable behavioral reverts produced nine intended assertion failures across seven controls. Warning-only cleanup failed the helper and CLI regressions. Independent nested teardown failed committed-output readback. A throwing finally failed both receipt-error and rollback-error precedence. Ignoring the retained-original guard, stopping at the first removal error, removing sibling scratch, and replaying the write each failed their ownership, coverage, or no-duplicate assertions. Both npm 11.21.0 and Bun 1.4.5 script launches reported exit 1 after the manifest and runner receipt committed; removal-only retry preserved both files."
+  "2026-12-13T21:29:52.038Z",codex-agent,"The pinned PM linked command passed 3 of 3 with zero failures or skips on Node 22.23.4 and npm 11.21.0 after restoring the fixed implementation. Typecheck, test typecheck, lint, and docstring gates passed. The duplication gate observed zero clone pairs across 193 sources. CI will run the unchanged coverage and release thresholds."
+  "2026-12-13T21:40:33.431Z",codex-agent,"The ten-file reference selection ran 1350 tests with concurrency two on Node 22.23.4: 1349 passed, no skips. One existing workspace-error assertion saw npm 10 error wording after the Node bin took precedence. With the repository npm 11.21.0 first on PATH, that case and the documentation references passed 17 of 17. The source reference files cover the changelog and manifest adapters, Daily Release, publication check, caller, continuation, shell grammar, permission docs, renderer switches and release review. Exact-head PR checks will be observed for up to 30 minutes from the push."
+files[4]{path,scope}:
+  scripts/pm-changelog.ts,project
+  scripts/prepare-release-changelog.ts,project
   scripts/release-file-receipts.ts,project
+  test/changelog-sections.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 --test-name-pattern='a staging cleanup error|#476' test/changelog-sections.test.ts,project,codex-agent,"2026-12-13T21:23:45.442Z",local_mutation,fix/receipt-cleanup-report-1213
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T19:32:30Z"

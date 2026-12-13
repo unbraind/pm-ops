@@ -84,13 +84,13 @@ try {
     }
   }
   /** Record the policy used by the saved manifest. */
-  const writeReceipt = (path: string) => appendReleaseReceipts([{
+  const writeReceipt = (path: string, append: typeof appendReleaseReceipts) => append([{
     path, records: true, text: "npm_lifecycle=" + lifecycle.active + "\nnpm_lifecycle_configured=" + lifecycle.configured + "\nnpm_lifecycle_evidence=" + npmLifecycleEvidence(lifecycle) + "\n",
   }]);
   if (changed) {
     const prepared = JSON.stringify(pkg, null, 2) + "\n";
-    writeFileWithReceipts(manifest, prepared, output ? () => writeReceipt(output) : undefined);
-  } else if (output) writeReceipt(output);
+    writeFileWithReceipts(manifest, prepared, output ? append => writeReceipt(output, append) : undefined);
+  } else if (output) writeReceipt(output, appendReleaseReceipts);
 } catch (error) {
   console.error((error as Error).message);
   process.exitCode = 1;
