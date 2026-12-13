@@ -1,0 +1,15 @@
+id: ops-3dj1
+title: Preserve tagged schema validation failures when scratch cleanup also fails
+description: Verified against the installed pm-changelog 2026.12.11 engine. Follow up in the owning engine under unbraind/pm-changelog#494.
+type: Issue
+status: open
+priority: 2
+tags[2]: follow-up,"gh:unbraind/pm-changelog#494"
+created_at: "2026-12-13T21:23:30.270Z"
+updated_at: "2026-12-13T21:23:30.270Z"
+author: codex-agent
+repro_steps: Read release history for a synthetic tagged tracker with an escaping schema path. Inject EACCES only for removal of the tagged-schema scratch directory.
+expected_result: Keep the earlier tagged schema validation diagnostic.
+actual_result: The cleanup exception replaces the earlier diagnostic.
+component: pm-changelog release membership
+body: ""

@@ -133,20 +133,20 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
   const outputRecord = generation && receipt ? { ...generation, ...receipt } : stdoutRecord;
   const summaryMarkdown = stdoutRecord?.markdown ?? result;
   /** Append only receipts for a changelog whose bytes have been written or checked. */
-  function writeReceipts(): void {
+  function writeReceipts(append: typeof appendReleaseReceipts): void {
     const receipts = [];
     if (summaryPath) receipts.push({ path: summaryPath, text: summaryMarkdown });
     if (outputPath && outputRecord) receipts.push({
       path: outputPath, records: true,
       text: `output=${destination}\nmode=${outputRecord.mode}\naction=${outputRecord.action}\nchanged=${outputRecord.changed}\nitem_count=${outputRecord.itemCount}\nexcluded_non_change_count=${outputRecord.excluded_non_change_count}\nbytes=${outputRecord.bytes}\n`,
     });
-    appendReleaseReceipts(receipts);
+    append(receipts);
   }
   if (!stdout && !check) {
     writeFileWithReceipts(requested, result, summaryPath || stepOutput ? writeReceipts : undefined);
   } else {
     if (summaryPath && !outputPath) writeFileWithReceipts(summaryPath, summaryMarkdown, "append");
-    else writeReceipts();
+    else writeReceipts(appendReleaseReceipts);
     if (stdout) process.stdout.write(result);
     else console.error(`Changelog is ${changed ? "out of date" : "up to date"}: ${output}`);
   }

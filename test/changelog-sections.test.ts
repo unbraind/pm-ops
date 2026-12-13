@@ -3,10 +3,11 @@ import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import fs, { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import path, { delimiter, dirname, join, resolve, sep, win32 } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { appendReleaseReceipts, assertDistinctReleaseReceipt, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
+import { assertDistinctReleaseReceipt, writeFileWithReceipts } from "../scripts/release-file-receipts.ts";
 import { createChangelog, resolveReleaseTagWindows, type PmItem } from "pm-changelog";
 import { parseImportOptions, runImport, type GhIssue } from "pm-github";
 import { execFileSync, spawnSync } from "../subprocess.ts";
@@ -2095,22 +2096,54 @@ test("Round HA a staging cleanup error cannot undo committed receipts", t => {
   const output = join(root, "output");
   for (const file of [changelog, summary, output]) writeFileSync(file, "old\n");
   const realRemove = fs.rmSync;
-  let injected = false;
+  const sibling = mkdtempSync(join(root, ".release-output-"));
+  writeFileSync(join(sibling, "sentinel"), "peer");
+  const attempted: string[] = [];
+  let failed: string | undefined;
+  let failEveryCleanup = false;
   const cleanup = t.mock.method(fs, "rmSync", (path: string, options?: fs.RmOptions) => {
-    if (!injected && String(path).includes(".release-output-")) {
-      injected = true;
-      throw new Error("cleanup fixture");
+    if (path.includes(".release-output-")) {
+      attempted.push(path);
+      if (!failed || failEveryCleanup) {
+        failed ??= path;
+        throw Object.assign(new Error("EACCES cleanup fixture"), { code: "EACCES" });
+      }
     }
     realRemove(path, options);
   });
   syncBuiltinESMExports();
   t.after(() => { cleanup.mock.restore(); syncBuiltinESMExports(); });
-  assert.doesNotThrow(() => writeFileWithReceipts(changelog, "new\n", () => appendReleaseReceipts([
+  assert.throws(() => writeFileWithReceipts(changelog, "new\n", append => append([
     { path: summary, text: "new\n" }, { path: output, text: "new\n" },
-  ])));
-  assert.ok(injected, "the cleanup fault was injected");
+  ])), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.match(error.message, /committed.*EACCES cleanup fixture/);
+    assert.ok(error.message.includes(JSON.stringify(failed)));
+    return true;
+  });
+  assert.ok(failed);
+  assert.equal(attempted.length, 3);
+  assert.equal(new Set(attempted).size, 3);
+  assert.ok(existsSync(failed));
+  assert.ok(attempted.slice(1).every(directory => !existsSync(directory)));
   assert.equal(readFileSync(changelog, "utf8"), "new\n");
   for (const file of [summary, output]) assert.equal(readFileSync(file, "utf8"), "old\nnew\n");
+  const committed = [changelog, summary, output].map(file => ({
+    bytes: readFileSync(file), stat: statSync(file, { bigint: true }),
+  }));
+  // Once permissions are restored, retry removal of the named directory only.
+  realRemove(failed, scratchRemovalOptions);
+  assert.equal(existsSync(failed), false);
+  assert.equal(readFileSync(join(sibling, "sentinel"), "utf8"), "peer");
+  for (const [index, file] of [changelog, summary, output].entries()) {
+    const { bytes, stat } = committed[index];
+    const current = statSync(file, { bigint: true });
+    assert.deepEqual(readFileSync(file), bytes);
+    assert.equal(current.ino, stat.ino);
+    assert.equal(current.mtimeNs, stat.mtimeNs);
+  }
+  failEveryCleanup = true;
+  attempted.length = 0;
   const rename = fs.renameSync;
   const failSecondReceipt = t.mock.method(fs, "renameSync", (from: string, to: string) => {
     if (to === output && String(from).endsWith(sep + "next")) {
@@ -2121,15 +2154,131 @@ test("Round HA a staging cleanup error cannot undo committed receipts", t => {
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => writeFileWithReceipts(changelog, "retry\n", () => appendReleaseReceipts([
+    assert.throws(() => writeFileWithReceipts(changelog, "retry\n", append => append([
       { path: summary, text: "retry\n" }, { path: output, text: "retry\n" },
-    ])), /second receipt rename refused/);
+    ])), /^Error: second receipt rename refused$/);
+    assert.equal(attempted.length, 3);
   } finally {
     failSecondReceipt.mock.restore();
     syncBuiltinESMExports();
   }
   assert.equal(readFileSync(changelog, "utf8"), "new\n");
   for (const file of [summary, output]) assert.equal(readFileSync(file, "utf8"), "old\nnew\n");
+});
+
+test("#476 receipt staging keeps a rollback backup even when other cleanup fails", t => {
+  const root = mkdtempSync(join(temporaryRoot, "receipt-staging-backup-"));
+  t.after(() => rmSync(root, scratchRemovalOptions));
+  const destination = join(root, "destination");
+  const receipt = join(root, "receipt");
+  writeFileSync(receipt, "original receipt");
+  const error = new Error("receipt write refused");
+  const later = join(root, "later");
+  const restoration = new Error("receipt restoration refused");
+  const rename = fs.renameSync;
+  const remove = fs.rmSync;
+  let backup: string | undefined;
+  const attempted: string[] = [];
+  t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (to === later) throw error;
+    if (to === receipt && from.endsWith(sep + "previous")) {
+      backup = from;
+      throw restoration;
+    }
+    rename(from, to);
+  });
+  t.mock.method(fs, "rmSync", (path: string, options?: fs.RmOptions) => {
+    if (path.includes(".release-output-")) {
+      attempted.push(path);
+      throw new Error("cleanup refused");
+    }
+    remove(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writeFileWithReceipts(destination, "generated", append => {
+      // Fail a later receipt while restoring the first receipt and the destination.
+      append([{ path: receipt, text: "new receipt" }, { path: later, text: "late" }]);
+    }), failure => {
+      assert.ok(failure instanceof AggregateError);
+      assert.equal(failure.errors[0], error);
+      assert.equal(failure.errors[1], restoration);
+      assert.match(failure.message, /Could not restore.*receipt restoration refused.*Original retained/);
+      assert.ok(failure.message.includes(backup!));
+      return true;
+    });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.ok(backup);
+  assert.equal(attempted.length, 2);
+  assert.ok(!attempted.includes(dirname(backup)));
+  assert.equal(readFileSync(backup, "utf8"), "original receipt");
+  assert.equal(existsSync(destination), false);
+});
+
+test("#476 changelog and manifest commands report receipt staging failure after commit", t => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, scratchRemovalOptions));
+  const inject = join(root, "cleanup-fault.mjs");
+  writeFileSync(inject, [
+    'import fs from "node:fs";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    'import { basename } from "node:path";',
+    'const remove = fs.rmSync;',
+    'fs.rmSync = (path, options) => {',
+    '  if (basename(path).startsWith(".release-output-")) throw new Error("EACCES fixture");',
+    '  remove(path, options);',
+    '};',
+    'syncBuiltinESMExports();',
+  ].join("\n"));
+  const summary = join(root, "summary");
+  const output = join(root, "output");
+  const changelog = join(root, "CHANGELOG.md");
+  const common = { cwd: root, encoding: "utf8" as const };
+  const writer = ["--pm-bin", pm, "--include-empty", "--version", "2026.10.22",
+    "--github-output", "--github-step-summary", "--json"];
+  const changelogScript = resolve("scripts/pm-changelog.ts");
+  for (const flags of [writer, [...writer, "--stdout"]]) {
+    writeFileSync(summary, "prior\n");
+    writeFileSync(output, "previous=value\n");
+    const result = spawnSync(process.execPath, ["--import", pathToFileURL(inject).href, changelogScript, ...flags], {
+      ...common, env: { ...env, GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Release output and receipts committed.*EACCES fixture/);
+    assert.equal(result.stdout, "");
+    const body = readFileSync(changelog, "utf8");
+    assert.match(body, /2026\.10\.22/);
+    assert.equal(readFileSync(summary, "utf8"), "prior\n" + body);
+    assert.equal(stepOutputs(readFileSync(output, "utf8")).output, changelog);
+  }
+  const audit = [changelogScript, "--pm-bin", pm, "--audit-evidence", "--github-step-summary", "--stdout"];
+  const auditEnv = { ...common, env: { ...env, GITHUB_STEP_SUMMARY: summary } };
+  const pristine = spawnSync(process.execPath, audit, auditEnv);
+  const withFault = spawnSync(process.execPath, ["--import", pathToFileURL(inject).href, ...audit], auditEnv);
+  assert.equal(pristine.status, 0, pristine.stderr);
+  assert.equal(withFault.status, 0, withFault.stderr);
+  assert.ok(pristine.stdout);
+  assert.equal(withFault.stdout, pristine.stdout);
+
+  const manifest = join(root, "package.json");
+  const hook = "pm-changelog --release-version-from-package --date-from-version";
+  writeFileSync(manifest, JSON.stringify({ name: "sample", version: "2026.11.22", scripts: {
+    "changelog:full": hook, "changelog:check": hook + " --check", "release:notes": hook + " --stdout",
+  } }));
+  const prepare = resolve("scripts/prepare-release-changelog.ts");
+  for (const name of ["changed-manifest-output", "unchanged-manifest-output"]) {
+    const receipt = join(root, name);
+    const result = spawnSync(process.execPath, ["--import", pathToFileURL(inject).href, prepare, receipt], {
+      ...common, env: { ...releaseStepEnv(root, env, "2026-11-23"), npm_config_ignore_scripts: "true" },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Release output and receipts committed.*EACCES fixture/);
+    assert.match(JSON.parse(readFileSync(manifest, "utf8")).scripts["changelog:full"], /--date-fallback 2026-11-23 --include-empty/);
+    assert.match(stepOutputs(readFileSync(receipt, "utf8")).npm_lifecycle_evidence, /^[a-f0-9]{64}$/);
+  }
 });
 
 test("Round HA preparation refuses shell pipefail before editing the manifest", t => {
