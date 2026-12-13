@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-462
 title: "Isolate standalone release-gate scratch in pm-github, pm-context, and pm-changelog"
 description: "GH issue #462: https://github.com/unbraind/pm-ops/issues/462 · author @unbraind · created 2026-12-13T08:59:07Z · updated 2026-12-13T08:59:07Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#462","github_author:unbraind"
 created_at: "2026-12-13T08:59:07Z"
-updated_at: "2026-12-13T10:07:02.391Z"
+updated_at: "2026-12-13T12:23:11.631Z"
+closed_at: "2026-12-13T12:23:11.618Z"
+completed_at: "2026-12-13T12:23:11.618Z"
 author: pm-github
+repro_steps: "Run a standalone CI release gate (Quick npm or Deep npm/Bun) in pm-github, pm-context or pm-changelog: after exit 0 or a failing exit, files remain in the inherited temp directory and the npm/Bun caches."
+resolution: Implemented and merged in #466 (601ada0).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #466 as 601ada0; checks successful at head 4c66676: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[5]{created_at,author,text}:
   "2026-12-13T09:57:42.380Z",codex-agent,"Reproduced current pm-context Quick npm and Deep npm/Bun commands in a disposable package. Each command returned 0 and then 42 as requested by the fixture while leaving allocations in all three inherited locations (temp, npm cache, and Bun cache). Coverage and build stayed in the checkout. Plan: expose the existing pm-ops scratch runner as a composite action and invoke it locally from the four pm-ops steps. The peer pilot requires the merged SHA."
   "2026-12-13T10:01:59.684Z",codex-agent,"The four pm-ops callers now use the same local composite action, with setup-node before all uses including the Bun matrix leg. The action accepts explicit npm or Bun package scripts, including split coverage hooks, and runs its lock mode with the existing Bash script. The downloaded action works independently of the caller repository dependencies. The post-pilot pm-github and pm-changelog adoption is tracked in #465."
@@ -25,6 +31,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/ci-tiers.test.ts,project,codex-agent,"2026-12-13T10:01:57.444Z",local_mutation,feat/release-gate-action-1213
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
+close_reason: "Delivered by #466 \"Expose the isolated release gate as a composite action\" (merged as 601ada0). Checks successful at the PR head 4c66676: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T08:59:07Z"

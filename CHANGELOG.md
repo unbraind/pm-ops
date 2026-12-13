@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Isolate standalone release-gate scratch in pm-github, pm-context, and pm-changelog ([ops-github-db3225403a4b-462](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-462.toon))
 - Reclaim release-lock CI scratch on failed installs ([ops-github-db3225403a4b-459](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-459.toon))
 - Isolate full release gate scratch in standalone CI workflows ([ops-github-db3225403a4b-452](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-452.toon))
 
