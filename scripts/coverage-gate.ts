@@ -26,6 +26,7 @@
  * node scripts/coverage-gate.ts
  * ```
  */
+import { removeScratchTree } from "../scratch-cleanup.ts";
 import { readRegularText } from "../regular-input.ts";
 import { spawnSync } from "../subprocess.ts";
 import {
@@ -355,24 +356,14 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
   const lcovPath = join(runDirectory, "lcov.info");
   /** Rewalk only this run's tree if an inherited V8 counter arrives during removal. */
   function cleanupRun(): boolean {
-    // c8 waits for its foreground child. A detached test descendant can still
-    // flush counters. Node 22's synchronous retry repeats the final rmdir
-    // without discovering new entries, so retry the entire recursive operation.
-    const transient = new Set(["EBUSY", "EMFILE", "ENFILE", "ENOTEMPTY", "EPERM"]);
-    const timer = new Int32Array(new SharedArrayBuffer(4));
-    for (let attempt = 0; ; attempt++) {
-      try {
-        rmSync(runDirectory, { recursive: true, force: true });
-        return true;
-      } catch (error) {
-        if (attempt === 3 || !transient.has((error as NodeJS.ErrnoException).code ?? "")) {
-          console.error(`coverage-gate: could not remove this run's scratch directory: ${String(error)}`);
-          break;
-        }
-        Atomics.wait(timer, 0, 0, 100 * (attempt + 1));
-      }
+    // c8 waits for its foreground child, but a detached descendant can flush counters.
+    try {
+      removeScratchTree(runDirectory);
+      return true;
+    } catch (error) {
+      console.error(`coverage-gate: could not remove this run's scratch directory: ${String(error)}`);
+      return false;
     }
-    return false;
   }
 
   /** Measure and publish a complete report, retaining the original failure status. */

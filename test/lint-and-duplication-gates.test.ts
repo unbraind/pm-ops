@@ -1,10 +1,11 @@
 import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "../subprocess.ts";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { type PathLike, type RmOptions, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import test, { after, before } from "node:test";
+import { syncBuiltinESMExports } from "node:module";
 
 import { ESLint } from "eslint";
 
@@ -577,4 +578,49 @@ test("duplication rejects unsupported installed jscpd majors before invoking an 
     writeFileSync(join(engine, "package.json"), JSON.stringify({ version }));
     await assert.rejects(analyzeDuplication({ repoRoot: fixture }), /jscpd >=5\.0\.0 <6\.0\.0 is required/);
   }
+});
+
+test("jscpd status and stderr survive failed cleanup of either scan", async (t) => {
+  const repo = packageFixture("duplication-scratch-check", { threshold: 100, minTokens: 50 });
+  const analyzer = join(repo, "node_modules", "jscpd");
+  mkdirSync(analyzer, { recursive: true });
+  writeFileSync(join(analyzer, "package.json"), '{"name":"jscpd","version":"5.0.0"}');
+  writeFileSync(join(repo, "src", "input.ts"), "export const test = 1;");
+  const scratch: string[] = [];
+  const remove = fs.rmSync;
+  const cleanup = Object.assign(new Error("jscpd scratch removal failed"), { code: "ENOTEMPTY" });
+  t.mock.method(fs, "rmSync", (path: PathLike, options?: RmOptions) => {
+    if (!basename(String(path)).startsWith("pm-ops-jscpd-")) return remove(path, options);
+    scratch.push(String(path));
+    throw cleanup;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const tokens of [50, 1, 0]) {
+      writeFileSync(join(analyzer, "run-jscpd.js"), `
+        const tokens = Number(process.argv[process.argv.indexOf("--min-tokens") + 1]);
+        if (tokens === ${tokens}) {
+          console.error("original jscpd stderr at " + tokens);
+          process.exit(37);
+        }
+        require("node:fs").writeFileSync("jscpd-report.json", JSON.stringify({
+          duplicates: [], statistics: { total: { lines: 1, duplicatedLines: 0, sources: 1 } },
+        }));
+      `);
+      const result = await gateFailureOutput(repo);
+      assert.equal(result.logs, "");
+      if (tokens === 0) assert.match(result.errors, /jscpd scratch removal failed/);
+      else {
+        assert.match(result.errors, new RegExp(`jscpd exited with status 37: original jscpd stderr at ${tokens}`));
+        assert.doesNotMatch(result.errors, /scratch removal failed/);
+      }
+    }
+    assert.equal(scratch.length, 3, "the foreground scanner requires one removal per invocation");
+    assert.equal(new Set(scratch).size, 3);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    for (const directory of scratch) remove(directory, scratchRemovalOptions);
+  }
+  assert.ok(readFileSync(join(repo, "src", "input.ts"), "utf8"));
 });

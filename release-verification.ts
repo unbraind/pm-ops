@@ -1,7 +1,8 @@
 /** Fixed-argv adapters for running verification with invocation-owned scratch. */
-import { mkdtempSync, rmSync, statfsSync } from "node:fs";
+import { mkdtempSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeScratchTree, withCleanup } from "./scratch-cleanup.ts";
 import { execFileSync } from "./subprocess.ts";
 
 /** Read the capacity available to the job user on the scratch filesystem. */
@@ -37,7 +38,7 @@ function verifyScript(manager: "npm" | "Bun", script: string): void {
   const before = freeSpace(root);
   const scratch = mkdtempSync(join(root, `pm-release-${command}-`));
   const npmCache = join(scratch, "npm-cache");
-  try {
+  withCleanup(() => {
     const inherited = { ...process.env };
     for (const key of Object.keys(inherited)) {
       // npm normalizes configuration keys case-insensitively in enumeration order.
@@ -52,16 +53,17 @@ function verifyScript(manager: "npm" | "Bun", script: string): void {
         BUN_INSTALL_CACHE_DIR: join(scratch, "bun-cache"),
       },
     });
-  } finally {
+  }, () => {
     const bytes = allocated(scratch, "--block-size=1");
     const inodes = allocated(scratch, "--inodes");
     try {
-      rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+      // Detached package-script descendants can still inherit temp and cache paths.
+      removeScratchTree(scratch);
     } finally {
       const after = freeSpace(root);
       console.log(`verification storage ${command} scratch_bytes=${bytes} scratch_inodes=${inodes} free_before_bytes=${before.bytes} free_before_inodes=${before.inodes} free_after_bytes=${after.bytes} free_after_inodes=${after.inodes}`);
     }
-  }
+  });
 }
 
 /** Run one npm-script name with Bun and propagate every execution failure. */

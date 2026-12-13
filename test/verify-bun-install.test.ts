@@ -1,7 +1,8 @@
 /** Exercise the post-install verifier with local Bun installs and a real PM CLI. */
+import { scratchFaultEnv, scratchFaultPreload, scratchWriterModule } from "./support/release-scratch.ts";
 import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -68,6 +69,19 @@ function fixture(t: TestContext, manifest: object, files: Record<string, string>
     /** Execute the real verifier from the installed consumer. */
     verify(...args: string[]) {
       return spawnSync(process.execPath, [verifier, ...args], { cwd, env, encoding: "utf8", timeout: testTime(120_000) });
+    },
+    /** Fault only this verifier's owned probe, while using the actual installed entry point. */
+    verifyWithScratchFault(mode: string, status: number) {
+      const scratch = mkdirSync(join(root, `scratch-${mode}-${status}`), { recursive: true })!;
+      writeFileSync(join(scratch, "peer"), "unrelated");
+      const result = spawnSync(process.execPath, ["--import", scratchFaultPreload, verifier, name, version], {
+        cwd, encoding: "utf8", timeout: testTime(30_000),
+        env: {
+          ...env, ...scratchFaultEnv("pm-ops-bun-smoke-", mode, scratch),
+          TMPDIR: scratch, TMP: scratch, TEMP: scratch, SMOKE_STATUS: String(status),
+        },
+      });
+      return { result, scratch };
     },
   };
 }
@@ -391,5 +405,32 @@ test("missing installs, wrong versions and ranges are refused before the library
     const result = lib.verify(name, version);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /^bun-install: Error: Installed manifest does not match/m);
+  }
+});
+
+test("Bun smoke rewalks scratch after a detached import writer and preserves the import failure", (t) => {
+  const lib = fixture(t, { exports: "./index.js" }, { "index.js": `
+    import { startScratchWriter } from ${JSON.stringify(scratchWriterModule)};
+    if (process.env.PM_TEST_SCRATCH_MODE === "late") startScratchWriter(process.cwd());
+    if (process.env.SMOKE_STATUS !== "0") console.error("original import diagnostic");
+    process.exitCode = Number(process.env.SMOKE_STATUS);
+  ` });
+  for (const [mode, status, expected, attempts] of [
+    ["late", 0, 0, 2], ["late", 23, 23, 2], ["EACCES", 23, 23, 1], ["EACCES", 0, 1, 1],
+  ] as const) {
+    const { result, scratch } = lib.verifyWithScratchFault(mode, status);
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr);
+    assert.equal(result.stderr.match(/owned scratch removal attempt/g)?.length, attempts);
+    if (status) assert.match(result.stderr, /original import diagnostic[\s\S]*owned scratch removal attempt[\s\S]*bun-library-smoke: Error: Command failed/);
+    if (mode === "late") {
+      assert.match(result.stderr, /real late write caused ENOTEMPTY/);
+      assert.equal(readdirSync(scratch).some(path => /^pm-ops-bun-smoke-\w+$/.test(path)), false);
+    } else if (status === 0) {
+      assert.match(result.stderr, /bun-library-smoke: Error: fixture scratch removal failed/);
+      assert.doesNotMatch(result.stdout, /with a Bun library smoke check/);
+    }
+    assert.equal(readFileSync(join(scratch, "peer"), "utf8"), "unrelated");
+    assert.ok(existsSync(join(lib.packageDir, "index.js")), "cleanup cannot follow the probe's module junction");
   }
 });

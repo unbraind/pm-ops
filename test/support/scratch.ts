@@ -1,4 +1,8 @@
-/** Retry transient cleanup failures after the fixture's child processes have exited. */
+/**
+ * Backstop after fixtures disable background telemetry and await their writers.
+ * Node 22's synchronous retries repeat the final rmdir without rewalking the tree.
+ * Use whole-tree retries when a caller can leave a writer using its scratch.
+ */
 export const scratchRemovalOptions = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 } as const;
 
 /** Prevent the installed PM CLI from starting detached telemetry writers in a fixture. */

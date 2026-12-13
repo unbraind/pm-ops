@@ -1,8 +1,9 @@
 /** Run standalone CI release checks with invocation-owned scratch. */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeScratchTree } from "../../../scratch-cleanup.ts";
 
 /** Read a bounded storage probe, leaving the gate result independent of probe availability. */
 function readStorage(command: "df" | "du", args: string[]): string {
@@ -57,7 +58,8 @@ function runWithScratch(label: "npm" | "bun" | "release-lock", command: string, 
     const bytes = scratchUsage(scratch, "--block-size=1");
     const inodes = scratchUsage(scratch, "--inodes");
     try {
-      rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+      // Package scripts and Bash bodies can leave descendants using these paths.
+      removeScratchTree(scratch);
     } catch {
       console.error("Could not reclaim CI release gate scratch");
       if (status === 0) status = 1;

@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { canonicalTarManifest } from "./canonical-tar.ts";
+import { withCleanup } from "./scratch-cleanup.ts";
 import { readRegularText } from "./regular-input.ts";
 import { closeSync, openSync, readSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,15 +153,31 @@ function packContents(exec: RepairExecutor, spec: string, cwd: string): { integr
   const actualIntegrity = `sha512-${hashFile(tarball, "base64")}`;
   if (actualIntegrity !== packed.integrity) throw new Error("downloaded tarball integrity mismatch");
   const staging = mkdtempSync(join(cwd, ".pm-ops-manifest-"));
-  try {
+  return withRepairScratch(staging, () => {
     const archive = join(staging, "archive.tar");
     const fd = openSync(archive, "wx");
-    try {
+    withCleanup(() => {
       exec(process.execPath, ["--input-type=module", "-e",
         'import { createReadStream } from "node:fs"; import { createGunzip } from "node:zlib"; import { pipeline } from "node:stream/promises"; await pipeline(createReadStream(process.argv[1]), createGunzip(), process.stdout);', tarball], { stdoutFd: fd });
-    } finally { closeSync(fd); }
+    }, () => closeSync(fd));
     return { integrity: actualIntegrity, manifest: canonicalTarManifest(archive) };
-  } finally { rmSync(staging, { recursive: true, force: true }); }
+  });
+}
+
+/** Distinguish a known successful release command with failed cleanup from an uncertain write. */
+class RepairScratchCleanupError extends Error {
+  /** Keep the filesystem diagnostic available to callers. */
+  constructor(cause: unknown) {
+    super(`Could not remove release repair scratch: ${String(cause)}`, { cause });
+  }
+}
+
+/** Foreground npm, git/tar, gunzip and gh finish using their scratch before returning. */
+function withRepairScratch<T>(directory: string, run: () => T): T {
+  return withCleanup(run, () => {
+    try { rmSync(directory, { recursive: true, force: true }); }
+    catch (error) { throw new RepairScratchCleanupError(error); }
+  });
 }
 
 /** Verify signed workflow ancestry and exact package bytes at the release commit before permitting repair. */
@@ -180,23 +197,21 @@ export function makeRepairClient(exec: RepairExecutor = defaultExec): RepairClie
       const metadata = JSON.parse(exec("npm", ["view", `${name}@${version}`, "--json", "--prefer-online", "--registry=https://registry.npmjs.org/"], {})) as { name: string; version: string; gitHead: string; dist?: { integrity?: string } };
       if (metadata.name !== name || metadata.version !== version) throw new Error("registry coordinate mismatch");
       const scratch = mkdtempSync(join(tmpdir(), "pm-ops-provenance-"));
-      try {
+      const evidence = withRepairScratch(scratch, () => {
         writeFileSync(join(scratch, "package.json"), JSON.stringify({ name: "release-evidence", version: "1.0.0", private: true }));
         exec("npm", ["install", `${name}@${version}`, "--ignore-scripts", "--no-audit", "--no-fund", "--legacy-peer-deps", "--registry=https://registry.npmjs.org/"], { cwd: scratch });
         const output = exec("npm", ["audit", "signatures", "--json", "--include-attestations", "--registry=https://registry.npmjs.org/"], { cwd: scratch });
-        const evidence = evidenceFromAudit(name, version, metadata.gitHead, output, metadata.dist?.integrity ?? "");
-        integrities.set(`${name}@${version}`, metadata.dist!.integrity!);
-        return evidence;
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
+        return evidenceFromAudit(name, version, metadata.gitHead, output, metadata.dist?.integrity ?? "");
+      });
+      integrities.set(`${name}@${version}`, metadata.dist!.integrity!);
+      return evidence;
     },
     /** Download the signed artifact again and compare canonical packed files against the tag tree, with scripts disabled. */
     verifyTarball(root, commit, evidence) {
       const integrity = integrities.get(`${evidence.name}@${evidence.version}`);
       if (!integrity) throw new Error("tarball comparison requires verified npm evidence from this client");
       const scratch = mkdtempSync(join(tmpdir(), "pm-ops-tree-"));
-      try {
+      withRepairScratch(scratch, () => {
         const source = join(scratch, "source"); mkdirSync(source);
         const archive = join(scratch, "source.tar");
         exec("git", ["archive", "--format=tar", `--output=${archive}`, commit], { cwd: root });
@@ -206,7 +221,7 @@ export function makeRepairClient(exec: RepairExecutor = defaultExec): RepairClie
         if (actual.integrity !== integrity || actual.manifest !== expected.manifest) {
           throw new Error("published tarball does not match the release tag tree; inspect package files before repair");
         }
-      } finally { rmSync(scratch, { recursive: true, force: true }); }
+      });
     },
     /** Inspect only the requested remote ref and its annotated-tag peel. */
     remoteTag(root, tag) {
@@ -227,13 +242,11 @@ export function makeRepairClient(exec: RepairExecutor = defaultExec): RepairClie
     /** Create a release from verified notes without changing the latest designation. */
     createRelease(slug, tag, notes) {
       const scratch = mkdtempSync(join(tmpdir(), "pm-ops-release-notes-"));
-      try {
+      withRepairScratch(scratch, () => {
         const notesFile = join(scratch, "notes.md");
         writeFileSync(notesFile, notes);
         exec("gh", ["release", "create", tag, "--repo", slug, "--verify-tag", "--latest=false", "--title", `${slug.split("/")[1]} ${tag}`, "--notes-file", notesFile], {});
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
+      });
     },
   };
 }
@@ -347,6 +360,7 @@ export function repairReleaseCompleteness(root: string, fetcher: CompletenessFet
         let created = true;
         try { client.createRelease(slug, plan.tag, plan.notes); }
         catch (error) {
+          if (error instanceof RepairScratchCleanupError) throw error;
           created = false;
           if (!fetcher.githubReleaseForTag(slug, plan.tag)) throw error;
         }
