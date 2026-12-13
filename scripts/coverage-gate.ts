@@ -123,9 +123,15 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
     rmSync(canonicalLcovPath, { force: true });
   }
 
+  /** Keep a report invalidation failure secondary to the gate's original error. */
+  function invalidateFailedReport(): void {
+    try { invalidateReport(); }
+    catch (error) { console.error(`coverage-gate: could not invalidate the failed report: ${String(error)}`); }
+  }
+
   /** Invalidate shared evidence before every terminating failure, including preflight. */
   function exit(code: number): never {
-    invalidateReport();
+    invalidateFailedReport();
     return exitBoundary(code);
   }
 
@@ -347,21 +353,30 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
   const runDirectory = mkdtempSync(join(coverageDirectory, "run-"));
   /** Fresh report path used for this invocation's completeness decision. */
   const lcovPath = join(runDirectory, "lcov.info");
-  /** Only a validated successful publication may survive this invocation's cleanup. */
-  let reportPublished = false;
-
-  /** Remove only this invocation's artifacts, preserving every peer run. */
-  function cleanupRun(): void {
-    rmSync(runDirectory, { recursive: true, force: true });
+  /** Rewalk only this run's tree if an inherited V8 counter arrives during removal. */
+  function cleanupRun(): boolean {
+    // c8 waits for its foreground child. A detached test descendant can still
+    // flush counters. Node 22's synchronous retry repeats the final rmdir
+    // without discovering new entries, so retry the entire recursive operation.
+    const transient = new Set(["EBUSY", "EMFILE", "ENFILE", "ENOTEMPTY", "EPERM"]);
+    const timer = new Int32Array(new SharedArrayBuffer(4));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(runDirectory, { recursive: true, force: true });
+        return true;
+      } catch (error) {
+        if (attempt === 3 || !transient.has((error as NodeJS.ErrnoException).code ?? "")) {
+          console.error(`coverage-gate: could not remove this run's scratch directory: ${String(error)}`);
+          break;
+        }
+        Atomics.wait(timer, 0, 0, 100 * (attempt + 1));
+      }
+    }
+    return false;
   }
 
-  /** Clean before an exit boundary that may terminate without running finally. */
-  function failRun(code: number): never {
-    cleanupRun();
-    return exit(code);
-  }
-
-  try {
+  /** Measure and publish a complete report, retaining the original failure status. */
+  function measure(): number {
     const result = spawn(
       process.platform === "win32" ? "npx.cmd" : "npx",
       [
@@ -412,7 +427,7 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
       console.error(
         `coverage-gate: failed to start the test runner: ${result.error.message}`,
       );
-      failRun(1);
+      return 1;
     }
 
     // Surface a runner failure before touching the report at all. A failing suite,
@@ -421,7 +436,7 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
     // coverage-configuration problem the author does not have — burying the test
     // failure they need to act on.
     if (result.status !== 0) {
-      failRun(result.status ?? 1);
+      return result.status ?? 1;
     }
 
     /**
@@ -449,7 +464,7 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
           relative(repoRoot, lcovPath)
         }.`,
       );
-      failRun(1);
+      return 1;
     }
 
     const missing = required.filter((file) => !reported.has(file));
@@ -467,33 +482,34 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
           "",
         ].join("\n"),
       );
-      failRun(1);
+      return 1;
     }
 
     // Publish a complete successful report atomically. Concurrent successes may
     // replace this convenience report, but every gate judges its own run first.
     // A locked destination must still use the gate diagnostic and exit boundary;
-    // finally invalidates the convenience report when publication did not finish.
+    // A failed measurement invalidates the convenience report.
     try {
       publishReport(lcovPath, canonicalLcovPath);
     } catch (error) {
       console.error(
         `coverage-gate: failed to publish the coverage report: ${String(error)}`,
       );
-      failRun(1);
+      return 1;
     }
-    reportPublished = true;
-
-    console.log(
-      `\ncoverage-gate: ${required.length} source file(s) reported, thresholds met.`,
-    );
-  } finally {
-    // Unexpected exceptions must also fail closed for the assurance consumer.
-    // A failed concurrent run invalidates the convenience report until another
-    // successful completion publishes one; peer counters remain untouched.
-    if (!reportPublished) invalidateReport();
-    cleanupRun();
+    return 0;
   }
+
+  let status: number;
+  try { status = measure(); }
+  catch (error) {
+    cleanupRun();
+    invalidateFailedReport();
+    throw error;
+  }
+  const removed = cleanupRun();
+  if (status !== 0 || !removed) return exit(status || 1);
+  console.log(`\ncoverage-gate: ${required.length} source file(s) reported, thresholds met.`);
 }
 
 if (

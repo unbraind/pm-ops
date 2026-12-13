@@ -6,13 +6,39 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#469","github_author:unbraind"
 created_at: "2026-12-13T14:15:22Z"
-updated_at: "2026-12-13T14:18:41.728Z"
+updated_at: "2026-12-13T16:02:42.384Z"
 author: pm-github
-files[4]{path,scope}:
+comments[9]{created_at,author,text}:
+  "2026-12-13T15:21:01.494Z",codex-agent,"Reviewing the four subprocess-owned scratch boundaries for writer lifetime, cleanup ordering, error precedence and invocation ownership before changing behavior. Each retry will require a real late-write regression."
+  "2026-12-13T15:22:55.773Z",codex-agent,"Red reproduction on Node 22.23.4: a launcher exited after starting an unreferenced child. The child created a real file after recursive removal deleted the seed and before the final rmdir. Native rmSync reported ENOTEMPTY with zero retries and again with maxRetries 3 and retryDelay 100, because Node 22 retries the final rmdir without rewalking. The first Node 22 job on #467 independently recorded the test-harness ENOTEMPTY. Coverage must retry the full walk for a descendant that inherits NODE_V8_COVERAGE. The diagnostic SDK uses awaited in-process file writes, npm runs the locked registry installs with scripts disabled, and gh extracts and closes files in-process."
+  "2026-12-13T15:29:21.232Z",codex-agent,"Behavioral revert proofs on Node 22.23.4: each of ten independent mutations failed its focused test. Disabling the whole-tree retry failed on a real c8 counter written by a detached Node descendant. Replacing the runner status or exposing report invalidation failure lost exit 23. Removing the coverage parent deleted the peer sentinel. Throwing diagnostic cleanup unconditionally lost time_budget, while swallowing cleanup after verified output left a dirty success. Unconditionally throwing npm cleanup masked exit 27, while stopping at prefix removal skipped the cache. Unconditionally throwing snapshot cleanup masked the gh diagnostic and status 29, while swallowing cleanup after a successful download admitted dirty evidence. Each fixed function was restored after its mutation."
+  "2026-12-13T15:29:25.218Z",codex-agent,"Review of neighboring components produced follow-up #472 for release verification, duplication, publication repair, Bun smoke import and the separate CI release-gate wrapper. This item covers only the four issue paths, their tests, docs and built outputs."
+  "2026-12-13T15:34:46.353Z",codex-agent,"Final implementation passed all eleven independent revert controls in a disposable copy. The additional control removed the 100, 200 and 300 ms backoff and failed the delay assertion. After lint required cleanup errors to be raised outside finally, the status-preservation and strict-success controls were repeated against those final functions."
+  "2026-12-13T15:43:31.821Z",codex-agent,"The pinned PM linked command passed 584 tests with zero failures or skips. The six documentation-reference test files passed 184 of 184. Build, test typecheck, typecheck and lint passed. Both packed consumers verified three diagnostic rows each in JSON and TOON. Diagnostic plan, witness and reverification acceptance passed on a synthetic non-Git tracker, and packed continuation acceptance passed in both npm and Bun. Strict PM health passed with isolated user configuration."
+  "2026-12-13T15:47:47.570Z",codex-agent,"The 20-file source-reference selection passed 1,743 of 1,743 tests. The six-file documentation-reference selection passed 184 of 184, for 1,927 targeted tests with zero failures, cancellations or skips. The four linked files were also rerun through PM and passed 584 of 584. The unchanged coverage and full release gates are assigned to CI."
+  "2026-12-13T16:01:28.129Z",codex-agent,"Exact-head CI at 6f893200 passed Node 22, both Windows consumers, both release-lock jobs and CodeQL. The Node 26 Quick release gate ran 3,777 tests with 3,775 passes, two skips and zero failures, then failed the unchanged coverage threshold because V8 reported an uncovered branch at the end of cleanupRun. Diagnosing with the coverage-gate unit tests and an isolated V8 report."
+  "2026-12-13T16:02:38.694Z",codex-agent,"Node 26 targeted reproduction ran all 15 coverage-gate unit tests and measured 99 of 100 branches in the script. Returning after the loop on permanent failure removes the unreachable implicit exit V8 counted. The same targeted test command passed 15 of 15 and the isolated report measured 100 of 100 branches after this change. The direct 15-test run, typecheck, test typecheck and lint also passed. Retry timing and cleanup status assertions passed with the existing thresholds."
+files[14]{path,scope}:
   diagnostic-plans.ts,project
+  dist/diagnostic-plans.d.ts.map,project
+  dist/diagnostic-plans.js,project
+  dist/diagnostic-plans.js.map,project
+  dist/scripts/release-runtime.d.ts.map,project
+  dist/scripts/release-runtime.js,project
+  dist/scripts/release-runtime.js.map,project
   scripts/coverage-gate.ts,project
   scripts/release-continuation.ts,project
   scripts/release-runtime.ts,project
+  test/coverage-gate.test.ts,project
+  test/diagnostic-plans.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-runtime.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/coverage-gate.test.ts test/diagnostic-plans.test.ts test/release-runtime.test.ts test/release-continuation-adapter.test.ts,project,codex-agent,"2026-12-13T15:29:36.856Z",local_mutation,fix/runtime-scratch-cleanup-1213
+docs[3]{path,scope}:
+  docs/diagnostic-plans.md,project
+  docs/reusable-release.md,project
+  README.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T14:15:22Z"

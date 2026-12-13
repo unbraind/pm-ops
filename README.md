@@ -501,6 +501,11 @@ remain 100% statements, branches, functions and lines for every measured file.
 Every invocation uses its own `coverage/run-*` report and counter directory,
 so concurrent or nested gates preserve one another's data. After validation,
 it atomically publishes `coverage/lcov.info` and removes its temporary directory.
+The gate waits for c8, then retries the entire scratch removal up to three
+times with a 100 ms linear backoff on transient filesystem errors. This covers
+a detached test descendant flushing additional V8 counters during removal.
+A cleanup failure fails an otherwise successful gate and retains a failed
+runner's exit status.
 Starting or failing a run invalidates that shared report, so assurance consumers
 cannot treat an earlier pass as current after a failed test. Concurrent runs
 judge their own fresh reports and preserve peer counters; a failed completion
@@ -904,8 +909,10 @@ command identities and a typed remedy. Probe failures may continue within budget
 Receipts return only fixed command identities, counts, codes and remedies. Tracker
 text, identifiers, paths, URLs from failures, credentials, child stderr and raw errors
 are never included. A SHA-256 directory binding identifies scope without printing its
-path; it is an identity binding, not an encryption or authentication mechanism. Settings and optional schemas hydrate only in a parent-owned disposable copy,
-which is removed even when a worker times out. Source item files are read directly
+path; it is an identity binding, not an encryption or authentication mechanism. Settings and optional schemas hydrate only in a parent-owned disposable copy.
+The parent reaps the worker before attempting removal, including after a timeout.
+Cleanup failure is reported on stderr and preserves an existing failure receipt.
+Source item files are read directly
 without SDK cache writes. Malformed settings and schema warnings fail closed. Links and ambiguous item identities
 are refused. Each probe observes the tracker when it runs; these diagnostics do not
 assert a transactionally consistent snapshot across concurrent writers. History checks

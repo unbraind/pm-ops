@@ -89,31 +89,46 @@ function canonical(value) {
     return value;
 }
 /** Launch a bounded isolated worker; project only a validated numeric count. */
-function probe(command, root, time) {
+function runWorker(command, root, scratch, time) {
     const module = new URL(`./diagnostic-probes${extname(fileURLToPath(import.meta.url))}`, import.meta.url).href;
-    const scratch = mkdtempSync(join(tmpdir(), "pm-diagnostic-"));
+    const script = `import { runDiagnosticProbe } from ${JSON.stringify(module)};`
+        + ' try { const checked = await runDiagnosticProbe(process.argv[1], process.argv[2], process.argv[3]); process.stdout.write(JSON.stringify({checked})); } catch { process.exitCode = 1; }';
+    const result = spawnSync(process.execPath, ["--max-old-space-size=128", "--input-type=module", "--eval", script, command, root, scratch], {
+        cwd: root, timeout: time, killSignal: "SIGKILL", maxBuffer: 4096, encoding: "utf8", shell: false,
+        env: { PATH: "", SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP },
+    });
+    if (result.error || result.status !== 0)
+        return { code: result.error?.code === "ETIMEDOUT" ? "time_budget" : "probe_failed", checked: 0 };
     try {
-        const script = `import { runDiagnosticProbe } from ${JSON.stringify(module)};`
-            + ' try { const checked = await runDiagnosticProbe(process.argv[1], process.argv[2], process.argv[3]); process.stdout.write(JSON.stringify({checked})); } catch { process.exitCode = 1; }';
-        const result = spawnSync(process.execPath, ["--max-old-space-size=128", "--input-type=module", "--eval", script, command, root, scratch], {
-            cwd: root, timeout: time, killSignal: "SIGKILL", maxBuffer: 4096, encoding: "utf8", shell: false,
-            env: { PATH: "", SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP },
-        });
-        if (result.error || result.status !== 0)
-            return { code: result.error?.code === "ETIMEDOUT" ? "time_budget" : "probe_failed", checked: 0 };
-        try {
-            const value = JSON.parse(result.stdout);
-            if (typeof value !== "object" || value === null || !("checked" in value) || !Number.isSafeInteger(value.checked) || Number(value.checked) < 0)
-                throw new Error();
-            return { code: "verified", checked: Number(value.checked) };
-        }
-        catch {
-            return { code: "probe_failed", checked: 0 };
-        }
+        const value = JSON.parse(result.stdout);
+        if (typeof value !== "object" || value === null || !("checked" in value) || !Number.isSafeInteger(value.checked) || Number(value.checked) < 0)
+            throw new Error();
+        return { code: "verified", checked: Number(value.checked) };
+    }
+    catch {
+        return { code: "probe_failed", checked: 0 };
+    }
+}
+/** Own the worker's scratch directory and refuse a verified receipt when it could not be removed. */
+function probe(command, root, time) {
+    const scratch = mkdtempSync(join(tmpdir(), "pm-diagnostic-"));
+    let result;
+    let removed = true;
+    try {
+        result = runWorker(command, root, scratch, time);
     }
     finally {
-        rmSync(scratch, { recursive: true, force: true });
+        // The catalog's filesystem writes run inside the worker. Synchronous
+        // capture has reaped it even when the deadline or capture limit killed it.
+        try {
+            rmSync(scratch, { recursive: true, force: true });
+        }
+        catch {
+            removed = false;
+            console.error("ops diagnose: could not remove diagnostic scratch.");
+        }
     }
+    return !removed && result.code === "verified" ? { code: "probe_failed", checked: 0 } : result;
 }
 /** Execute exactly the selected reviewed plan, stopping all further dispatch after any budget exhaustion. */
 export async function executeDiagnosticPlan(pmRoot, input, selected, start = performance.now()) {
