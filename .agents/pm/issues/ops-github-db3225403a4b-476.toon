@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-476
 title: Report permanent cleanup failure after staging release file receipts
 description: "GH issue #476: https://github.com/unbraind/pm-ops/issues/476 · author @unbraind · created 2026-12-13T19:32:30Z · updated 2026-12-13T19:32:30Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#476","github_author:unbraind"
 created_at: "2026-12-13T19:32:30Z"
-updated_at: "2026-12-13T21:40:37.209Z"
+updated_at: "2026-12-13T21:57:23.291Z"
+closed_at: "2026-12-13T21:57:23.280Z"
+completed_at: "2026-12-13T21:57:23.280Z"
 author: pm-github
+repro_steps: "Call writeFileWithReceipts with a disposable destination and a successful receipt callback, and inject EACCES when removing the invocation staging directory; it logged a warning, returned success and left the staging tree behind."
+resolution: Implemented and merged in #479 (aa68ab0).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #479 as aa68ab0; checks successful at head 8f17c81: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[7]{created_at,author,text}:
   "2026-12-13T19:52:54.220Z",codex-agent,The existing receipt-staging regression in test/changelog-sections.test.ts explicitly expects a successful write after injected cleanup failure. Carry that committed-output and receipt-integrity contract into the follow-up while reporting the cleanup failure separately from the write outcome.
   "2026-12-13T21:18:54.571Z",codex-agent,Start with an EACCES injection against the real receipt staging tree. Trace the changelog and manifest callers and verify nested receipt rollback before changing cleanup.
@@ -25,6 +31,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 --test-name-pattern='a staging cleanup error|#476' test/changelog-sections.test.ts,project,codex-agent,"2026-12-13T21:23:45.442Z",local_mutation,fix/receipt-cleanup-report-1213
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #479 \"Report permanent release receipt cleanup failures\" (merged as aa68ab0). Checks successful at the PR head 8f17c81: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-13T19:32:30Z"
