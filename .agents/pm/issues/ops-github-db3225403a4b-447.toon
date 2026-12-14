@@ -1,13 +1,16 @@
 id: ops-github-db3225403a4b-447
 title: Refuse compound changelog-check hooks at the Daily Release publication boundary
-description: "GH issue #447: https://github.com/unbraind/pm-ops/issues/447 · author @unbraind · created 2026-12-12T21:05:57Z · updated 2026-12-12T21:16:02Z"
+description: "GH issue #447: https://github.com/unbraind/pm-ops/issues/447 · author @unbraind · state reason completed · created 2026-12-12T21:05:57Z · updated 2026-12-13T00:38:36Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#447","github_author:unbraind"
 created_at: "2026-12-12T21:05:57Z"
-updated_at: "2026-12-13T00:16:56.590Z"
+updated_at: "2026-12-14T11:44:47.062Z"
+closed_at: "2026-12-13T00:38:36Z"
+completed_at: "2026-12-13T00:38:36Z"
 author: pm-github
+release: v2026.12.13
 comments[5]{created_at,author,text}:
   "2026-12-12T23:51:39.150Z",codex-agent,"Reproduced on main at 2e7e860 with an isolated real tracker and pinned pm-changelog. Preparation accepted both scripts. npm appended --check-pending to true, which exited 0 while the generator reported pending_only for stale notes. With fresh notes and a trailing file test, npm appended the flag to test and exited 2 with an unexpected operator. The fix will reuse the planner argv visitor and validate the selected check before preparation edits."
   "2026-12-12T23:58:46.984Z",codex-agent,"Behavioral revert in a disposable copy restored only the original command visitor. The refusal selection failed 25 of 28 cases, including both reported compound hooks, delegated compounds, pipelines and subshells. The three pre-existing refusals remained green. Removing the workflow guard failed its wiring test. Restoring either guide from main independently failed the documentation test. The fixed tree passed all 41 linked tests via the pinned CLI."
@@ -24,14 +27,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/reusable-release.md,project
   README.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T00:38:36Z; closing PR https://github.com/unbraind/pm-ops/pull/451 (\"Refuse compound changelog checks during Daily Release preparation\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T00:38:36Z; closing PR https://github.com/unbraind/pm-ops/pull/451 (\"Refuse compound changelog checks during Daily Release preparation\")"
+github_closed_at: "2026-12-13T00:38:36Z"
 github_created_at: "2026-12-12T21:05:57Z"
 github_link_only: false
 github_number: 447
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-12T21:16:02Z"
+github_release: v2026.12.13
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T00:38:36Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/447"
-body: "Follow-up to #444 / #446 (review thread on #446).\n\n#446 runs `npm run \"$CHANGELOG_CHECK_SCRIPT\" -- --check-pending` during preparation. npm appends forwarded arguments to the end of the script string. For a compound hook such as `pm-changelog ... --check && true`, the flag reaches `true`, the generator still runs the lenient `--check`, and stale notes pass as `pending_only`. That was also true before #446, so it isn't a regression, but the publication boundary should fail closed.\n\n**Proposal:** at preparation, refuse a check hook whose effective command is not a single pm-changelog invocation, either direct or `npm run <script> -- ...` delegation. Refuse compound lists (`&&`, `||`, `;`, pipes) and trailing commands with a clear message, and reuse the planner's existing hook parsing (`release-changelog-options.ts`).\n\n**Fleet impact (checked 2026-12-12):** no fleet caller uses a compound `changelog:check`. The forms in use are:\n- `npm run changelog:full -- --check`\n- direct `pm-changelog ... --check`\n- `node scripts/{changelog,pm-changelog}.ts ...` wrappers that forward argv to pm-changelog (pm-review, pm-slack, pm-gantt-chart)\n- pm-presets' `changelog:check:release`, which already passes `--check-pending`\n\nA duplicate `--check-pending` is accepted (verified on pm-presets). Every pm-changelog release since 2026.11.27 supports the flag."
+body: "Follow-up to #444 / #446 (review thread on #446).\n\n#446 runs `npm run \"$CHANGELOG_CHECK_SCRIPT\" -- --check-pending` during preparation. npm appends forwarded arguments to the end of the script string. For a compound hook such as `pm-changelog ... --check && true`, the flag reaches `true`, the generator still runs the lenient `--check`, and stale notes pass as `pending_only`. That was also true before #446, so it isn't a regression, but the publication boundary should fail closed.\n\n**Proposal:** at preparation, refuse a check hook whose effective command is not a single pm-changelog invocation, either direct or `npm run <script> -- ...` delegation. Refuse compound lists (`&&`, `||`, `;`, pipes) and trailing commands with a clear message, and reuse the planner's existing hook parsing (`release-changelog-options.ts`).\n\n**Fleet impact (checked 2026-12-12):** no fleet caller uses a compound `changelog:check`. The forms in use are:\n- `npm run changelog:full -- --check`\n- direct `pm-changelog ... --check`\n- `node scripts/{changelog,pm-changelog}.ts ...` wrappers that forward argv to pm-changelog (pm-review, pm-slack, pm-gantt-chart)\n- pm-presets' `changelog:check:release`, which already passes `--check-pending`\n\nA duplicate `--check-pending` is accepted (verified on pm-presets). Every pm-changelog release since 2026.11.27 supports the flag.\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-12T21:16:02Z)\n>\n> CodeRabbit on #446 adds the other direction. A compound hook that ends in a file test (`pm-changelog ... --check && test -f CHANGELOG.md`) now fails preparation, because `test` receives `--check-pending`. The README documents `&&` in release hooks. Scope for this issue: make the check hook a single pm-changelog invocation by contract, refuse anything else at preparation with an explicit message, and update README/docs/reusable-release.md to say so."

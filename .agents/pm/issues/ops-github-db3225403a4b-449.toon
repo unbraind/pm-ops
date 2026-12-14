@@ -1,0 +1,25 @@
+id: ops-github-db3225403a4b-449
+title: Require strict checkout changelog checks in six remaining PM packages
+description: "GH issue #449: https://github.com/unbraind/pm-ops/issues/449 · author @unbraind · state reason not_planned · created 2026-12-12T22:34:09Z · updated 2026-12-13T00:53:21Z"
+type: Issue
+status: canceled
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#449","github_author:unbraind"
+created_at: "2026-12-12T22:34:09Z"
+updated_at: "2026-12-14T11:44:47.471Z"
+closed_at: "2026-12-13T00:53:21Z"
+completed_at: "2026-12-13T00:53:21Z"
+author: pm-github
+release: v2026.12.13
+close_reason: "Closed on GitHub as not_planned on 2026-12-13T00:53:21Z"
+github_close_reason: "Closed on GitHub as not_planned on 2026-12-13T00:53:21Z"
+github_closed_at: "2026-12-13T00:53:21Z"
+github_created_at: "2026-12-12T22:34:09Z"
+github_link_only: false
+github_number: 449
+github_release: v2026.12.13
+github_state: closed
+github_state_reason: not_planned
+github_updated_at: "2026-12-13T00:53:21Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/449"
+body: "Follow-up to #445 and unbraind/pm-changelog#468. The pm-changelog issue covers its own checkout lifecycle. The published renderer already supports the strict check.\n\nCurrent default-branch manifests in pm-brand, pm-csv, pm-linear, pm-vcs, and pm-rl delegate `prepublishOnly` to `release:check`, which reaches an ordinary `changelog:check` with `--check`. The current pm-context lifecycle reaches `release:check` without a changelog freshness check. PM Ops and PM Presets already wire a strict checkout check.\n\nFor each remaining package, require a read-only strict changelog check at the end of the checkout publication lifecycle. Keep the existing issue-sync check command intact. With a real tracker and an untagged version, demonstrate that the lifecycle refuses a stale prepared release body and accepts refreshed notes while preserving the changelog bytes in both cases. Treat Daily Release workflow upgrades separately.\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-13T00:53:21Z)\n>\n> Closing as not planned. The Daily Release workflow packs the package with `npm pack --ignore-scripts` (daily-release.yml, publish job) and publishes that tarball through trusted publishing. A package's own `prepublishOnly` therefore never runs on the release path. npm tokens are disabled fleet-wide, so publishing from a checkout is not a real path either: the only exception is an owner-approved first publish of a new package, which has no prior release notes to go stale. The publication boundary that exists is covered by #446 (`--check-pending` at preparation) and #451 (single-invocation check hook, verified against all 34 fleet release callers). pm-changelog's own lifecycle check landed anyway in pm-changelog#470 and is harmless. Adding the same check to six more package lifecycles would not protect any publication that actually happens."

@@ -1,13 +1,16 @@
 id: ops-github-db3225403a4b-440
 title: "Release prepare pins --date-fallback in changelog:full/check and release:notes but leaves the prepend 'changelog' script on --date-from-version"
-description: "GH issue #440: https://github.com/unbraind/pm-ops/issues/440 · author @unbraind · created 2026-12-12T10:01:33Z · updated 2026-12-12T10:01:33Z"
+description: "GH issue #440: https://github.com/unbraind/pm-ops/issues/440 · author @unbraind · state reason completed · created 2026-12-12T10:01:33Z · updated 2026-12-12T23:23:24Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#440","github_author:unbraind"
 created_at: "2026-12-12T10:01:33Z"
-updated_at: "2026-12-12T22:57:29.329Z"
+updated_at: "2026-12-14T11:44:46.490Z"
+closed_at: "2026-12-12T23:23:24Z"
+completed_at: "2026-12-12T23:23:24Z"
 author: pm-github
+release: v2026.12.13
 comments[8]{created_at,author,text}:
   "2026-12-12T21:56:23.847Z",codex-agent,"Reproduced with the planner on copies of the pm-starter and pm-todos release manifests for version 2026.12.11. The prepend hook kept --date-from-version while the full, check and notes hooks used --date-fallback 2026-12-12. I will add the prepend entry point to date preparation and exercise its heading with npm and Bun."
   "2026-12-12T22:00:27.775Z",codex-agent,"Planner reuse keeps date edits in the release-hook argument graph. The prepend root receives the same pin and same-day restore. Empty-section handling keeps the configured roots: the check caller loses only its redundant --include-empty. The date verifier already inspects the prepend script's generator policy. No changes were needed to workflow hooks or output formats."
@@ -24,14 +27,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=2 --test-name-pattern=\"pins the prepend|prepend date preparation\" test/changelog-sections.test.ts",project,codex-agent,"2026-12-12T21:59:35.826Z",local_mutation,fix/prepend-changelog-pinned-date-1212
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-12T23:23:24Z; closing PR https://github.com/unbraind/pm-ops/pull/450 (\"Pin the prepend changelog heading during release preparation\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-12T23:23:24Z; closing PR https://github.com/unbraind/pm-ops/pull/450 (\"Pin the prepend changelog heading during release preparation\")"
+github_closed_at: "2026-12-12T23:23:24Z"
 github_created_at: "2026-12-12T10:01:33Z"
 github_link_only: false
 github_number: 440
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-12T10:01:33Z"
+github_release: v2026.12.13
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-12T23:23:24Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/440"
 body: "## Observed\npm-starter#271 and pm-todos#256 re-prepared a retired candidate whose version day differs from the release day (version 2026.12.11, released 2026-12-12). Following the documented rule in `release-changelog-date.ts`, preparation replaced `--date-from-version` with `--date-fallback 2026-12-12` in `changelog:full`, `changelog:check` and `release:notes`. The prepend `changelog` script kept `--date-from-version`. A maintainer who runs `npm run changelog` for the pending version therefore generates a `2026-12-11` heading that disagrees with the committed one. Sourcery flagged this on both PRs.\n\nThe release gate itself is unaffected: `changelog:check` uses the pinned day and passes.\n\n## Expected\nWhile the version is pending, every generator invocation that renders the pending release heading uses the same pinned day, including the prepend `changelog` script. Alternatively, the date verifier explains why that script is exempt. A test row should cover a manifest with all four scripts."

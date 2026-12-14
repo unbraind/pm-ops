@@ -1,15 +1,16 @@
 id: ops-github-db3225403a4b-476
 title: Report permanent cleanup failure after staging release file receipts
-description: "GH issue #476: https://github.com/unbraind/pm-ops/issues/476 · author @unbraind · created 2026-12-13T19:32:30Z · updated 2026-12-13T19:32:30Z"
+description: "GH issue #476: https://github.com/unbraind/pm-ops/issues/476 · author @unbraind · state reason completed · created 2026-12-13T19:32:30Z · updated 2026-12-13T21:55:39Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#476","github_author:unbraind"
 created_at: "2026-12-13T19:32:30Z"
-updated_at: "2026-12-13T21:57:23.291Z"
-closed_at: "2026-12-13T21:57:23.280Z"
-completed_at: "2026-12-13T21:57:23.280Z"
+updated_at: "2026-12-14T11:44:49.076Z"
+closed_at: "2026-12-13T21:55:39Z"
+completed_at: "2026-12-13T21:55:39Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "Call writeFileWithReceipts with a disposable destination and a successful receipt callback, and inject EACCES when removing the invocation staging directory; it logged a warning, returned success and left the staging tree behind."
 resolution: Implemented and merged in #479 (aa68ab0).
 expected_result: The change described by this item is on main.
@@ -31,15 +32,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 --test-name-pattern='a staging cleanup error|#476' test/changelog-sections.test.ts,project,codex-agent,"2026-12-13T21:23:45.442Z",local_mutation,fix/receipt-cleanup-report-1213
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-close_reason: "Delivered by #479 \"Report permanent release receipt cleanup failures\" (merged as aa68ab0). Checks successful at the PR head 8f17c81: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T21:55:39Z; closing PR https://github.com/unbraind/pm-ops/pull/479 (\"Report permanent release receipt cleanup failures\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T21:55:39Z; closing PR https://github.com/unbraind/pm-ops/pull/479 (\"Report permanent release receipt cleanup failures\")"
+github_closed_at: "2026-12-13T21:55:39Z"
 github_created_at: "2026-12-13T19:32:30Z"
 github_link_only: false
 github_number: 476
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-13T19:32:30Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T21:55:39Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/476"
 body: "Related to #472. The release file receipt staging component has its own cleanup contract in `scripts/release-file-receipts.ts`.\n\nReproduced with a disposable destination and a successful receipt callback. Injecting EACCES for removal of the invocation's staging directory logs a warning, then `writeFileWithReceipts` returns success and leaves the staging tree behind. The callback and output write have already completed.\n\nReport a permanent removal failure after successful output and receipt writes. Preserve the existing receipt and rollback diagnostics when the operation also fails. Keep any original intentionally retained for recovery, and cover the committed-output state on retry without touching sibling scratch or rewriting receipts unnecessarily."

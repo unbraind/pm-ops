@@ -1,13 +1,16 @@
 id: ops-github-db3225403a4b-439
 title: Release planner refuses PM Changelog's boolean --check-links (and any boolean switch missing from RENDERER_SWITCHES) in custom renderer hooks
-description: "GH issue #439: https://github.com/unbraind/pm-ops/issues/439 · author @unbraind · created 2026-12-12T09:56:31Z · updated 2026-12-12T10:31:47Z"
+description: "GH issue #439: https://github.com/unbraind/pm-ops/issues/439 · author @unbraind · state reason completed · created 2026-12-12T09:56:31Z · updated 2026-12-12T19:56:18Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#439","github_author:unbraind"
 created_at: "2026-12-12T09:56:31Z"
-updated_at: "2026-12-12T19:36:16.411Z"
+updated_at: "2026-12-14T11:44:46.299Z"
+closed_at: "2026-12-12T19:56:18Z"
+completed_at: "2026-12-12T19:56:18Z"
 author: pm-github
+release: v2026.12.13
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   ops-renderer-check-links,related,"2026-12-12T18:57:49.542Z",codex-agent,"cli:update:dep",detected
   ops-xxu9,related,"2026-12-12T19:14:28.515Z",codex-agent,"cli:update:dep",detected
@@ -29,14 +32,15 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/subprocess.test.ts,project,codex-agent,"2026-12-12T19:36:03.585Z",local_mutation,fix/renderer-boolean-switches-439
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-12T19:56:18Z; closing PR https://github.com/unbraind/pm-ops/pull/443 (\"Recognize PM Changelog switches in custom release hooks (#439)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-12T19:56:18Z; closing PR https://github.com/unbraind/pm-ops/pull/443 (\"Recognize PM Changelog switches in custom release hooks (#439)\")"
+github_closed_at: "2026-12-12T19:56:18Z"
 github_created_at: "2026-12-12T09:56:31Z"
 github_link_only: false
 github_number: 439
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-12T10:31:47Z"
+github_release: v2026.12.13
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-12T19:56:18Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/439"
 body: "## Failure\nPM Changelog's Daily Release failed preparation on 2026-12-12 with `release_hook_unsupported_construct`:\n\n```\nAmbiguous custom renderer operand for --dependency-updates in hook \"changelog:full\".\n```\n\nThe caller was on PM Ops 2026.12.09 (Dependabot pm-changelog#461). #413 (released in 2026.12.10) accepts `--dependency-updates`. As the #412 evidence comment found, though, `changelog:check` then refuses on `--check-links`. PM Changelog declares that flag as a boolean, and its real hook is:\n\n```\n\"changelog:full\": \"node scripts/project-changelog.ts --dependency-updates --include-empty\",\n\"changelog:check\": \"npm run changelog:full -- --check --check-links --include-empty\"\n```\n\n`RENDERER_SWITCHES` in `release-changelog-options.ts` is a hand-kept list. Each time PM Changelog's boolean switches outgrow it, a real caller's release stops. This is the second time (#412 was the first).\n\n## Expected\n- Both hooks above plan successfully. The real pm-changelog manifest is the acceptance fixture.\n- The unknown-flag and ambiguous-operand refusals stay in place for flags PM Changelog does not declare as booleans.\n- The switch set cannot silently drift from PM Changelog's declared boolean options again. Either derive it from the installed PM Changelog's CLI option metadata, or add a contract test that enumerates those options and fails when one is missing.\n\npm-changelog has temporarily pinned its release caller back to PM Ops 2026.11.27 to keep releasing. The pin moves forward once a PM Ops release carries this fix.\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-12T10:31:47Z)\n>\n> Confirmed against the published `pm-ops@2026.12.12` tarball (Node 24.24.0), using the unmodified Changelog caller manifest at `80ffb3e7c2e298c5879adb67282e5ec7d19b6164`. In a parser-only check of `includeEmptyCustomHook`, `changelog:full` returned unchanged; `changelog:check` still refused with `release_hook_unsupported_construct: Ambiguous custom renderer operand for --check-links in hook \"changelog:full\"`. No hooks ran and neither manifest was modified. That makes .12.12 a confirmed failing upgrade target for the rollback in unbraind/pm-changelog#465; a future candidate should check both scripts together while preserving refusal for genuinely ambiguous operands."
