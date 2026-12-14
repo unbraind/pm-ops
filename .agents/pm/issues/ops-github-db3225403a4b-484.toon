@@ -1,0 +1,23 @@
+id: ops-github-db3225403a4b-484
+title: Migrate vendored changelog-date probes to exact-version and UTC-safe controls
+description: "GH issue #484: https://github.com/unbraind/pm-ops/issues/484 · author @unbraind · created 2026-12-14T07:59:54Z · updated 2026-12-14T07:59:54Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#484","github_author:unbraind"
+created_at: "2026-12-14T07:59:54Z"
+updated_at: "2026-12-14T08:01:32.430Z"
+author: pm-github
+comments[1]{created_at,author,text}:
+  "2026-12-14T08:01:32.430Z",codex-agent,Verified the vendored control checks and fixed probe selection by reading the package scripts. This item tracks adoption of the corrected shared verifier after #429. The #429 change is scoped to the shared pm-ops verifier and its shipped subpath.
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-14T07:59:54Z"
+github_link_only: false
+github_number: 484
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-14T07:59:54Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/484"
+body: "Follow-up to #429 for the verifier copies owned by other packages.\n\nThe checked-out copies of `scripts/verify-release-changelog-date.ts` in pm-ado, pm-beads, pm-changelog, pm-context, pm-csv, pm-gantt-chart, pm-graph, pm-jira, pm-linear, pm-presets, pm-slack, pm-slack-standup, pm-todos, pm-ts-starter, pm-vcs, and pm-web choose a fixed probe version. The controls compare heading strings for a difference. pm-linear adds a version grammar that permits an extra numeric suffix. The other copies allow any changed heading. A generator can therefore satisfy a control by appending a suffix while leaving the date unchanged. Fixed-date probes also have no guard against a matching tag or clock day.\n\nAfter pm-ops ships the #429 fix, migrate the copies to the shared `pm-ops/release-changelog-date` entry point where possible. Keep package-specific generator resolution and release-script checks covered. Prove that a suffix-only change fails and a clock-based generator passes with daily tags and an injected UTC rollover. Confirm the repository launchers and the supported npm and Bun consumers use the corrected behavior."

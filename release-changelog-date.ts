@@ -400,14 +400,25 @@ export interface HeadingResult {
 }
 
 /**
- * Match pm-linear's vendored `controlShape` in `scripts/verify-release-changelog-date.ts`.
+ * Match a bare or dated control heading for exactly the requested version.
  *
- * @param probe - Exact probe version, before any duplicate-section suffix and date.
+ * @param probe - Exact probe version, including any same-day release suffix.
  * @returns The anchored grammar for headings a generator can emit for this probe.
  */
 function controlShape(probe: string): RegExp {
   const literal = probe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^## ${literal}(-\\d+)?( - \\d{4}-\\d{2}-\\d{2})?$`);
+  return new RegExp(`^## ${literal}(?: - \\d{4}-\\d{2}-\\d{2})?$`);
+}
+
+/**
+ * Derive the ISO day encoded in a release version, ignoring its same-day suffix.
+ *
+ * @param version - CalVer probe version.
+ * @returns The encoded day as `YYYY-MM-DD`.
+ */
+function versionDay(version: string): string {
+  return version.replace(/^(\d{4})\.(\d{1,2})\.(\d{1,2}).*$/, (_all, y: string, m: string, d: string) =>
+    `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`);
 }
 
 /**
@@ -429,8 +440,7 @@ export function auditHeadings(
   today: string,
   generate: (flagged: boolean) => HeadingResult,
 ): VerifierResult {
-  const expected = `## ${probe} - ${probe.replace(/^(\d{4})\.(\d{1,2})\.(\d{1,2}).*$/, (_all, y: string, m: string, d: string) =>
-    `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`)}`;
+  const expected = `## ${probe} - ${versionDay(probe)}`;
   const todayHeading = `## ${probe} - ${today}`;
   const failures: string[] = [];
   const notes: string[] = [];
@@ -442,15 +452,15 @@ export function auditHeadings(
 
   const control = generate(false);
   if (!control.ok) failures.push(`without ${DATE_FLAG}, ${control.text}, so the comparison proves nothing`);
-  else if (control.text === flagged.text) {
+  else if (!controlShape(probe).test(control.text)) {
+    failures.push(
+      `without ${DATE_FLAG} expected a heading for ${probe} in a recognised form`
+      + ` (\`## ${probe}\` or \`## ${probe} - <YYYY-MM-DD>\`), got '${control.text}'`,
+    );
+  } else if (control.text === flagged.text) {
     failures.push(
       `the heading is '${control.text}' with and without ${DATE_FLAG} - the flag is changing nothing, so`
       + " nothing here proves the date is version-derived",
-    );
-  } else if (!controlShape(probe).test(control.text)) {
-    failures.push(
-      `without ${DATE_FLAG} expected a heading for ${probe} in a recognised form`
-      + ` (\`## ${probe}\`, optionally a \`-<n>\` duplicate suffix, optionally \` - <YYYY-MM-DD>\`), got '${control.text}'`,
     );
   } else {
     // Both bare and dated controls can prove the flag changes the outcome.
@@ -581,20 +591,44 @@ function untaggedProbeDay(root: string, today: string): string {
 }
 
 /**
+ * Audit the base release and its same-day follow-up with the same clock day.
+ *
+ * @param root - Repository root to verify.
+ * @param base - Untagged base version selected for both probes.
+ * @param today - UTC clock day when the pair was selected.
+ * @param bin - Generator executable.
+ * @param common - Common generator arguments, including launcher arguments.
+ * @returns The pair's behavioural findings.
+ */
+function auditProbePair(root: string, base: string, today: string, bin: string, common: string[]): VerifierResult {
+  const followUp = `${base}-2`;
+  const result: VerifierResult = { failures: [], notes: [`ok - probing untagged releases ${base} and ${followUp}`] };
+  for (const probe of [base, followUp]) {
+    const args = [...common, "--release-version", probe];
+    const behavioural = auditHeadings(probe, today, (flagged) =>
+      generateHeading(bin, flagged ? [...args, DATE_FLAG] : args, root));
+    result.failures.push(...behavioural.failures);
+    result.notes.push(...behavioural.notes);
+  }
+  return result;
+}
+
+/**
  * Run both halves of the verifier against a real checkout.
  *
  * @param root - Repository root to verify.
- * @param today - Today's date as `YYYY-MM-DD`.
+ * @param today - Initial UTC day as `YYYY-MM-DD`.
+ * @param readToday - UTC clock read after running the initial pair.
  * @returns Failures and notes from both halves.
  */
-export function verify(root: string, today: string): VerifierResult {
+export function verify(
+  root: string,
+  today: string,
+  readToday: () => string = () => new Date().toISOString().slice(0, 10),
+): VerifierResult {
   const tracked = trackedReleaseFiles(root);
   const sources = tracked.map((file) => ({ file, text: readRegularText(resolve(root, file)) }));
   const result = auditInvocations(sources);
-
-  const base = untaggedProbeDay(root, today);
-  const followUp = `${base}-2`;
-  result.notes.push(`ok - probing untagged releases ${base} and ${followUp}`);
 
   const { bin, lead } = resolveGenerator(root);
   // The generator refuses a truncated workspace read rather than silently
@@ -608,16 +642,17 @@ export function verify(root: string, today: string): VerifierResult {
     "--pm-arg=--output-budget", "--pm-arg=unbounded",
     "--pm-arg=--output-limit", "--pm-arg=unbounded",
   ];
-  // Match the exact same-day follow-up shape from pm-beads and pm-csv's
-  // vendored `scripts/verify-release-changelog-date.ts` as well as the base version.
-  for (const probe of [base, followUp]) {
-    const args = [...common, "--release-version", probe];
-    const behavioural = auditHeadings(probe, today, (flagged) =>
-      generateHeading(bin, flagged ? [...args, DATE_FLAG] : args, root));
-    result.failures.push(...behavioural.failures);
-    result.notes.push(...behavioural.notes);
+  const base = untaggedProbeDay(root, today);
+  let behavioural = auditProbePair(root, base, today, bin, common);
+  const currentDay = readToday();
+  if (currentDay === versionDay(base)) {
+    // Both controls can now legitimately match the flagged date. Repeat the
+    // entire pair with a different version day before judging the generator.
+    result.notes.push(`ok - UTC reached probe day ${currentDay}; retrying both probes`);
+    behavioural = auditProbePair(root, untaggedProbeDay(root, currentDay), currentDay, bin, common);
   }
-
+  result.failures.push(...behavioural.failures);
+  result.notes.push(...behavioural.notes);
   return result;
 }
 
