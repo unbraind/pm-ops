@@ -291,6 +291,73 @@ test("real c8 discovers newly tested modules and rejects an unimported module by
   assert.deepStrictEqual(readdirSync(join(directory, "coverage")).sort(), ["tmp"]);
 });
 
+test("real c8 reports split process coverage within a constrained heap", () => {
+  const directory = fixture("bounded-c8-merge", {
+    sources: ["src"],
+    tests: ["test/left.test.ts", "test/right.test.ts"],
+    thresholds: { statements: 100, lines: 100, branches: 100, functions: 100 },
+  });
+  const testDirectory = join(directory, "test");
+  mkdirSync(testDirectory);
+  writeFileSync(join(directory, "src", "index.ts"),
+    "export const choose = (left: boolean): number => left ? 1 : 2;\n");
+
+  // Model the dependency counters that V8 emits before c8 applies the source
+  // filter. Linking one report keeps the disk footprint independent of fanout.
+  const ranges = Array.from({ length: 80_000 }, (_, offset) => ({
+    startOffset: offset, endOffset: offset + 1, count: offset % 2,
+  }));
+  writeFileSync(join(directory, "unmeasured.json"), JSON.stringify({
+    result: [{
+      scriptId: "1",
+      url: "node:coverage-fixture-unmeasured",
+      functions: [{
+        functionName: "unmeasured",
+        isBlockCoverage: true,
+        ranges: [{ startOffset: 0, endOffset: ranges.length, count: 1 }, ...ranges],
+      }],
+    }],
+  }));
+  writeFileSync(join(testDirectory, "left.test.ts"), [
+    'import assert from "node:assert/strict";',
+    'import { linkSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { choose } from "../src/index.ts";',
+    'assert.equal(choose(true), 1);',
+    'const counters = process.env.NODE_V8_COVERAGE;',
+    'assert.ok(counters);',
+    'const report = new URL("../unmeasured.json", import.meta.url);',
+    'for (let index = 0; index < 24; index++) {',
+    '  linkSync(report, join(counters, "noise-" + index + ".json"));',
+    '}',
+    "",
+  ].join("\n"));
+  writeFileSync(join(testDirectory, "right.test.ts"), [
+    'import assert from "node:assert/strict";',
+    'import { choose } from "../src/index.ts";',
+    'import { worker } from "../src/nested/worker.ts";',
+    'assert.equal(choose(false) + worker, 4);',
+    "",
+  ].join("\n"));
+
+  const c8 = resolve(import.meta.dirname, "../node_modules/c8/bin/c8.js");
+  const spawnGate = ((_command: string, args: readonly string[], options: { env: NodeJS.ProcessEnv }) => {
+    const env = { ...options.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ["--max-old-space-size=64", c8, ...args.slice(1)], {
+      cwd: directory, encoding: "utf8", timeout: 60_000, env,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, [result.stdout, result.stderr].join("\n"));
+    return result;
+  }) as typeof spawnSync;
+
+  runCoverageGate({ repoRoot: directory, spawn: spawnGate, exit });
+  const report = readFileSync(join(directory, "coverage", "lcov.info"), "utf8");
+  assert.match(report, /^SF:.*index\.ts$/m);
+  assert.match(report, /^SF:.*worker\.ts$/m);
+});
+
 test("coverage rewalks its own counters after a detached descendant flushes during removal", (context) => {
   const directory = fixture("late-counter", {
     sources: ["src"], tests: ["test/late.test.mjs"], ignore: [],

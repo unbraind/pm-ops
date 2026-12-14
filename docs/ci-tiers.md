@@ -47,6 +47,12 @@ Coverage and build outputs stay in the checkout for later steps. Each invocation
 logs one storage line with scratch bytes and inodes measured before cleanup and
 free runner capacity measured before the gate and after cleanup.
 
+Both package managers use the same coverage script. c8 reads and filters each
+process's V8 counters before adding them to the accumulated report. Large
+subprocess suites can emit counters for dependencies and Node internals that
+fall outside the measured source files. The gate checks all four 100% thresholds
+per file before publishing the LCOV report.
+
 The release-lock job uses the action's `release-lock` mode for its fresh root
 and private runtime lock installs. The runner measures the copied projects and
 npm cache together before reclaiming the step's directory, even if an install fails.
