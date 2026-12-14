@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-487
+title: Adopt opaque Node and Bun entry checks in vendored changelog-date verifiers
+description: "GH issue #487: https://github.com/unbraind/pm-ops/issues/487 · author @unbraind · created 2026-12-14T08:33:56Z · updated 2026-12-14T08:33:56Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#487","github_author:unbraind"
+created_at: "2026-12-14T08:33:56Z"
+updated_at: "2026-12-14T08:35:22.979Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-14T08:33:56Z"
+github_link_only: false
+github_number: 487
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-14T08:33:56Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/487"
+body: "Follow-up to #423 for the verifier copies owned by other packages.\n\nRead-only checks of the checked-in TypeScript verifiers confirmed that all 16 still accept a compliant direct call beside either `node \"$CHANGELOG_CLI\" --release-version-from-package` or `bun \"$(pick-cli)\" --until-release-tag`. The current shared verifier refuses those opaque entries with `release_hook_unsupported_construct`.\n\nThe copies are in pm-ado, pm-beads, pm-changelog, pm-context, pm-csv, pm-gantt-chart, pm-graph, pm-jira, pm-linear, pm-presets, pm-slack, pm-slack-standup, pm-todos, pm-ts-starter, pm-vcs, and pm-web. The pm-github shell verifier also uses a line-count rule limited to `--release-version-from-package`, so the other generator-only flags never reach its static check. The #423 fleet comparison found no newly refused hooks in the checked-in manifests and workflows.\n\nAfter the #423 fix ships, migrate the copies to `pm-ops/release-changelog-date` where possible. Add opaque-entry refusal and inherited-binding precision cases to each consumer's checks. Coordinate the shared migration with #484, which tracks the independent exact-version and UTC-safe probe behavior."

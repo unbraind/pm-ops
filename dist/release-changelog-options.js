@@ -25,9 +25,8 @@ const GENERATOR_TARGET = /^pm-changelog@[^/]+$|(?:^|\/)(?:pm-changelog(?:\.ts)?|
 export const VERSION_INPUTS = [PACKAGE_VERSION_FLAG, "--release-version", "--version"];
 /**
  * Options only the generator parses. A non-data command with an unrecognized
- * executable receiving one is treated as a possible generator launch: launchers
- * are limited to Node and Bun, and their entry-file rules are modelled
- * explicitly, so any other program carrying one fails closed.
+ * executable receiving one is treated as a possible generator launch. Node
+ * and Bun also need an entry the audit can resolve.
  */
 const GENERATOR_ONLY_FLAGS = [PACKAGE_VERSION_FLAG, "--since-previous-tag", "--until-release-tag"];
 /** The runtime launchers whose entry-file rules the audit models. */
@@ -222,14 +221,31 @@ function nodeHasLiteralEntryAfterSeparator(invocation) {
     const entry = invocation[separator + 1];
     return invocation[separator]?.value === "--" && entry !== undefined && !entry.unresolved && !entry.value.startsWith("-");
 }
-/** Identify only the new refusal, without changing any existing syntax or binding decision. */
+/** Find the unresolved script entry of a supported runtime carrying a generator-only flag. */
+function opaqueRuntimeLaunch(invocation, name, program) {
+    const args = invocation.slice(1);
+    let index = interpretedHookFileIndex(name, args);
+    if (name === "bun" && index !== undefined && args[index]?.value === "run") {
+        index = interpretedHookFileIndex(name, args, index + 1);
+    }
+    if (index === undefined)
+        return undefined;
+    const entry = args[index];
+    if (!entry?.unresolved)
+        return undefined;
+    const flag = carriedGeneratorOnlyFlag(args.slice(index + 1), false, false, false);
+    return flag === undefined ? undefined : { flag, program, entry };
+}
+/** Identify an unsupported potential generator launch. */
 function generatorOnlyLaunch(invocation, words) {
     const [program, ...args] = invocation;
     const name = basename(program.value);
     const auditedLauncher = AUDITED_LAUNCHERS.has(name);
-    if (program.unresolved || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args)
-        || (auditedLauncher && (name === "bun" || !nodeHasLiteralEntryAfterSeparator(invocation))))
+    if (program.unresolved || GENERATOR_TARGET.test(program.value) || isPackageAdmin(program, args))
         return undefined;
+    if (auditedLauncher && (name === "bun" || !nodeHasLiteralEntryAfterSeparator(invocation))) {
+        return opaqueRuntimeLaunch(invocation, name, program);
+    }
     const evaluator = isShellEvaluator(name) || name === "builtin" ? releaseEvaluatorLaunch(words) : undefined;
     if (evaluator) {
         const flag = carriedGeneratorOnlyFlag(evaluator.argv, false, false, false);
@@ -269,7 +285,33 @@ const MAX_SCRIPT_FORWARDS = 8;
 const RETIRE_UNPUBLISHED = "Refusing to publish. Manually dispatch the workflow with retire-unpublished set to retire the unpublished candidate.";
 const SCRIPT_FILE_ADVICE = ". Move the logic into a script file";
 const CHANGELOG_TRAVERSAL = "Path traversal in a redirection destination writes CHANGELOG.md" + SCRIPT_FILE_ADVICE;
-const NODE_OPTION_OPERANDS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"]);
+// These runtime switches take a separate operand before the entry. Inline
+// values travel in the same word and are skipped as switches.
+const NODE_OPTION_OPERANDS = new Set([
+    "-C", "-r", "--allow-fs-read", "--allow-fs-write", "--build-snapshot-config", "--conditions", "--cpu-prof-dir",
+    "--cpu-prof-interval", "--cpu-prof-name", "--debug-port", "--diagnostic-dir", "--disable-proto", "--disable-warning",
+    "--dns-result-order", "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-loader",
+    "--experimental-sea-config", "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name", "--heapsnapshot-near-heap-limit",
+    "--heapsnapshot-signal", "--icu-data-dir", "--import", "--input-type", "--inspect-port", "--inspect-publish-uid", "--loader",
+    "--localstorage-file", "--max-http-header-size", "--max-old-space-size-percentage", "--network-family-autoselection-attempt-timeout",
+    "--openssl-config", "--redirect-warnings", "--report-dir", "--report-directory", "--report-filename", "--report-signal",
+    "--require", "--secure-heap", "--secure-heap-min", "--snapshot-blob", "--experimental-test-isolation",
+    "--experimental-test-tag-filter", "--test-concurrency", "--test-coverage-branches", "--test-coverage-exclude",
+    "--test-coverage-functions", "--test-coverage-include", "--test-coverage-lines", "--test-global-setup", "--test-isolation",
+    "--test-name-pattern", "--test-random-seed", "--test-reporter", "--test-reporter-destination", "--test-rerun-failures",
+    "--test-shard", "--test-skip-pattern", "--test-timeout", "--title", "--tls-cipher-list", "--tls-keylog",
+    "--trace-event-categories", "--trace-event-file-pattern", "--trace-require-module", "--unhandled-rejections",
+    "--use-largepages", "--v8-pool-size", "--watch-kill-signal", "--watch-path",
+]);
+const BUN_OPTION_OPERANDS = new Set([
+    "-F", "-c", "-d", "-l", "-r", "--conditions", "--config", "--console-depth", "--cpu-prof-dir", "--cpu-prof-interval",
+    "--cpu-prof-name", "--cron-period", "--cron-title", "--cwd", "--define", "--disable-warning", "--dns-result-order",
+    "--drop", "--elide-lines", "--env-file", "--extension-order", "--feature", "--fetch-preconnect", "--filter",
+    "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name", "--import", "--install", "--jsx-factory", "--jsx-fragment",
+    "--jsx-import-source", "--jsx-runtime", "--loader", "--main-fields", "--max-http-header-size", "--port", "--preload",
+    "--redirect-warnings", "--require", "--shell", "--title", "--tsconfig-override", "--unhandled-rejections", "--user-agent",
+    "--watch-kill-signal",
+]);
 /** Whether a YYYY-MM-DD string names an existing day, including years 0–99. */
 export function isRealCalendarDay(day) {
     if (!ISO_DAY.test(day))
@@ -725,10 +767,11 @@ function* hookRedirects(words) {
 function hookFilePath(path, unresolved) {
     return posix.normalize(unresolved ? path.replace(/\$\{([A-Za-z_]\w*)\}/g, "$$$1") : path);
 }
-/** Locate the script file an interpreter reads before any of the script's own arguments. */
-function interpretedHookFile(name, args, words) {
+/** Locate an interpreter's entry operand, or undefined when it uses a non-file execution mode. */
+function interpretedHookFileIndex(name, args, start = 0) {
     const shell = name !== "eval" && isShellEvaluator(name);
-    let index = 0;
+    const bun = name === "bun";
+    let index = start;
     for (; args[index]?.value.startsWith("-"); index++) {
         const flag = args[index].value;
         if (flag === "--") {
@@ -748,12 +791,21 @@ function interpretedHookFile(name, args, words) {
                 index++;
         }
         else {
-            if (/^(?:-[cep]|--(?:check|eval|print)(?:=|$))/.test(flag))
-                return undefined;
-            if (NODE_OPTION_OPERANDS.has(flag))
+            if ((bun ? BUN_OPTION_OPERANDS : NODE_OPTION_OPERANDS).has(flag))
                 index++;
+            else if (/^(?:-[ep]|--(?:eval|print)(?:=|$))/.test(flag)
+                || /^(?:-[hv]|--(?:help|revision|version|v8-options))$/.test(flag)
+                || (!bun && /^(?:-c|--check(?:=|$))/.test(flag)))
+                return undefined;
         }
     }
+    return index;
+}
+/** Locate the script file an interpreter reads before any of the script's own arguments. */
+function interpretedHookFile(name, args, words) {
+    const index = interpretedHookFileIndex(name, args);
+    if (index === undefined)
+        return undefined;
     const file = args[index];
     if (file && file.value !== "-")
         return hookFilePath(file.value, file.unresolved);
@@ -965,6 +1017,12 @@ function releaseContextProblem(words, names, preceding, hookPath = true) {
 /** Return the generator word and arguments, or refuse a possible hook behind an unknown wrapper. */
 function changelogInvocation(words, scriptNames, hook = "standalone", audit = false) {
     const invocation = releaseHookCommand(words);
+    const offender = invocation && generatorOnlyLaunchIn(words, invocation);
+    if (offender?.entry) {
+        const entry = JSON.stringify(offender.entry.value);
+        const program = JSON.stringify(offender.program.value);
+        throw new UnsupportedGeneratorLauncher(describeUnsupportedReleaseHook(`opaque entry ${entry} for ${program} carries generator-only option ${offender.flag}`, hook) + " Use a literal path to the pm-changelog CLI.");
+    }
     const mentions = words.some(mentionsGenerator);
     const problem = hookSyntaxProblem(words);
     if (problem && (mentions || referencesWriter(words, scriptNames))) {
@@ -1018,7 +1076,6 @@ function changelogInvocation(words, scriptNames, hook = "standalone", audit = fa
     if ((name === "command" || !DATA_CONSUMERS.has(name)) && (mentions || referencesWriter(words, scriptNames)))
         refuseHook(describeUnsupportedReleaseHook(`Unrecognized wrapper or executable ${JSON.stringify(program.value)} before possible pm-changelog command`, hook)
             + " Use a direct pm-changelog invocation.");
-    const offender = generatorOnlyLaunchIn(words, invocation);
     if (offender) {
         throw new UnsupportedGeneratorLauncher(describeUnsupportedReleaseHook(`generator-only option ${offender.flag} passed to unrecognized executable ${JSON.stringify(offender.program.value)}`, hook));
     }

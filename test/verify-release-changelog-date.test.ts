@@ -1144,21 +1144,44 @@ test("#418 a generator-only flag through an unrecognized launcher fails closed",
   const rootStep = auditInvocations([{ file: ".github/workflows/release.yml", text: workflowRun(launch("--release-version-from-package")) }]);
   assert.equal(rootStep.failures.length, 1);
   assert.match(rootStep.failures[0]!, /release_hook_unsupported_construct: generator-only option --release-version-from-package/);
-  // Only literal mention commands stay ignored: echo and printf carry the
-  // flags inside strings, idle runtime words carry no flag, and Node and Bun
-  // launches keep their own audited entry-file rules.
+  // Echo and printf carry literal text, and idle runtime words carry no flag.
   for (const idle of [
     `echo pm-changelog --pm-root .agents/pm --release-version-from-package --since-previous-tag --until-release-tag ${DATE_FLAG}`,
     `printf '%s' "pm-changelog --release-version-from-package --since-previous-tag"`,
     "deno --version",
     "deno",
-    `node "$CHANGELOG_CLI" --release-version-from-package`,
   ]) {
     for (const audit of [auditInvocations, published.auditInvocations]) {
       assert.deepEqual(audit([{ file: "package.json", text: manifest(direct + "\n" + idle) }]).failures, [], idle);
     }
   }
 });
+
+for (const [command, flag] of [
+  ['node "$CHANGELOG_CLI" --release-version-from-package', "--release-version-from-package"],
+  ['bun "$(pick-cli)" --since-previous-tag', "--since-previous-tag"],
+  ['bun run "$CHANGELOG_CLI" --until-release-tag=true', "--until-release-tag"],
+]) {
+  const reason = new RegExp("release_hook_unsupported_construct: opaque entry .*generator-only option " + flag
+    + ".*Use a literal path to the pm-changelog CLI");
+  const compliant = { file: "package.json", text: manifest(FLAGGED) };
+  const workflow = { file: ".github/workflows/release.yml", text: workflowRun(command) };
+  const cases = [
+    ["manifest", [{ ...compliant, text: manifest(FLAGGED + "\n" + command) }]],
+    ["root workflow step", [compliant, workflow]],
+    ["nested workflow step", [compliant, { ...workflow, text: workflow.text
+      .replace("        run:", "        working-directory: docs\n        run:") }]],
+  ] as const;
+  for (const [surface, audit] of [["source", auditInvocations], ["package export", published.auditInvocations]] as const) {
+    for (const [context, sources] of cases) {
+      test("#423 " + surface + " refuses " + command + " in " + context, () => {
+        const { failures } = audit([...sources]);
+        assert.equal(failures.length, 1);
+        assert.match(failures[0], reason);
+      });
+    }
+  }
+}
 
 test("#418 a nested workflow names the unaudited launcher, not just the project context", () => {
   const nested = (run: string) => ({
