@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.14 - 2026-12-14
 
 ### Fixed
 
@@ -12,6 +12,11 @@
 - Isolate release-gate scratch in a reusable composite action ([ops-github-db3225403a4b-462](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-462.toon))
 - Reclaim release-lock CI scratch on failed installs ([ops-github-db3225403a4b-459](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-459.toon))
 - Isolate full release gate scratch in standalone CI workflows ([ops-github-db3225403a4b-452](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-452.toon))
+
+### Dependencies
+
+- Bump @types/node ([#482](https://github.com/unbraind/pm-ops/pull/482))
+- Bump pm-github ([#481](https://github.com/unbraind/pm-ops/pull/481))
 
 ## 2026.12.13 - 2026-12-13
 
