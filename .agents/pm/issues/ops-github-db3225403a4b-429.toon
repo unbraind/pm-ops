@@ -6,8 +6,25 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#429","github_author:unbraind"
 created_at: "2026-12-10T18:23:44Z"
-updated_at: "2026-12-12T03:25:46.273Z"
+updated_at: "2026-12-14T08:06:41.486Z"
 author: pm-github
+comments[5]{created_at,author,text}:
+  "2026-12-14T07:57:11.979Z",codex-agent,Reproducing the suffix-only acceptance and a UTC rollover with real Git refs and a subprocess fixture before editing the shared verifier. The package script and npm/Bun subpath share this logic.
+  "2026-12-14T07:59:05.266Z",codex-agent,"Reproduced three red rows before the fix: the initial export accepted 2026.1.2-2-3 with the flagged date and accepted a dated duplicate suffix, and an injected 2026-12-10 to 2026-12-11 rollover made both controls equal their flagged headings (342 consecutive local tags through December 9). The shared fix requires the literal version and repeats both probes when the post-run clock reaches the selected date."
+  "2026-12-14T08:00:29.853Z",codex-agent,"Independent behavioral reversions, rebuilding dist each time: restoring the optional suffix made both suffix refusal rows fail (2 red, exact dated control still green); removing only UTC reselection made the rollover row fail with two identical-heading diagnostics (1 red, stable-clock daily-tag control still green). Restored the fix and dist. The fixture runs against the repository re-export and package subpath."
+  "2026-12-14T08:01:28.546Z",codex-agent,"Filed #484 for the 16 separate package-owned copies, including the optional numeric suffix grammar in pm-linear and unrestricted changed-heading controls in the other copies. These scripts use fixed probe versions. The follow-up scope is migration to the corrected export after release."
+  "2026-12-14T08:06:37.586Z",codex-agent,"Targeted gates passed: 1211 tests across the eight verifier and guide reference suites, and 92 tests in the pinned linked pm test run (tracker context). Typecheck, lint, docstrings (675 declarations across 64 files), duplication (0 clones across 193 sources), and the package verifier under npm and Bun passed. Tracker-context test execution passed after the context guard refused none with a source workspace. The PR workflow runs the quick npm release gate and packed npm/Bun consumer checks; CI Deep has no PR trigger. Coverage thresholds remain 100 in all four dimensions."
+files[6]{path,scope}:
+  dist/release-changelog-date.d.ts,project
+  dist/release-changelog-date.d.ts.map,project
+  dist/release-changelog-date.js,project
+  dist/release-changelog-date.js.map,project
+  release-changelog-date.ts,project
+  test/verify-release-changelog-date.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-14T08:01:02.894Z",local_mutation,fix/date-probe-control-heading-1214
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-10T18:23:44Z"

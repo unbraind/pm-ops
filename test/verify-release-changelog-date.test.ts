@@ -563,7 +563,9 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
  */
 function withProbeGenerator(
   tags: readonly string[], headingExpression: string, check: (result: ReturnType<typeof verify>) => void,
-  { today = "2026-08-27", columnConfig }: { today?: string; columnConfig?: "column.tag" | "column.ui" } = {},
+  { today = "2026-08-27", columnConfig, rolloverTo }: {
+    today?: string; columnConfig?: "column.tag" | "column.ui"; rolloverTo?: string;
+  } = {},
 ): void {
   const root = mkdtempSync(join(tmpdir(), "pm-ops-date-probe-"));
   const restoreGitEnv = isolateFixtureGitEnv();
@@ -584,15 +586,23 @@ function withProbeGenerator(
     mkdirSync(join(root, "dist"));
     writeFileSync(join(root, "dist", "cli.js"), `
 const { execFileSync } = require("node:child_process");
+const { readFileSync, writeFileSync } = require("node:fs");
 const probe = process.argv[process.argv.indexOf("--release-version") + 1];
 const flagged = process.argv.includes(${JSON.stringify(DATE_FLAG)});
+const rolloverTo = ${JSON.stringify(rolloverTo)};
+if (flagged && rolloverTo !== undefined) writeFileSync("probe-clock", rolloverTo);
+const clockDate = readFileSync("probe-clock", "utf8");
 const [year, month, day] = probe.split(/[.-]/);
 const date = " - " + year + "-" + month.padStart(2, "0") + "-" + day.padStart(2, "0");
 const tagged = execFileSync("git", ["tag", "--list"], { encoding: "utf8" }).trim().split(/\\s+/)
   .some(tag => tag.replace(/^v/i, "").replace(/([.-])0(?=\\d)/g, "$1") === probe);
 console.log("## " + (tagged ? probe + date : (${headingExpression})));
 `);
-    for (const verifyCheckout of [published.verify, verify]) check(verifyCheckout(root, today));
+    const clockFile = join(root, "probe-clock");
+    for (const verifyCheckout of [published.verify, verify]) {
+      writeFileSync(clockFile, today);
+      check(verifyCheckout(root, today, () => readFileSync(clockFile, "utf8")));
+    }
   } finally {
     restoreGitEnv();
     rmSync(root, scratchRemovalOptions);
@@ -606,8 +616,11 @@ for (const [label, headingExpression, failure] of [
   ["prerelease suffix", 'flagged ? probe + date : probe + "-rc1"', /recognised form.*2026\.1\.2-rc1/],
   ["garbage date on the same-day control", 'flagged ? probe + date : probe.endsWith("-2") ? probe + " - garbage" : probe',
     /recognised form.*2026\.1\.2-2 - garbage/],
+  ["suffix-only difference on the same-day control", 'flagged ? probe + date : probe.endsWith("-2") ? probe + "-3" + date : probe',
+    /recognised form.*2026\.1\.2-2-3 - 2026-01-02/],
   ["bare control", 'flagged ? probe + date : probe', undefined],
-  ["dated duplicate control", 'flagged ? probe + date : probe + "-3 - 2026-08-27"', undefined],
+  ["dated control for the exact probe", 'flagged ? probe + date : probe + " - 2026-08-27"', undefined],
+  ["dated duplicate control", 'flagged ? probe + date : probe + "-3 - 2026-08-27"', /recognised form.*-3 - 2026-08-27/],
 ] as const) {
   test(`probe parity: ${label}`, () => withProbeGenerator([], headingExpression, ({ failures }) => {
     if (failure === undefined) assert.deepEqual(failures, []);
@@ -676,6 +689,19 @@ for (const [label, taggedDays, today, expected] of [
     }, { today });
   });
 }
+
+test("probe selection: retries both versions when UTC rolls into the initially selected day", () => {
+  const tags = Array.from({ length: 342 }, (_, index) =>
+    `v${new Date(Date.UTC(2026, 0, index + 2)).toISOString().slice(0, 10).replaceAll("-", ".")}`);
+  withProbeGenerator(tags, 'probe + (flagged ? date : " - " + clockDate)', ({ failures, notes }) => {
+    assert.deepEqual(failures, []);
+    assert.ok(notes.includes("ok - probing untagged releases 2026.12.10 and 2026.12.10-2"));
+    for (const probe of ["2026.12.10", "2026.12.10-2"]) {
+      assert.ok(notes.includes(`ok - with the flag the heading is version-derived: ## ${probe} - 2026-12-10`));
+      assert.ok(notes.some((note) => note.includes(`'## ${probe} - 2026-12-11' without (clock-derived)`)));
+    }
+  }, { today: "2026-12-10", rolloverTo: "2026-12-11" });
+});
 
 test("verify runs both halves against this checkout and reports through the process streams", () => {
   const result = verify(resolve(import.meta.dirname, ".."), new Date().toISOString().slice(0, 10));

@@ -124,10 +124,11 @@ export declare function trackedReleaseFiles(root: string): string[];
  * Run both halves of the verifier against a real checkout.
  *
  * @param root - Repository root to verify.
- * @param today - Today's date as `YYYY-MM-DD`.
+ * @param today - Initial UTC day as `YYYY-MM-DD`.
+ * @param readToday - UTC clock read after running the initial pair.
  * @returns Failures and notes from both halves.
  */
-export declare function verify(root: string, today: string): VerifierResult;
+export declare function verify(root: string, today: string, readToday?: () => string): VerifierResult;
 /**
  * Report a verifier result on the process streams and set the exit code.
  *
