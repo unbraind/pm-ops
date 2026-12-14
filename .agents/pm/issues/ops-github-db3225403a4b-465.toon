@@ -1,28 +1,29 @@
 id: ops-github-db3225403a4b-465
-title: "Coordinate release-gate action adoption in pm-context, pm-github and pm-changelog"
-description: "GH issue #465: https://github.com/unbraind/pm-ops/issues/465 · author @unbraind · created 2026-12-13T10:00:25Z · updated 2026-12-13T10:00:25Z"
+title: Adopt the release-gate action in pm-github and pm-changelog after the pilot
+description: "GH issue #465: https://github.com/unbraind/pm-ops/issues/465 · author @unbraind · state reason completed · created 2026-12-13T10:00:25Z · updated 2026-12-13T17:13:10Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#465","github_author:unbraind"
 created_at: "2026-12-13T10:00:25Z"
-updated_at: "2026-12-13T17:33:58.588Z"
-closed_at: "2026-12-13T17:18:48.512Z"
-completed_at: "2026-12-13T17:18:48.512Z"
+updated_at: "2026-12-14T11:44:48.238Z"
+closed_at: "2026-12-13T17:13:10Z"
+completed_at: "2026-12-13T17:13:10Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "Run a standalone release gate (npm run release:check) in pm-github, pm-changelog or pm-context CI at exit 0 and at a failing exit; witnesses remain in the inherited TMPDIR and the npm and Bun caches because the gate shares runner scratch instead of an invocation-owned directory."
 resolution: Implemented and merged in #466 (601ada0).
 expected_result: The change described by this item is on main.
 actual_result: "Merged in #466 as 601ada0; checks successful at head 4c66676: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-close_reason: "Delivered in the consumer repositories, not in pm-ops. #466 (601ada0) shipped the action. Adoption evidence: unbraind/pm-context#298 (merged as 36a6266), unbraind/pm-github#397 (merged as 27e18c4), unbraind/pm-changelog#488 (merged as 9f1c944). Each moved its standalone release gates to release-gate@601ada0 with byte-identical commands, reproduced the scratch leaks at exit 0 and at a failing exit, and added wiring, threshold and disposable-fixture cleanup proofs. Exact-head PR CI passed in each repository (pm-github 3,072 tests per runtime, 100% coverage; pm-changelog 1,661/1,661 on Node 22 and 26, 100% coverage). Issue #465 closed with this evidence."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T17:13:10Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T17:13:10Z"
+github_closed_at: "2026-12-13T17:13:10Z"
 github_created_at: "2026-12-13T10:00:25Z"
 github_link_only: false
 github_number: 465
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-13T10:00:25Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T17:13:10Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/465"
-body: "Refs #462\n\nAdopt the pm-ops release-gate composite action in pm-github and pm-changelog after the pm-context pilot. Pin the action using a full merged pm-ops SHA and a version comment. Both jobs need Node setup before the action, including the Bun matrix leg.\n\n- pm-github Quick calls `npm run release:check:before-coverage` and `npm run release:check:after-coverage` around its three-shard merge. Wrap each script while preserving the shard receipts, merge, summary, and coverage thresholds. Deep has direct npm and Bun release gates.\n- pm-changelog Quick has a direct npm gate, and Deep has direct npm and Bun gates. Coordinate the Quick workflow edit with [pm-changelog PR #481](https://github.com/unbraind/pm-changelog/pull/481).\n- In each package, exercise success and failure and verify the exit status, scratch cleanup, bounded byte and inode summary, and retained build and coverage evidence."
+body: "Refs #462\n\nAdopt the pm-ops release-gate composite action in pm-github and pm-changelog after the pm-context pilot. Pin the action using a full merged pm-ops SHA and a version comment. Both jobs need Node setup before the action, including the Bun matrix leg.\n\n- pm-github Quick calls `npm run release:check:before-coverage` and `npm run release:check:after-coverage` around its three-shard merge. Wrap each script while preserving the shard receipts, merge, summary, and coverage thresholds. Deep has direct npm and Bun release gates.\n- pm-changelog Quick has a direct npm gate, and Deep has direct npm and Bun gates. Coordinate the Quick workflow edit with [pm-changelog PR #481](https://github.com/unbraind/pm-changelog/pull/481).\n- In each package, exercise success and failure and verify the exit status, scratch cleanup, bounded byte and inode summary, and retained build and coverage evidence.\n\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-13T14:05:28Z)\n>\n> pm-github adopted the action in unbraind/pm-github#397 (merged). Its Quick checks (split around the shard coverage merge) and its Deep npm and Bun release gates now run through `release-gate@601ada0` with byte-identical commands. pm-context adopted it in unbraind/pm-context#298. pm-changelog is the last consumer and starts after its open generator PR (unbraind/pm-changelog#485) lands.\n\n> **@unbraind** (2026-12-13T17:13:09Z)\n>\n> Done. All three standalone gate callers now run through `release-gate@601ada0` (#466) with byte-identical commands: pm-context (unbraind/pm-context#298), pm-github (unbraind/pm-github#397) and pm-changelog (unbraind/pm-changelog#488). Each adoption reproduced the scratch leaks at exit 0 and at a failing exit, added wiring and threshold tests, and a disposable-fixture cleanup proof."

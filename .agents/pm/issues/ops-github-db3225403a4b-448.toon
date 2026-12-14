@@ -1,12 +1,12 @@
 id: ops-github-db3225403a4b-448
 title: Adopt the prepend changelog date fix in pm-starter and pm-todos
-description: "GH issue #448: https://github.com/unbraind/pm-ops/issues/448 · author @unbraind · created 2026-12-12T21:59:32Z · updated 2026-12-12T21:59:32Z"
+description: "GH issue #448: https://github.com/unbraind/pm-ops/issues/448 · author @unbraind · created 2026-12-12T21:59:32Z · updated 2026-12-13T15:22:52Z"
 type: Issue
 status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#448","github_author:unbraind"
 created_at: "2026-12-12T21:59:32Z"
-updated_at: "2026-12-12T22:00:02.054Z"
+updated_at: "2026-12-14T11:44:47.249Z"
 author: pm-github
 github_close_reason: ""
 github_closed_at: ""
@@ -16,6 +16,6 @@ github_number: 448
 github_release: ""
 github_state: open
 github_state_reason: unspecified
-github_updated_at: "2026-12-12T21:59:32Z"
+github_updated_at: "2026-12-13T15:22:52Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/448"
-body: "pm-starter #271 and pm-todos #256 used older pins of the reusable Daily Release workflow. Their released `2026.12.11` manifests still show the original symptom from #440: the prepend script derives December 11 from the version while the configured release scripts pin December 12. The published tag supplies the heading day for that historical release.\n\nAfter the pm-ops planner fix is available, audit the two caller pins and move them to a workflow revision that contains the fix. On copies of the manifests, verify that preparation for an untagged delayed candidate gives the prepend, full, check and notes commands the same heading day. Preserve published release metadata and the callers' check command forms.\n\nConsumers:\n- https://github.com/unbraind/pm-starter/pull/271\n- https://github.com/unbraind/pm-todos/pull/256"
+body: "pm-starter #271 and pm-todos #256 used older pins of the reusable Daily Release workflow. Their released `2026.12.11` manifests still show the original symptom from #440: the prepend script derives December 11 from the version while the configured release scripts pin December 12. The published tag supplies the heading day for that historical release.\n\nAfter the pm-ops planner fix is available, audit the two caller pins and move them to a workflow revision that contains the fix. On copies of the manifests, verify that preparation for an untagged delayed candidate gives the prepend, full, check and notes commands the same heading day. Preserve published release metadata and the callers' check command forms.\n\nConsumers:\n- https://github.com/unbraind/pm-starter/pull/271\n- https://github.com/unbraind/pm-todos/pull/256\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-13T15:22:52Z)\n>\n> Pin audit (2026-12-13 15:30Z): the planner fix (#450, 2e7e860) first shipped in pm-ops **v2026.12.13**. Both callers still pin revisions without it: pm-starter uses `daily-release.yml@4d00ce7` (v2026.12.09, bumped today by Dependabot in unbraind/pm-starter#274), and pm-todos uses `@300dbd7` (v2026.12.03). Dependabot will offer v2026.12.13 on its next run. The heading-day verification on manifest copies runs on those bump PRs, before they merge."

@@ -1,15 +1,16 @@
 id: ops-github-db3225403a4b-462
-title: Isolate release-gate scratch in a reusable composite action
-description: "GH issue #462: https://github.com/unbraind/pm-ops/issues/462 · author @unbraind · created 2026-12-13T08:59:07Z · updated 2026-12-13T08:59:07Z"
+title: "Isolate standalone release-gate scratch in pm-github, pm-context, and pm-changelog"
+description: "GH issue #462: https://github.com/unbraind/pm-ops/issues/462 · author @unbraind · state reason completed · created 2026-12-13T08:59:07Z · updated 2026-12-13T12:14:43Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#462","github_author:unbraind"
 created_at: "2026-12-13T08:59:07Z"
-updated_at: "2026-12-13T13:46:54.647Z"
-closed_at: "2026-12-13T12:23:11.618Z"
-completed_at: "2026-12-13T12:23:11.618Z"
+updated_at: "2026-12-14T11:44:48.044Z"
+closed_at: "2026-12-13T12:14:43Z"
+completed_at: "2026-12-13T12:14:43Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "Run a standalone CI release gate (Quick npm or Deep npm/Bun) in pm-github, pm-context or pm-changelog: after exit 0 or a failing exit, files remain in the inherited temp directory and the npm/Bun caches."
 resolution: Implemented and merged in #466 (601ada0).
 expected_result: The change described by this item is on main.
@@ -31,15 +32,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/ci-tiers.test.ts,project,codex-agent,"2026-12-13T10:01:57.444Z",local_mutation,feat/release-gate-action-1213
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
-close_reason: "Delivered by #466 \"Expose the isolated release gate as a composite action\" (merged as 601ada0). Checks successful at the PR head 4c66676: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T12:14:43Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T12:14:43Z"
+github_closed_at: "2026-12-13T12:14:43Z"
 github_created_at: "2026-12-13T08:59:07Z"
 github_link_only: false
 github_number: 462
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-13T08:59:07Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T12:14:43Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/462"
-body: "Refs #459\n\nThe peer workflow work remains open under #459 after the pm-ops release-lock change. The current workflow definitions still contain these standalone entry points:\n\n- [pm-github Quick](https://github.com/unbraind/pm-github/blob/main/.github/workflows/ci.yml) now runs split npm release checks around the shard coverage merge. The [Deep workflow](https://github.com/unbraind/pm-github/blob/main/.github/workflows/ci-deep.yml) runs the full npm and Bun checks.\n- [pm-context Quick](https://github.com/unbraind/pm-context/blob/main/.github/workflows/ci.yml) and [Deep](https://github.com/unbraind/pm-context/blob/main/.github/workflows/ci-deep.yml) call the release checks directly.\n- [pm-changelog Quick](https://github.com/unbraind/pm-changelog/blob/main/.github/workflows/ci.yml) and [Deep](https://github.com/unbraind/pm-changelog/blob/main/.github/workflows/ci-deep.yml) call the release checks directly. [PR #481](https://github.com/unbraind/pm-changelog/pull/481) also edits Quick CI.\n\nVerify the current workflow entry points before translating the pattern in pm-ops #460. Give each release-gate invocation ownership of its temp and default package-manager caches, reclaim scratch on success and failure, and report a bounded byte and inode summary. Preserve the gate status, build outputs, coverage evidence, and thresholds. For pm-github Quick, preserve the shard receipts and coverage merge. Exercise both outcomes in each package's workflow regression tests."
+body: "Refs #459\n\nThe peer workflow work remains open under #459 after the pm-ops release-lock change. The current workflow definitions still contain these standalone entry points:\n\n- [pm-github Quick](https://github.com/unbraind/pm-github/blob/main/.github/workflows/ci.yml) now runs split npm release checks around the shard coverage merge. The [Deep workflow](https://github.com/unbraind/pm-github/blob/main/.github/workflows/ci-deep.yml) runs the full npm and Bun checks.\n- [pm-context Quick](https://github.com/unbraind/pm-context/blob/main/.github/workflows/ci.yml) and [Deep](https://github.com/unbraind/pm-context/blob/main/.github/workflows/ci-deep.yml) call the release checks directly.\n- [pm-changelog Quick](https://github.com/unbraind/pm-changelog/blob/main/.github/workflows/ci.yml) and [Deep](https://github.com/unbraind/pm-changelog/blob/main/.github/workflows/ci-deep.yml) call the release checks directly. [PR #481](https://github.com/unbraind/pm-changelog/pull/481) also edits Quick CI.\n\nVerify the current workflow entry points before translating the pattern in pm-ops #460. Give each release-gate invocation ownership of its temp and default package-manager caches, reclaim scratch on success and failure, and report a bounded byte and inode summary. Preserve the gate status, build outputs, coverage evidence, and thresholds. For pm-github Quick, preserve the shard receipts and coverage merge. Exercise both outcomes in each package's workflow regression tests.\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-13T12:14:43Z)\n>\n> Done for pm-ops and the pm-context pilot. #460, #463 and #466 put the gate into the composite action `.github/actions/release-gate`, which pm-ops's own four gate steps use, and unbraind/pm-context#298 (merged) runs pm-context's Quick and Deep release gates through it, pinned by SHA. Cleanup is proven on both exit outcomes. pm-github and pm-changelog continue in #465."

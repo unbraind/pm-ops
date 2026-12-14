@@ -1,15 +1,16 @@
 id: ops-github-db3225403a4b-472
 title: Preserve subprocess failures during cleanup in other scratch-owning components
-description: "GH issue #472: https://github.com/unbraind/pm-ops/issues/472 · author @unbraind · created 2026-12-13T15:28:25Z · updated 2026-12-13T15:28:25Z"
+description: "GH issue #472: https://github.com/unbraind/pm-ops/issues/472 · author @unbraind · state reason completed · created 2026-12-13T15:28:25Z · updated 2026-12-13T21:06:03Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#472","github_author:unbraind"
 created_at: "2026-12-13T15:28:25Z"
-updated_at: "2026-12-13T21:06:59.125Z"
-closed_at: "2026-12-13T21:06:59.101Z"
-completed_at: "2026-12-13T21:06:59.101Z"
+updated_at: "2026-12-14T11:44:48.876Z"
+closed_at: "2026-12-13T21:06:03Z"
+completed_at: "2026-12-13T21:06:03Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "Make a scratch-owning command fail (for example npm exiting 23) and let cleanup hit EACCES, or let a late writer add a file after the recursive walk on Node 22; the teardown error replaced the original command failure, and native rmSync retries never re-walk the tree."
 resolution: Implemented and merged in #477 (82db8ae).
 expected_result: The change described by this item is on main.
@@ -46,15 +47,15 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[2]{path,scope}:
   docs/reusable-release.md,project
   README.md,project
-close_reason: "Delivered by #477 \"Preserve subprocess failures during scratch cleanup\" (merged as 82db8ae). Checks successful at the PR head 02468d2: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T21:06:03Z; closing PR https://github.com/unbraind/pm-ops/pull/477 (\"Preserve subprocess failures during scratch cleanup\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T21:06:03Z; closing PR https://github.com/unbraind/pm-ops/pull/477 (\"Preserve subprocess failures during scratch cleanup\")"
+github_closed_at: "2026-12-13T21:06:03Z"
 github_created_at: "2026-12-13T15:28:25Z"
 github_link_only: false
 github_number: 472
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-13T15:28:25Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T21:06:03Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/472"
-body: "Related to #469, which covers four named runtime and CI-tool cleanup paths.\n\nSeveral other components can replace an earlier command failure when recursive removal throws from `finally`:\n\n- `release-verification.ts` wraps npm and Bun release scripts. Its teardown can replace the script failure, and descendants can inherit its temp and cache paths. The current synchronous retries need a deterministic late-write check.\n- `duplication.ts` can replace the jscpd status and stderr after a failed scan.\n- `release-repair.ts` can replace failures from npm evidence collection, archive construction and release-note commands.\n- `scripts/verify-bun-install.ts` can replace the smoke import failure. The smoke import executes the installed entry point, so audit its descendants before choosing a retry policy.\n\nThe separate `.github/actions/release-gate/ci-release-gate.ts` wrapper already preserves a command's exit status. Check its synchronous retry against a late write from a descendant of the wrapped script.\n\nFor each component, identify its scratch writers and keep removal limited to invocation-owned paths. Preserve the command error if teardown also fails. Report a permanent cleanup failure after an otherwise successful command. Add bounded retries only where a late writer is possible, with a deterministic regression for that case."
+body: "Related to #469, which covers four named runtime and CI-tool cleanup paths.\n\nSeveral other components can replace an earlier command failure when recursive removal throws from `finally`:\n\n- `release-verification.ts` wraps npm and Bun release scripts. Its teardown can replace the script failure, and descendants can inherit its temp and cache paths. The current synchronous retries need a deterministic late-write check.\n- `duplication.ts` can replace the jscpd status and stderr after a failed scan.\n- `release-repair.ts` can replace failures from npm evidence collection, archive construction and release-note commands.\n- `scripts/verify-bun-install.ts` can replace the smoke import failure. The smoke import executes the installed entry point, so audit its descendants before choosing a retry policy.\n\nThe separate `.github/actions/release-gate/ci-release-gate.ts` wrapper already preserves a command's exit status. Check its synchronous retry against a late write from a descendant of the wrapped script.\n\nFor each component, identify its scratch writers and keep removal limited to invocation-owned paths. Preserve the command error if teardown also fails. Report a permanent cleanup failure after an otherwise successful command. Add bounded retries only where a late writer is possible, with a deterministic regression for that case.\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-13T16:20:24Z)\n>\n> One more site for this issue: #473 found that Node 22's built-in `rmSync` retries repeat only the final `rmdir` and never re-walk the tree. So the shared test teardown option from #470 (`scratchRemovalOptions`, `maxRetries: 3`) can't recover from a late write either. #470's real fix stands: telemetry is off and children are awaited, so this is a weak backstop, not a live failure. When this issue is done, reuse #473's whole-tree retry for that helper, or document that it's only a backstop."

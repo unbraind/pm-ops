@@ -1,15 +1,16 @@
 id: ops-github-db3225403a4b-468
 title: Packed compatibility acceptance teardown races a late telemetry write (ENOTEMPTY)
-description: "GH issue #468: https://github.com/unbraind/pm-ops/issues/468 · author @unbraind · created 2026-12-13T13:52:28Z · updated 2026-12-13T13:52:28Z"
+description: "GH issue #468: https://github.com/unbraind/pm-ops/issues/468 · author @unbraind · state reason completed · created 2026-12-13T13:52:28Z · updated 2026-12-14T11:42:04Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#468","github_author:unbraind"
 created_at: "2026-12-13T13:52:28Z"
-updated_at: "2026-12-13T15:12:59.935Z"
-closed_at: "2026-12-13T15:12:59.924Z"
-completed_at: "2026-12-13T15:12:59.924Z"
+updated_at: "2026-12-14T11:44:48.428Z"
+closed_at: "2026-12-13T15:11:12Z"
+completed_at: "2026-12-13T15:11:12Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "Run test/compatibility-packed.acceptance.ts on Node 22 while a packed pm child writes runtime telemetry state into the scratch tree during teardown; rmSync(recursive, force) without retries fails with ENOTEMPTY on .../global-state/runtime/telemetry (seen on pm-ops#467 CI test (22))."
 resolution: Implemented and merged in #470 (16241cb).
 expected_result: The change described by this item is on main.
@@ -76,15 +77,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/scratch-teardown.test.ts,project,codex-agent,"2026-12-13T14:18:28.269Z",local_mutation,test/teardown-race-1213
 docs[1]{path,scope}:
   docs/compatibility-validation.md,project
-close_reason: "Delivered by #470 \"Prevent packed compatibility teardown races\" (merged as 16241cb). Checks successful at the PR head fb6cdec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T15:11:12Z; closing PR https://github.com/unbraind/pm-ops/pull/470 (\"Prevent packed compatibility teardown races\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T15:11:12Z; closing PR https://github.com/unbraind/pm-ops/pull/470 (\"Prevent packed compatibility teardown races\")"
+github_closed_at: "2026-12-13T15:11:12Z"
 github_created_at: "2026-12-13T13:52:28Z"
 github_link_only: false
 github_number: 468
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-13T13:52:28Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-14T11:42:04Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/468"
-body: "CI `test (22)` on #467 failed after 2 minutes with `Error: ENOTEMPTY: directory not empty, rmdir '/tmp/compat-packed-…/bun-global/global-state/runtime/telemetry'`. A rerun of the failed job was dispatched. The PR changes only tracker files and CHANGELOG.md.\n\n`test/compatibility-packed.acceptance.ts` removes its scratch directory in `finally` with `rmSync(scratch, { recursive: true, force: true })` and no retries. A packed `pm` process from the Bun global install can still be writing its runtime telemetry state when the directory is removed, so `rmdir` meets a file created after the walk.\n\nAcceptance:\n- The acceptance's child processes run with telemetry disabled (`PM_TELEMETRY_DISABLED=1` and `PM_SENTRY_DISABLED=1`) unless a case explicitly tests telemetry. Every spawned process is awaited before teardown.\n- Teardown uses `maxRetries`/`retryDelay` as a backstop, not as the fix.\n- A regression shows that a late write into the scratch tree during teardown no longer fails the suite.\n- Apply the same rule to the other `rmSync(… recursive, force)` teardowns in `test/` that remove directories child processes write to."
+body: "CI `test (22)` on #467 failed after 2 minutes with `Error: ENOTEMPTY: directory not empty, rmdir <the bun-global/global-state/runtime/telemetry directory under the packed-compatibility scratch dir>`. A rerun of the failed job was dispatched. The PR changes only tracker files and CHANGELOG.md.\n\n`test/compatibility-packed.acceptance.ts` removes its scratch directory in `finally` with `rmSync(scratch, { recursive: true, force: true })` and no retries. A packed `pm` process from the Bun global install can still be writing its runtime telemetry state when the directory is removed, so `rmdir` meets a file created after the walk.\n\nAcceptance:\n- The acceptance's child processes run with telemetry disabled (`PM_TELEMETRY_DISABLED=1` and `PM_SENTRY_DISABLED=1`) unless a case explicitly tests telemetry. Every spawned process is awaited before teardown.\n- Teardown uses `maxRetries`/`retryDelay` as a backstop, not as the fix.\n- A regression shows that a late write into the scratch tree during teardown no longer fails the suite.\n- Apply the same rule to the other `rmSync(… recursive, force)` teardowns in `test/` that remove directories child processes write to."

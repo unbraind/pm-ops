@@ -1,13 +1,16 @@
 id: ops-github-db3225403a4b-355
 title: Isolate npm and Bun verification storage in Daily Release
-description: "GH issue #355: https://github.com/unbraind/pm-ops/issues/355 · author @unbraind · created 2026-12-01T06:43:42Z · updated 2026-12-01T06:43:42Z"
+description: "GH issue #355: https://github.com/unbraind/pm-ops/issues/355 · author @unbraind · state reason completed · created 2026-12-01T06:43:42Z · updated 2026-12-13T02:28:05Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#355","github_author:unbraind"
 created_at: "2026-12-01T06:43:42Z"
-updated_at: "2026-12-13T02:09:53.200Z"
+updated_at: "2026-12-14T11:44:45.524Z"
+closed_at: "2026-12-13T02:28:05Z"
+completed_at: "2026-12-13T02:28:05Z"
 author: pm-github
+release: v2026.12.13
 comments[7]{created_at,author,text}:
   "2026-12-13T01:27:46.608Z",codex-agent,Starting from main at 2d0a764 with the three recent changelog-hook fixes. The linked pm-vcs failure was a separate CI lane. Reproducing the shared scratch lifetime by executing the preparation step with a synthetic npm and Bun script and preserving unrelated runner and checkout files.
   "2026-12-13T01:30:54.881Z",codex-agent,"Reproduced on main with the real preparation Bash step, real npm and Bun, and a synthetic verify script. Bun observed the npm marker in the inherited TMPDIR. Both invocations retained scratch on success, npm exit 7 left scratch and prevented Bun, and Bun failure also left scratch. All six new workflow cases failed on baseline, including both diagnostic cases. The fix scopes temp and package-manager caches to each invocation and keeps dist, release notes, and the pack handoff outside that ownership."
@@ -28,14 +31,15 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-verification.test.ts,project,codex-agent,"2026-12-13T01:32:58.838Z",local_mutation,fix/isolated-verification-scratch-1213
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T02:28:05Z; closing PR https://github.com/unbraind/pm-ops/pull/453 (\"Isolate Daily Release verification scratch\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T02:28:05Z; closing PR https://github.com/unbraind/pm-ops/pull/453 (\"Isolate Daily Release verification scratch\")"
+github_closed_at: "2026-12-13T02:28:05Z"
 github_created_at: "2026-12-01T06:43:42Z"
 github_link_only: false
 github_number: 355
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-01T06:43:42Z"
+github_release: v2026.12.13
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T02:28:05Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/355"
 body: "The reusable Daily Release preparation job runs the caller's npm verification script, then runs the same script with Bun from the same checkout and temporary-directory environment. A caller that writes test fixtures, compiled output, or raw coverage can carry those allocations into the second gate.\n\nThe pinned workflow runs `npm run \"$VERIFY_SCRIPT\"` and calls `verifyBunScript` in the same step. The adapter runs `bun run <script>` without a separate scratch scope.\n\n- [Daily Release preparation gate](https://github.com/unbraind/pm-ops/blob/c46a2419c63af3b348e6b559b0733ab0d9942cc7/.github/workflows/daily-release.yml#L642-L656)\n- [Bun verification adapter](https://github.com/unbraind/pm-ops/blob/c46a2419c63af3b348e6b559b0733ab0d9942cc7/release-verification.ts)\n- [Observed runner failure in pm-vcs CI](https://github.com/unbraind/pm-vcs/issues/154)\n\nAdd a bounded byte and inode diagnostic and isolate each verification invocation's scratch on success and failure. Agree with callers which generated files may be reclaimed while preserving the build input and evidence needed to pack and publish the verified artifact. Exercise both invocations in one disposable checkout, with a forced gate failure and unrelated sentinels. The linked ENOSPC occurred in pm-vcs CI. Daily Release has the same lifetime hazard by inspection."

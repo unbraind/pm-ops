@@ -1,14 +1,14 @@
 id: ops-github-db3225403a4b-429
-title: Require exact-version changelog date controls and re-probe when UTC reaches the probe day
-description: "GH issue #429: https://github.com/unbraind/pm-ops/issues/429 · author @unbraind · created 2026-12-10T18:23:44Z · updated 2026-12-10T18:23:44Z"
+title: "Changelog date probe: suffix-only control headings pass, and a UTC rollover can fail the next-day probe pair (#428 follow-ups)"
+description: "GH issue #429: https://github.com/unbraind/pm-ops/issues/429 · author @unbraind · state reason completed · created 2026-12-10T18:23:44Z · updated 2026-12-14T08:23:08Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#429","github_author:unbraind"
 created_at: "2026-12-10T18:23:44Z"
-updated_at: "2026-12-14T08:23:37.529Z"
-closed_at: "2026-12-14T08:23:37.515Z"
-completed_at: "2026-12-14T08:23:37.515Z"
+updated_at: "2026-12-14T11:44:46.099Z"
+closed_at: "2026-12-14T08:23:08Z"
+completed_at: "2026-12-14T08:23:08Z"
 author: pm-github
 repro_steps: "Run the date verifier with a fake generator whose unflagged control emits <version>-3 with the flagged date, or advance an injected UTC clock to the selected probe day between selection and the control run."
 resolution: Implemented and merged in #485 (31d734e).
@@ -31,15 +31,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-14T08:01:02.894Z",local_mutation,fix/date-probe-control-heading-1214
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-close_reason: "Delivered by #485 \"Require exact changelog probe versions and retry on UTC rollover\" (merged as 31d734e). Checks successful at the PR head a956b69: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-14T08:23:08Z; closing PR https://github.com/unbraind/pm-ops/pull/485 (\"Require exact changelog probe versions and retry on UTC rollover\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-14T08:23:08Z; closing PR https://github.com/unbraind/pm-ops/pull/485 (\"Require exact changelog probe versions and retry on UTC rollover\")"
+github_closed_at: "2026-12-14T08:23:08Z"
 github_created_at: "2026-12-10T18:23:44Z"
 github_link_only: false
 github_number: 429
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-10T18:23:44Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-14T08:23:08Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/429"
 body: "Two non-blocking findings from the final codex review of #428 (squash 3dbd88b). Under the owner rule, #428 merged with Minor findings and this issue tracks them.\n\n## 1. A control heading that only adds a suffix passes\n\n`release-changelog-date.ts:445`: the unflagged control for the `-2` follow-up accepts `## 2026.1.2-2-3 - 2026-01-02` as the control for `## 2026.1.2-2 - 2026-01-02`, although the date did not change. The control-heading grammar should match the probed version exactly (`2026.1.2-2`) before comparing dates. A generator that rewrites the suffix instead of the date must fail.\n\nRow: a fake generator that emits `<version>-3` with the flagged date fails the follow-up probe.\n\n## 2. UTC rollover between selection and the control run\n\n`release-changelog-date.ts:567`: selection excludes the `today` passed in, but it can choose the next day. That happens only when every day from 2026-01-02 up to today is tagged. If UTC rolls over to the selected day before the control generator runs, a correct clock-based generator emits the same date with and without the flag, and both probes fail.\n\nFix: exclude `today` and the following day (or every day within the run's maximum duration). Alternatively, re-read the clock after the controls run and retry once with a new pair if the date changed.\n\nRow: daily tags through `today - 1`, with an injected clock that advances one day between selection and the control run.\n\nBoth are improbable in practice. Fleet consumers select `2026.1.2` today, but the export is shared, so the guards belong here."

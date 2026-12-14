@@ -1,15 +1,16 @@
 id: ops-github-db3225403a4b-469
 title: Harden cleanup of runtime scratch directories populated by subprocesses
-description: "GH issue #469: https://github.com/unbraind/pm-ops/issues/469 · author @unbraind · created 2026-12-13T14:15:22Z · updated 2026-12-13T14:15:22Z"
+description: "GH issue #469: https://github.com/unbraind/pm-ops/issues/469 · author @unbraind · state reason completed · created 2026-12-13T14:15:22Z · updated 2026-12-13T16:20:38Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#469","github_author:unbraind"
 created_at: "2026-12-13T14:15:22Z"
-updated_at: "2026-12-13T16:22:22.118Z"
-closed_at: "2026-12-13T16:22:22.106Z"
-completed_at: "2026-12-13T16:22:22.106Z"
+updated_at: "2026-12-14T11:44:48.629Z"
+closed_at: "2026-12-13T16:20:38Z"
+completed_at: "2026-12-13T16:20:38Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "On Node 22, let a detached child write into scripts/coverage-gate.ts run directory after the recursive walk and before the final rmdir; rmSync(recursive, force, maxRetries) fails with ENOTEMPTY because the built-in retry only repeats the final rmdir."
 resolution: Implemented and merged in #473 (0f6e633).
 expected_result: The change described by this item is on main.
@@ -45,15 +46,15 @@ docs[3]{path,scope}:
   docs/diagnostic-plans.md,project
   docs/reusable-release.md,project
   README.md,project
-close_reason: "Delivered by #473 \"Harden cleanup after runtime and CI subprocesses\" (merged as 0f6e633). Checks successful at the PR head 8cf33bd: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-13T16:20:38Z; closing PR https://github.com/unbraind/pm-ops/pull/473 (\"Harden cleanup after runtime and CI subprocesses\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-13T16:20:38Z; closing PR https://github.com/unbraind/pm-ops/pull/473 (\"Harden cleanup after runtime and CI subprocesses\")"
+github_closed_at: "2026-12-13T16:20:38Z"
 github_created_at: "2026-12-13T14:15:22Z"
 github_link_only: false
 github_number: 469
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-13T14:15:22Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-13T16:20:38Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/469"
 body: "Related to #468, which covers test-harness teardown.\n\nThe following runtime and CI-tool paths delete directories that subprocesses populate using recursive `rmSync` with no explicit retry policy.\n\n- `diagnostic-plans.ts` removes the disposable tracker populated by the diagnostic probe.\n- `scripts/coverage-gate.ts` removes the per-invocation c8 report and counter directory.\n- `scripts/release-runtime.ts` removes the temporary npm install prefix and cache.\n- `scripts/release-continuation.ts` removes the retirement snapshot downloaded by `gh run download`.\n\nTheir direct commands use synchronous capture. The Node 22 late-write reproduction for #468 establishes the cleanup failure mode. Each runtime path needs its own writer-lifetime review and regression before changing its behavior.\n\nAcceptance\n\n- Verify each command and its descendants have finished with their scratch tree before cleanup.\n- Add a bounded retry for transient removal failures where applicable, with a deterministic late-write regression.\n- Preserve the original command's status and diagnostics on teardown failure, and preserve ownership of other invocations' files."
