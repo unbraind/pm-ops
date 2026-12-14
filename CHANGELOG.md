@@ -4,8 +4,36 @@
 
 ### Fixed
 
-- Refuse opaque Node and Bun generator entries that carry generator-only flags ([ops-github-db3225403a4b-423](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-423.toon))
-- Require exact-version changelog date controls and re-probe when UTC reaches the probe day ([ops-github-db3225403a4b-429](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-429.toon))
+- Refuse compound changelog-check hooks at the Daily Release publication boundary ([ops-github-db3225403a4b-447](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-447.toon))
+- Require current pending notes at the Daily Release publication boundary ([ops-github-db3225403a4b-444](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-444.toon))
+- Release prepare pins --date-fallback in changelog:full/check and release:notes but leaves the prepend 'changelog' script on --date-from-version ([ops-github-db3225403a4b-440](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-440.toon))
+- Release planner refuses PM Changelog's boolean --check-links (and any boolean switch missing from RENDERER_SWITCHES) in custom renderer hooks ([ops-github-db3225403a4b-439](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-439.toon))
+- Release retirement follow-ups from \#405: record absence when observed, crash tests at later writes, main re-read before abort, restore docs ([ops-github-db3225403a4b-407](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-407.toon))
+- Isolate npm and Bun verification storage in Daily Release ([ops-github-db3225403a4b-355](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-355.toon))
+- Changelog date verifier: opaque Node/Bun entries carrying generator-only flags still audit nothing ([ops-github-db3225403a4b-423](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-423.toon))
+- Changelog date probe: suffix-only control headings pass, and a UTC rollover can fail the next-day probe pair (\#428 follow-ups) ([ops-github-db3225403a4b-429](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-429.toon))
+- Align tagged changelog headings with the configured release timezone ([ops-release-generator-timezone](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-generator-timezone.toon))
+- Reconcile the v2026.11.18 heading in the PR merge commit ([ops-release-1118-merge-heading](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-1118-merge-heading.toon))
+- Refresh and verify quoted release changelog option names ([ops-release-quoted-pin-rewrite](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-quoted-pin-rewrite.toon))
+- Refuse unsupported Bash lastpipe mode in release changelog hooks ([ops-release-bash-lastpipe](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-bash-lastpipe.toon))
+- Scheduled closeout refuses three delivered Issue items for missing reproduction steps ([ops-wiw5](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-wiw5.toon))
+- Deep CI fails the release section gate when a release tag lands while a queued run holds an older main snapshot ([ops-tdot](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-tdot.toon))
+- Allow operator retirement after failed npm publish attempts ([ops-retire-failed-publish-attempt](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-retire-failed-publish-attempt.toon))
+- Repair scheduled GitHub issue sync failure ([ops-issue-sync-1116](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-issue-sync-1116.toon))
+- Parallel jobs must not replace the shared global npm ([ops-3wrp](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-3wrp.toon))
+- Keep sigstore updates compatible with the Node 22.18 floor ([ops-sigstore-floor-1117](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-sigstore-floor-1117.toon))
+- Restart daily prepare when main advances before request ([ops-restart-prepare](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-restart-prepare.toon))
+
+### Other
+
+- Verify inherited artifact-reader tracker history before merge ([ops-startup-history-prefix](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-startup-history-prefix.toon))
+- Adopt pm-cli 2026.11.24 and refresh pm-ops tooling ([ops-sdk-host-alignment-1122](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/chores/ops-sdk-host-alignment-1122.toon))
+- Refresh tracker closure PR \#294 ([ops-closure-1122](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/chores/ops-closure-1122.toon))
+- Keep published dependency updates in the generated changelog ([ops-tcn1](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/chores/ops-tcn1.toon))
+
+### Closed
+
+- Closed: Require current pending notes in package-owned publication lifecycles ([ops-github-db3225403a4b-445](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-445.toon))
 
 ## 2026.12.14 - 2026-12-14
 

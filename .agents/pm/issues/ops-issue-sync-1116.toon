@@ -3,15 +3,20 @@ title: Repair scheduled GitHub issue sync failure
 description: "Investigate the failing scheduled issue sync on current main, retain existing work and prove the applicable fix."
 type: Issue
 pm_format_version: 2
-status: in_progress
+status: closed
 priority: 1
 tags[2]: ci,issue-sync
 created_at: "2026-11-16T10:42:17.543Z"
-updated_at: "2026-11-18T07:21:00.722Z"
+updated_at: "2026-12-14T19:16:54.959Z"
 deadline: "2026-11-17T00:00:00.000Z"
+closed_at: "2026-12-14T19:16:15.982Z"
+completed_at: "2026-11-18T08:26:07.000Z"
 author: codex-sol
 estimated_minutes: 90
 acceptance_criteria: Record the exact failed command and verify the current fix or upstream blocker without weakening tracker governance.
+repro_steps: Run the scheduled gated GitHub issue sync on Node 22 with a stale issue mirror.
+resolution: Delivered by merged unbraind/pm-ops#287.
+expected_result: The scheduled issue sync completes on Node 22 and refreshes the stale mirror.
 comments[7]{created_at,author,text}:
   "2026-11-16T10:49:20.653Z",codex-sol,"Run 43828148726 fails npm ci with glob 13.0.6 not satisfying 13.0.7. The original lock reproduces EUSAGE on Node 22.18.0 with bundled npm. Preserve the previous lock regeneration: glob 13.0.7 plus its resolved URL and integrity; sigstore glob 14.0.2 remains overridden. npm ci --ignore-scripts --dry-run passes on Node 22.18.0, 22.23.4 and 26.13.0. npm audit --omit=dev reports zero vulnerabilities. Package test gates must wait for the actual dependency installation to finish; early attempts without installed binaries are invalid and will be rerun."
   "2026-11-16T11:01:50.587Z",codex-sol,"Initial review receipt: the failed workflow log and current pin are documented in docs/issue-sync-2026-11-16.md. Seeded tracker validation passes through pm test --run --progress. Typecheck and lint pass. The quick package suite remains running under shared-host load; no complete passing suite is claimed.  Pinned validation exits zero but reports twelve existing completeness violations; the repaired lock passes npm ci dry-run on Node 22.18.0, 22.23.4 and 26.13.0 and production audit reports zero vulnerabilities. Publish review evidence with pending gates explicit; no scheduled success is claimed."
@@ -59,4 +64,5 @@ tests[4]:
       source_ref: fix/issue-sync-lockfile
 docs[1]{path,scope}:
   CHANGELOG.md,project
+close_reason: Delivered by merged unbraind/pm-ops#287 (verified merged on GitHub 2026-12-14); stale in_progress closed by the orchestrator.
 body: ""
