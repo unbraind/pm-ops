@@ -6,9 +6,9 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#491","github_author:unbraind"
 created_at: "2026-12-14T11:56:18Z"
-updated_at: "2026-12-14T14:49:48.916Z"
+updated_at: "2026-12-14T15:20:00.202Z"
 author: pm-github
-comments[7]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-12-14T12:01:42.996Z",codex-agent,"Verified all four failed release-gate steps in CI Deep run 49255585176. Reproducing the exact npm release check on Node 22 at full depth before changing code, with heap checkpoints in the Node test parent and c8 reporter."
   "2026-12-14T12:27:08.783Z",codex-agent,"The linked Node 22 npm Deep log has 3,827 passes, two skips, zero failures, and a fatal V8 heap error about 44 seconds after the test summary. The hosted Node 26 quick PR run 49250730704 also has 3,827 passes and two skips and reports 100% in all four dimensions across 63 files. The local baseline is queued until the other full gate leaves the host. It uses Node 22.23.4, npm 11.21.0, full depth, watchdog scale 3, and a 2 GiB old-space cap to approximate the failing runner heap."
   "2026-12-14T13:26:58.791Z",codex-agent,"The first local baseline started after the host was clear. A separate self-hosted runner started a full release gate while it was underway, so I terminated my own process group to preserve the exclusive-run constraint. This interrupted attempt does not provide an OOM measurement."
@@ -16,6 +16,7 @@ comments[7]{created_at,author,text}:
   "2026-12-14T14:46:28.757Z",codex-agent,Cross-package follow-up unbraind/pm-ops#492 lists the 13 public gates verified on their default branches. Each selects c8 batch mode. Runtime failure has been reproduced here in pm-ops.
   "2026-12-14T14:47:49.360Z",codex-agent,"Reporter-only replay used all 3576 original V8 files and the same 2 GiB old-space cap. With c8 incremental merging it exited 0 in 50.79 seconds at 86.37 MiB peak sampled heap and reported 63 LCOV files at 100% in all four dimensions. Set --merge-async in the shared coverage launcher for both package managers. The 64 MiB focused fixture passed on Node 22, then failed 0/1 with a V8 OOM when only the production launcher was reverted. The fixture uses independent processes to cover complementary branch paths."
   "2026-12-14T14:49:46.040Z",codex-agent,"Restored launcher passes the linked Node 22 command at 71/71 with no skips or failures. The focused fixture also passes 1/1 when invoked through Bun 1.4.5 with Node 26.13.0. Typecheck, test typecheck, lint, duplication (0 of 69228 lines) and docstrings (677 declarations) passed. The full fixed release matrix remains CI acceptance."
+  "2026-12-14T15:20:00.198Z",codex-agent,"CI snapshot at 2026-12-14 15:19:57 UTC for pushed head b34af6026354da66fa1dfadf646616128a3b4be9. PR CI passed all six jobs at https://github.com/unbraind/pm-ops/actions/runs/49314336297. Node 22 and 26 each recorded 3828 passes and two skips. The Node 26 npm release gate measured 100% in all four dimensions across 63 files. CI Deep at https://github.com/unbraind/pm-ops/actions/runs/49314269757 reported queued. deep (22, bun) queued, deep (22, npm) queued, deep (26, bun) queued, deep (26, npm) queued. The four-job acceptance criterion remains open. The post-push wait cutoff is 15:22:08 UTC."
 files[2]{path,scope}:
   scripts/coverage-gate.ts,project
   test/coverage-gate.test.ts,project
