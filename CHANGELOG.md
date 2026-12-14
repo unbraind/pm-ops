@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Refuse opaque Node and Bun generator entries that carry generator-only flags ([ops-github-db3225403a4b-423](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-423.toon))
 - Require exact-version changelog date controls and re-probe when UTC reaches the probe day ([ops-github-db3225403a4b-429](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-429.toon))
 
 ## 2026.12.14 - 2026-12-14

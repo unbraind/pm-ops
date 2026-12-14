@@ -1,13 +1,19 @@
 id: ops-github-db3225403a4b-423
-title: "Changelog date verifier: opaque Node/Bun entries carrying generator-only flags still audit nothing"
+title: Refuse opaque Node and Bun generator entries that carry generator-only flags
 description: "GH issue #423: https://github.com/unbraind/pm-ops/issues/423 · author @unbraind · created 2026-12-10T06:00:07Z · updated 2026-12-10T06:00:07Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#423","github_author:unbraind"
 created_at: "2026-12-10T06:00:07Z"
-updated_at: "2026-12-14T09:05:08.211Z"
+updated_at: "2026-12-14T09:28:33.685Z"
+closed_at: "2026-12-14T09:28:33.673Z"
+completed_at: "2026-12-14T09:28:33.673Z"
 author: pm-github
+repro_steps: "Add node \"$CHANGELOG_CLI\" --release-version-from-package (entry variable unbound in the scripts, no date policy) beside a compliant direct generator call and run the release changelog-date audit: before the fix it audited nothing and passed."
+resolution: Implemented and merged in #488 (e896a00).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #488 as e896a00; checks successful at head fa53ffd: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[5]{created_at,author,text}:
   "2026-12-14T08:29:34.617Z",codex-agent,"Reproduced on main: a Node variable entry carrying --release-version-from-package and a Bun command-substitution entry carrying --since-previous-tag each passed beside a compliant direct call. The audit counted only the direct call. Started the read-only fleet comparison using committed package scripts and workflows in the fleet checkouts."
   "2026-12-14T08:35:18.077Z",codex-agent,"Fleet preflight replayed 289 committed files from 37 checkouts, including all 15 from #417, as-is and with --date-from-version replaced by --date-fallback 2026-12-09. Across 74 baseline/candidate verdict comparisons, no finding changed and no consumer issue was needed for a new refusal. Six checkouts retained 11 preexisting findings in each form. The 16 copied TypeScript verifiers still accept both opaque test shapes, tracked in #487 with the pm-github shell verifier."
@@ -23,6 +29,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-14T08:37:38.732Z",local_mutation,fix/opaque-generator-entry-1214
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #488 \"Refuse opaque Node and Bun changelog generator entries\" (merged as e896a00). Checks successful at the PR head fa53ffd: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-10T06:00:07Z"
