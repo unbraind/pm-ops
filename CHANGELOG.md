@@ -4,8 +4,18 @@
 
 ### Fixed
 
-- Refuse opaque Node and Bun generator entries that carry generator-only flags ([ops-github-db3225403a4b-423](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-423.toon))
-- Require exact-version changelog date controls and re-probe when UTC reaches the probe day ([ops-github-db3225403a4b-429](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-429.toon))
+- Refuse compound changelog-check hooks at the Daily Release publication boundary ([ops-github-db3225403a4b-447](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-447.toon))
+- Require current pending notes at the Daily Release publication boundary ([ops-github-db3225403a4b-444](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-444.toon))
+- Release prepare pins --date-fallback in changelog:full/check and release:notes but leaves the prepend 'changelog' script on --date-from-version ([ops-github-db3225403a4b-440](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-440.toon))
+- Release planner refuses PM Changelog's boolean --check-links (and any boolean switch missing from RENDERER_SWITCHES) in custom renderer hooks ([ops-github-db3225403a4b-439](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-439.toon))
+- Release retirement follow-ups from \#405: record absence when observed, crash tests at later writes, main re-read before abort, restore docs ([ops-github-db3225403a4b-407](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-407.toon))
+- Isolate npm and Bun verification storage in Daily Release ([ops-github-db3225403a4b-355](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-355.toon))
+- Changelog date verifier: opaque Node/Bun entries carrying generator-only flags still audit nothing ([ops-github-db3225403a4b-423](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-423.toon))
+- Changelog date probe: suffix-only control headings pass, and a UTC rollover can fail the next-day probe pair (\#428 follow-ups) ([ops-github-db3225403a4b-429](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-429.toon))
+
+### Closed
+
+- Closed: Require current pending notes in package-owned publication lifecycles ([ops-github-db3225403a4b-445](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-445.toon))
 
 ## 2026.12.14 - 2026-12-14
 
