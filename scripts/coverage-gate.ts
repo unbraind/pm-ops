@@ -372,6 +372,9 @@ export function runCoverageGate(options: CoverageGateOptions = {}): void {
       process.platform === "win32" ? "npx.cmd" : "npx",
       [
         "c8",
+        // Filter and merge raw process counters incrementally. The batch loader
+        // retains dependency and Node runtime counters from every descendant.
+        "--merge-async",
         "--all",
         // Scope the report to exactly the files the presence check requires. Passing
         // the enumerated paths rather than a directory glob keeps the two in step by
