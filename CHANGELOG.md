@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Merge release coverage counters incrementally so CI Deep stays within the heap ([ops-github-db3225403a4b-491](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-491.toon))
 - Refuse compound changelog-check hooks at the Daily Release publication boundary ([ops-github-db3225403a4b-447](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-447.toon))
 - Require current pending notes at the Daily Release publication boundary ([ops-github-db3225403a4b-444](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-444.toon))
 - Release prepare pins --date-fallback in changelog:full/check and release:notes but leaves the prepend 'changelog' script on --date-from-version ([ops-github-db3225403a4b-440](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-440.toon))
