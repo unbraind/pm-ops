@@ -171,7 +171,7 @@
     "@babel/eslint-parser": "8.1.5",
     "@babel/plugin-syntax-typescript": "8.1.5",
     "@sigstore/protobuf-specs": "0.5.2",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/semver": "7.8.0",
     "@unbrained/pm-cli": "2026.12.11",
     "c8": "12.0.0",
