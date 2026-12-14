@@ -1,13 +1,19 @@
 id: ops-github-db3225403a4b-429
-title: "Changelog date probe: suffix-only control headings pass, and a UTC rollover can fail the next-day probe pair (#428 follow-ups)"
+title: Require exact-version changelog date controls and re-probe when UTC reaches the probe day
 description: "GH issue #429: https://github.com/unbraind/pm-ops/issues/429 · author @unbraind · created 2026-12-10T18:23:44Z · updated 2026-12-10T18:23:44Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#429","github_author:unbraind"
 created_at: "2026-12-10T18:23:44Z"
-updated_at: "2026-12-14T08:06:41.486Z"
+updated_at: "2026-12-14T08:23:37.529Z"
+closed_at: "2026-12-14T08:23:37.515Z"
+completed_at: "2026-12-14T08:23:37.515Z"
 author: pm-github
+repro_steps: "Run the date verifier with a fake generator whose unflagged control emits <version>-3 with the flagged date, or advance an injected UTC clock to the selected probe day between selection and the control run."
+resolution: Implemented and merged in #485 (31d734e).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #485 as 31d734e; checks successful at head a956b69: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[5]{created_at,author,text}:
   "2026-12-14T07:57:11.979Z",codex-agent,Reproducing the suffix-only acceptance and a UTC rollover with real Git refs and a subprocess fixture before editing the shared verifier. The package script and npm/Bun subpath share this logic.
   "2026-12-14T07:59:05.266Z",codex-agent,"Reproduced three red rows before the fix: the initial export accepted 2026.1.2-2-3 with the flagged date and accepted a dated duplicate suffix, and an injected 2026-12-10 to 2026-12-11 rollover made both controls equal their flagged headings (342 consecutive local tags through December 9). The shared fix requires the literal version and repeats both probes when the post-run clock reaches the selected date."
@@ -25,6 +31,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-14T08:01:02.894Z",local_mutation,fix/date-probe-control-heading-1214
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #485 \"Require exact changelog probe versions and retry on UTC rollover\" (merged as 31d734e). Checks successful at the PR head a956b69: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-10T18:23:44Z"
