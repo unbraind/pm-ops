@@ -1,13 +1,19 @@
 id: ops-github-db3225403a4b-491
-title: CI Deep release gate runs out of JavaScript heap after every test passes (exit 134 on all four jobs since 2026-12-06)
+title: Merge release coverage counters incrementally so CI Deep stays within the heap
 description: "GH issue #491: https://github.com/unbraind/pm-ops/issues/491 · author @unbraind · created 2026-12-14T11:56:18Z · updated 2026-12-14T11:56:18Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#491","github_author:unbraind"
 created_at: "2026-12-14T11:56:18Z"
-updated_at: "2026-12-14T15:20:00.202Z"
+updated_at: "2026-12-14T19:35:00.375Z"
+closed_at: "2026-12-14T19:35:00.341Z"
+completed_at: "2026-12-14T19:35:00.341Z"
 author: pm-github
+repro_steps: "Run CI Deep (npm run release:check) on Node 22 with the full test depth: every test passes, then c8 loads all 3,576 raw V8 counter files and exits 134 with JavaScript heap out of memory."
+resolution: Implemented and merged in #493 (517fd05).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #493 as 517fd05; checks successful at head d238eec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[8]{created_at,author,text}:
   "2026-12-14T12:01:42.996Z",codex-agent,"Verified all four failed release-gate steps in CI Deep run 49255585176. Reproducing the exact npm release check on Node 22 at full depth before changing code, with heap checkpoints in the Node test parent and c8 reporter."
   "2026-12-14T12:27:08.783Z",codex-agent,"The linked Node 22 npm Deep log has 3,827 passes, two skips, zero failures, and a fatal V8 heap error about 44 seconds after the test summary. The hosted Node 26 quick PR run 49250730704 also has 3,827 passes and two skips and reports 100% in all four dimensions across 63 files. The local baseline is queued until the other full gate leaves the host. It uses Node 22.23.4, npm 11.21.0, full depth, watchdog scale 3, and a 2 GiB old-space cap to approximate the failing runner heap."
@@ -24,6 +30,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/coverage-gate.test.ts test/ci-tiers.test.ts test/release-discovery-evidence.test.ts test/release-review.test.ts,project,360,codex-agent,"2026-12-14T14:47:55.789Z",local_mutation,fix/ci-deep-heap-1214
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
+close_reason: "Delivered by #493 \"Merge release coverage counters incrementally\" (merged as 517fd05). Checks successful at the PR head d238eec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-14T11:56:18Z"
