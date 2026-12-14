@@ -2,13 +2,16 @@ id: ops-sigstore-floor-1117
 title: Keep sigstore updates compatible with the Node 22.18 floor
 description: Ignore sigstore major updates whose dependency engines exclude the supported runtime floor.
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[1]: "gh:unbraind/pm-ops#262"
 created_at: "2026-11-17T18:26:55.092Z"
-updated_at: "2026-11-17T18:46:25.926Z"
+updated_at: "2026-12-14T19:16:56.669Z"
+closed_at: "2026-12-14T19:16:17.724Z"
+completed_at: "2026-11-17T20:57:29.000Z"
 author: codex-sol
 repro_steps: Install the sigstore 5 lock on Node 22.18.0 with engine-strict.
+resolution: Delivered by merged unbraind/pm-ops#298.
 expected_result: Dependency updates support engines.node >=22.18.0.
 actual_result: @npmcli/agent 5.0.2 requires Node ^22.22.2 or newer supported majors.
 comments[3]{created_at,author,text}:
@@ -19,4 +22,5 @@ files[1]{path,scope}:
   .github/dependabot.yml,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-runtime.test.ts test/release-runtime-windows.test.ts test/daily-release-workflow.test.ts,project,600,codex-sol,"2026-11-17T18:34:38.218Z",local_mutation,fix/deps-ops-1117
+close_reason: Delivered by merged unbraind/pm-ops#298 (verified merged on GitHub 2026-12-14); stale in_progress closed by the orchestrator.
 body: ""

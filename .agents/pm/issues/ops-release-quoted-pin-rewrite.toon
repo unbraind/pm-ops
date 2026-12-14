@@ -2,16 +2,19 @@ id: ops-release-quoted-pin-rewrite
 title: Refresh and verify quoted release changelog option names
 description: "Follow-up to ops-release-1115-heading-drift and pm-ops PR #295. The changelog verifier reads shell option tokens. The reusable prepare workflow and continuation guard still pattern-match raw hook strings, so they can overlook the same option when its name is quoted."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[3]: "area:release",follow-up,"gh:unbraind/pm-ops#295"
 created_at: "2026-11-17T19:50:58.644Z"
-updated_at: "2026-11-23T02:11:49.861Z"
+updated_at: "2026-12-14T19:16:49.296Z"
+closed_at: "2026-12-14T19:16:06.550Z"
+completed_at: "2026-12-03T01:25:32.000Z"
 author: codex-sol
 estimated_minutes: 60
 acceptance_criteria: "Exercise the real prepare and continuation paths with quoted option names, quoted date values and equals forms. Both paths must share shell option semantics with the verifier, including ignoring lookalikes inside URL arguments."
 severity: high
 repro_steps: "At pre-fix revision 60ef4b9, use a hook with \"--date-fallback\" followed by a quoted 2026-11-16 day. Run date-pin refresh and continuation validation with a 2026-11-17 merge day. The shared parser correction first appears in 1304543."
+resolution: Delivered by merged unbraind/pm-ops#295.
 expected_result: "Preparation refreshes or restores each recognized option, and continuation refuses stale pins before publication."
 actual_result: "Pre-fix at 60ef4b9: The verifier accepts the shell option. Preparation leaves the stale day in place, and the continuation guard reports no mismatch."
 comments[251]:
@@ -902,4 +905,5 @@ docs[5]{path,scope}:
   docs/reusable-release.md,project
   README.md,project
   test/fixtures/README.md,project
+close_reason: Delivered by merged unbraind/pm-ops#295 (verified merged on GitHub 2026-12-14); stale in_progress closed by the orchestrator.
 body: ""
