@@ -6,8 +6,23 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#423","github_author:unbraind"
 created_at: "2026-12-10T06:00:07Z"
-updated_at: "2026-12-12T03:25:45.015Z"
+updated_at: "2026-12-14T09:05:08.211Z"
 author: pm-github
+comments[5]{created_at,author,text}:
+  "2026-12-14T08:29:34.617Z",codex-agent,"Reproduced on main: a Node variable entry carrying --release-version-from-package and a Bun command-substitution entry carrying --since-previous-tag each passed beside a compliant direct call. The audit counted only the direct call. Started the read-only fleet comparison using committed package scripts and workflows in the fleet checkouts."
+  "2026-12-14T08:35:18.077Z",codex-agent,"Fleet preflight replayed 289 committed files from 37 checkouts, including all 15 from #417, as-is and with --date-from-version replaced by --date-fallback 2026-12-09. Across 74 baseline/candidate verdict comparisons, no finding changed and no consumer issue was needed for a new refusal. Six checkouts retained 11 preexisting findings in each form. The 16 copied TypeScript verifiers still accept both opaque test shapes, tracked in #487 with the pm-github shell verifier."
+  "2026-12-14T08:39:02.651Z",codex-agent,"Behavioral revert: rebuilt the original release-changelog-options.ts in a disposable copy with both final test files. The focused run failed 32 of 33 tests, including the updated binding-precision test and each source/export manifest/root/nested refusal. The literal and non-launch controls still passed. The single-quoted binding case keeps its literal entry and adds an independently opaque command so the throw must come from opacity, while true GEN references still report the binding reason. The built npm and Bun tarball consumers each passed five export assertions."
+  "2026-12-14T08:46:26.916Z",codex-agent,"Final regression corpus: 39/39 passed. Rebuilding the original module in an isolated copy with the final tests failed all 38 refusal and binding checks, and the acceptance controls still passed. The added coverage spans runtime option and operand boundaries, nested and forwarded hooks, standalone and manifest rewrites, prepared-hook validation, and source and shipped export audits. Fresh npm/Node and Bun installs of the final tarball each passed 7/7 checks."
+  "2026-12-14T09:05:01.700Z",codex-agent,"Targeted local gates passed with zero skips: 527 grammar and date tests through the linked PM test, 827 tests across ten referencing suites, and 98 changelog sections tests. Typecheck, test typecheck, lint, and the docstring gate passed. The repository date verifier passed seven invocation checks and both heading probes. The final built export reproduced all 74 unchanged fleet verdicts. CI will report against the pushed PR head. CI Deep on main runs the full Bun release gate."
+files[4]{path,scope}:
+  dist/release-changelog-options.js,project
+  release-changelog-options.ts,project
+  test/release-hook-grammar.test.ts,project
+  test/verify-release-changelog-date.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-hook-grammar.test.ts test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-14T08:37:38.732Z",local_mutation,fix/opaque-generator-entry-1214
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-10T06:00:07Z"

@@ -279,6 +279,8 @@ Selection also skips the supplied UTC day so a clock-derived control remains dis
 
 Both headings must name the exact probe version, including its `-2` when present. The flagged heading must show the version-derived date. The control may be bare or carry a different ISO-shaped date.
 
+Use a literal script path for Node and Bun launches that carry `--release-version-from-package`, `--since-previous-tag`, or `--until-release-tag`. If a variable or command substitution supplies the entry, the verifier reports `release_hook_unsupported_construct` and asks for a literal path to the pm-changelog CLI. The entry must be literal even when that command or another invocation supplies a valid date.
+
 pm-ops keeps its own gate unchanged: `scripts/verify-release-changelog-date.ts` is exactly such a launcher plus a re-export, and `verify:release-changelog-date` still runs `main` against this repository.
 
 Run `npx pm ops policy --policy release-policy.json --repos . --strict`. It is opt-in until the fleet migration occurs: the pm-ops self-pilot uses a local call to release the first continuation version. Public fleet callers still require an immutable canonical tag SHA. Self-gating here means the new implementation/tests are part of the unchanged 100/100/100/100 release gate; it does not require pointing production at an unreleased workflow.

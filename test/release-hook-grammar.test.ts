@@ -175,18 +175,86 @@ test("generator-only options through unrecognized executables fail closed", () =
     assert.throws(() => resolveChangelogHooks({ hook: executable + ' run "$CHANGELOG_CLI" ' + flag }, ["hook"]),
       new RegExp(`generator-only option ${flag} passed to unrecognized executable ${JSON.stringify(executable)}`));
   }
-  // Node and Bun launches keep their own audited entry-file rules, an
-  // unresolved executable keeps the mention and binding rules, and literal
-  // mentions in data commands stay data.
+  // An unresolved executable keeps the mention and binding rules.
+  // Literal mentions in data commands stay data.
   for (const command of [
-    'node "$CHANGELOG_CLI" ' + standing,
-    'bun "$CHANGELOG_CLI" ' + standing,
     '"$CHANGELOG_CLI" ' + standing,
     'echo "pm-changelog --release-version-from-package --until-release-tag"',
   ]) {
     assert.doesNotThrow(() => resolveChangelogHooks({ hook: command }, ["hook"]), command);
     assert.deepEqual(auditInvocations([workflow(command, "pm-changelog " + standing)]).failures, [], command);
   }
+});
+
+const opaqueEntryReason = /release_hook_unsupported_construct: opaque entry .*generator-only option .*Use a literal path to the pm-changelog CLI/;
+
+for (const command of [
+  'node "$CHANGELOG_CLI" --release-version-from-package',
+  'bun "$CHANGELOG_CLI" --release-version-from-package --date-from-version',
+  'node -- "$CLI" --since-previous-tag',
+  'node.exe --require ./setup.cjs "$CLI" --until-release-tag',
+  'node --env-file release.config "$CLI" --since-previous-tag',
+  'node --conditions production "$CLI" --until-release-tag',
+  'node --test-name-pattern release "$CLI" --since-previous-tag',
+  'node "$(pick-cli pm-changelog)" --until-release-tag',
+  'bun "$(pick-cli)" --until-release-tag',
+  'bun --silent run --smol "$CLI" --since-previous-tag',
+  'bun run --preload ./setup.ts "$CLI" --until-release-tag',
+  'bun --define MODE:release "$CLI" --since-previous-tag',
+  'bun -- "$CLI" --since-previous-tag=true',
+  "sh -c 'node \"$CLI\" --since-previous-tag'",
+]) {
+  test("#423 refuses an opaque runtime entry in " + command, () => {
+    const valid = "pm-changelog " + standing;
+    const hook = valid + "\n" + command;
+    assert.throws(() => resolveChangelogHooks({ hook }, ["hook"]), opaqueEntryReason);
+    const failures = auditInvocations([workflow(command, valid)]).failures;
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], opaqueEntryReason);
+  });
+}
+
+for (const runner of ["npm", "bun"]) {
+  test("#423 follows generator-only arguments passed by " + runner + " to an opaque runtime entry", () => {
+    const scripts = {
+      hook: runner + " run writer -- --release-version-from-package",
+      writer: 'node "$CLI"',
+      direct: "pm-changelog " + standing,
+    };
+    assert.throws(() => resolveChangelogHooks(scripts, ["hook"]), opaqueEntryReason);
+    const { failures } = auditInvocations([{ file: "package.json", text: JSON.stringify({ scripts }) }]);
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], opaqueEntryReason);
+  });
+}
+
+const opaquePinnedHook = "pm-changelog --release-version-from-package --date-fallback " + day
+  + '\nnode "$CLI" --release-version-from-package';
+const opaquePinnedScripts = new Map([["hook", opaquePinnedHook]]);
+for (const [operation, check] of [
+  ["rewriting a standalone hook", () => rewriteReleaseHeadingDate(opaquePinnedHook, day)],
+  ["rewriting a manifest hook", () => rewriteReleaseHookDates(opaquePinnedScripts, ["hook"], day)],
+  ["revalidating a prepared hook", () => assertReleaseHookHeadingDate(opaquePinnedScripts, ["hook"], day, "2026.11.17")],
+] as const) {
+  test("#423 refuses an opaque entry when " + operation, () => {
+    assert.throws(check, opaqueEntryReason);
+  });
+}
+
+test("#423 preserves literal entries, ordinary runtime operands, and launches without generator-only options", () => {
+  for (const command of [
+    'node "$CLI" --date-from-version',
+    'bun "$CLI" --stdout',
+    'node --require "$MODULE" ./report.mjs --since-previous-tag',
+    'bun --preload "$MODULE" ./report.ts --since-previous-tag',
+    'node ./report.mjs "$INPUT" --until-release-tag',
+    'node "$CLI" "--since-previous-tag in prose"',
+    "node '$CLI' --since-previous-tag",
+    'node --help "$CLI" --since-previous-tag',
+    'node --check "$CLI" --since-previous-tag',
+    'bun --eval "console.log(1)" "$CLI" --since-previous-tag',
+    'bun test "$FILTER" --since-previous-tag',
+  ]) assertLiteralDateHook(command);
 });
 
 for (const flag of ["--release-version-from-package", "--since-previous-tag", "--until-release-tag"]) {
@@ -444,7 +512,6 @@ test("review round 3 bounds the renderer operand run at the first possible scrip
     "./render -- --since-previous-tag",
     "./render -- --title --since-previous-tag --until-release-tag note",
     "./render --title note -- --since-previous-tag file",
-    'node -- "$CLI" --since-previous-tag',
   ]) assertLiteralDateHook(command);
   const launches = [
     ["node -- cli.js --since-previous-tag", "node"],
@@ -1086,13 +1153,21 @@ test("the forwarded generator check uses the child's argv and actual variable ex
   for (const writer of [
     "LOCAL=only",
     'echo "$GEN" ' + standing,
-    'node "$GEN_SUFFIX" ' + standing,
-    'node "\\$GEN$OTHER" ' + standing,
-    "node '$GEN' " + standing,
     'node "$GEN" --pm-arg --date-from-version',
     'node "$GEN"; node other.mjs ' + standing,
   ]) {
     assert.doesNotThrow(() => resolveChangelogHooks({ hook, delegate: "npm run writer", writer }, ["hook"]));
+  }
+
+  // The single-quoted entry is literal. The later opaque entry makes that
+  // writer fail, so this also checks that the binding reason did not fire.
+  for (const writer of [
+    'node "$GEN_SUFFIX" ' + standing,
+    'node "\\$GEN$OTHER" ' + standing,
+    "node '$GEN' " + standing + '; node "$OTHER" ' + standing,
+  ]) {
+    assert.throws(() => resolveChangelogHooks({ hook, delegate: "npm run writer", writer }, ["hook"]),
+      (error: unknown) => error instanceof Error && opaqueEntryReason.test(error.message) && !reason.test(error.message), writer);
   }
 
   const scripts = { hook, delegate: "node smoke.mjs", predelegate: 'node "$GEN" ' + standing };
