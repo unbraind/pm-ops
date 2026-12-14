@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Require exact-version changelog date controls and re-probe when UTC reaches the probe day ([ops-github-db3225403a4b-429](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-429.toon))
+
 ## 2026.12.14 - 2026-12-14
 
 ### Fixed
