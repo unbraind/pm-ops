@@ -6,14 +6,14 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#491","github_author:unbraind"
 created_at: "2026-12-14T11:56:18Z"
-updated_at: "2026-12-14T19:35:00.375Z"
+updated_at: "2026-12-14T19:46:02.701Z"
 closed_at: "2026-12-14T19:35:00.341Z"
 completed_at: "2026-12-14T19:35:00.341Z"
 author: pm-github
 repro_steps: "Run CI Deep (npm run release:check) on Node 22 with the full test depth: every test passes, then c8 loads all 3,576 raw V8 counter files and exits 134 with JavaScript heap out of memory."
 resolution: Implemented and merged in #493 (517fd05).
 expected_result: The change described by this item is on main.
-actual_result: "Merged in #493 as 517fd05; checks successful at head d238eec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
+actual_result: "Merged in #493 as 517fd05; checks successful at head d238eec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26). CI Deep run 49314269757 at the fix head b34af60 passed all four jobs: deep (22, npm), deep (22, bun), deep (26, npm) and deep (26, bun), each success. Main's scheduled CI Deep run 49344975997 at the parent commit failed deep (22, npm) with 'JavaScript heap out of memory' (exit 134)."
 comments[8]{created_at,author,text}:
   "2026-12-14T12:01:42.996Z",codex-agent,"Verified all four failed release-gate steps in CI Deep run 49255585176. Reproducing the exact npm release check on Node 22 at full depth before changing code, with heap checkpoints in the Node test parent and c8 reporter."
   "2026-12-14T12:27:08.783Z",codex-agent,"The linked Node 22 npm Deep log has 3,827 passes, two skips, zero failures, and a fatal V8 heap error about 44 seconds after the test summary. The hosted Node 26 quick PR run 49250730704 also has 3,827 passes and two skips and reports 100% in all four dimensions across 63 files. The local baseline is queued until the other full gate leaves the host. It uses Node 22.23.4, npm 11.21.0, full depth, watchdog scale 3, and a 2 GiB old-space cap to approximate the failing runner heap."
