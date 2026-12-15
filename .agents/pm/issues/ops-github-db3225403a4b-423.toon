@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#423","github_author:unbraind"
 created_at: "2026-12-10T06:00:07Z"
-updated_at: "2026-12-14T11:44:45.905Z"
+updated_at: "2026-12-15T20:27:23.648Z"
 closed_at: "2026-12-14T09:27:07Z"
 completed_at: "2026-12-14T09:27:07Z"
 author: pm-github
+release: v2026.12.15
 repro_steps: "Add node \"$CHANGELOG_CLI\" --release-version-from-package (entry variable unbound in the scripts, no date policy) beside a compliant direct generator call and run the release changelog-date audit: before the fix it audited nothing and passed."
 resolution: Implemented and merged in #488 (e896a00).
 expected_result: The change described by this item is on main.
@@ -35,7 +36,7 @@ github_closed_at: "2026-12-14T09:27:07Z"
 github_created_at: "2026-12-10T06:00:07Z"
 github_link_only: false
 github_number: 423
-github_release: ""
+github_release: v2026.12.15
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-14T09:27:07Z"

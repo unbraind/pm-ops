@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-504
+title: Roll out the published empty-tracker verifier fix to shared launchers
+description: "GH issue #504: https://github.com/unbraind/pm-ops/issues/504 · author @unbraind · created 2026-12-15T14:31:41Z · updated 2026-12-15T14:31:41Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#504","github_author:unbraind"
+created_at: "2026-12-15T14:31:41Z"
+updated_at: "2026-12-15T20:27:25.440Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-15T14:31:41Z"
+github_link_only: false
+github_number: 504
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-15T14:31:41Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/504"
+body: "Follow-up to #501 for consumers of the shared verifier. The pm-changelog and pm-github repository-owned verifiers are tracked in #501.\n\nThe `v2026.12.15` source tag still omits `--include-empty` in the shared verifier's probe arguments. The fix merged in #502 at `8ede0ae2e3b124f82a19696ca708eb1f1b7d9018`, after that tag. The npm registry still reports `2026.12.15` as latest.\n\nThese default-branch launchers already import `pm-ops/release-changelog-date` and still pin a version before the fix:\n\n- `2026.12.11`: pm-ado, pm-beads, pm-context, pm-csv, pm-gantt-chart, pm-graph, pm-jira, pm-linear, pm-slack, pm-slack-standup, pm-todos, pm-vcs\n- `2026.12.12`: pm-presets, pm-ts-starter\n- `2026.12.15`: pm-web\n\nOnce the first build containing #502 is published, update the shared-verifier consumers to that build. Verify the launchers with their actual generators and an initialized zero-item tracker under the supported npm and Bun launchers. Check the version-derived and pinned fallback headings, the generator failure path, and the effective date-policy checks. #484 and #487 track the broader launcher migration and date-policy behavior."
