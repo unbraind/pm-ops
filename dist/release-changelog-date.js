@@ -597,6 +597,8 @@ export function verify(root, today, readToday = () => new Date().toISOString().s
         ...lead,
         "--pm-root", ".agents/pm",
         "--stdout",
+        // Both sides need a heading even when the tracker has no visible items.
+        "--include-empty",
         "--pm-bin", "./node_modules/.bin/pm",
         "--pm-arg=--output-budget", "--pm-arg=unbounded",
         "--pm-arg=--output-limit", "--pm-arg=unbounded",

@@ -277,7 +277,7 @@ The verifier runs the checkout's generator with and without `--date-from-version
 
 Selection also skips the supplied UTC day so a clock-derived control remains distinguishable. If UTC reaches the selected date during the probes, the verifier selects and runs both versions again using the new UTC day and reports that pair. The optional third argument to `verify(root, today, readToday)` supplies the clock for that second reading.
 
-Both headings must name the exact probe version, including its `-2` when present. The flagged heading must show the version-derived date. The control may be bare or carry a different ISO-shaped date.
+Both headings must name the exact probe version, including its `-2` when present. The flagged heading must show the version-derived date. The control may be bare or carry a different ISO-shaped date. Every probe passes `--include-empty` so an initialized tracker with no visible closed items still produces a section for each heading check. A generator failure still fails the gate. The hook audit accepts the same date policies with or without `--include-empty` on a release hook.
 
 Use a literal script path for Node and Bun launches that carry `--release-version-from-package`, `--since-previous-tag`, or `--until-release-tag`. If a variable or command substitution supplies the entry, the verifier reports `release_hook_unsupported_construct` and asks for a literal path to the pm-changelog CLI. The entry must be literal even when that command or another invocation supplies a valid date.
 
