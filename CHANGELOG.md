@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.15 - 2026-12-15
 
 ### Fixed
 
@@ -35,6 +35,11 @@
 ### Closed
 
 - Closed: Require current pending notes in package-owned publication lifecycles ([ops-github-db3225403a4b-445](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-445.toon))
+
+### Dependencies
+
+- Bump the dependencies group with 2 updates ([#498](https://github.com/unbraind/pm-ops/pull/498))
+- Bump the pm-toolchain group with 2 updates ([#497](https://github.com/unbraind/pm-ops/pull/497))
 
 ## 2026.12.14 - 2026-12-14
 
