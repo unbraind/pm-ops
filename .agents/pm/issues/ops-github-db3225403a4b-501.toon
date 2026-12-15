@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-501
+title: Carry empty-tracker date probes into downstream release verifiers
+description: "GH issue #501: https://github.com/unbraind/pm-ops/issues/501 · author @unbraind · created 2026-12-15T12:05:52Z · updated 2026-12-15T12:05:52Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#501","github_author:unbraind"
+created_at: "2026-12-15T12:05:52Z"
+updated_at: "2026-12-15T12:06:35.452Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-15T12:05:52Z"
+github_link_only: false
+github_number: 501
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-15T12:05:52Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/501"
+body: "pm-ops#500 fixes the shared date verifier. The consumer rollout in #484 and #487 needs the first published pm-ops build containing that fix. The pm-web pilot currently pins 2026.12.15.\n\nTwo independent verifier paths on their default branches omit `--include-empty` in the common behavioral argv:\n\n- [pm-changelog's TypeScript verifier](https://github.com/unbraind/pm-changelog/blob/main/scripts/verify-release-changelog-date.ts), which can run the package's own built generator.\n- [pm-github's shell verifier](https://github.com/unbraind/pm-github/blob/main/scripts/verify-release-changelog-date.sh), which also has explicit pinned-fallback checks.\n\nWith pm-changelog 2026.12.11, the probe's `--stdout --release-version 2026.1.2 --date-from-version` request failed with `MISSING_REQUESTED_RELEASE` in an initialized tracker containing zero items. Adding `--include-empty` rendered the exact version-derived heading and `No changes.` An explicit fallback day still produced its own distinct heading.\n\nUse an initialized zero-item tracker and the actual consumer generator to verify each remaining verifier or launcher after the rollout. Preserve heading comparisons, non-empty-section failures, and effective hook argument checks like the ones added in unbraind/pm-github#361."

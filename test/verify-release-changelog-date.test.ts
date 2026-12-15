@@ -6,15 +6,16 @@
  * rule still FAILS on the defect it exists to catch -- including the two shapes
  * that defeated the previous line-oriented implementation.
  */
-import { scratchRemovalOptions } from "./support/scratch.ts";
+import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "../subprocess.ts";
+import { execFileSync, spawnSync } from "../subprocess.ts";
 import { isolateFixtureGitEnv } from "./git-fixture.ts";
+import { npmLauncher } from "./npm-launcher.ts";
 import { changelogOracleCorpus, workflowRun } from "./changelog-date-oracle-corpus.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -555,6 +556,92 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
     ({ ok: true, text: flagged ? "## 2026.1.2 - 2020-01-02" : "## 2026.1.2 - 2026-08-27" }));
   assert.equal(wrong.failures.length, 1);
   assert.match(wrong.failures[0], /expected '## 2026\.1\.2 - 2026-01-02'/);
+});
+
+/** Initialize an empty tracker with this checkout's installed PM CLI and generator. */
+function withEmptyTracker(check: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "pm-ops-empty-probe-"));
+  const restoreGitEnv = isolateFixtureGitEnv();
+  const fixtureEnv = { ...scratchTelemetryOff, PM_PATH: join(root, ".agents/pm"), PM_GLOBAL_PATH: join(root, "global") };
+  const previous = Object.keys(fixtureEnv).map(key => [key, process.env[key]] as const);
+  try {
+    Object.assign(process.env, fixtureEnv);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    writeFileSync(join(root, "package.json"), manifest(FLAGGED));
+    execFileSync("git", ["add", "--", "package.json"], { cwd: root });
+    symlinkSync(resolve(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "junction");
+    const init = npmLauncher("npx", ["--no-install", "pm", "init", "--defaults", "--agent-guidance", "skip",
+      "--prefix", "fixture", "--json"], process.env);
+    execFileSync(init.executable, init.args, { cwd: root });
+    const list = npmLauncher("npx", ["--no-install", "pm", "list", "--all", "--json"], process.env);
+    assert.deepEqual(JSON.parse(execFileSync(list.executable, list.args, { cwd: root, encoding: "utf8" })).items, []);
+    check(root);
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    restoreGitEnv();
+    rmSync(root, scratchRemovalOptions);
+  }
+}
+
+test("empty tracker probes produce distinct dates with the installed changelog generator", () => withEmptyTracker(root => {
+  const pinnedDay = "2026-01-03";
+  const bin = join(root, "node_modules/.bin/pm-changelog");
+  for (const version of ["2026.1.2", "2026.1.2-2"]) {
+    const common = ["--pm-root", ".agents/pm", "--stdout", "--pm-bin", "./node_modules/.bin/pm",
+      "--include-empty", "--release-version", version];
+    for (const [policy, day] of [[[DATE_FLAG], "2026-01-02"], [["--date-fallback", pinnedDay], pinnedDay]] as const) {
+      const output = execFileSync(bin, [...common, ...policy], { cwd: root, encoding: "utf8" });
+      assert.ok(output.includes(`\n## ${version} - ${day}\n\nNo changes.\n`), output);
+    }
+  }
+  for (const [verifyCheckout, policy] of [[verify, DATE_FLAG], [published.verify, `--date-fallback ${pinnedDay}`]] as const) {
+    writeFileSync(join(root, "package.json"), manifest(FLAGGED.replace(DATE_FLAG, policy)));
+    const { failures, notes } = verifyCheckout(root, pinnedDay, () => pinnedDay);
+    assert.deepEqual(failures, [], failures.join("\n"));
+    for (const version of ["2026.1.2", "2026.1.2-2"]) {
+      assert.ok(notes.some(note => note.includes(`'## ${version} - 2026-01-02' with it, '## ${version}`)));
+    }
+  }
+}));
+
+test("empty tracker probes fail the gate when the installed generator cannot run PM", () => withEmptyTracker(root => {
+  // Keep the installed generator but make its explicitly selected PM executable unavailable.
+  const bin = join(root, "node_modules/.bin/pm-changelog");
+  unlinkSync(join(root, "node_modules"));
+  mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  symlinkSync(resolve(import.meta.dirname, "../node_modules/.bin/pm-changelog"), bin, "file");
+  const broken = spawnSync(bin, ["--pm-root", ".agents/pm", "--stdout", "--pm-bin", "./node_modules/.bin/pm",
+    "--include-empty", "--release-version", "2026.1.2", DATE_FLAG], { cwd: root, encoding: "utf8" });
+  assert.equal(broken.status, 1, broken.stderr);
+  assert.match(broken.stderr, /ENOENT/);
+  const previousExit = process.exitCode;
+  try {
+    const { written } = captureStreamWrites(() => published.main(root, "2026-01-03"));
+    assert.equal(process.exitCode, 1, written.join(""));
+    const failures = written.filter(line => line.startsWith("FAIL: "));
+    assert.equal(failures.length, 4, written.join(""));
+    for (const failure of failures) assert.match(failure, /the run failed/);
+  } finally {
+    process.exitCode = previousExit;
+  }
+}));
+
+test("include-empty on a hook does not change the date policies the audit accepts", () => {
+  for (const [policy, allowed] of [[DATE_FLAG, true], ["--date-fallback 2026-01-03", true],
+    ["--date-fallback", false], ["", false]] as const) {
+    for (const empty of ["", " --include-empty"]) {
+      const command = `pm-changelog --release-version-from-package${empty} ${policy}`;
+      for (const source of [
+        { file: "package.json", text: manifest(command) },
+        { file: ".github/workflows/release.yml", text: workflowRun(command) },
+      ]) {
+        assert.equal(auditInvocations([source]).failures.length, allowed ? 0 : 1, command);
+      }
+    }
+  }
 });
 
 /**

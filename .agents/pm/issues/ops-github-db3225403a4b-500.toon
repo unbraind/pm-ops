@@ -1,0 +1,34 @@
+id: ops-github-db3225403a4b-500
+title: Release date verifier probes fail when the tracker has no visible closed items
+description: "GH issue #500: https://github.com/unbraind/pm-ops/issues/500 · author @unbraind · created 2026-12-15T10:36:25Z · updated 2026-12-15T10:36:25Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#500","github_author:unbraind"
+created_at: "2026-12-15T10:36:25Z"
+updated_at: "2026-12-15T12:15:44.013Z"
+author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-12-15T12:03:21.270Z",codex-agent,"Reproduced with the repository-pinned pm-changelog 2026.12.11 and pinned PM CLI in a disposable Git checkout. An initialized tracker listed zero items. The static hook audit passed and all four behavioral invocations failed. The direct generator returned MISSING_REQUESTED_RELEASE. With --include-empty, the base and follow-up headings were dated 2026-01-02 by --date-from-version and 2026-01-03 by explicit --date-fallback, with No changes. The common probe argv will request an empty section for every run. Hook parsing, accepted policies, probe selection and failure reporting stay on the existing paths."
+  "2026-12-15T12:06:51.910Z",codex-agent,Downstream npm and Bun launchers need the release containing this shared fix. The independent pm-changelog TypeScript and pm-github shell paths omit --include-empty. Follow-up pm-ops#501 tracks both implementations with the consumer rollout in #484 and #487.
+  "2026-12-15T12:10:56.748Z",codex-agent,Revert proof in a disposable copy. Removing only --include-empty from the source probe argv failed the real empty-tracker regression with four failed runs. Restoring source and removing the option only from the built export failed the same regression via the consumer path. Suppressing generator failures made the broken-generator gate test fail on exit status. Requiring --include-empty for otherwise valid hooks made the hook compatibility test fail. The implementation and built export were restored byte-for-byte before the passing runs.
+  "2026-12-15T12:15:40.761Z",codex-agent,"Local results with npm 11.21.0 for the reference run. All 1256 tests in the verifier and eight reference and identity/privacy files passed with zero skips. The linked verifier test command passed 113 of 113. Typecheck, test typecheck, lint, docstring audit with 677 declarations and duplication with zero clone pairs passed. Both an npm-installed Node consumer and a Bun-installed native Bun consumer passed against the packed export. Coverage and the full release gates are delegated to CI at the existing thresholds."
+files[3]{path,scope}:
+  dist/release-changelog-date.js,project
+  release-changelog-date.ts,project
+  test/verify-release-changelog-date.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-15T12:06:48.615Z",local_mutation,fix/verifier-empty-tracker-1215
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-15T10:36:25Z"
+github_link_only: false
+github_number: 500
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-15T10:36:25Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/500"
+body: "The pm-web migration pilot (unbraind/pm-web#414) uncovered a separate condition in the published `pm-ops/release-changelog-date` verifier. With pm-ops 2026.12.15 and pm-changelog 2026.12.11, it accepts the date policies in a Git fixture's release hooks, then rejects all four behavioral runs when the initialized tracker has no visible closed items. The same fixture passes when the tracker contains a single synthetic closed item.\n\nIn the empty fixture, a direct `pm-changelog --pm-root .agents/pm --stdout --pm-bin ./node_modules/.bin/pm --release-version 2026.1.2 --date-from-version` returns `MISSING_REQUESTED_RELEASE`. Adding `--include-empty` produces `## 2026.1.2 - 2026-01-02` and `No changes.` The release scripts already request empty sections for dependency-only releases. The shared verifier's probe arguments omit `--include-empty`.\n\nAn engine-level regression fixture should run the real installed generator against an initialized tracker with no visible items. Check that the untagged base and follow-up headings discriminate the date flag, and that failures from the generator still fail the gate."
