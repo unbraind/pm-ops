@@ -1,13 +1,19 @@
 id: ops-github-db3225403a4b-500
-title: Release date verifier probes fail when the tracker has no visible closed items
+title: Pass --include-empty to the shared date verifier probes so an empty tracker still yields discriminating headings
 description: "GH issue #500: https://github.com/unbraind/pm-ops/issues/500 · author @unbraind · created 2026-12-15T10:36:25Z · updated 2026-12-15T10:36:25Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#500","github_author:unbraind"
 created_at: "2026-12-15T10:36:25Z"
-updated_at: "2026-12-15T12:15:44.013Z"
+updated_at: "2026-12-15T12:32:18.983Z"
+closed_at: "2026-12-15T12:32:18.972Z"
+completed_at: "2026-12-15T12:32:18.972Z"
 author: pm-github
+repro_steps: "Initialize a tracker with no items, then run verify(root, today) from pm-ops/release-changelog-date 2026.12.15: the hook audit passes, but all four generator probes fail with MISSING_REQUESTED_RELEASE because they omit --include-empty."
+resolution: Implemented and merged in #502 (8ede0ae).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #502 as 8ede0ae; checks successful at head 902d35a: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[4]{created_at,author,text}:
   "2026-12-15T12:03:21.270Z",codex-agent,"Reproduced with the repository-pinned pm-changelog 2026.12.11 and pinned PM CLI in a disposable Git checkout. An initialized tracker listed zero items. The static hook audit passed and all four behavioral invocations failed. The direct generator returned MISSING_REQUESTED_RELEASE. With --include-empty, the base and follow-up headings were dated 2026-01-02 by --date-from-version and 2026-01-03 by explicit --date-fallback, with No changes. The common probe argv will request an empty section for every run. Hook parsing, accepted policies, probe selection and failure reporting stay on the existing paths."
   "2026-12-15T12:06:51.910Z",codex-agent,Downstream npm and Bun launchers need the release containing this shared fix. The independent pm-changelog TypeScript and pm-github shell paths omit --include-empty. Follow-up pm-ops#501 tracks both implementations with the consumer rollout in #484 and #487.
@@ -21,6 +27,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-15T12:06:48.615Z",local_mutation,fix/verifier-empty-tracker-1215
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #502 \"Verify release dates against empty trackers\" (merged as 8ede0ae). Checks successful at the PR head 902d35a: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-15T10:36:25Z"
