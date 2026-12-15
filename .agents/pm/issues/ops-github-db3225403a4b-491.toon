@@ -1,15 +1,16 @@
 id: ops-github-db3225403a4b-491
-title: Merge release coverage counters incrementally so CI Deep stays within the heap
-description: "GH issue #491: https://github.com/unbraind/pm-ops/issues/491 · author @unbraind · created 2026-12-14T11:56:18Z · updated 2026-12-14T11:56:18Z"
+title: CI Deep release gate runs out of JavaScript heap after every test passes (exit 134 on all four jobs since 2026-12-06)
+description: "GH issue #491: https://github.com/unbraind/pm-ops/issues/491 · author @unbraind · state reason completed · created 2026-12-14T11:56:18Z · updated 2026-12-14T19:34:39Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#491","github_author:unbraind"
 created_at: "2026-12-14T11:56:18Z"
-updated_at: "2026-12-14T19:46:02.701Z"
-closed_at: "2026-12-14T19:35:00.341Z"
-completed_at: "2026-12-14T19:35:00.341Z"
+updated_at: "2026-12-15T20:27:24.375Z"
+closed_at: "2026-12-14T19:34:39Z"
+completed_at: "2026-12-14T19:34:39Z"
 author: pm-github
+release: v2026.12.15
 repro_steps: "Run CI Deep (npm run release:check) on Node 22 with the full test depth: every test passes, then c8 loads all 3,576 raw V8 counter files and exits 134 with JavaScript heap out of memory."
 resolution: Implemented and merged in #493 (517fd05).
 expected_result: The change described by this item is on main.
@@ -30,15 +31,15 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/coverage-gate.test.ts test/ci-tiers.test.ts test/release-discovery-evidence.test.ts test/release-review.test.ts,project,360,codex-agent,"2026-12-14T14:47:55.789Z",local_mutation,fix/ci-deep-heap-1214
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
-close_reason: "Delivered by #493 \"Merge release coverage counters incrementally\" (merged as 517fd05). Checks successful at the PR head d238eec: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-14T19:34:39Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-14T19:34:39Z"
+github_closed_at: "2026-12-14T19:34:39Z"
 github_created_at: "2026-12-14T11:56:18Z"
 github_link_only: false
 github_number: 491
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-14T11:56:18Z"
+github_release: v2026.12.15
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-14T19:34:39Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/491"
-body: "CI Deep on `main` has failed since 2026-12-06. The latest push run, [49255585176](https://github.com/unbraind/pm-ops/actions/runs/49255585176) at e43d2cf, failed on all four matrix jobs: Node 22 and 26, npm and Bun.\n\nIn each job, the release gate step (`release:check` through `.github/actions/release-gate`) reports `tests 3829, pass 3827, fail 0, skipped 2`. About 20 minutes into the run, the test runner process then aborts:\n\n```\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n 2: node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]\nAborted (core dumped)\n##[error]Process completed with exit code 134.\n```\n\nThe last GCs show about 2,025 MB live, so this is after the suite finished and probably during coverage collection or reporting. The 2026-12-06 scheduled run failed the same way.\n\nSo CI Deep has given no signal for 8 days. Every regression it is meant to catch is hidden, including the Bun release gate that PR CI defers to CI Deep.\n\n**Fix the cause, not only the limit.** Find which phase holds roughly 2 GB once tests have finished: per-file coverage maps, retained child-process output, test-runner event buffers, or one suite leaking fixtures into the parent. Measure it locally with `--heap-prof` or `process.memoryUsage()` checkpoints on the same command. A justified `--max-old-space-size` raise is acceptable only alongside a measured reduction, or a written explanation of why the working set legitimately needs it. Find out why PR CI's Node 26 npm release gate does not hit this, given its similar coverage, and state the difference.\n\n**Acceptance.** A dispatched CI Deep run on the fix branch passes all four jobs, and the PR records peak heap before and after."
+body: "CI Deep on `main` has failed since 2026-12-06. The latest push run, [49255585176](https://github.com/unbraind/pm-ops/actions/runs/49255585176) at e43d2cf, failed on all four matrix jobs: Node 22 and 26, npm and Bun.\n\nIn each job, the release gate step (`release:check` through `.github/actions/release-gate`) reports `tests 3829, pass 3827, fail 0, skipped 2`. About 20 minutes into the run, the test runner process then aborts:\n\n```\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n 2: node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]\nAborted (core dumped)\n##[error]Process completed with exit code 134.\n```\n\nThe last GCs show about 2,025 MB live, so this is after the suite finished and probably during coverage collection or reporting. The 2026-12-06 scheduled run failed the same way.\n\nSo CI Deep has given no signal for 8 days. Every regression it is meant to catch is hidden, including the Bun release gate that PR CI defers to CI Deep.\n\n**Fix the cause, not only the limit.** Find which phase holds roughly 2 GB once tests have finished: per-file coverage maps, retained child-process output, test-runner event buffers, or one suite leaking fixtures into the parent. Measure it locally with `--heap-prof` or `process.memoryUsage()` checkpoints on the same command. A justified `--max-old-space-size` raise is acceptable only alongside a measured reduction, or a written explanation of why the working set legitimately needs it. Find out why PR CI's Node 26 npm release gate does not hit this, given its similar coverage, and state the difference.\n\n**Acceptance.** A dispatched CI Deep run on the fix branch passes all four jobs, and the PR records peak heap before and after.\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-14T19:34:39Z)\n>\n> Fixed by #493 (merged). c8 now merges raw V8 counters incrementally (`--merge-async`). Replaying the 3,576-file corpus peaks at 86 MiB instead of 2,043 MiB, with 100% coverage kept. CI Deep run 49314269757 on the fix passed all four jobs (Node 22/26 × npm/Bun). Main's scheduled CI Deep run 49344975997 at the parent commit failed the same job with `JavaScript heap out of memory` (exit 134). Follow-up for the other package gates: #492."

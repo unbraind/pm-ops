@@ -1,21 +1,24 @@
 id: ops-github-db3225403a4b-501
 title: Carry empty-tracker date probes into downstream release verifiers
-description: "GH issue #501: https://github.com/unbraind/pm-ops/issues/501 · author @unbraind · created 2026-12-15T12:05:52Z · updated 2026-12-15T12:05:52Z"
+description: "GH issue #501: https://github.com/unbraind/pm-ops/issues/501 · author @unbraind · state reason completed · created 2026-12-15T12:05:52Z · updated 2026-12-15T15:11:17Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#501","github_author:unbraind"
 created_at: "2026-12-15T12:05:52Z"
-updated_at: "2026-12-15T12:06:35.452Z"
+updated_at: "2026-12-15T20:27:25.092Z"
+closed_at: "2026-12-15T15:11:17Z"
+completed_at: "2026-12-15T15:11:17Z"
 author: pm-github
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-15T15:11:17Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-15T15:11:17Z"
+github_closed_at: "2026-12-15T15:11:17Z"
 github_created_at: "2026-12-15T12:05:52Z"
 github_link_only: false
 github_number: 501
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-15T12:05:52Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-15T15:11:17Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/501"
-body: "pm-ops#500 fixes the shared date verifier. The consumer rollout in #484 and #487 needs the first published pm-ops build containing that fix. The pm-web pilot currently pins 2026.12.15.\n\nTwo independent verifier paths on their default branches omit `--include-empty` in the common behavioral argv:\n\n- [pm-changelog's TypeScript verifier](https://github.com/unbraind/pm-changelog/blob/main/scripts/verify-release-changelog-date.ts), which can run the package's own built generator.\n- [pm-github's shell verifier](https://github.com/unbraind/pm-github/blob/main/scripts/verify-release-changelog-date.sh), which also has explicit pinned-fallback checks.\n\nWith pm-changelog 2026.12.11, the probe's `--stdout --release-version 2026.1.2 --date-from-version` request failed with `MISSING_REQUESTED_RELEASE` in an initialized tracker containing zero items. Adding `--include-empty` rendered the exact version-derived heading and `No changes.` An explicit fallback day still produced its own distinct heading.\n\nUse an initialized zero-item tracker and the actual consumer generator to verify each remaining verifier or launcher after the rollout. Preserve heading comparisons, non-empty-section failures, and effective hook argument checks like the ones added in unbraind/pm-github#361."
+body: "pm-ops#500 fixes the shared date verifier. The consumer rollout in #484 and #487 needs the first published pm-ops build containing that fix. The pm-web pilot currently pins 2026.12.15.\n\nTwo independent verifier paths on their default branches omit `--include-empty` in the common behavioral argv:\n\n- [pm-changelog's TypeScript verifier](https://github.com/unbraind/pm-changelog/blob/main/scripts/verify-release-changelog-date.ts), which can run the package's own built generator.\n- [pm-github's shell verifier](https://github.com/unbraind/pm-github/blob/main/scripts/verify-release-changelog-date.sh), which also has explicit pinned-fallback checks.\n\nWith pm-changelog 2026.12.11, the probe's `--stdout --release-version 2026.1.2 --date-from-version` request failed with `MISSING_REQUESTED_RELEASE` in an initialized tracker containing zero items. Adding `--include-empty` rendered the exact version-derived heading and `No changes.` An explicit fallback day still produced its own distinct heading.\n\nUse an initialized zero-item tracker and the actual consumer generator to verify each remaining verifier or launcher after the rollout. Preserve heading comparisons, non-empty-section failures, and effective hook argument checks like the ones added in unbraind/pm-github#361.\n\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-15T15:06:03Z)\n>\n> Both downstream verifiers now pass `--include-empty` in their own generator probes. In disposable copies, removing just the verifier change made the new zero-item regression fail in each repository. The built pm-changelog generator reported `MISSING_REQUESTED_RELEASE` twice, and pm-github's installed generator reported it four times. Both regressions passed after restoring the fix and verified distinct version-derived and pinned fallback headings.\n> \n> - **pm-changelog** head `e672b70f737d325a95c86590d4022771324b3554`. 123 targeted Node tests passed, including 25 in the PM-linked verifier file. The focused Bun regression passed, all four identity tests passed on the committed head, and the package scan passed across 151 files. [PR #531](https://github.com/unbraind/pm-changelog/pull/531) · [CI](https://github.com/unbraind/pm-changelog/actions/runs/49566645861) · [CodeQL](https://github.com/unbraind/pm-changelog/actions/runs/49566645741)\n> - **pm-github** head `80cde3ad60cb1dae6d37d23f8669d6bdd5a94e74`. 26 PM-linked date tests, 9 release-workflow tests, 14 shell matcher cases, and 1 focused Bun regression passed. The identity/privacy audit passed across 5,776 objects in a clean clone of the committed head. [PR #405](https://github.com/unbraind/pm-github/pull/405) · [CI](https://github.com/unbraind/pm-github/actions/runs/49566613279) · [CodeQL](https://github.com/unbraind/pm-github/actions/runs/49566613283)\n> \n> Typecheck, test typecheck, lint, and regenerated changelog checks passed in both repositories. CI and CodeQL passed on both exact PR heads. The package tracker items `pmc-a28s` and `pm-github-5urp` are open with their claims released. The shared-verifier pin rollout is tracked in [#504](https://github.com/unbraind/pm-ops/issues/504).\n> \n\n> **@unbraind** (2026-12-15T15:11:16Z)\n>\n> Both downstream verifier copies now pass the empty-tracker probe: pm-changelog#531 (TypeScript verifier) and pm-github#405 (shell verifier) merged, each with a zero-item tracker regression that fails on revert. The pin rollout to consumers continues in #504."

@@ -1,14 +1,14 @@
 id: ops-github-db3225403a4b-500
-title: Pass --include-empty to the shared date verifier probes so an empty tracker still yields discriminating headings
-description: "GH issue #500: https://github.com/unbraind/pm-ops/issues/500 · author @unbraind · created 2026-12-15T10:36:25Z · updated 2026-12-15T10:36:25Z"
+title: Release date verifier probes fail when the tracker has no visible closed items
+description: "GH issue #500: https://github.com/unbraind/pm-ops/issues/500 · author @unbraind · state reason completed · created 2026-12-15T10:36:25Z · updated 2026-12-15T12:30:54Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#500","github_author:unbraind"
 created_at: "2026-12-15T10:36:25Z"
-updated_at: "2026-12-15T12:32:18.983Z"
-closed_at: "2026-12-15T12:32:18.972Z"
-completed_at: "2026-12-15T12:32:18.972Z"
+updated_at: "2026-12-15T20:27:24.850Z"
+closed_at: "2026-12-15T12:30:54Z"
+completed_at: "2026-12-15T12:30:54Z"
 author: pm-github
 repro_steps: "Initialize a tracker with no items, then run verify(root, today) from pm-ops/release-changelog-date 2026.12.15: the hook audit passes, but all four generator probes fail with MISSING_REQUESTED_RELEASE because they omit --include-empty."
 resolution: Implemented and merged in #502 (8ede0ae).
@@ -27,15 +27,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-15T12:06:48.615Z",local_mutation,fix/verifier-empty-tracker-1215
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-close_reason: "Delivered by #502 \"Verify release dates against empty trackers\" (merged as 8ede0ae). Checks successful at the PR head 902d35a: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-15T12:30:54Z; closing PR https://github.com/unbraind/pm-ops/pull/502 (\"Verify release dates against empty trackers\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-15T12:30:54Z; closing PR https://github.com/unbraind/pm-ops/pull/502 (\"Verify release dates against empty trackers\")"
+github_closed_at: "2026-12-15T12:30:54Z"
 github_created_at: "2026-12-15T10:36:25Z"
 github_link_only: false
 github_number: 500
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-15T10:36:25Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-15T12:30:54Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/500"
 body: "The pm-web migration pilot (unbraind/pm-web#414) uncovered a separate condition in the published `pm-ops/release-changelog-date` verifier. With pm-ops 2026.12.15 and pm-changelog 2026.12.11, it accepts the date policies in a Git fixture's release hooks, then rejects all four behavioral runs when the initialized tracker has no visible closed items. The same fixture passes when the tracker contains a single synthetic closed item.\n\nIn the empty fixture, a direct `pm-changelog --pm-root .agents/pm --stdout --pm-bin ./node_modules/.bin/pm --release-version 2026.1.2 --date-from-version` returns `MISSING_REQUESTED_RELEASE`. Adding `--include-empty` produces `## 2026.1.2 - 2026-01-02` and `No changes.` The release scripts already request empty sections for dependency-only releases. The shared verifier's probe arguments omit `--include-empty`.\n\nAn engine-level regression fixture should run the real installed generator against an initialized tracker with no visible items. Check that the untagged base and follow-up headings discriminate the date flag, and that failures from the generator still fail the gate."
