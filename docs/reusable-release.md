@@ -31,7 +31,7 @@ Before this fix, release defaults used Node 22.18.0 (bundled npm 10.9.3); caller
 
 `release.yml` delegates to the shared workflow and has no install commands of its own. There are no other npm install commands in the workflow/script corpus. Consumer acceptance subprocesses inherit CI's pinned npm; explicit old-npm refusal controls remain deliberate negative tests. Bun installs continue using Bun.
 
-Custom changelog renderers can use PM Changelog's declared switches without an operand, including `--dependency-updates` and `--check-links`. The same rules apply to arguments forwarded by npm or Bun. For renderer-specific options with a value, use `--option=value` when a separate operand could be mistaken for `--include-empty` or the `--` separator.
+Custom changelog renderers can use PM Changelog's declared switches without an operand, including `--dependency-updates` and `--check-links`. Use `--fail-on-omitted` in check hooks to reject missing closed items. With `--all-release-tags`, `--no-verify-remote-release-tags` uses local tags without a remote read. The same rules apply to arguments forwarded by npm or Bun. For renderer-specific options with a value, use `--option=value` when a separate operand could be mistaken for `--include-empty` or the `--` separator.
 
 ### Not supported (refused by design)
 

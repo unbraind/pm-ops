@@ -624,7 +624,7 @@ test("the npm changelog check accepts gated mirrors and rejects edits to publish
   const rendered = execFileSync(process.execPath, [resolve("scripts/pm-changelog.ts"), ...args("changelog:full"), "--stdout"],
     { cwd: root, env, encoding: "utf8" });
   assert.match(committedReleaseNotes(rendered, "Unreleased"), /sample-github-db3225403a4b-329/);
-  assert.doesNotMatch(committedReleaseNotes(rendered, version), new RegExp(historicalId));
+  assert.equal(committedReleaseNotes(rendered, version), releaseNotes);
   const checked = check();
   assert.equal(checked.status, 0, checked.stderr);
   assert.equal(readFileSync(changelog, "utf8"), published);
@@ -1336,12 +1336,15 @@ test("preparation refuses a stale all-tags cutoff without writing any hooks", ()
     const verifyTree = (sha: string) => runBashFixture(verify.run, { cwd: root, encoding: "utf8",
       env: { ...env, MERGED_SHA: sha, VERIFIED_TREE: tree } });
     assert.equal(verifyTree(changed).status, 1, "a tracked update after preparation changes the verified tree");
-    git("tag", "--no-sign", "v" + version);
-    const fresh = execFileSync(process.execPath, [...npmRunArgs("changelog:full", "--silent"), "--", "--stdout"],
+    /** Preview the current release section without changing the saved changelog. */
+    const preview = () => execFileSync(process.execPath, [...npmRunArgs("changelog:full", "--silent"), "--", "--stdout"],
       { cwd: root, env: releaseEnv, encoding: "utf8" });
-    assert.match(committedReleaseNotes(fresh, version), /Completed after preparation/);
+    assert.match(committedReleaseNotes(preview(), version), /Completed after preparation/);
+    git("tag", "--no-sign", "v" + version);
+    const preparedNotes = committedReleaseNotes(prepared, version);
+    assert.equal(committedReleaseNotes(preview(), version), preparedNotes);
     execFileSync(process.execPath, npmRunArgs("changelog:full"), { cwd: root, env: releaseEnv });
-    assert.equal(committedReleaseNotes(readFileSync(changelog, "utf8"), version), committedReleaseNotes(prepared, version));
+    assert.equal(committedReleaseNotes(readFileSync(changelog, "utf8"), version), preparedNotes);
     git("tag", "-d", "v" + version);
 
     git("config", "--local", "core.autocrlf", "false");

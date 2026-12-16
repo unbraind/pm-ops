@@ -2008,9 +2008,9 @@ function allPreparedRenderers(
 const RENDERER_SWITCHES = new Set([
   "-h", "--all-release-tags", "--audit-evidence", "--breaking-changes", "--changelog-json", "--check",
   "--check-links", "--check-pending", "--check-preview", "--contributors", "--conventional", DATE_FLAG,
-  "--dependency-updates", "--emoji-prefix", "--explain", "--github-output", "--github-step-summary", "--help",
+  "--dependency-updates", "--emoji-prefix", "--explain", "--fail-on-omitted", "--github-output", "--github-step-summary", "--help",
   INCLUDE_EMPTY_FLAG, "--include-links", "--include-metadata", "--json", "--milestones", "--no-check-diff",
-  "--no-dependency-updates", "--no-links", "--no-pending-release", PACKAGE_VERSION_FLAG, "--respect-item-release",
+  "--no-dependency-updates", "--no-links", "--no-pending-release", "--no-verify-remote-release-tags", PACKAGE_VERSION_FLAG, "--respect-item-release",
   "--set-output", "--since-previous-tag", "--stdin", "--stdout", "--suggest-semver", "--summary", "--until-release-tag",
 ]);
 
