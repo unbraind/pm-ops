@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-515
 title: "Support pm-changelog 2026.12.16 and pm-github 2026.12.15: two new renderer switches and changed section rendering fail the toolchain bump"
 description: "GH issue #515: https://github.com/unbraind/pm-ops/issues/515 · author @unbraind · created 2026-12-16T08:59:51Z · updated 2026-12-16T08:59:51Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#515","github_author:unbraind"
 created_at: "2026-12-16T08:59:51Z"
-updated_at: "2026-12-16T09:28:23.537Z"
+updated_at: "2026-12-16T09:48:13.836Z"
+closed_at: "2026-12-16T09:48:13.826Z"
+completed_at: "2026-12-16T09:48:13.826Z"
 author: pm-github
+repro_steps: "Install the pins of Dependabot #513 lifted to npm latest (pm-changelog 2026.12.16, pm-github 2026.12.15, @unbrained/pm-cli 2026.12.15), then run npm test: test/release-renderer-switches.test.ts refuses --fail-on-omitted and --no-verify-remote-release-tags (release_hook_unsupported_construct), and test/changelog-sections.test.ts fails at lines 557 and 1262."
+resolution: Implemented and merged in #517 (5853f3d).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #517 as 5853f3d; checks successful at head c7b071d: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[5]{created_at,author,text}:
   "2026-12-16T09:04:09.213Z",codex-agent,"Reproduced with package manifests copied verbatim from pm-ops PR 513 head 367c539 on main 1124a43. The installed switch contract rejects both new flags individually and the two real-Git changelog tests fail at the reported assertions. Read the pm-changelog 2026.12.12 through 2026.12.16 release notes and rendering changes, including faa536d and 3656917. Full Markdown stdout now previews the same published block used by writes and checks. The historical mirror was in the tag and belongs in the preview. The late close was absent from the tagged block and must stay out of its release notes. The workflow tree refusal remains independently asserted. Preserve the current pm-ops version while carrying forward the toolchain pins."
   "2026-12-16T09:07:48.104Z",codex-agent,"Scope check: npm and Bun script forwarding and direct custom hooks share the renderer option classifier. The planner does not emit a JSON or TOON representation of its argv edits. The separate repository changelog adapter strips --check and invokes --stdout for tracker-only checks, so native --check --fail-on-omitted succeeds where the adapter reports fail_on_omitted_requires_check. Reproduced on a real non-Git tracker and filed follow-up #516."
@@ -24,6 +30,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   "node --test --test-concurrency=2 --test-name-pattern=\"renderer accepts every|gated mirrors|stale all-tags cutoff\" test/release-renderer-switches.test.ts test/changelog-sections.test.ts",project,240,codex-agent,"2026-12-16T09:05:34.165Z",local_mutation,pmops-toolchain-1216-compat
 docs[1]{path,scope}:
   docs/reusable-release.md,project
+close_reason: "Delivered by #517 \"Support PM Changelog 2026.12.16 release renderer options\" (merged as 5853f3d). Checks successful at the PR head c7b071d: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-16T08:59:51Z"
