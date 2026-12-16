@@ -6,10 +6,21 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#516","github_author:unbraind"
 created_at: "2026-12-16T09:07:05Z"
-updated_at: "2026-12-16T09:09:48.175Z"
+updated_at: "2026-12-16T10:47:15.093Z"
 author: pm-github
-files[1]{path,scope}:
+comments[5]{created_at,author,text}:
+  "2026-12-16T10:06:07.376Z",codex-agent,Reproduced with the issue commands in a disposable non-Git tracker. The pinned native CLI returned 0 for the matching file. The adapter returned 1 and wrapped the child usage receipt fail_on_omitted_requires_check after consuming --check and adding --stdout. The destination SHA-256 stayed unchanged.
+  "2026-12-16T10:09:41.349Z",codex-agent,"Adapter-only design: keep the preflight against changelog and receipt aliases, then pass the original strict-check invocation to the pinned generator with native output and exit status. File check, pending check, and check preview share this path. The native generator already implements the policy; the separate planner compatibility issue #515 was delivered in PR #517."
+  "2026-12-16T10:13:27.044Z",codex-agent,"Behavioral revert proof: restored only scripts/pm-changelog.ts from the base, kept both tests and ran node --test --test-concurrency=2 --test-name-pattern=^strict.changelog.checks test/changelog-sections.test.ts. Result 0/2. The clean check returned 1 with fail_on_omitted_requires_check. The tagged omitted-item check wrapped the native refusal in a stack trace and failed JSON parsing. The trap restored the fixed adapter."
+  "2026-12-16T10:20:56.037Z",codex-agent,"After restoring the adapter, the pinned linked test passed 2/2 with zero skips. Each of --check, --check-pending and --check-preview matched the native status and JSON output in the clean and omitted cases. Both fixtures verify unchanged bytes and modification time. A scratch tracker passed through npm run, bun run and the Bun runtime, with unchanged bytes in all 3 runs. The adapter exposes the native JSON receipt. The separate host extension owns TOON. PR CI runs the npm gate and Bun consumer checks; the full Bun gate runs in CI Deep on main."
+  "2026-12-16T10:47:10.543Z",codex-agent,"Local gates passed. npm run typecheck, npm run build, npm run build:test and npm run lint exited 0. npm run duplication found 0 clone pairs in 193 sources. npm run docstring verified 679 declarations across 64 files. The seven adapter and README reference suites passed 719/719 with zero skips under Node with two workers. The refactored focused tests passed 2/2 again via the pinned pm test runner. The clean and omitted cases each passed through npm run, bun run and the Bun runtime, for 6/6 consumer checks. git fetch --tags origin, npm run changelog:full and npm run changelog:check passed. PR CI will provide exact-head npm coverage. The full Bun release gate has no pull request trigger."
+files[2]{path,scope}:
   scripts/pm-changelog.ts,project
+  test/changelog-sections.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 --test-name-pattern=^strict.changelog.checks test/changelog-sections.test.ts,project,500,codex-agent,"2026-12-16T10:10:00.658Z",local_mutation,fix/adapter-fail-on-omitted-1216
+docs[1]{path,scope}:
+  README.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-16T09:07:05Z"

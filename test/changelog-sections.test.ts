@@ -31,6 +31,8 @@ const scripts = (JSON.parse(readFileSync(resolve("package.json"), "utf8")) as { 
 const tags = ["v2026.10.18", "v2026.10.19", "v2026.10.20", "v2026.10.20-1", "v2026.10.21", "v2026.10.22"];
 /** CLI path remains pinned even when the fixture has no node_modules. */
 const pm = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
+/** Resolve the pinned generator used by the adapter. */
+const nativeChangelogCli = createRequire(import.meta.url).resolve("pm-changelog/cli");
 /** Read tag headings without counting the independent Unreleased window. */
 function versions(markdown: string): string[] {
   return [...markdown.matchAll(/^## (\d[^ ]*) - /gm)].map(match => match[1]!);
@@ -519,6 +521,68 @@ test("tag generation refuses a plain tracker clearly while item generation works
     assert.deepEqual(verifySections(root, []).failures, [], "an explicit empty historical inventory still checks the pending version without Git");
     assert.match(verifySections(root).failures[0]!, /git repository/);
   } finally { rmSync(root, scratchRemovalOptions); }
+});
+
+/** Compare the same strict check through both executable entry points. */
+function strictCheck(root: string, env: NodeJS.ProcessEnv, argv: readonly string[], ...flags: string[]) {
+  const strict = [...argv, ...flags, "--fail-on-omitted", "--json"];
+  const options = { cwd: root, env, encoding: "utf8" as const };
+  const expected = spawnSync(process.execPath, [nativeChangelogCli, ...strict], options);
+  const actual = spawnSync(process.execPath, [resolve("scripts/pm-changelog.ts"), ...strict], options);
+  return { expected, actual };
+}
+
+test("strict changelog checks pass a matching plain tracker without touching the destination", t => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, scratchRemovalOptions));
+  const output = join(root, "preview.md");
+  const common = ["--pm-bin", pm, "-o", "preview.md"];
+  execFileSync(process.execPath, [nativeChangelogCli, ...common], { cwd: root, env });
+  const previous = readFileSync(output);
+  const modified = statSync(output).mtimeMs;
+  for (const flags of [["--check"], ["--check-pending", "--mode=prepend"], ["--check-preview"]]) {
+    const { expected, actual } = strictCheck(root, env, common, ...flags);
+    assert.equal(expected.status, 0, expected.stderr);
+    assert.equal(actual.status, expected.status, actual.stderr);
+    assert.deepEqual(JSON.parse(actual.stdout), JSON.parse(expected.stdout));
+    assert.deepEqual(readFileSync(output), previous);
+    assert.equal(statSync(output).mtimeMs, modified);
+  }
+  const check = [...common, "--check", "--fail-on-omitted"];
+  assert.equal(runChangelog(check, join(root, "no-such-directory"), env), 1);
+  for (const [flag, variable] of [["--set-output", "GITHUB_OUTPUT"], ["--github-step-summary", "GITHUB_STEP_SUMMARY"]]) {
+    assert.throws(() => runChangelog([...check, flag], root, { ...env, [variable]: output }), /same file/);
+  }
+  assert.deepEqual(readFileSync(output), previous);
+});
+
+test("strict changelog checks name a closed item omitted from a published section", t => {
+  const { root, env } = tracker();
+  t.after(() => rmSync(root, scratchRemovalOptions));
+  execFileSync("git", ["init", "-q"], { cwd: root, env });
+  const output = join(root, "CHANGELOG.md");
+  const common = [...args("changelog:full"), "--no-verify-remote-release-tags"];
+  execFileSync(process.execPath, [nativeChangelogCli, ...common], { cwd: root, env });
+  commitAndTag(root, env, "v2026.10.22", "2026-10-22T12:00:00Z", true);
+  execFileSync(process.execPath, [pm, "create", "task", "Omitted closed item", "--id", "sample-omitted",
+    "--status", "closed", "--close-reason", "Fixture complete", "--release", "v2026.10.22",
+    "--completed-at", "2026-10-22T10:00:00Z"], { cwd: root, env });
+  const previous = readFileSync(output);
+  const modified = statSync(output).mtimeMs;
+  assert.doesNotMatch(previous.toString(), /Omitted closed item|sample-omitted/);
+  for (const flag of ["--check", "--check-pending", "--check-preview"]) {
+    const { expected, actual } = strictCheck(root, env, common, flag);
+    assert.equal(expected.status, 1, flag + ": " + expected.stderr);
+    assert.match(expected.stderr, /^\{"code":"closed_item_omitted"/, flag);
+    const receipt = JSON.parse(expected.stderr) as { code: string; message: string };
+    assert.equal(receipt.code, "closed_item_omitted");
+    assert.match(receipt.message, /sample-omitted/);
+    assert.equal(actual.status, expected.status, flag + ": " + actual.stderr);
+    assert.equal(actual.stdout, "");
+    assert.deepEqual(JSON.parse(actual.stderr), receipt);
+    assert.deepEqual(readFileSync(output), previous);
+    assert.equal(statSync(output).mtimeMs, modified);
+  }
 });
 
 test("release commits stay current before and after tagging, including empty and same-day releases", () => {
