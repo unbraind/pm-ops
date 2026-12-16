@@ -1,14 +1,14 @@
 id: ops-github-db3225403a4b-515
 title: "Support pm-changelog 2026.12.16 and pm-github 2026.12.15: two new renderer switches and changed section rendering fail the toolchain bump"
-description: "GH issue #515: https://github.com/unbraind/pm-ops/issues/515 · author @unbraind · created 2026-12-16T08:59:51Z · updated 2026-12-16T08:59:51Z"
+description: "GH issue #515: https://github.com/unbraind/pm-ops/issues/515 · author @unbraind · state reason completed · created 2026-12-16T08:59:51Z · updated 2026-12-16T09:46:17Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#515","github_author:unbraind"
 created_at: "2026-12-16T08:59:51Z"
-updated_at: "2026-12-16T09:48:13.836Z"
-closed_at: "2026-12-16T09:48:13.826Z"
-completed_at: "2026-12-16T09:48:13.826Z"
+updated_at: "2026-12-16T12:33:56.619Z"
+closed_at: "2026-12-16T09:46:17Z"
+completed_at: "2026-12-16T09:46:17Z"
 author: pm-github
 repro_steps: "Install the pins of Dependabot #513 lifted to npm latest (pm-changelog 2026.12.16, pm-github 2026.12.15, @unbrained/pm-cli 2026.12.15), then run npm test: test/release-renderer-switches.test.ts refuses --fail-on-omitted and --no-verify-remote-release-tags (release_hook_unsupported_construct), and test/changelog-sections.test.ts fails at lines 557 and 1262."
 resolution: Implemented and merged in #517 (5853f3d).
@@ -30,15 +30,15 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   "node --test --test-concurrency=2 --test-name-pattern=\"renderer accepts every|gated mirrors|stale all-tags cutoff\" test/release-renderer-switches.test.ts test/changelog-sections.test.ts",project,240,codex-agent,"2026-12-16T09:05:34.165Z",local_mutation,pmops-toolchain-1216-compat
 docs[1]{path,scope}:
   docs/reusable-release.md,project
-close_reason: "Delivered by #517 \"Support PM Changelog 2026.12.16 release renderer options\" (merged as 5853f3d). Checks successful at the PR head c7b071d: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-16T09:46:17Z; closing PR https://github.com/unbraind/pm-ops/pull/517 (\"Support PM Changelog 2026.12.16 release renderer options\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-16T09:46:17Z; closing PR https://github.com/unbraind/pm-ops/pull/517 (\"Support PM Changelog 2026.12.16 release renderer options\")"
+github_closed_at: "2026-12-16T09:46:17Z"
 github_created_at: "2026-12-16T08:59:51Z"
 github_link_only: false
 github_number: 515
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-16T08:59:51Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-16T09:46:17Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/515"
 body: "The toolchain bump #513, lifted to npm latest (pm-changelog 2026.12.12→2026.12.16, pm-github 2026.12.12→2026.12.15, @unbrained/pm-cli 2026.12.12→2026.12.15 at 367c539), fails `test (22)` and `test (26)` with four real regressions. Coverage and every other test pass.\n\n1. `test/release-renderer-switches.test.ts:59`: `--fail-on-omitted` (pm-changelog#518) and `--no-verify-remote-release-tags` (the stale-remote-tags refusal) are new pm-changelog switches that the release planner does not classify:\n   `release_hook_unsupported_construct: Ambiguous custom renderer operand for --fail-on-omitted in hook \"release:notes\"`.\n   A caller whose `release:notes` or changelog hook uses either switch would have its Daily Release preparation refused.\n2. `test/changelog-sections.test.ts:557` *the npm changelog check accepts gated mirrors and rejects edits to published notes*: the rendered section now contains `sample-github-db3225403a4b-128`, which the test expects to be absent.\n3. `test/changelog-sections.test.ts:1262` *preparation refuses a stale all-tags cutoff without writing any hooks*: the output no longer contains `Completed after preparation`.\n\nExpected: classify both switches as value-less renderer flags (with tests that read the installed pm-changelog's switch list, as the existing test does), and decide for 2 and 3 whether pm-changelog's new behaviour is correct for callers. If it is, update the fixtures; if it is a pm-changelog regression, file it on unbraind/pm-changelog with a minimal reproduction and keep the test. Then lift the pins to npm latest in this repository on a normal branch (not the Dependabot branch #513), so #513 becomes redundant."

@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#500","github_author:unbraind"
 created_at: "2026-12-15T10:36:25Z"
-updated_at: "2026-12-15T20:27:24.850Z"
+updated_at: "2026-12-16T12:33:55.826Z"
 closed_at: "2026-12-15T12:30:54Z"
 completed_at: "2026-12-15T12:30:54Z"
 author: pm-github
+release: v2026.12.16
 repro_steps: "Initialize a tracker with no items, then run verify(root, today) from pm-ops/release-changelog-date 2026.12.15: the hook audit passes, but all four generator probes fail with MISSING_REQUESTED_RELEASE because they omit --include-empty."
 resolution: Implemented and merged in #502 (8ede0ae).
 expected_result: The change described by this item is on main.
@@ -33,7 +34,7 @@ github_closed_at: "2026-12-15T12:30:54Z"
 github_created_at: "2026-12-15T10:36:25Z"
 github_link_only: false
 github_number: 500
-github_release: ""
+github_release: v2026.12.16
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-15T12:30:54Z"

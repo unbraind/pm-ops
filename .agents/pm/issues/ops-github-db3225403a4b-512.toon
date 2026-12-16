@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-512
+title: Allow offline release caller inspection from a preloaded callee blob
+description: "GH issue #512: https://github.com/unbraind/pm-ops/issues/512 · author @unbraind · created 2026-12-16T05:05:58Z · updated 2026-12-16T05:05:58Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#512","github_author:unbraind"
+created_at: "2026-12-16T05:05:58Z"
+updated_at: "2026-12-16T12:33:56.438Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-16T05:05:58Z"
+github_link_only: false
+github_number: 512
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-16T05:05:58Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/512"
+body: "pm-ops 2026.12.15 supports an injected tag resolver in `inspectReleaseCaller`, but a SHA missing from the bundled capability snapshot still triggers a separate canonical workflow read through `gh`, then `curl`. `PM_OPS_OFFLINE=1` disables remote tag enumeration but leaves this read active. Consumers with a preloaded Git store cannot supply the callee YAML through the public validator API.\n\nReproduction from unbraind/pm-unit#92 uses its `v2026.12.07` caller pin (`9d0be8d622209aa8416cddfa8cf2dac319da5f01`). With pm-ops 2026.12.15, set `PM_OPS_OFFLINE=1` and call `inspectReleaseCaller` with a tag resolver that supplies that exact SHA. A local subprocess spy that throws on canonical API calls records both `gh` and `curl` requests for `.github/workflows/daily-release.yml` at this SHA. With both transports unavailable, inspection returns `unverified-offline` even with the canonical tag and verified callee blob already available locally. No network calls are needed to reproduce the attempts.\n\nExpected behavior: allow a caller to provide the callee source alongside the tag resolver and use it after checking the exact tag/SHA. If offline and no local or bundled callee is available, defer without starting either network transport. Keep the existing missing or invalid callee refusals.\n\nThe local test harness workaround is scoped to pm-unit#92. The shipped pm-ops validator remains affected."
