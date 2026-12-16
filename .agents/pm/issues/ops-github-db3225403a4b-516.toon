@@ -2,12 +2,18 @@ id: ops-github-db3225403a4b-516
 title: Preserve --fail-on-omitted in repository changelog adapter checks
 description: "GH issue #516: https://github.com/unbraind/pm-ops/issues/516 · author @unbraind · created 2026-12-16T09:07:05Z · updated 2026-12-16T09:07:05Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#516","github_author:unbraind"
 created_at: "2026-12-16T09:07:05Z"
-updated_at: "2026-12-16T10:47:15.093Z"
+updated_at: "2026-12-16T11:07:03.461Z"
+closed_at: "2026-12-16T11:07:03.437Z"
+completed_at: "2026-12-16T11:07:03.437Z"
 author: pm-github
+repro_steps: "In a disposable tracker (pm init --defaults), run node scripts/pm-changelog.ts --pm-bin node_modules/.bin/pm --check --fail-on-omitted from pm-ops with pm-changelog 2026.12.16: the native CLI exits 0, the adapter exits 1 with fail_on_omitted_requires_check because it replaced --check with --stdout."
+resolution: Implemented and merged in #519 (faa15d4).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #519 as faa15d4; checks successful at head 2bacc75: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 comments[5]{created_at,author,text}:
   "2026-12-16T10:06:07.376Z",codex-agent,Reproduced with the issue commands in a disposable non-Git tracker. The pinned native CLI returned 0 for the matching file. The adapter returned 1 and wrapped the child usage receipt fail_on_omitted_requires_check after consuming --check and adding --stdout. The destination SHA-256 stayed unchanged.
   "2026-12-16T10:09:41.349Z",codex-agent,"Adapter-only design: keep the preflight against changelog and receipt aliases, then pass the original strict-check invocation to the pinned generator with native output and exit status. File check, pending check, and check preview share this path. The native generator already implements the policy; the separate planner compatibility issue #515 was delivered in PR #517."
@@ -21,6 +27,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 --test-name-pattern=^strict.changelog.checks test/changelog-sections.test.ts,project,500,codex-agent,"2026-12-16T10:10:00.658Z",local_mutation,fix/adapter-fail-on-omitted-1216
 docs[1]{path,scope}:
   README.md,project
+close_reason: "Delivered by #519 \"Preserve strict omission checks in the repository changelog adapter\" (merged as faa15d4). Checks successful at the PR head 2bacc75: CodeQL, Release lock compatibility (22.18.0), Release lock compatibility (26), codeql, test (22), test (26), windows-consumers (22), windows-consumers (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-16T09:07:05Z"
