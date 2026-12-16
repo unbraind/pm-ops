@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Support pm-changelog 2026.12.16 and pm-github 2026.12.15: two new renderer switches and changed section rendering fail the toolchain bump ([ops-github-db3225403a4b-515](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-515.toon))
+
 ## 2026.12.16 - 2026-12-16
 
 ### Fixed
