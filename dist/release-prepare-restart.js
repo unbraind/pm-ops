@@ -5,6 +5,6 @@ export function decidePrepareRestart(input) {
     }
     if (input.publishedToday || input.reconcileOnly || input.retireUnpublished)
         return "stop";
-    return input.baseSha !== input.mainSha && input.botDispatchCount < 2 ? "restart" : "fail";
+    return (input.baseSha !== input.mainSha || input.headingDayChanged === true) && input.botDispatchCount < 2 ? "restart" : "fail";
 }
 //# sourceMappingURL=release-prepare-restart.js.map

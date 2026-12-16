@@ -4,6 +4,8 @@ export interface PrepareRestartInput {
   baseSha: string;
   /** Freshly read main, used only to decide whether another preparation is needed. */
   mainSha: string;
+  /** Preparation used a UTC heading day that has elapsed even if main is unchanged. */
+  headingDayChanged?: boolean;
   /** Bot dispatches already created today for this caller workflow. */
   botDispatchCount: number;
   /** Live publication dates in the configured timezone enforce the daily cap. */
@@ -20,5 +22,5 @@ export function decidePrepareRestart(input: PrepareRestartInput): "restart" | "f
     throw new Error("Invalid bot dispatch history count; expected a nonnegative integer");
   }
   if (input.publishedToday || input.reconcileOnly || input.retireUnpublished) return "stop";
-  return input.baseSha !== input.mainSha && input.botDispatchCount < 2 ? "restart" : "fail";
+  return (input.baseSha !== input.mainSha || input.headingDayChanged === true) && input.botDispatchCount < 2 ? "restart" : "fail";
 }

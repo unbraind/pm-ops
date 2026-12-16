@@ -11,6 +11,15 @@ import type { ReleaseApi } from "../scripts/release-continuation.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import { candidateFixture, evidenceFixture } from "./release-continuation-fixture.ts";
 
+test("UTC rollover receipts accept a real heading day and preserve legacy manifests", () => {
+  const prior = candidateFixture();
+  validateReleaseCandidate(prior);
+  validateReleaseCandidate({ ...prior, headingDay: "2026-12-15" });
+  for (const headingDay of ["", "2026-02-29", "2026-12-15T23:28:00Z", 20261215, null]) {
+    assert.throws(() => validateReleaseCandidate(Object.assign({}, prior, { headingDay }) as ReleaseCandidate), /Malformed release candidate/);
+  }
+});
+
 test("release tag equivalence covers independent month, day and numeric suffix padding", () => {
   for (const suffixes of [[""], ["-2", "-02"], ["-0", "-00"], ["-12"]]) {
     const expected = new Set(["", "v"].flatMap(prefix => ["1", "01"].flatMap(month => ["6", "06"].flatMap(day =>

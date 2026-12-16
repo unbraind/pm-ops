@@ -153,6 +153,22 @@ test("unchanged callers need no restart input and retain retirement defaults", (
   assert.doesNotMatch(docs, /fresh preparation on the next daily run/);
 });
 
+test("UTC rollover uses the verified preparation day and the bounded restart from both request checks", () => {
+  const jobs = workflow.jobs as typeof workflow.jobs & Record<string, { outputs: Record<string, string> }>;
+  const prepare = step("Record immutable release candidate");
+  assert.equal(prepare.env?.RELEASE_EXPECTED_HEADING_DAY, "${{ !inputs.rust && steps.decide.outputs.expected_heading_day || '' }}");
+  assert.match(step("Decide release").run, /console\.log\('expected_heading_day=' \+ commitDay\)/);
+  const request = jobs.request.steps;
+  const heading = step("Check UTC heading day before writing the candidate");
+  assert.match(heading.run, /release-continuation\.ts|CONTINUATION_SCRIPT.*request-heading/);
+  assert.ok(request.indexOf(heading) > request.indexOf(step("Verify artifact handoff")));
+  assert.ok(request.indexOf(heading) < request.indexOf(step("Merge release metadata through protected PR")));
+  assert.equal(jobs.request.outputs.restart_heading_day, "${{ steps.heading.outputs.restart_heading_day || steps.squash.outputs.restart_heading_day }}");
+  assert.match(jobs.restart_prepare.if, /needs\.request\.outputs\.restart_heading_day != ''/);
+  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_DAY, "${{ needs.request.outputs.restart_heading_day }}");
+  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_BASE_SHA, "${{ needs.prepare.outputs.base_sha }}");
+});
+
 test("the reusable request journals before pushing and resumes the same preparation without caller changes", () => {
   const request = step("Merge release metadata through protected PR").run;
   const disable = request.indexOf("--disable-auto");
@@ -646,7 +662,7 @@ test("continuation workflow gates use explicit action allowlists", () => {
   // Exhaust the runtime's action type, plus the missing output from a no-receipt probe.
   const auditDecisions = {
     "": true, pending: true, refresh: true, "wait-refresh": true, publish: true,
-    recover: true, complete: true, stranded: true, retire: true, occupied: true, "resume-close": true, "abort-removal": true, resume: false, "no-op": false,
+    recover: true, complete: true, stranded: true, retire: true, "retire-heading": true, occupied: true, "resume-close": true, "abort-removal": true, resume: false, "no-op": false,
   } satisfies Record<Action, boolean>;
   const verified = "steps.continue.outputs.action";
   const probed = "needs.reconcile.outputs.action";

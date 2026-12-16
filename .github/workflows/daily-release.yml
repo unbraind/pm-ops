@@ -706,6 +706,7 @@ jobs:
             throw new Error('Release decision returned an incorrect heading_date; rebuild or upgrade the release tools before preparing.');
           }
           console.log('superseded_pr_heads=' + JSON.stringify(supersededHeads));
+          console.log('expected_heading_day=' + commitDay);
           for (const [key, value] of Object.entries(plan)) console.log(key + '=' + value);
           NODE
       - name: Generate recovery notes
@@ -940,6 +941,7 @@ jobs:
           PREPARED_NPM_LIFECYCLE: ${{ steps.changelog.outputs.npm_lifecycle }}
           PREPARED_NPM_LIFECYCLE_CONFIGURED: ${{ steps.changelog.outputs.npm_lifecycle_configured }}
           PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ steps.changelog.outputs.npm_lifecycle_evidence }}
+          RELEASE_EXPECTED_HEADING_DAY: ${{ !inputs.rust && steps.decide.outputs.expected_heading_day || '' }}
           VERIFIED_COMMIT: ${{ steps.pack.outputs.commit }}
           VERIFIED_TREE: ${{ steps.pack.outputs.tree }}
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
@@ -971,6 +973,7 @@ jobs:
       id-token: write
     outputs:
       restart_base: ${{ steps.release_pr.outputs.restart_base }}
+      restart_heading_day: ${{ steps.heading.outputs.restart_heading_day || steps.squash.outputs.restart_heading_day }}
     env:
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       NPM_PROJECT_DIR: ${{ inputs.npm-project-dir }}
@@ -1178,6 +1181,14 @@ jobs:
           echo "::error::organization '${GITHUB_REPOSITORY%/*}', repository '${GITHUB_REPOSITORY#*/}', workflow '${caller_workflow}', no environment."
           exit 1
         working-directory: ${{ env.NPM_PROJECT_PATH }}
+      - name: Check UTC heading day before writing the candidate
+        id: heading
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
+          VERIFIED_COMMIT: ${{ needs.prepare.outputs.commit }}
+          RELEASE_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+        run: node "$CONTINUATION_SCRIPT" request-heading
       - name: Merge release metadata through protected PR
         if: needs.prepare.outputs.should_release == 'true'
         id: release_pr
@@ -1383,6 +1394,7 @@ jobs:
             fi
           done <<< "$unresolved"
       - name: Request protected squash for verified candidate
+        id: squash
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1573,7 +1585,7 @@ jobs:
     if: >-
       !cancelled() && inputs.release-enabled && github.ref == 'refs/heads/main' &&
       !inputs.reconcile-only && !inputs.retire-unpublished &&
-      (needs.prepare.outputs.restart_base != '' || needs.request.outputs.restart_base != '')
+      (needs.prepare.outputs.restart_base != '' || needs.request.outputs.restart_base != '' || needs.request.outputs.restart_heading_day != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1585,6 +1597,8 @@ jobs:
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       RESTART_BASE_SHA: ${{ needs.request.outputs.restart_base || needs.prepare.outputs.restart_base }}
+      RESTART_HEADING_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+      RESTART_HEADING_DAY: ${{ needs.request.outputs.restart_heading_day }}
     steps:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -2116,7 +2130,7 @@ jobs:
     # No receipt leaves action empty. The audit still runs on ordinary no-release days.
     if: >-
       !cancelled() && inputs.audit-script != ''
-      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","occupied","resume-close","abort-removal"]'), needs.reconcile.outputs.action)
+      && contains(fromJSON('["","pending","refresh","wait-refresh","publish","recover","complete","stranded","retire","retire-heading","occupied","resume-close","abort-removal"]'), needs.reconcile.outputs.action)
       && inputs.release-enabled && (github.ref == 'refs/heads/main' || needs.release.result == 'success')
       && (!inputs.reconcile-only || needs.release.result == 'success')
     runs-on: ubuntu-latest

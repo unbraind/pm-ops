@@ -16,6 +16,8 @@ import { assertNoNpmInstalls } from "./npm-bootstrap-contract.ts";
 import { candidateFixture, evidenceFixture, orphanedBranchReplays } from "./release-continuation-fixture.ts";
 import { npmCli } from "../scripts/release-runtime.ts";
 import { publicationSettleMs, releaseConfigDigest, releaseDigest } from "../release-continuation.ts";
+import { decideDailyRelease } from "../daily-release.ts";
+import { assertReleaseHookHeadingDate, rewriteReleaseHookDates } from "../release-changelog-options.ts";
 import { candidateBody, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, decideReceiptTransition, type ReceiptTransitionFacts, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi, type CandidateReceipt } from "../scripts/release-continuation.ts";
 
 /** Isolate the cryptographic network boundary in transport fixtures; real signed bundles have separate tests. */
@@ -43,7 +45,7 @@ function remoteFixture() {
   const publicationRun = { ...run, head_sha: e.pr.mergedSha, referenced_workflows: [{ path: "unbraind/pm-ops/.github/workflows/daily-release.yml@refs/heads/main", sha: "8".repeat(40) }] };
   const artifact = { expired: false, workflow_run: { id: c.runId }, name: `verified-daily-release-${c.headSha}` };
   const calls: { path: string; method: string; body?: unknown }[] = [];
-  const state = { tag: null as string | null, release: false, registry: false, registryUnavailable: false, occupied: false, coordinatePublishedAt: "2026-10-12T12:00:00Z", checks: ["SUCCESS"], comments: [] as { user: { login: string } | null; body: string; created_at?: string }[], publishedAt: "", npmPublishedAt: "2026-11-05T12:00:00Z", main: e.mainSha, tree: c.tree, parents: [c.baseSha], pkgVersion: c.version, pkgName: c.packageName, branchTarget: undefined as string | undefined };
+  const state = { tag: null as string | null, release: false, registry: false, registryUnavailable: false, occupied: false, coordinatePublishedAt: "2026-10-12T12:00:00Z", checks: ["SUCCESS"], comments: [] as { user: { login: string } | null; body: string; created_at?: string }[], publishedAt: "", npmPublishedAt: "2026-11-05T12:00:00Z", main: e.mainSha, tree: c.tree, parents: [c.baseSha], pkgVersion: c.version, pkgName: c.packageName, branchTarget: undefined as string | undefined, squashTimestamp: "2026-11-06T04:00:00Z" };
   const api: ReleaseApi = async (path, method = "GET", body) => {
     calls.push({ path, method, body });
     if (method !== "GET") return {};
@@ -67,7 +69,8 @@ function remoteFixture() {
       content: readFileSync(new URL("../templates/release-caller.yml", import.meta.url)).toString("base64") };
     if (path.includes("/git/ref/heads/")) return { object: { sha: state.main } };
     if (path.includes("/compare/")) return { status: "ahead", merge_base_commit: { sha: pr.merge_commit_sha } };
-    if (path.includes("/git/commits/")) return { tree: { sha: state.tree }, parents: state.parents.map(sha => ({ sha })) };
+    if (path.includes("/git/commits/")) return { tree: { sha: state.tree }, parents: state.parents.map(sha => ({ sha })), committer: { date: state.squashTimestamp },
+      verification: { verified: true, payload: `committer Fixture <fixture@example.invalid> ${Date.parse(state.squashTimestamp) / 1000} +0000\n\nSquash` } };
     if (path.startsWith("repos/unbraind/pm-ops/contents/package.json?") && path !== `repos/${c.repository}/contents/package.json?ref=${pr.merge_commit_sha}`) return { content: Buffer.from(JSON.stringify({ name: "pm-ops", version: c.opsVersion })).toString("base64") };
     if (path.includes("/contents/package.json?")) return { content: Buffer.from(JSON.stringify({ name: state.pkgName, version: state.pkgVersion })).toString("base64") };
     if (path.includes("/contents/Cargo.toml?")) return { content: Buffer.from('[package]\nversion = "' + state.pkgVersion + '"\n').toString("base64") };
@@ -105,7 +108,7 @@ async function withAdapter(callback: (f: ReturnType<typeof remoteFixture> & { ro
     PREPARED_NPM_LIFECYCLE: "unknown", PACKAGE_NAME: f.c.packageName, CLI_VERSION: f.c.cliVersion, PM_OPS_VERSION: f.c.opsVersion, WORKFLOW_TOOLS_SHA: f.c.toolsSha!, GITHUB_ENV: join(root, "env"), PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1", NPM_PUBLISH: "true", IS_RUST: "false", RELEASE_FIXTURE: root,
     PATH: `${root}:${process.env.PATH}` };
   const saved = new Map([...Object.keys(values), "CANDIDATE_RECEIPT", "SUPERSEDED_PR_NUMBERS", "SUPERSEDED_PR_HEADS", "POST_RELEASE_SCRIPT", "NPM_PROJECT_PATH",
-    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "PREPARED_NPM_LIFECYCLE_EVIDENCE", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "REMOVED_TAG", "REMOVED_TAG_SHA", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT"].map(key => [key, process.env[key]]));
+    "PREPARED_NPM_LIFECYCLE_CONFIGURED", "PREPARED_NPM_LIFECYCLE_EVIDENCE", "RETIRE_UNPUBLISHED", "RETIRED_TAG", "REMOVED_TAG", "REMOVED_TAG_SHA", "RELEASE_COMMIT", "GITHUB_REF", "CALLER_PATH", "MERGED_SHA", "PUBLICATION_COMMIT", "RELEASE_EXPECTED_HEADING_DAY"].map(key => [key, process.env[key]]));
   delete process.env.PREPARED_NPM_LIFECYCLE_CONFIGURED;
   delete process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE;
   Object.assign(process.env, values);
@@ -5248,6 +5251,211 @@ test("occupied-coordinate retirement refuses ambiguous history, registry errors 
     assertIntentRetained(f);
     f.state.registryUnavailable = false; process.env.TRIGGER_SHA = "9".repeat(40);
     assert.match(await probeOutput(f), /pending=true/);
+    assertIntentRetained(f);
+  });
+});
+
+/** Render the candidate's actual npm hook policy from its Vienna version and sampled UTC squash day. */
+function decemberHeading(expectedCommitTimestamp: string) {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(new Date(expectedCommitTimestamp)).replaceAll("-", ".");
+  const plan = decideDailyRelease({ today, expectedCommitTimestamp, mainSha: "a".repeat(40),
+    existingPrs: [], hasChanges: true, releaseTags: [], lastRelease: null });
+  const hooks = ["changelog:full", "changelog:check", "release:notes"];
+  const original = new Map(hooks.map(hook => [hook, "pm-changelog --release-version-from-package --date-from-version"]));
+  const scripts = rewriteReleaseHookDates(original, hooks, plan.heading_date, "unknown", plan.npm_version);
+  return { plan, scripts, verify: (day: string) => assertReleaseHookHeadingDate(scripts, hooks, day, plan.npm_version) };
+}
+
+test("UTC rollover: the 00:53Z request rejects the 23:28Z preparation and a fresh gate restores the correct hooks", async t => {
+  const prepared = decemberHeading("2026-12-15T23:28:00Z");
+  const request = new Date("2026-12-16T00:53:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: request });
+  assert.equal(prepared.plan.npm_version, "2026.12.16");
+  assert.equal(prepared.plan.heading_date, "2026-12-15");
+  assert.throws(() => prepared.verify("2026-12-16"), /heading day 2026-12-15 differs from verified merge commit day 2026-12-16/);
+  await withAdapter(async f => {
+    Object.assign(f.c, { version: prepared.plan.npm_version, tag: prepared.plan.tag, headingDay: prepared.plan.heading_date });
+    process.env.NPM_VERSION = f.c.version;
+    process.env.RELEASE_TAG = f.c.tag;
+    f.refresh();
+    await assert.rejects(runReleaseContinuation("request-heading"), /2026-12-15 differs from request UTC day 2026-12-16/);
+    assert.equal(readFileSync(join(f.root, "output"), "utf8"), "restart_heading_day=2026-12-15\n");
+    assert.deepEqual(f.calls, []);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+
+    const restarted = decemberHeading(request.toISOString());
+    assert.equal(restarted.plan.npm_version, prepared.plan.npm_version);
+    assert.equal(restarted.plan.heading_date, "");
+    for (const script of restarted.scripts.values()) assert.match(script, /--date-from-version/);
+    restarted.verify("2026-12-16");
+    process.env.RELEASE_EXPECTED_HEADING_DAY = "2026-12-16";
+    await runReleaseContinuation("manifest");
+    const candidate = JSON.parse(readFileSync(join(f.handoff, "candidate.json"), "utf8"));
+    assert.equal(candidate.headingDay, "2026-12-16");
+    assert.equal(candidate.version, "2026.12.16");
+    await runReleaseContinuation("request-heading");
+    process.env.VERIFIED_COMMIT = f.c.baseSha;
+    await assert.rejects(runReleaseContinuation("request-heading"), /Missing verified preparation heading/);
+    process.env.VERIFIED_COMMIT = f.c.headSha;
+    process.env.RELEASE_BASE_SHA = f.c.headSha;
+    await assert.rejects(runReleaseContinuation("request-heading"), /Missing verified preparation heading/);
+    process.env.RELEASE_BASE_SHA = f.c.baseSha;
+    delete process.env.RELEASE_EXPECTED_HEADING_DAY;
+    await runReleaseContinuation("manifest");
+    await assert.rejects(runReleaseContinuation("request-heading"), /Missing verified preparation heading/);
+    process.env.IS_RUST = "true";
+    await runReleaseContinuation("manifest");
+    await runReleaseContinuation("request-heading");
+  });
+});
+
+for (const mode of ["request", "finish-refresh", "resume-refresh"]) {
+  test(`UTC rollover: a day change during the final live-base read prevents ${mode} from arming squash`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T23:59:59Z") });
+    await withAdapter(async f => {
+      f.c.headingDay = "2026-12-15";
+      f.refresh();
+      await prepareSquashFixture(f, mode);
+      changeDuringFinalBaseRead(() => t.mock.timers.setTime(Date.parse("2026-12-16T00:00:00Z")));
+      await assert.rejects(runReleaseContinuation(mode), /differs from request UTC day 2026-12-16/);
+      assert.equal(existsSync(join(f.root, "merges")), false);
+      assert.match(await probeOutput(f), /action=refresh/);
+    });
+  });
+}
+
+test("UTC rollover: a squash armed at 23:44Z retires after a 00:30Z merge and leaves fresh preparation eligible", async t => {
+  const prepared = decemberHeading("2026-12-15T23:25:00Z");
+  assert.throws(() => prepared.verify("2026-12-16"), /heading day 2026-12-15 differs from verified merge commit day 2026-12-16/);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T23:44:00Z") });
+  await withAdapter(async f => {
+    Object.assign(f.c, { version: prepared.plan.npm_version, tag: prepared.plan.tag, headingDay: prepared.plan.heading_date });
+    f.state.pkgVersion = f.c.version;
+    f.pr.head.ref = process.env.RELEASE_BRANCH = prepared.plan.release_branch;
+    f.refresh();
+    await prepareSquashFixture(f, "request");
+    await runReleaseContinuation("request-heading");
+    await runReleaseContinuation("request");
+    assert.match(readFileSync(join(f.root, "merge-args"), "utf8"), /--auto --squash --match-head-commit/);
+
+    t.mock.timers.setTime(Date.parse("2026-12-16T00:31:00Z"));
+    setMergeState(f, true);
+    f.state.main = process.env.TRIGGER_SHA = f.pr.merge_commit_sha!;
+    f.state.squashTimestamp = f.pr.merged_at = "2026-12-16T00:30:00Z";
+    process.env.MERGED_SHA = f.pr.merge_commit_sha!;
+    const writes = f.control.writes;
+    await assert.rejects(runReleaseContinuation("resume-merged"), /heading day differs from the verified squash/);
+    assert.equal(f.control.writes, writes);
+    assert.match(await probeOutput(f), /^pending=false\naction=retire-heading\nretired=true/m);
+    assert.ok(f.state.comments.some(comment => /prepared heading day 2026-12-15 differs from verified squash day 2026-12-16/.test(comment.body)));
+    assert.equal(await probeOutput(f), "pending=false\n");
+    assert.ok(f.calls.filter(call => call.method !== "GET").every(call => call.path.includes("/issues/42/comments")));
+    const restarted = decemberHeading("2026-12-16T00:31:00Z");
+    assert.equal(restarted.plan.npm_version, prepared.plan.npm_version);
+    restarted.verify("2026-12-16");
+  });
+});
+
+test("UTC rollover: current-day merges, published versions and ambiguous attempts keep the existing continuation rules", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-16T00:31:00Z") });
+  for (const control of ["same-day", "published", "attempt", "old-trigger", "cap", "bad-clock"]) await withAdapter(async f => {
+    f.c.headingDay = "2026-12-15";
+    f.refresh();
+    f.state.squashTimestamp = control === "same-day" ? "2026-12-15T23:59:00Z" : "2026-12-16T00:30:00Z";
+    if (control === "published") {
+      f.state.registry = true;
+      f.state.release = true;
+      f.state.tag = f.pr.merge_commit_sha;
+    }
+    if (control === "attempt") f.state.comments.push({ user: { login: "github-actions[bot]" },
+      body: '<!-- pm-ops-publication-v1\n' + JSON.stringify({ candidate: releaseDigest(JSON.stringify(f.c)) }) + '\n-->' });
+    if (control === "old-trigger") process.env.TRIGGER_SHA = f.c.baseSha;
+    if (control === "cap") f.state.publishedAt = "2026-12-16T00:01:00Z";
+    if (control === "bad-clock") f.state.squashTimestamp = "";
+    if (control === "cap" || control === "bad-clock" || control === "attempt") {
+      await assert.rejects(runReleaseContinuation("probe"), /publication cap|committer timestamp|outcome is ambiguous/, control);
+    } else {
+      const expected = control === "same-day" ? "publish" : control === "published" ? "complete" : "retire-heading";
+      assert.match(await probeOutput(f), new RegExp(`^pending=true\\naction=${expected}\\nretired=false`, "m"));
+    }
+    assertIntentRetained(f);
+  });
+});
+
+test("UTC rollover: retirement refuses an unproven squash offset or new publication evidence", async () => {
+  for (const control of ["offset", "epoch", "unsigned", "missing-signature", "missing-payload", "missing-committer", "missing-date",
+    "draft", "registry", "main", "tag", "release", "late-attempt"]) await withAdapter(async f => {
+    f.c.headingDay = "2026-12-15";
+    f.refresh();
+    f.state.squashTimestamp = "2026-12-16T00:30:00Z";
+    const transport = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (control === "tag" && path.endsWith("/git/ref/tags/" + f.c.tag)
+        && f.calls.some(call => call.path.endsWith("/git/ref/tags/" + f.c.tag))) f.state.tag = f.pr.merge_commit_sha;
+      if (control === "release" && path.endsWith("/releases/tags/" + f.c.tag)
+        && f.calls.some(call => call.path.endsWith("/releases/tags/" + f.c.tag))) f.state.release = true;
+      const response = await transport(input, init);
+      if (path.includes("/git/commits/")) {
+        const commit = await response.json();
+        if (control === "offset") commit.verification.payload = commit.verification.payload.replace("+0000", "-0100");
+        if (control === "epoch") commit.verification.payload = commit.verification.payload.replace(/\d+ \+0000/, "0 +0000");
+        if (control === "unsigned") commit.verification.verified = false;
+        if (control === "missing-signature") delete commit.verification;
+        if (control === "missing-payload") commit.verification.payload = null;
+        if (control === "missing-committer") delete commit.committer;
+        if (control === "missing-date") delete commit.committer.date;
+        return Response.json(commit);
+      }
+      if (path.includes("/releases?") && control === "draft") {
+        return Response.json([{ tag_name: f.c.tag, published_at: null, draft: true }]);
+      }
+      if (path.includes("/releases?") && control === "registry") Object.assign(f.state, { registry: true });
+      if (path.includes("/releases?") && control === "late-attempt") {
+        const attemptedAt = new Date(f.state.squashTimestamp).toISOString();
+        f.state.comments.push({ user: { login: "github-actions[bot]" }, created_at: attemptedAt, body: `<!-- pm-ops-publication-v1\n${JSON.stringify({
+          candidate: releaseDigest(JSON.stringify(f.c)), attemptedAt,
+        })}\n-->` });
+      }
+      if (path.includes("/releases?") && control === "main" && path.includes("page=1") && f.calls.filter(call => call.path.includes("/releases?")).length === 2) {
+        f.state.main = "8".repeat(40);
+      }
+      return response;
+    };
+    await assert.rejects(runReleaseContinuation("probe"), /committer timestamp|untouched publication intent|registry|npm|main changed/i, control);
+    assertIntentRetained(f);
+  });
+});
+
+test("UTC rollover: direct tag continuation still admits a matching heading at the verified squash", async () => {
+  await withAdapter(async f => {
+    f.c.headingDay = "2026-11-06";
+    f.refresh();
+    const merge = process.env.MERGED_SHA = f.pr.merge_commit_sha!;
+    const ref = `refs/tags/${f.c.tag}`;
+    const transport = globalThis.fetch;
+    let squashUnavailable = true;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (squashUnavailable && path.includes("/git/commits/")) return new Response("{}", { status: 404 });
+      if (path.includes("/workflows/release.yml/runs?")) return Response.json({ total_count: 1, workflow_runs: [
+        { status: "queued", conclusion: null, head_sha: merge, head_branch: f.c.tag },
+      ] });
+      if (path.endsWith("/git/ref/tags/" + f.c.tag)) return Response.json({ ref, object: { type: "commit", sha: merge } });
+      return transport(input, init);
+    };
+    process.env.MERGED_SHA = "wrong";
+    await assert.rejects(runReleaseContinuation("resume-merged"), /Invalid protected merge commit/);
+    process.env.MERGED_SHA = merge;
+    await assert.rejects(runReleaseContinuation("resume-merged"), /Verified squash source changed/);
+    squashUnavailable = false;
+    f.state.parents = [f.c.baseSha, f.c.headSha];
+    await assert.rejects(runReleaseContinuation("resume-merged"), /Verified squash source changed/);
+    f.state.parents = [f.c.headSha];
+    await assert.rejects(runReleaseContinuation("resume-merged"), /Verified squash source changed/);
+    f.state.parents = [f.c.baseSha];
+    await runReleaseContinuation("resume-merged");
     assertIntentRetained(f);
   });
 });

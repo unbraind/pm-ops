@@ -505,7 +505,27 @@ function completedCandidateBody(receipt: CandidateReceipt, pr: RestPr): string {
 const stagedPushLeaseMs = 24 * 60 * 60_000;
 
 type PushLease = "none" | "in-flight" | "expired-unverified" | "expired-verified";
-type ContinuationAction = ReturnType<typeof decideReleaseContinuation> | "wait-refresh" | "resume-close" | "no-op" | "abort-removal";
+type ContinuationAction = ReturnType<typeof decideReleaseContinuation> | "wait-refresh" | "resume-close" | "no-op" | "abort-removal" | "retire-heading";
+
+type SquashCommit = {
+  tree: { sha: string };
+  parents: { sha: string }[];
+  committer?: { date?: string };
+  verification?: { verified?: boolean; payload?: string };
+};
+
+/** Before acting on a mismatch, confirm the signed squash used UTC before REST normalized its date. */
+function mismatchedSquashHeading(preparedDay: string, commit: SquashCommit): string | undefined {
+  const timestamp = commit.committer?.date ?? "";
+  const mergedDay = releaseCommitDay(timestamp);
+  if (mergedDay === preparedDay) return undefined;
+  const signedHeader = commit.verification?.payload?.split("\n\n", 1)[0] ?? "";
+  const signedUtcEpoch = /^committer [^\n]+ (\d+) \+0000$/m.exec(signedHeader)?.[1];
+  if (commit.verification?.verified !== true || signedUtcEpoch === undefined || Number(signedUtcEpoch) * 1000 !== Date.parse(timestamp)) {
+    throw new Error("Cannot verify the original UTC committer timestamp for heading-day retirement.");
+  }
+  return mergedDay;
+}
 
 /** Authenticated PR and preparation facts used for release admission and retirement. */
 export interface ReceiptTransitionFacts {
@@ -1425,7 +1445,7 @@ async function retirementRegistry(c: ReleaseCandidate, readRegistry: typeof regi
 }
 
 /** Check exact-head cancellation and live publication absence independently of the preparation artifact. */
-async function inspectUnpublishedRetirement(pr: RestPr, c: ReleaseCandidate, options: { repository: string; workflow: string },
+async function inspectUnpublishedRetirement(pr: RestPr, c: ReleaseCandidate, options: { repository: string; workflow: string; requireUntouched?: boolean },
   defaultBranch: string, main: string, api: ReleaseApi, readRegistry: typeof registryJson, retirement?: string,
   tagRemoval?: Pick<RetirementEvidence, "pendingTagRemoval" | "confirmedTagAbsence">
 ): Promise<Exclude<RetirementDecision, { kind: "refuse" }>> {
@@ -1438,6 +1458,10 @@ async function inspectUnpublishedRetirement(pr: RestPr, c: ReleaseCandidate, opt
     throw new Error("Operator retirement refused because a post-release hook journal exists. Verify the hook outcome and reconcile publication.");
   }
   const lastAttemptAt = latestPublicationAttempt(comments.filter(comment => comment.body.startsWith(attemptMarker)), c);
+  if (options.requireUntouched && (lastAttemptAt !== undefined || tagSha !== null || release !== null
+    || await retirementReleaseInventory(repo, c.tag, api) !== null)) {
+    throw new Error("Heading-day retirement requires untouched publication intent.");
+  }
   let registry: RetirementEvidence["registry"] = "absent";
   let retirementTiming: RetirementEvidence["retirementTiming"];
   // A response arriving after the settle window cannot make an early request fresh.
@@ -1472,7 +1496,7 @@ export async function inspectCandidate(receipt: CandidateReceipt, options: {
   repository: string; triggerSha: string; workflow: string; publishingWorkflowRef: string; configDigest: string; timezone: string; now: string; retireUnpublished?: boolean; recoverExpiredRefresh?: boolean; prNumber?: number;
 }, api: ReleaseApi = githubApi, readRegistry = registryJson,
 checks: (number: number, head: string) => { states: string[]; review: string } = requiredProtection,
-verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr: RestPr; mainSha: string; toolsSha: string; signerWorkflow: string; journal: string | null; expiredRefresh?: true; lease?: PushLease; retirement?: string; removeTag?: RemovedReleaseTag; recoveredTag?: RemovedReleaseTag }> {
+verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr: RestPr; mainSha: string; toolsSha: string; signerWorkflow: string; journal: string | null; expiredRefresh?: true; lease?: PushLease; retirement?: string; removeTag?: RemovedReleaseTag; recoveredTag?: RemovedReleaseTag; mergedHeadingDay?: string }> {
   const c = receipt.candidate;
   const configChanged = c.configDigest !== options.configDigest;
   validateReleaseCandidate(c);
@@ -1543,7 +1567,7 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr:
   if (toolsPackage.name !== "pm-ops" || toolsPackage.version !== c.opsVersion) throw new Error("Trusted release tools version changed");
   const prepared = await preparationConclusion(api, options.repository, c);
   const artifact = earlyArtifact === undefined ? await readArtifact() : earlyArtifact;
-  const merged = pr.merged ? await api(`${repo}/git/commits/${pr.merge_commit_sha}`) as { tree: { sha: string }; parents: { sha: string }[] } : null;
+  const merged = pr.merged ? await api(`${repo}/git/commits/${pr.merge_commit_sha}`) as SquashCommit | null : null;
   const project = requiredProjectPath();
   const rust = process.env.IS_RUST === "true";
   const source = pr.merged && !configChanged ? await api(`${repo}/contents/${project ? project + "/" : ""}${rust ? "Cargo.toml" : "package.json"}?ref=${pr.merge_commit_sha}`) as { content: string } : null;
@@ -1600,6 +1624,13 @@ verify?: typeof verifySigstoreBundle): Promise<{ action: ContinuationAction; pr:
     mergedTree: merged?.tree.sha ?? "", mergedParents: merged?.parents.map(parent => parent.sha) ?? [], requiredChecks: protection.states, reviewDecision: protection.review,
     version, tagSha, releaseSha: release ? tagSha : null, registry, registryPredatesPreparation, attempted, publishedToday,
   });
+  if (c.headingDay && action === "pending" && c.headingDay !== releaseCommitDay(options.now)) {
+    return { ...recovery, action: "refresh", toolsSha, signerWorkflow };
+  }
+  if (c.headingDay && !isResumeRun && (action === "publish" || action === "resume") && !attempted && tagSha === null) {
+    const mergedHeadingDay = mismatchedSquashHeading(c.headingDay, merged!);
+    if (mergedHeadingDay) return { ...recovery, action: "retire-heading", toolsSha, signerWorkflow, mergedHeadingDay };
+  }
   if (isResumeRun || (advanced && (action === "publish" || action === "resume"))) {
     await assertPublicationWorkflow(options.repository, c.workflow, pr.merge_commit_sha!, main.object.sha, api);
   }
@@ -1858,6 +1889,14 @@ function verifyDownloadedReceipt(handoff: string, receipt: CandidateReceipt): vo
     readFileSync(join(handoff, "RELEASE_NOTES.md")), process.env.IS_RUST === "true" ? Buffer.alloc(0) : readFileSync(join(handoff, "package.tgz")));
 }
 
+/** Refuse an elapsed npm heading day and hand the fresh preparation decision to the bounded restart job. */
+function requireCurrentHeadingDay(candidate: ReleaseCandidate): void {
+  const today = releaseCommitDay(new Date().toISOString());
+  if (candidate.headingDay === undefined || candidate.headingDay === today) return;
+  appendFileSync(required("GITHUB_OUTPUT"), `restart_heading_day=${candidate.headingDay}\n`);
+  throw new Error(`Prepared release heading day ${candidate.headingDay} differs from request UTC day ${today}. Fresh preparation is required.`);
+}
+
 /** Invoke one bounded workflow transition; every schedule starts with discovery, never preparation. */
 export async function runReleaseContinuation(mode: string | undefined, verifyProvenance?: typeof verifySigstoreBundle): Promise<void> {
   if (mode === "review-cleanup") {
@@ -1914,6 +1953,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       const receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;
       const number = Number(required("RELEASE_PR_NUMBER")), commit = required("MERGED_SHA");
       if (!Number.isSafeInteger(number) || number < 1) throw new Error("Invalid candidate PR number");
+      if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("Invalid protected merge commit");
       const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
       const candidate = receipt.candidate;
       if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "closed" || candidate.repository !== repository
@@ -1923,6 +1963,15 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       const selected = await selectCandidate(pr, repository, candidate.workflow, githubApi);
       if (JSON.stringify(selected.receipt) !== JSON.stringify(receipt)) throw new Error("Owned merged PR or release receipt changed before tag creation");
       if (selected.journal) await confirmSelectedCandidate(pr, receipt, selected.journal, false);
+      if (candidate.headingDay) {
+        const merged = await githubApi(`repos/${repository}/git/commits/${commit}`) as SquashCommit | null;
+        if (merged?.tree.sha !== candidate.tree || merged.parents.length !== 1 || merged.parents[0].sha !== candidate.baseSha) {
+          throw new Error("Verified squash source changed before heading check");
+        }
+        if (mismatchedSquashHeading(candidate.headingDay, merged)) {
+          throw new Error("Prepared release heading day differs from the verified squash. Reconcile from current main before creating a continuation tag.");
+        }
+      }
       console.log(await resumeMergedRelease(repository, candidate.workflow, commit, required("TRIGGER_SHA"), candidate.tag, githubApi));
     } catch (cause) {
       throw new Error("Release receipt retained. Retry reconciliation on main after resolving the error: " + String(cause), { cause });
@@ -1939,6 +1988,14 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   const workflow = required("CALLER_WORKFLOW").split(`${repository}/`)[1]?.split("@")[0];
   if (!workflow) throw new Error("Unexpected caller workflow identity");
   const handoff = join(required("RUNNER_TEMP"), "release-artifact");
+  if (mode === "request-heading") {
+    const candidate = JSON.parse(readFileSync(join(handoff, "candidate.json"), "utf8")) as ReleaseCandidate;
+    verifyDownloadedReceipt(handoff, checkedReceipt({ candidate, artifactId: Number(required("ARTIFACT_ID")) }));
+    if (candidate.headSha !== required("VERIFIED_COMMIT") || candidate.baseSha !== required("RELEASE_BASE_SHA")
+      || (process.env.IS_RUST !== "true" && candidate.headingDay === undefined)) throw new Error("Missing verified preparation heading");
+    requireCurrentHeadingDay(candidate);
+    return;
+  }
   if (mode === "stamp") {
     const stamp = { schema: 1, repository, baseSha: required("RELEASE_BASE_SHA"), version: required("NPM_VERSION"),
       runId: Number(required("GITHUB_RUN_ID")), runAttempt: Number(required("GITHUB_RUN_ATTEMPT")), configDigest };
@@ -1963,6 +2020,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
     };
     if (configured) c.npmLifecycleConfigured = parseNpmLifecycle(configured);
     if (process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE) c.npmLifecycleEvidence = process.env.PREPARED_NPM_LIFECYCLE_EVIDENCE;
+    if (process.env.RELEASE_EXPECTED_HEADING_DAY) c.headingDay = process.env.RELEASE_EXPECTED_HEADING_DAY;
     validateReleaseCandidate(c);
     writeFileSync(join(handoff, "candidate.json"), JSON.stringify(c));
     return;
@@ -2134,14 +2192,16 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       process.stdout.write(`::notice::Release PR #${live.number}: the restored ${receipt.candidate.tag} still has its pending orphan tag removal. Retry retirement on current main to record the abort.\n`);
     }
   }
-  if (["stranded", "retire", "occupied", "resume-close"].includes(result.action) && mode === "probe") {
+  if (["stranded", "retire", "occupied", "resume-close", "retire-heading"].includes(result.action) && mode === "probe") {
     // Tag removal and recovery each check main as part of their own evidence reads.
     if (options.triggerSha === result.mainSha && (result.removeTag || result.recoveredTag
       || await retirementMainSha(githubApi, repository) === options.triggerSha)) {
       const checkedAt = Date.parse(options.now);
       const comments = await workflowCommentRecords(live, repository, githubApi);
       const lease = await readPushLease(live, repository, comments, checkedAt, githubApi);
-      const reason = lease === "expired-verified" ? expiredRefreshRetirementReason(receipt.candidate)
+      const reason = result.mergedHeadingDay
+        ? `Retired unpublished release ${receipt.candidate.tag}: prepared heading day ${receipt.candidate.headingDay} differs from verified squash day ${result.mergedHeadingDay}. Fresh preparation is required.`
+        : lease === "expired-verified" ? expiredRefreshRetirementReason(receipt.candidate)
         : result.action === "occupied"
           ? `Retired release ${receipt.candidate.tag}: npm already held ${receipt.candidate.packageName}@${receipt.candidate.version} before this candidate was prepared, without matching provenance. Fresh daily preparation is required; npm and tags were left untouched.`
           : result.action === "stranded" && result.pr.merged
@@ -2164,6 +2224,12 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
         const [target] = decision.targets;
         const leaseCheck = { checkedAt, requireExpiredLease: target.expiredLease, requireDisabled: live.state === "open" };
         const current = live.state === "open" ? await disableRetirementAutoMerge(live, repository, receipt.candidate.headSha, githubApi) : live;
+        if (result.action === "retire-heading") {
+          await inspectUnpublishedRetirement(current, receipt.candidate, { ...options, requireUntouched: true }, "main", result.mainSha, githubApi, registryJson);
+          if (await retirementMainSha(githubApi, repository) !== options.triggerSha) {
+            throw new Error("Publication or main changed during heading-day retirement; reconcile from current main.");
+          }
+        }
         if (result.removeTag) await removeRetirementTag(result.removeTag, receipt, options, current);
         const removedTag = result.removeTag ?? result.recoveredTag;
         if (removedTag) await confirmRetirementTagRemoval(removedTag, receipt, current, options.triggerSha, githubApi);
@@ -2178,6 +2244,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       }
     }
     if (result.action === "occupied") process.stdout.write("::notice::Pre-existing npm coordinate " + receipt.candidate.packageName + "@" + receipt.candidate.version + "; " + (retired ? "candidate retired for fresh daily preparation; npm and tags were left untouched." : "wait for a run triggered at current main before retirement.") + "\n");
+    else if (result.action === "retire-heading") process.stdout.write(`::notice::Release PR #${live.number} crossed ${receipt.candidate.headingDay} to ${result.mergedHeadingDay} UTC. ${retired ? "Unpublished receipt retired for fresh daily preparation." : "Wait for reconciliation triggered at current main."}\n`);
     else if (result.action === "resume-close" && retired) process.stdout.write("::notice::Closed the release PR using its existing unpublished retirement receipt.\n");
     else process.stdout.write("::warning::Release intent is stranded; " + (retired ? "unpublished receipt retired for fresh daily preparation." : "wait for a run triggered at current main before retirement.") + "\n");
   }
@@ -2277,6 +2344,7 @@ async function requestVerifiedMerge(repository: string, number: number, receipt:
     const decision = decideReceiptTransition([{ ...receiptTransitionFacts(pr), receiptHead: candidate.headSha, artifact: "available", lease }],
       { operation: "effect", action: "arm-squash" });
     if (decision.kind !== "allow") throw new Error("Cannot arm protected squash while the staged push lease is unverified. Finish the refresh first.");
+    requireCurrentHeadingDay(candidate);
     execFileSync("gh", ["pr", "merge", String(number), "--repo", repository, "--auto", "--squash", "--match-head-commit", candidate.headSha], { stdio: "inherit" });
   }
   const live = await githubApi(path) as RestPr;
