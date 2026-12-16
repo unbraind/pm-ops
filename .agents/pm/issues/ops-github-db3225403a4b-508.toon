@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-508
+title: Track the incremental c8 rollout outside the December 16 batch
+description: "GH issue #508: https://github.com/unbraind/pm-ops/issues/508 · author @unbraind · created 2026-12-16T01:44:12Z · updated 2026-12-16T04:40:41Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#508","github_author:unbraind"
+created_at: "2026-12-16T01:44:12Z"
+updated_at: "2026-12-16T12:33:56.167Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-16T01:44:12Z"
+github_link_only: false
+github_number: 508
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-16T04:40:41Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/508"
+body: "Refs #492.\n\nThe December 16 batch covers pm-brand and pm-http. The following default-branch launchers still select c8 batch merging and need their own rollout.\n\n| Package | Launcher or eligibility |\n| --- | --- |\n| pm-context | `package.json`; Release PR unbraind/pm-context#309 was open at the batch eligibility check |\n| pm-hypothesis | `scripts/coverage-gate.ts`; Release PR unbraind/pm-hypothesis#112 was open at the batch eligibility check |\n| pm-lint | `scripts/coverage-gate.ts`; Release PR unbraind/pm-lint#159 was open at the batch eligibility check |\n| pm-jev | `package.json` |\n| pm-memory | `scripts/coverage-gate.ts` |\n| pm-review | `scripts/coverage-gate.ts` |\n| pm-rlm | `scripts/coverage-gate.ts` |\n| pm-slack-standup | `scripts/coverage-gate.ts` |\n| pm-vcs | `package.json` standalone coverage, plus per-shard coverage and final c8 report in `scripts/coverage-gate.ts` |\n| pm-web | `scripts/coverage-gate.ts` |\n\nFor each eligible package, trace npm and Bun to each c8 entry point, select incremental merging, compare both modes on a shared V8 corpus, and verify report invalidation on a fixture threshold failure. Record test scope, source inventory, every coverage dimension and raw count, peak RSS, reporter time, and exact-head CI evidence. The merged pilot is unbraind/pm-evidence#143.\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-16T04:40:41Z)\n>\n> This rollout covered the four packages assigned to this batch. The [parent issue table](https://github.com/unbraind/pm-ops/issues/492#issuecomment-7759462562) has the reporter measurements and exact-head CI evidence.\n> \n> - pm-context met aggregate and per-source percentage parity. Its PR enables incremental merging and invalidates both c8 and native LCOV reports after failures.\n> - pm-hypothesis remains local after per-source branch percentages changed in `src/core.ts` and `src/hypothesis.ts`.\n> - pm-lint remains local after total branches changed from 95.03% to 94.89%.\n> - pm-jev became eligible after unbraind/pm-jev#189 closed without merging. It remains local after total branches changed from 87.13% to 86.27%.\n> \n> The package tracker items and commits record the batch.\n> \n> - pm-context: pm-context-bo0r, [pm-context PR](https://github.com/unbraind/pm-context/pull/311) · `7f079b4c830c`, CI [CodeQL success](https://github.com/unbraind/pm-context/actions/runs/49719267971) · [CI success](https://github.com/unbraind/pm-context/actions/runs/49719268075) · Node 22 and 26 each 459/459, zero skips. Node 26 quick npm release gate and Bun smoke passed.\n> - pm-hypothesis: pm-hypothesis-royp, pm-hypothesis · local `bb8c9c17ac8b`, coverage percentage changed, CI —\n> - pm-jev: pm-jev-juzu, pm-jev · local `8bfc93d31ce0`, coverage percentage changed, CI —\n> - pm-lint: pm-lint-ziko, pm-lint · local `a727efb0ff23`, coverage percentage changed, CI —\n> This issue remains open for publication and verification of the remaining launchers. The pm-ops tracker record stayed local while Release PR #507 was open.\n>"
