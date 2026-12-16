@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.16 - 2026-12-16
 
 ### Fixed
 
-- Pass --include-empty to the shared date verifier probes so an empty tracker still yields discriminating headings ([ops-github-db3225403a4b-500](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-500.toon))
+- Release date verifier probes fail when the tracker has no visible closed items ([ops-github-db3225403a4b-500](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-500.toon))
+
+### Closed
+
+- Closed: Carry empty-tracker date probes into downstream release verifiers ([ops-github-db3225403a4b-501](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-501.toon))
 
 ## 2026.12.15 - 2026-12-15
 
