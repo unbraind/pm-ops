@@ -688,6 +688,11 @@ their committed text, including historical `No tracked changes.` sections.
 `npm run changelog:check` calls the pinned generator's read-only check directly.
 It accepts pending notes, verifies published sections against their committed
 release blocks, and accepts a CRLF checkout when the content matches.
+The adapter passes `--fail-on-omitted` checks through to the pinned generator.
+Use it with `--check`, `--check-pending`, or `--check-preview` to check without
+writing the changelog. An omitted closed item causes a nonzero exit and a JSON
+receipt on stderr naming the item. Add `--json` for the native check summary
+on stdout when the omission policy passes.
 `npm run changelog:full` uses the generator's file preview to retain the
 published release blocks in a full rebuild.
 Every tag gets one section, including consecutive empty releases and same-day
