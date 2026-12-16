@@ -61,6 +61,12 @@ test("the renderer accepts every no-operand option declared by the pinned PM Cha
       const prepared = flag === includeEmpty ? command : command + " " + includeEmpty;
       assert.equal(includeEmptyCustomHook(command, scripts), prepared);
       assert.equal(includeEmptyCustomHook(prepared, scripts), prepared);
+      const custom = new Map(scripts).set(fullHook, "node scripts/project-changelog.ts");
+      for (const runner of ["npm", "bun"]) {
+        const forwarded = runner + " run " + fullHook + " -- " + flag;
+        assert.equal(includeEmptyCustomHook(forwarded, custom),
+          flag === includeEmpty ? forwarded : forwarded + " " + includeEmpty);
+      }
     });
   }
 });

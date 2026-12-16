@@ -1,0 +1,23 @@
+id: ops-github-db3225403a4b-516
+title: Preserve --fail-on-omitted in repository changelog adapter checks
+description: "GH issue #516: https://github.com/unbraind/pm-ops/issues/516 · author @unbraind · created 2026-12-16T09:07:05Z · updated 2026-12-16T09:07:05Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#516","github_author:unbraind"
+created_at: "2026-12-16T09:07:05Z"
+updated_at: "2026-12-16T09:09:48.175Z"
+author: pm-github
+files[1]{path,scope}:
+  scripts/pm-changelog.ts,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-16T09:07:05Z"
+github_link_only: false
+github_number: 516
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-16T09:07:05Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/516"
+body: "The release planner compatibility for #515 is separate from the repository-local `scripts/pm-changelog.ts` adapter. With pm-changelog 2026.12.16 that adapter rejects a valid, read-only `--check --fail-on-omitted` invocation in tracker-only mode.\n\nWith pm-ops dependencies installed, start from the repository root and use a disposable tracker:\n\n```sh\nrepo=\"$PWD\"\nscratch=$(mktemp -d)\ncd \"$scratch\"\nexport PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1\nnpx --prefix \"$repo\" --no-install pm init --defaults --agent-guidance skip --prefix fixture\nnode \"$repo/node_modules/pm-changelog/dist/cli.js\" --pm-bin \"$repo/node_modules/.bin/pm\"\nnode \"$repo/node_modules/pm-changelog/dist/cli.js\" --pm-bin \"$repo/node_modules/.bin/pm\" --check --fail-on-omitted\nnode \"$repo/scripts/pm-changelog.ts\" --pm-bin \"$repo/node_modules/.bin/pm\" --check --fail-on-omitted\n```\n\nThe native check exits 0 against the matching file. The adapter exits 1 with a subprocess error carrying `fail_on_omitted_requires_check`. Its argument handling consumes `--check` and sends `--stdout`. It only adds `--check-preview` for full all-tags replace mode, so this tracker-only invocation reaches the generator without a publication check.\n\nThe adapter should preserve the strict check policy for supported check modes and leave the destination untouched. Verify both the clean case and a closed item that was actually omitted, including the machine-readable receipt where the adapter exposes it."
