@@ -1,0 +1,21 @@
+{
+  "needs_review": [],
+  "refused": [
+    {
+      "item": "ops-d8k3",
+      "action": "refuse",
+      "pr": 112,
+      "reason": "SDK close refused: workflow_policy_refused. Supply required fields: repro_steps.",
+      "candidates": [
+        112
+      ],
+      "missing_evidence": [
+        {
+          "pr": 112,
+          "code": "close_refused",
+          "reason": "SDK close refused: workflow_policy_refused. Supply required fields: repro_steps."
+        }
+      ]
+    }
+  ]
+}
