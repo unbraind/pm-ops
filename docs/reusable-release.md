@@ -456,6 +456,10 @@ the same retry budget.
 GitHub handles the read and resolution as separate requests. Scheduled recovery
 repeats the request if squash auto-merge is still disabled. The journal stays
 available through merge.
+If review cleanup in a resumed refresh crosses midnight, that job forwards
+the rejected heading day and the verified receipt base to the same bounded
+restart. Reconciliation-only invocations leave fresh preparation to the
+normal daily workflow.
 
 GitHub may finish an already armed squash on a later UTC day. Reconciliation
 checks the signed UTC committer timestamp on the verified squash against the

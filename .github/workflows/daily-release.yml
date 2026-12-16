@@ -1427,6 +1427,9 @@ jobs:
       contents: write
       pull-requests: write
       actions: read
+    outputs:
+      restart_heading_day: ${{ steps.squash.outputs.restart_heading_day }}
+      restart_heading_base: ${{ needs.reconcile.outputs.baseSha }}
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -1573,6 +1576,7 @@ jobs:
             fi
           done <<< "$unresolved"
       - name: Resume protected merge for the verified refresh
+        id: squash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR_NUMBER: ${{ needs.reconcile.outputs.pr_number }}
@@ -1581,11 +1585,12 @@ jobs:
         run: node scripts/release-continuation.ts resume-refresh
 
   restart_prepare:
-    needs: [prepare, request]
+    needs: [prepare, request, resume_refresh]
     if: >-
       !cancelled() && inputs.release-enabled && github.ref == 'refs/heads/main' &&
       !inputs.reconcile-only && !inputs.retire-unpublished &&
-      (needs.prepare.outputs.restart_base != '' || needs.request.outputs.restart_base != '' || needs.request.outputs.restart_heading_day != '')
+      (needs.prepare.outputs.restart_base != '' || needs.request.outputs.restart_base != '' ||
+      needs.request.outputs.restart_heading_day != '' || needs.resume_refresh.outputs.restart_heading_day != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1597,8 +1602,8 @@ jobs:
       CALLER_WORKFLOW: ${{ github.workflow_ref }}
       RELEASE_TIMEZONE: ${{ inputs.release-timezone }}
       RESTART_BASE_SHA: ${{ needs.request.outputs.restart_base || needs.prepare.outputs.restart_base }}
-      RESTART_HEADING_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
-      RESTART_HEADING_DAY: ${{ needs.request.outputs.restart_heading_day }}
+      RESTART_HEADING_BASE_SHA: ${{ needs.prepare.outputs.base_sha || needs.resume_refresh.outputs.restart_heading_base }}
+      RESTART_HEADING_DAY: ${{ needs.request.outputs.restart_heading_day || needs.resume_refresh.outputs.restart_heading_day }}
     steps:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1

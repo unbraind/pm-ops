@@ -118,7 +118,7 @@ test("restart job survives failed dependencies, uses trusted tools and cannot ad
   assert.equal(jobs.prepare.outputs.restart_base, "${{ steps.refresh.outputs.restart_base }}");
   assert.equal(jobs.request.outputs.restart_base, "${{ steps.release_pr.outputs.restart_base }}");
   const restart = jobs.restart_prepare;
-  assert.deepEqual(restart.needs, ["prepare", "request"]);
+  assert.deepEqual(restart.needs, ["prepare", "request", "resume_refresh"]);
   assert.match(restart.if, /^!cancelled\(\)/);
   assert.match(restart.if, /inputs.release-enabled && github.ref == 'refs\/heads\/main'/);
   assert.match(restart.if, /!inputs.reconcile-only && !inputs.retire-unpublished/);
@@ -165,8 +165,22 @@ test("UTC rollover uses the verified preparation day and the bounded restart fro
   assert.ok(request.indexOf(heading) < request.indexOf(step("Merge release metadata through protected PR")));
   assert.equal(jobs.request.outputs.restart_heading_day, "${{ steps.heading.outputs.restart_heading_day || steps.squash.outputs.restart_heading_day }}");
   assert.match(jobs.restart_prepare.if, /needs\.request\.outputs\.restart_heading_day != ''/);
-  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_DAY, "${{ needs.request.outputs.restart_heading_day }}");
-  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_BASE_SHA, "${{ needs.prepare.outputs.base_sha }}");
+  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_DAY, "${{ needs.request.outputs.restart_heading_day || needs.resume_refresh.outputs.restart_heading_day }}");
+  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_BASE_SHA, "${{ needs.prepare.outputs.base_sha || needs.resume_refresh.outputs.restart_heading_base }}");
+});
+
+test("UTC rollover during resumed review cleanup reaches the bounded restart even if prepare was skipped", () => {
+  const jobs = workflow.jobs as typeof workflow.jobs & Record<string, { outputs: Record<string, string> }>;
+  const resume = jobs.resume_refresh;
+  assert.equal(resume.outputs?.restart_heading_day, "${{ steps.squash.outputs.restart_heading_day }}");
+  assert.equal(resume.outputs.restart_heading_base, "${{ needs.reconcile.outputs.baseSha }}");
+  assert.equal(resume.steps.find(current => current.id === "squash")?.run, "node scripts/release-continuation.ts resume-refresh");
+  const restart = jobs.restart_prepare;
+  assert.ok(restart.needs?.includes("resume_refresh"));
+  assert.match(restart.if, /needs\.resume_refresh\.outputs\.restart_heading_day != ''/);
+  assert.match(restart.if, /!inputs.reconcile-only && !inputs.retire-unpublished/);
+  assert.match(restart.env.RESTART_HEADING_DAY, /needs\.resume_refresh\.outputs\.restart_heading_day/);
+  assert.match(restart.env.RESTART_HEADING_BASE_SHA, /needs\.resume_refresh\.outputs\.restart_heading_base/);
 });
 
 test("the reusable request journals before pushing and resumes the same preparation without caller changes", () => {
