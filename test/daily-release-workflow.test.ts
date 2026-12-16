@@ -118,7 +118,7 @@ test("restart job survives failed dependencies, uses trusted tools and cannot ad
   assert.equal(jobs.prepare.outputs.restart_base, "${{ steps.refresh.outputs.restart_base }}");
   assert.equal(jobs.request.outputs.restart_base, "${{ steps.release_pr.outputs.restart_base }}");
   const restart = jobs.restart_prepare;
-  assert.deepEqual(restart.needs, ["prepare", "request"]);
+  assert.deepEqual(restart.needs, ["prepare", "request", "resume_refresh"]);
   assert.match(restart.if, /^!cancelled\(\)/);
   assert.match(restart.if, /inputs.release-enabled && github.ref == 'refs\/heads\/main'/);
   assert.match(restart.if, /!inputs.reconcile-only && !inputs.retire-unpublished/);
@@ -151,6 +151,36 @@ test("unchanged callers need no restart input and retain retirement defaults", (
     assert.equal(caller.jobs.release.permissions.actions, "write");
   }
   assert.doesNotMatch(docs, /fresh preparation on the next daily run/);
+});
+
+test("UTC rollover uses the verified preparation day and the bounded restart from both request checks", () => {
+  const jobs = workflow.jobs as typeof workflow.jobs & Record<string, { outputs: Record<string, string> }>;
+  const prepare = step("Record immutable release candidate");
+  assert.equal(prepare.env?.RELEASE_EXPECTED_HEADING_DAY, "${{ !inputs.rust && steps.decide.outputs.expected_heading_day || '' }}");
+  assert.match(step("Decide release").run, /console\.log\('expected_heading_day=' \+ commitDay\)/);
+  const request = jobs.request.steps;
+  const heading = step("Check UTC heading day before writing the candidate");
+  assert.match(heading.run, /release-continuation\.ts|CONTINUATION_SCRIPT.*request-heading/);
+  assert.ok(request.indexOf(heading) > request.indexOf(step("Verify artifact handoff")));
+  assert.ok(request.indexOf(heading) < request.indexOf(step("Merge release metadata through protected PR")));
+  assert.equal(jobs.request.outputs.restart_heading_day, "${{ steps.heading.outputs.restart_heading_day || steps.squash.outputs.restart_heading_day }}");
+  assert.match(jobs.restart_prepare.if, /needs\.request\.outputs\.restart_heading_day != ''/);
+  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_DAY, "${{ needs.request.outputs.restart_heading_day || needs.resume_refresh.outputs.restart_heading_day }}");
+  assert.equal(jobs.restart_prepare.env.RESTART_HEADING_BASE_SHA, "${{ needs.prepare.outputs.base_sha || needs.resume_refresh.outputs.restart_heading_base }}");
+});
+
+test("UTC rollover during resumed review cleanup reaches the bounded restart even if prepare was skipped", () => {
+  const jobs = workflow.jobs as typeof workflow.jobs & Record<string, { outputs: Record<string, string> }>;
+  const resume = jobs.resume_refresh;
+  assert.equal(resume.outputs?.restart_heading_day, "${{ steps.squash.outputs.restart_heading_day }}");
+  assert.equal(resume.outputs.restart_heading_base, "${{ needs.reconcile.outputs.baseSha }}");
+  assert.equal(resume.steps.find(current => current.id === "squash")?.run, "node scripts/release-continuation.ts resume-refresh");
+  const restart = jobs.restart_prepare;
+  assert.ok(restart.needs?.includes("resume_refresh"));
+  assert.match(restart.if, /needs\.resume_refresh\.outputs\.restart_heading_day != ''/);
+  assert.match(restart.if, /!inputs.reconcile-only && !inputs.retire-unpublished/);
+  assert.match(restart.env.RESTART_HEADING_DAY, /needs\.resume_refresh\.outputs\.restart_heading_day/);
+  assert.match(restart.env.RESTART_HEADING_BASE_SHA, /needs\.resume_refresh\.outputs\.restart_heading_base/);
 });
 
 test("the reusable request journals before pushing and resumes the same preparation without caller changes", () => {
@@ -646,7 +676,7 @@ test("continuation workflow gates use explicit action allowlists", () => {
   // Exhaust the runtime's action type, plus the missing output from a no-receipt probe.
   const auditDecisions = {
     "": true, pending: true, refresh: true, "wait-refresh": true, publish: true,
-    recover: true, complete: true, stranded: true, retire: true, occupied: true, "resume-close": true, "abort-removal": true, resume: false, "no-op": false,
+    recover: true, complete: true, stranded: true, retire: true, "retire-heading": true, occupied: true, "resume-close": true, "abort-removal": true, resume: false, "no-op": false,
   } satisfies Record<Action, boolean>;
   const verified = "steps.continue.outputs.action";
   const probed = "needs.reconcile.outputs.action";

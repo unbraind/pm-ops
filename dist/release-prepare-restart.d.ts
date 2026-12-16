@@ -4,6 +4,8 @@ export interface PrepareRestartInput {
     baseSha: string;
     /** Freshly read main, used only to decide whether another preparation is needed. */
     mainSha: string;
+    /** Preparation used a UTC heading day that has elapsed even if main is unchanged. */
+    headingDayChanged?: boolean;
     /** Bot dispatches already created today for this caller workflow. */
     botDispatchCount: number;
     /** Live publication dates in the configured timezone enforce the daily cap. */

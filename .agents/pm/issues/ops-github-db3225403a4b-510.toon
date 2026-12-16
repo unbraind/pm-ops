@@ -1,0 +1,21 @@
+id: ops-github-db3225403a4b-510
+title: Roll out UTC heading rollover recovery to pinned Daily Release callers
+description: "GH issue #510: https://github.com/unbraind/pm-ops/issues/510 · author @unbraind · created 2026-12-16T03:59:48Z · updated 2026-12-16T03:59:48Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#510","github_author:unbraind"
+created_at: "2026-12-16T03:59:48Z"
+updated_at: "2026-12-16T04:00:45.793Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-16T03:59:48Z"
+github_link_only: false
+github_number: 510
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-16T03:59:48Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/510"
+body: "The reusable Daily Release bug is tracked in #509. Existing caller workflow pins and candidates prepared without heading-day receipts need a separate rollout after the fix is published. Verify the supported workflow pin and the state of each existing candidate before any change.\n\nObserved on 2026-12-16 in unbraind/pm-ado#203, unbraind/pm-todos#268, unbraind/pm-context#309, unbraind/pm-http#98 and unbraind/pm-beads#293. The pm-ado request started at 00:53 UTC after a 23:28 UTC scheduled run. The pm-http and pm-beads protected merges completed after midnight UTC.\n\nThe companion recovery helper also has a minimum pin for retirement. Check the caller's pin before relying on that helper. Preserve exact receipts and require the existing provenance and publication-absence checks for any legacy recovery."

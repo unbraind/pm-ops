@@ -1,6 +1,7 @@
 /** Redispatch rejected preparation using complete daily caller run history as the bound. */
 import { appendFileSync } from "node:fs";
 import { decidePrepareRestart } from "../release-prepare-restart.ts";
+import { isRealCalendarDay, releaseCommitDay } from "../release-changelog-options.ts";
 import { githubApi, type ReleaseApi } from "./release-continuation.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 
@@ -12,6 +13,7 @@ export interface PrepareRestartOptions {
   config: Record<string, unknown>;
   timezone: string;
   now: string;
+  headingDay?: string;
 }
 
 /** Find the first instant of today's local date, including offset changes at midnight. */
@@ -59,13 +61,14 @@ async function botDispatchesToday(path: string, api: ReleaseApi): Promise<number
 
 /** Check live publication evidence and the daily bot bound, then dispatch without caller inputs. */
 async function restartFromHistory(options: PrepareRestartOptions, api: ReleaseApi): Promise<string> {
-  const { repository, workflowRef, baseSha, config, timezone, now } = options;
+  const { repository, workflowRef, baseSha, config, timezone, now, headingDay } = options;
   const workflow = workflowRef.slice(repository.length + 1).replace(/@refs\/heads\/main$/, "");
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !workflowRef.startsWith(repository + "/")
     || !workflowRef.endsWith("@refs/heads/main") || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(workflow)
-    || !/^[a-f0-9]{40}$/.test(baseSha)) throw new Error("Unexpected prepare restart identity");
+    || !/^[a-f0-9]{40}$/.test(baseSha) || (headingDay !== undefined && !isRealCalendarDay(headingDay))) throw new Error("Unexpected prepare restart identity");
+  const headingDayChanged = headingDay !== undefined && headingDay < releaseCommitDay(now);
   const facts = { baseSha, mainSha: baseSha, botDispatchCount: 0, publishedToday: false,
-    reconcileOnly: config["reconcile-only"] === true, retireUnpublished: config["retire-unpublished"] === true };
+    reconcileOnly: config["reconcile-only"] === true, retireUnpublished: config["retire-unpublished"] === true, headingDayChanged };
   if (decidePrepareRestart(facts) === "stop") return "Recovery mode; no preparation restart.";
   const repo = `repos/${repository}`;
   const main = await api(`${repo}/git/ref/heads/main`) as { object?: { sha?: string } } | null;
@@ -90,11 +93,13 @@ async function restartFromHistory(options: PrepareRestartOptions, api: ReleaseAp
   const caller = `${repo}/actions/workflows/${workflow.split("/").at(-1)}`;
   const created = encodeURIComponent(">=" + releaseDayStart(now, calendar));
   facts.botDispatchCount = await botDispatchesToday(`${caller}/runs?event=workflow_dispatch&branch=main&created=${created}`, api);
+  const reason = headingDayChanged ? `Prepared heading day ${headingDay} elapsed (UTC day ${releaseCommitDay(now)}), current main ${facts.mainSha}`
+    : `main advanced from ${baseSha} to ${facts.mainSha} while preparing the release`;
   if (decidePrepareRestart(facts) !== "restart") {
-    throw new Error(`main advanced from ${baseSha} to ${facts.mainSha} while preparing the release. Retry from the new main head. (${facts.botDispatchCount}/2 bot dispatches today.)`);
+    throw new Error(`${reason}. Retry preparation from current main. (${facts.botDispatchCount}/2 bot dispatches today.)`);
   }
   await api(`${caller}/dispatches`, "POST", { ref: "main" });
-  return `Restart ${facts.botDispatchCount + 1}/2 today: ${baseSha} → ${facts.mainSha}; dispatched ${workflow} on main for complete fresh preparation.`;
+  return `Restart ${facts.botDispatchCount + 1}/2 today: ${baseSha} → ${facts.mainSha}; ${reason}; dispatched ${workflow} on main for complete fresh preparation.`;
 }
 
 /** Surface read, pagination and dispatch failures as explicit workflow errors without admitting a retry. */
@@ -112,7 +117,8 @@ export async function runPrepareRestartCli(
 ): Promise<void> {
   try {
     const message = await restartPreparation({ repository: env.GITHUB_REPOSITORY ?? "", workflowRef: env.CALLER_WORKFLOW ?? "",
-      baseSha: env.RESTART_BASE_SHA ?? "", config: JSON.parse(env.RELEASE_CONFIG ?? "{}"),
+      baseSha: env.RESTART_BASE_SHA || env.RESTART_HEADING_BASE_SHA || "", config: JSON.parse(env.RELEASE_CONFIG ?? "{}"),
+      headingDay: env.RESTART_HEADING_DAY || undefined,
       timezone: env.RELEASE_TIMEZONE ?? "Europe/Vienna", now: new Date().toISOString() }, api);
     io.out(message + "\n");
     appendFileSync(env.GITHUB_STEP_SUMMARY!, message + "\n");

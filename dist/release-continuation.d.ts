@@ -27,6 +27,8 @@ export interface ReleaseCandidate {
     npmLifecycleConfigured?: boolean | "unknown";
     /** Digest of the full resolved npm lifecycle evidence, including aliases. */
     npmLifecycleEvidence?: string;
+    /** UTC squash day used to prepare npm hooks and changelog, including version-derived headings. */
+    headingDay?: string;
     runId: number;
     runAttempt: number;
     workflow: string;

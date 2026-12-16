@@ -83,6 +83,30 @@ test("two or more bot dispatches refuse with the existing main-advanced diagnost
   }
 });
 
+test("UTC rollover restarts at unchanged main under the same Vienna cap and two-dispatch bound", async () => {
+  const input = { ...options(), headingDay: "2026-12-15", now: "2026-12-16T00:53:00Z" };
+  for (const control of ["restart", "bound", "cap", "reconcile-only", "retire-unpublished", "same-day", "future", "invalid"]) {
+    const { api, calls } = fixture(control === "bound" ? [1, 2].map(id => ({ id, actor: { login: "github-actions[bot]" } })) : []);
+    const current = { ...input, config: { ...input.config, [control]: true },
+      headingDay: ({ "same-day": "2026-12-16", future: "2026-12-17", invalid: "2026-02-30" } as Record<string, string>)[control] ?? input.headingDay };
+    const result = restartPreparation(current, async (path, ...args) => {
+      if (path.endsWith("/git/ref/heads/main")) return { object: { sha: oldHead } };
+      if (control === "cap" && path.includes("/releases?")) return [{ draft: false, published_at: "2026-12-15T23:59:00Z" }];
+      return api(path, ...args);
+    });
+    if (control === "restart") {
+      assert.match(await result, /Restart 1\/2 today: .*Prepared heading day 2026-12-15 elapsed/);
+      assert.deepEqual(calls.at(-1)?.body, { ref: "main" });
+      assert.match(decodeURIComponent(calls[1].path), /created=>=2026-12-15T23:00:00.000Z/);
+      continue;
+    }
+    if (control === "cap") assert.match(await result, /Already released today/);
+    else if (control === "reconcile-only" || control === "retire-unpublished") assert.match(await result, /Recovery mode/);
+    else await assert.rejects(result, /2\/2 bot dispatches|Prepare restart refused/);
+    assert.ok(calls.every(call => call.method === "GET"));
+  }
+});
+
 test("an owner rerun preserves the original bot dispatch and triggering_actor is only a fallback", async () => {
   const { api, calls } = fixture([
     { id: 1, triggering_actor: { login: "owner" }, actor: { login: "github-actions[bot]" } },
@@ -200,6 +224,12 @@ test("CLI parses environment, prints and appends summary, and reports failure ex
     await runPrepareRestartCli(env, fixture().api, io);
     assert.match(out, /Recovery mode/);
     assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"), out.repeat(2));
+    assert.equal(failed, false);
+    const restart = fixture();
+    await runPrepareRestartCli({ ...env, RESTART_BASE_SHA: "", RESTART_HEADING_BASE_SHA: oldHead, RESTART_HEADING_DAY: "2000-01-01",
+      RELEASE_CONFIG: "{}" }, async (path, ...args) => path.endsWith("/git/ref/heads/main") ? { object: { sha: oldHead } } : restart.api(path, ...args), io);
+    assert.match(out, /Prepared heading day 2000-01-01 elapsed/);
+    assert.deepEqual(restart.calls.at(-1)?.body, { ref: "main" });
     assert.equal(failed, false);
     for (const bad of [{}, { ...env, RELEASE_CONFIG: "{" }, { ...env, RELEASE_CONFIG: "{}", RELEASE_TIMEZONE: "invalid" }]) {
       await runPrepareRestartCli(bad, fixture().api, io);

@@ -1,0 +1,44 @@
+id: ops-github-db3225403a4b-509
+title: Daily preparation that crosses midnight UTC strands its candidate with the previous day's heading
+description: "GH issue #509: https://github.com/unbraind/pm-ops/issues/509 · author @unbraind · created 2026-12-16T02:24:47Z · updated 2026-12-16T02:24:47Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ops#509","github_author:unbraind"
+created_at: "2026-12-16T02:24:47Z"
+updated_at: "2026-12-16T04:54:12.018Z"
+author: pm-github
+comments[8]{created_at,author,text}:
+  "2026-12-16T03:53:35.522Z",codex-agent,"Reproduced from the actual planner and hook verifier: Vienna selects version 2026.12.16 at 23:28Z and 23:25Z, both preparations pin 2026-12-15, and both simulated protected squashes on 2026-12-16 hit the heading-day refusal. Request-time sampling covers the 00:53Z request. The 23:44Z request can still land after midnight because the protected squash is asynchronous, so reconciliation also needs an exact unpublished recovery path."
+  "2026-12-16T04:01:48.270Z",codex-agent,"Design: immutable npm receipts bind the expected UTC squash day, including the usual version-derived heading. Request checks that day after verification and immediately before arming auto-merge. The existing bounded restart rebuilds the hooks, changelog, notes and receipt from current main. Protected squash is asynchronous, so the current-main probe also checks the signed UTC date of an exact merge, confirms untouched publication intent and records the existing terminal retirement for the next eligible preparation. Caller pins and legacy receipts are tracked in unbraind/pm-ops#510."
+  "2026-12-16T04:04:13.662Z",codex-agent,"Isolated behavioral revert: 9/9 rollover tests failed with the workflow restart signal, shared late-request guard, merged rollover branch and same-base restart admission reverted. The stale requests proceeded at 00:53Z and after the last live-base read, the 23:44Z candidate fell through to publish, and the unchanged-base retry refused. Separately removing only the receipt date validation failed 1/1 schema test. The fixed implementation was preserved in the task worktree."
+  "2026-12-16T04:09:28.843Z",codex-agent,"The exact-commit continuation entry point now rechecks the verified squash source and the expected heading day before tag creation. Removing only that check caused 2/2 focused regressions to fail: the late squash fell through to dispatch history, and direct continuation accepted an unproven squash source."
+  "2026-12-16T04:25:11.336Z",codex-agent,"Focused gates passed: 11/11 UTC rollover tests through the pinned PM linked command, source and test typecheck, lint, changelog-date probes, publish attestation, lifecycle policy, 0% duplication and 679 documented declarations. The same packed tarball passed under npm and native Bun. Each ran 192 SDK/caller/attestation cases, 12 JSON/TOON checks, 64 handoffs and 256 tamper refusals in a non-git tracker. The broader referenced suites are running."
+  "2026-12-16T04:36:57.297Z",codex-agent,"Targeted Node gate passed across 26 test files at two workers with isolated Git settings: 2,598 passed, 2 opt-in skips, 0 failures, 0 cancellations. Both original rollover times, the request and refresh entry points, direct tag continuation, daily restart bounds and immutable handoff checks passed. Regenerated the pending changelog from existing tracker records for #500 and #501. Refs #509 remains open for the stricter same-candidate publication guarantee across arbitrary GitHub auto-merge delays. Caller rollout and legacy receipts are in #510."
+  "2026-12-16T04:48:08.688Z",codex-agent,"Verified review finding from PR #511 discussion_r4940901753 against the workflow. When normal daily reconciliation takes resume_refresh, prepare can be skipped. The shared squash guard already rejects an elapsed UTC day, but the job exposed no restart output. The new workflow regression failed on the first pushed head with a missing output. The fix forwards the failed squash step's heading day and the reconciled receipt's base into the same bounded restart. The reconcile-only and explicit-retirement exclusions still apply."
+  "2026-12-16T04:54:03.310Z",codex-agent,"Resumed-refresh follow-up passed 87/87 workflow, permissions and restart tests, 12/12 focused UTC rollover cases through pinned PM, both typechecks and lint. The previous head's hosted CI passed all six jobs. Its quick npm gate passed 3,842 tests with two opt-in skips and reported 100% in all four coverage dimensions over 63 sources. Initial run: https://github.com/unbraind/pm-ops/actions/runs/49719931922. Fresh CI is required for the resumed-refresh wiring."
+files[9]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  release-continuation.ts,project
+  release-prepare-restart.ts,project
+  scripts/release-continuation.ts,project
+  scripts/release-prepare-restart.ts,project
+  test/daily-release-workflow.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation.test.ts,project
+  test/release-prepare-restart.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 --test-name-pattern='UTC rollover' test/daily-release-workflow.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/release-prepare-restart.test.ts,project,codex-agent,"2026-12-16T04:01:40.595Z",local_mutation,fix/midnight-heading-day-1216
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-16T02:24:47Z"
+github_link_only: false
+github_number: 509
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-16T02:24:47Z"
+github_url: "https://github.com/unbraind/pm-ops/issues/509"
+body: "The daily preparation cron fires at about 23:25–23:28Z, which is 00:25 in the `Europe/Vienna` release timezone. Its gate takes 30–80 minutes. Preparation pins the changelog heading to the UTC day at the time it **starts** (the previous day). When the candidate then merges after 00:00Z, publication refuses: `Prepared release heading day 2026-12-15 differs from verified merge commit day 2026-12-16. Refusing to publish. Manually dispatch the workflow with retire-unpublished set to retire the unpublished candidate.`\n\nFive callers hit this on 2026-12-16 alone, each needing a manual retire and re-prepare (about an hour per repository):\n\n| Repository | Candidate | What happened |\n|---|---|---|\n| pm-ado | #203, `2026.12.16 - 2026-12-15` | prepared by the 23:28Z schedule (run 49674010624), opened 00:53Z |\n| pm-todos | #268, `2026.12.16 - 2026-12-15` | opened 23:44Z, merge would land after midnight |\n| pm-context | #309, `2026.12.16 - 2026-12-15` | opened 00:04Z |\n| pm-http | #98, merged as faf7f5d | publication refused (run 49685122015) |\n| pm-beads | #293, merged at 00:30Z | publication refused (run 49685086608) |\n\nExpected: a scheduled preparation never produces a candidate that can only publish if it merges before midnight UTC. Possible fixes, in rough order of preference:\n1. Derive the heading day when the request job asks for auto-merge (after the gate), not when preparation starts. Refresh the candidate if the UTC day changed during the gate.\n2. Let the reconcile job retire and re-prepare a merged candidate refused only for a heading-day mismatch, within the daily cap and with the same receipt checks.\n3. Move the daily schedule so the gate cannot straddle 00:00Z (for example, prepare after 01:00Z).\n\nRelated: #292 (resumed releases, closed), and the companion's `ops/release-retire-then-prepare.sh`, which now refuses on callers pinned below v2026.12.07 because retirement fails there (v2026.12.04 and v2026.12.06 proven)."
