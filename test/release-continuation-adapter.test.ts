@@ -2228,6 +2228,28 @@ test("an exhausted dispatch budget keeps the stale candidate disarmed, never dis
   });
 });
 
+test("an unconfirmed disarm comment fails reconciliation before any dispatch while the candidate stays disarmed", async () => {
+  await withAdapter(async f => {
+    armStaleCandidate(f);
+    serveCallerHistory([]);
+    const transport = globalThis.fetch;
+    let swallowed = 0;
+    // The comment POST reports success, but the comment never becomes readable.
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith("/issues/42/comments")) {
+        swallowed += 1;
+        return new Response(JSON.stringify({ id: 1 }), { status: 201 });
+      }
+      return transport(input, init);
+    };
+    await assert.rejects(runReleaseContinuation("disarm-stale-candidate"), /Stale candidate disarm comment was not confirmed/);
+    assert.equal(swallowed, 1);
+    assert.equal(f.pr.auto_merge, null);
+    assert.equal(f.state.comments.filter(comment => comment.body.includes("pm-ops-stale-candidate-disarm-v1")).length, 0);
+    assert.equal(f.calls.filter(call => call.path.endsWith("/dispatches")).length, 0);
+  });
+});
+
 test("a reconcile-only pending candidate never reaches the disarm and a merged or foreign head refuses it", async () => {
   await withAdapter(async f => {
     setMergeState(f, false);
