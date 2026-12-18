@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { join } from "node:path";
 import { assertReleaseHookHeadingDate, releaseCommitDay, resolveChangelogHooks } from "../release-changelog-options.ts";
 import { assertProjectNpmScriptShell, parseNpmLifecycle, projectNpmLifecyclePolicy, verifiedNpmLifecyclePolicy } from "./project-npm-lifecycle.ts";
+import { restartPreparation } from "./release-prepare-restart.ts";
 import { assertPublicationWorkflow, readCreatedTag, resumeMergedRelease } from "./resume-merged-release.ts";
 import { ensureReleaseRuntime, installReleaseTools, workflowToolsRoot } from "./release-runtime.ts";
 import { originalPublicationSigner, publicationTagRef, publicationIdentity, verifyRegistryProvenance, type ProvenanceIdentity, type verifySigstoreBundle } from "../release-provenance.ts";
@@ -40,6 +41,7 @@ const tagRemovalMarker = "<!-- pm-ops-orphan-tag-removal-v1\n";
 const tagRemovalAbortMarker = "<!-- pm-ops-orphan-tag-removal-abort-v1\n";
 const tagRemovalAbsenceMarker = "<!-- pm-ops-orphan-tag-removal-absent-v1\n";
 const postHookMarker = "<!-- pm-ops-post-hook-v1\n";
+const staleDisarmMarker = "<!-- pm-ops-stale-candidate-disarm-v1\n";
 
 /** Read a required workflow value without printing credentials or environment state. */
 function required(name: string): string {
@@ -2034,6 +2036,39 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   }
   if (mode === "approve") {
     await approveRequiredWorkflowRuns(Number(required("RELEASE_PR_NUMBER")), required("RELEASE_COMMIT"), repository);
+    return;
+  }
+  if (mode === "disarm-stale-candidate") {
+    const receipt = checkedReceipt(JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt);
+    const number = releasePrNumber(required("RELEASE_PR_NUMBER"));
+    const candidate = receipt.candidate;
+    const pr = await githubApi(`repos/${repository}/pulls/${number}`) as RestPr;
+    if (!ownsContinuationPr(identity(pr), repository, "main") || pr.state !== "open" || pr.merged
+      || pr.head.sha !== candidate.headSha) throw new Error("Stale candidate identity changed before disarm");
+    const main = await githubApi(`repos/${repository}/git/ref/heads/main`) as { object?: { sha?: string } } | null;
+    const mainSha = main?.object?.sha ?? "";
+    if (!/^[a-f0-9]{40}$/.test(mainSha)) throw new Error("Unreadable current main for stale candidate disarm");
+    if (mainSha === candidate.baseSha) {
+      console.log(`::notice::Release PR #${number} is pending at live main; no stale candidate disarm is required.`);
+      return;
+    }
+    // An armed candidate must never keep waiting on a later comment or dispatch failure.
+    const disarmed = await disableRetirementAutoMerge(pr, repository, candidate.headSha, githubApi);
+    const body = "Reconciliation disarmed squash auto-merge on open release PR #" + number + ": the prepared base "
+      + candidate.baseSha + " is no longer live main " + mainSha
+      + ". A dispatched preparation run will refresh this candidate from current main.\n"
+      + staleDisarmMarker + JSON.stringify({ baseSha: candidate.baseSha, mainSha }) + "\n-->";
+    if (!(await workflowComments(disarmed, repository, githubApi)).includes(body)) {
+      await githubApi(`repos/${repository}/issues/${number}/comments`, "POST", { body });
+      if (!(await workflowComments(disarmed, repository, githubApi)).includes(body)) {
+        throw new Error("Stale candidate disarm comment was not confirmed");
+      }
+    }
+    const message = await restartPreparation({ repository, workflowRef: required("CALLER_WORKFLOW"), baseSha: candidate.baseSha,
+      config: JSON.parse(required("RELEASE_CONFIG")) as Record<string, unknown>, staleCandidate: true, prNumber: number,
+      timezone: required("RELEASE_TIMEZONE"), now: new Date().toISOString() }, githubApi);
+    console.log(message);
+    appendFileSync(required("GITHUB_STEP_SUMMARY"), `Release PR #${number}: ${message}\n`);
     return;
   }
   if (mode === "ownership") {

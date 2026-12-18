@@ -14,6 +14,8 @@ export interface PrepareRestartInput {
     reconcileOnly: boolean;
     /** Explicit retirement remains a separate operator transition. */
     retireUnpublished: boolean;
+    /** Reconciliation found an open unmerged candidate whose prepared base is no longer live main. */
+    staleCandidate?: boolean;
 }
 /** Permit at most two bot-dispatched preparations per caller and release day. */
 export declare function decidePrepareRestart(input: PrepareRestartInput): "restart" | "fail" | "stop";

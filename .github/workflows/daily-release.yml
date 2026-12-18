@@ -265,6 +265,14 @@ jobs:
         run: |
           set -euo pipefail
           node "$CONTINUATION_SCRIPT" approve
+      - name: Disarm stale candidate and restart preparation
+        # The lease-hold refresh outputs no receipt or PR; only a stale open candidate carries both.
+        if: inputs.reconcile-only && !inputs.retire-unpublished && steps.probe.outputs.action == 'refresh' && steps.probe.outputs.receipt != '' && steps.probe.outputs.pr_number != ''
+        shell: bash
+        env:
+          CANDIDATE_RECEIPT: ${{ steps.probe.outputs.receipt }}
+          RELEASE_PR_NUMBER: ${{ steps.probe.outputs.pr_number }}
+        run: node "$CONTINUATION_SCRIPT" disarm-stale-candidate
 
   check_resume_heading:
     needs: reconcile

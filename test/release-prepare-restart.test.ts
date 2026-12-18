@@ -58,6 +58,30 @@ test("an advanced base restarts below the daily bot bound and stops for publicat
   for (const botDispatchCount of [-1, 0.5, NaN, Infinity]) assert.throws(() => decidePrepareRestart({ ...facts, botDispatchCount }), /Invalid bot dispatch history count/);
 });
 
+test("a reconcile-only stale candidate restarts under the same bound and stops for retirement or the daily cap", () => {
+  const stale = { ...facts, reconcileOnly: true, staleCandidate: true };
+  for (const botDispatchCount of [0, 1]) assert.equal(decidePrepareRestart({ ...stale, botDispatchCount }), "restart");
+  for (const botDispatchCount of [2, 3]) assert.equal(decidePrepareRestart({ ...stale, botDispatchCount }), "fail");
+  assert.equal(decidePrepareRestart({ ...stale, mainSha: oldHead }), "fail");
+  assert.equal(decidePrepareRestart({ ...stale, publishedToday: true }), "stop");
+  assert.equal(decidePrepareRestart({ ...stale, retireUnpublished: true }), "stop");
+  assert.equal(decidePrepareRestart({ ...facts, reconcileOnly: true, staleCandidate: false }), "stop");
+});
+
+test("the stale-candidate redispatch reuses the bounded history and reports the waiting release PR", async () => {
+  for (const [count, admitted] of [[0, true], [1, true], [2, false], [3, false]] as const) {
+    const history = fixture(Array.from({ length: count }, (_, id) => ({ id: id + 1, actor: { login: "github-actions[bot]" } })));
+    const result = restartPreparation({ ...options(), config: { ...options().config, "reconcile-only": true }, staleCandidate: true, prNumber: 42 }, history.api);
+    if (!admitted) {
+      await assert.rejects(result, new RegExp(`release PR #42 waited with squash auto-merge disarmed. Retry preparation from current main. \\(${count}/2 bot dispatches today.\\)`));
+      assert.ok(history.calls.every(call => call.method !== "POST"));
+      continue;
+    }
+    assert.match(await result, new RegExp(`Restart ${count + 1}/2 today: ${oldHead} → ${newHead}; main advanced from ${oldHead} to ${newHead} while release PR #42`));
+    assert.deepEqual(history.calls.at(-1)?.body, { ref: "main" });
+  }
+});
+
 test("zero or one bot dispatch permits input-free restart without changing caller configuration or digest", async () => {
   for (const count of [0, 1]) {
     const { api, calls } = fixture(Array.from({ length: count }, (_, id) => ({ id: id + 1, triggering_actor: { login: "github-actions[bot]" } })));

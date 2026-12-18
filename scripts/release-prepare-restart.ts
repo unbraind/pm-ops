@@ -14,6 +14,10 @@ export interface PrepareRestartOptions {
   timezone: string;
   now: string;
   headingDay?: string;
+  /** Reconciliation found an open unmerged candidate armed on the prepared base after main advanced. */
+  staleCandidate?: boolean;
+  /** The open release PR that stayed armed; used only to name the restart reason. */
+  prNumber?: number;
 }
 
 /** Find the first instant of today's local date, including offset changes at midnight. */
@@ -68,7 +72,8 @@ async function restartFromHistory(options: PrepareRestartOptions, api: ReleaseAp
     || !/^[a-f0-9]{40}$/.test(baseSha) || (headingDay !== undefined && !isRealCalendarDay(headingDay))) throw new Error("Unexpected prepare restart identity");
   const headingDayChanged = headingDay !== undefined && headingDay < releaseCommitDay(now);
   const facts = { baseSha, mainSha: baseSha, botDispatchCount: 0, publishedToday: false,
-    reconcileOnly: config["reconcile-only"] === true, retireUnpublished: config["retire-unpublished"] === true, headingDayChanged };
+    reconcileOnly: config["reconcile-only"] === true, retireUnpublished: config["retire-unpublished"] === true, headingDayChanged,
+    staleCandidate: options.staleCandidate === true };
   if (decidePrepareRestart(facts) === "stop") return "Recovery mode; no preparation restart.";
   const repo = `repos/${repository}`;
   const main = await api(`${repo}/git/ref/heads/main`) as { object?: { sha?: string } } | null;
@@ -94,6 +99,7 @@ async function restartFromHistory(options: PrepareRestartOptions, api: ReleaseAp
   const created = encodeURIComponent(">=" + releaseDayStart(now, calendar));
   facts.botDispatchCount = await botDispatchesToday(`${caller}/runs?event=workflow_dispatch&branch=main&created=${created}`, api);
   const reason = headingDayChanged ? `Prepared heading day ${headingDay} elapsed (UTC day ${releaseCommitDay(now)}), current main ${facts.mainSha}`
+    : options.staleCandidate ? `main advanced from ${baseSha} to ${facts.mainSha} while release PR #${options.prNumber} waited with squash auto-merge disarmed`
     : `main advanced from ${baseSha} to ${facts.mainSha} while preparing the release`;
   if (decidePrepareRestart(facts) !== "restart") {
     throw new Error(`${reason}. Retry preparation from current main. (${facts.botDispatchCount}/2 bot dispatches today.)`);
