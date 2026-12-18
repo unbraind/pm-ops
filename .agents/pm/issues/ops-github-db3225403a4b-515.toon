@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#515","github_author:unbraind"
 created_at: "2026-12-16T08:59:51Z"
-updated_at: "2026-12-16T12:33:56.619Z"
+updated_at: "2026-12-18T06:54:00.371Z"
 closed_at: "2026-12-16T09:46:17Z"
 completed_at: "2026-12-16T09:46:17Z"
 author: pm-github
+release: v2026.12.17
 repro_steps: "Install the pins of Dependabot #513 lifted to npm latest (pm-changelog 2026.12.16, pm-github 2026.12.15, @unbrained/pm-cli 2026.12.15), then run npm test: test/release-renderer-switches.test.ts refuses --fail-on-omitted and --no-verify-remote-release-tags (release_hook_unsupported_construct), and test/changelog-sections.test.ts fails at lines 557 and 1262."
 resolution: Implemented and merged in #517 (5853f3d).
 expected_result: The change described by this item is on main.
@@ -36,7 +37,7 @@ github_closed_at: "2026-12-16T09:46:17Z"
 github_created_at: "2026-12-16T08:59:51Z"
 github_link_only: false
 github_number: 515
-github_release: ""
+github_release: v2026.12.17
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-16T09:46:17Z"
