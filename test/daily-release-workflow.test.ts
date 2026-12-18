@@ -1296,7 +1296,8 @@ test("a reconcile-only refresh disarms the stale candidate and redispatches; pen
   const disarm = reconcile.steps.find(current => current.name === "Disarm stale candidate and restart preparation");
   assert.ok(disarm, "missing stale-candidate disarm step");
   // Only a reconcile-only refresh decision reaches the disarm; pending never matches, and neither does a full run.
-  assert.equal(disarm.if, "inputs.reconcile-only && !inputs.retire-unpublished && steps.probe.outputs.action == 'refresh'");
+  // The staged-push lease hold also reports refresh but no receipt or PR, so it must stay out instead of failing hourly.
+  assert.equal(disarm.if, "inputs.reconcile-only && !inputs.retire-unpublished && steps.probe.outputs.action == 'refresh' && steps.probe.outputs.receipt != '' && steps.probe.outputs.pr_number != ''");
   assert.equal(disarm.run?.trim(), 'node "$CONTINUATION_SCRIPT" disarm-stale-candidate');
   assert.deepEqual(disarm.env, { CANDIDATE_RECEIPT: "${{ steps.probe.outputs.receipt }}",
     RELEASE_PR_NUMBER: "${{ steps.probe.outputs.pr_number }}" });
