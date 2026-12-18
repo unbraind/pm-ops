@@ -2,13 +2,11 @@ id: ops-rb3h
 title: A reconcile-only run that decides refresh leaves the stale candidate armed
 description: "Hourly reconcile-only runs already decide refresh when an open candidate's receipt baseSha differs from live main, but no job consumes that decision: prepare and restart_prepare both require !inputs.reconcile-only. The candidate keeps squash auto-merge armed on the stale base, can merge behind main on non-strict branches, and the next reconcile retires it. Fix: in a reconcile-only refresh run, disable the candidate auto-merge first with one workflow comment naming prepared base and live main, then redispatch the caller on main without inputs through the existing release-prepare-restart budget (two bot dispatches per caller per release day). Budget exhaustion keeps auto-merge disabled and fails reconciliation so the existing alert job reports it. Non-reconcile-only and pending behaviour unchanged."
 type: Issue
-status: in_progress
+status: open
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#525"
 created_at: "2026-12-18T20:14:43.684Z"
-updated_at: "2026-12-18T21:22:15.269Z"
-assignee: pi-glm
-claim_principal: pi-glm
+updated_at: "2026-12-18T21:23:18.138Z"
 author: pi-glm
 comments[2]{created_at,author,text}:
   "2026-12-18T20:14:52.863Z",pi-glm,"Design decision: the disarm (auto-merge disable + one workflow comment naming prepared base and live main) runs as a new step of the reconcile job, reusing disableRetirementAutoMerge and the job's existing contents:write/pull-requests:write permission model. The redispatch goes through the same release-prepare-restart implementation (restartPreparation) rather than extending the restart_prepare job: restart_prepare lacks the auto-merge/comment permissions and is not in the alert job's needs, so an exhaustion failure there could not reach the existing alert without changing non-reconcile-only behaviour. A failed disarm step fails reconcile, which the alert job already needs, so budget exhaustion reports through the existing alert channel with no workflow changes there. Budget counting stays the single implementation in release-prepare-restart.ts (same two bot dispatches per caller per release calendar day, same publishedToday cap)."
