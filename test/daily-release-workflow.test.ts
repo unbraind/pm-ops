@@ -1290,6 +1290,31 @@ test("stranded receipt retirement keeps reconciliation short and branch reuse be
   for (const current of workflow.jobs.reconcile.steps) assertNoNpmInstalls(current.run ?? "");
 });
 
+test("a reconcile-only refresh disarms the stale candidate and redispatches; pending and full runs stay out", () => {
+  const jobs = workflow.jobs as typeof workflow.jobs & { alert: { needs: string | string[]; if: string } };
+  const reconcile = jobs.reconcile;
+  const disarm = reconcile.steps.find(current => current.name === "Disarm stale candidate and restart preparation");
+  assert.ok(disarm, "missing stale-candidate disarm step");
+  // Only a reconcile-only refresh decision reaches the disarm; pending never matches, and neither does a full run.
+  assert.equal(disarm.if, "inputs.reconcile-only && !inputs.retire-unpublished && steps.probe.outputs.action == 'refresh'");
+  assert.equal(disarm.run?.trim(), 'node "$CONTINUATION_SCRIPT" disarm-stale-candidate');
+  assert.deepEqual(disarm.env, { CANDIDATE_RECEIPT: "${{ steps.probe.outputs.receipt }}",
+    RELEASE_PR_NUMBER: "${{ steps.probe.outputs.pr_number }}" });
+  const probe = reconcile.steps.find(current => current.id === "probe");
+  assert.ok(reconcile.steps.indexOf(probe!) < reconcile.steps.indexOf(disarm!));
+  // The job that disables auto-merge and comments runs with the existing reconcile scopes, widened by nothing.
+  assert.deepEqual(reconcile.permissions, { contents: "write", "pull-requests": "write", actions: "write", checks: "read", issues: "read" });
+  // Daily admission and the bounded restart job stay exactly as before for non-reconcile-only runs.
+  assert.match(jobs.restart_prepare.if, /!inputs\.reconcile-only && !inputs\.retire-unpublished/);
+  assert.match(jobs.prepare.if, /!inputs\.reconcile-only/);
+  // An exhausted dispatch budget fails the disarm step inside reconcile, and the existing alert already needs that job.
+  assert.ok((typeof jobs.alert.needs === "string" ? [jobs.alert.needs] : jobs.alert.needs).includes("reconcile"));
+  assert.match(jobs.alert.if, /failure\(\)/);
+  const docs = readFileSync(new URL("../docs/reusable-release.md", import.meta.url), "utf8");
+  assert.match(docs, /reconcile-only run whose probe decides `refresh` first disables the open candidate's auto-merge/);
+  assert.match(docs, /Reconciliation-only dispatches a preparation restart only for that stale-candidate refresh/);
+});
+
 test("request pushes the exact archive before deletion and stops when preservation fails", () => {
   const root = mkdtempSync(join(tmpdir(), "release-archive-request-"));
   const branch = "release/2026.11.06", ref = `refs/heads/${branch}`;

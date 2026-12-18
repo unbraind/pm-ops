@@ -2165,6 +2165,96 @@ test("a second main advance admits another preparation without leaving the forme
   });
 });
 
+/** Arm an open owned candidate whose prepared base has been left behind by live main. */
+function armStaleCandidate(f: ReturnType<typeof remoteFixture>): void {
+  setMergeState(f, false);
+  f.state.main = "7".repeat(40);
+  process.env.TRIGGER_SHA = f.state.main;
+  Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+  process.env.RELEASE_CONFIG = JSON.stringify({ "reconcile-only": true });
+}
+
+/** Serve the caller workflow's bot dispatch history inside the synthetic remote boundary. */
+function serveCallerHistory(runs: { id: number; actor: { login: string } }[]): { reads: string[] } {
+  const transport = globalThis.fetch;
+  const reads: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method !== "POST" && url.startsWith("https://api.github.com/") && url.includes("/actions/workflows/") && url.includes("/runs?")) {
+      reads.push(url);
+      const page = Number(new URL(url).searchParams.get("page"));
+      return new Response(JSON.stringify({ total_count: runs.length, workflow_runs: runs.slice((page - 1) * 100, page * 100) }), { status: 200 });
+    }
+    return transport(input, init);
+  };
+  return { reads };
+}
+
+test("a reconcile-only refresh disarms the armed stale candidate, comments once and redispatches within the bound", async () => {
+  await withAdapter(async f => {
+    armStaleCandidate(f);
+    assert.match(await probeOutput(f), /pending=false\naction=refresh/);
+    const history = serveCallerHistory([]);
+    await runReleaseContinuation("disarm-stale-candidate");
+    assert.equal(readFileSync(join(f.root, "merge-args"), "utf8"), `pr merge 42 --repo ${f.c.repository} --disable-auto\n`);
+    assert.equal(f.pr.auto_merge, null);
+    const comments = f.state.comments.filter(comment => comment.body.includes("pm-ops-stale-candidate-disarm-v1"));
+    assert.equal(comments.length, 1);
+    assert.match(comments[0].body, new RegExp(`prepared base ${f.c.baseSha} is no longer live main ${"7".repeat(40)}`));
+    const dispatches = f.calls.filter(call => call.path.endsWith("/dispatches"));
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0].method, "POST");
+    assert.deepEqual(dispatches[0].body, { ref: "main" });
+    // The budget is counted the same way as the restart job: bot workflow_dispatch runs on the caller's main branch.
+    assert.ok(history.reads.some(url => url.includes("event=workflow_dispatch") && url.includes("branch=main")));
+    // A repeated reconciliation for the same prepared base and live main appends no second comment.
+    await runReleaseContinuation("disarm-stale-candidate");
+    assert.equal(f.state.comments.filter(comment => comment.body.includes("pm-ops-stale-candidate-disarm-v1")).length, 1);
+    assert.equal(readFileSync(join(f.root, "merge-args"), "utf8"), `pr merge 42 --repo ${f.c.repository} --disable-auto\n`);
+    assert.equal(f.calls.filter(call => call.path.endsWith("/dispatches")).length, 2);
+  });
+});
+
+test("an exhausted dispatch budget keeps the stale candidate disarmed, never dispatches and fails reconciliation", async () => {
+  await withAdapter(async f => {
+    armStaleCandidate(f);
+    const history = serveCallerHistory([1, 2].map(id => ({ id, actor: { login: "github-actions[bot]" } })));
+    await assert.rejects(runReleaseContinuation("disarm-stale-candidate"), /2\/2 bot dispatches today/);
+    assert.ok(history.reads.some(url => url.includes("event=workflow_dispatch") && url.includes("branch=main")));
+    assert.equal(f.pr.auto_merge, null);
+    assert.ok(f.state.comments.some(comment => comment.body.includes("pm-ops-stale-candidate-disarm-v1")));
+    assert.ok(f.state.comments.some(comment => comment.body.includes(`prepared base ${f.c.baseSha} is no longer live main ${"7".repeat(40)}`)));
+    assert.equal(f.calls.filter(call => call.path.endsWith("/dispatches")).length, 0);
+  });
+});
+
+test("a reconcile-only pending candidate never reaches the disarm and a merged or foreign head refuses it", async () => {
+  await withAdapter(async f => {
+    setMergeState(f, false);
+    f.state.main = f.c.baseSha;
+    process.env.TRIGGER_SHA = f.state.main;
+    Object.assign(f.pr, { auto_merge: { merge_method: "squash" } });
+    assert.match(await probeOutput(f), /pending=true\naction=pending/);
+    process.env.RELEASE_CONFIG = JSON.stringify({ "reconcile-only": true });
+    await runReleaseContinuation("disarm-stale-candidate");
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
+    assert.equal(f.state.comments.length, 0);
+    assert.ok(f.calls.every(call => call.method === "GET"));
+    assert.equal(f.control.writes, 0);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+    f.state.main = "7".repeat(40);
+    process.env.TRIGGER_SHA = f.state.main;
+    setMergeState(f, true);
+    await assert.rejects(runReleaseContinuation("disarm-stale-candidate"), /Stale candidate identity changed before disarm/);
+    assert.equal(f.control.writes, 0);
+    setMergeState(f, false);
+    Object.assign(f.pr.head, { sha: "9".repeat(40) });
+    await assert.rejects(runReleaseContinuation("disarm-stale-candidate"), /Stale candidate identity changed before disarm/);
+    assert.equal(f.control.writes, 0);
+    assert.equal(existsSync(join(f.root, "merges")), false);
+  });
+});
+
 test("refresh refuses malformed or mismatched journals before writing the selected receipt", async () => {
   await withAdapter(async f => {
     const oldHead = previousRefreshHead(f);
