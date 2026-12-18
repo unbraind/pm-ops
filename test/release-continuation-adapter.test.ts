@@ -2250,6 +2250,23 @@ test("an unconfirmed disarm comment fails reconciliation before any dispatch whi
   });
 });
 
+test("an unreadable live main refuses the stale-candidate disarm before any write", async () => {
+  await withAdapter(async f => {
+    armStaleCandidate(f);
+    serveCallerHistory([]);
+    const transport = globalThis.fetch;
+    // The main ref read finds nothing, so the disarm cannot prove main left the prepared base.
+    globalThis.fetch = async (input, init) => init?.method !== "POST" && String(input).endsWith("/git/ref/heads/main")
+      ? new Response(JSON.stringify({ message: "Not Found" }), { status: 404 })
+      : transport(input, init);
+    await assert.rejects(runReleaseContinuation("disarm-stale-candidate"), /Unreadable current main for stale candidate disarm/);
+    assert.equal(f.pr.auto_merge?.merge_method, "squash");
+    assert.equal(f.state.comments.length, 0);
+    assert.equal(f.calls.filter(call => call.path.endsWith("/dispatches")).length, 0);
+    assert.equal(existsSync(join(f.root, "merge-args")), false);
+  });
+});
+
 test("a reconcile-only pending candidate never reaches the disarm and a merged or foreign head refuses it", async () => {
   await withAdapter(async f => {
     setMergeState(f, false);
