@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#516","github_author:unbraind"
 created_at: "2026-12-16T09:07:05Z"
-updated_at: "2026-12-16T12:33:56.809Z"
+updated_at: "2026-12-18T06:54:00.599Z"
 closed_at: "2026-12-16T11:04:54Z"
 completed_at: "2026-12-16T11:04:54Z"
 author: pm-github
+release: v2026.12.17
 repro_steps: "In a disposable tracker (pm init --defaults), run node scripts/pm-changelog.ts --pm-bin node_modules/.bin/pm --check --fail-on-omitted from pm-ops with pm-changelog 2026.12.16: the native CLI exits 0, the adapter exits 1 with fail_on_omitted_requires_check because it replaced --check with --stdout."
 resolution: Implemented and merged in #519 (faa15d4).
 expected_result: The change described by this item is on main.
@@ -33,7 +34,7 @@ github_closed_at: "2026-12-16T11:04:54Z"
 github_created_at: "2026-12-16T09:07:05Z"
 github_link_only: false
 github_number: 516
-github_release: ""
+github_release: v2026.12.17
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-16T11:04:54Z"
