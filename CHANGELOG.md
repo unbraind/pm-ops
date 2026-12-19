@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- A reconcile-only run that decides refresh leaves the stale candidate armed ([ops-rb3h](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-rb3h.toon))
+- A reconcile-only run that decides refresh leaves the stale candidate armed ([ops-rb3h](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-rb3h.toon)) ([ops-github-db3225403a4b-525](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-525.toon))
 
 ## 2026.12.18 - 2026-12-18
 
