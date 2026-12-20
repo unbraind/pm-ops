@@ -2615,7 +2615,7 @@ const defineExtension = <TModule extends ExtensionModule>(module: TModule): TMod
 
 export default defineExtension({
   name: "pm-ops",
-  version: "2026.12.19",
+  version: "2026.12.20",
 
   activate(api: ExtensionApi) {
     if (typeof api.registerRenderer === "function") {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.20 - 2026-12-20
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates ([#532](https://github.com/unbraind/pm-ops/pull/532))
+- Bump taiki-e/install-action from 2.90.18 to 2.91.3 ([#533](https://github.com/unbraind/pm-ops/pull/533))
+- Bump the codeql-actions group with 2 updates ([#531](https://github.com/unbraind/pm-ops/pull/531))
+
 ## 2026.12.19 - 2026-12-19
 
 ### Fixed
