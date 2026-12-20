@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#525","github_author:unbraind"
 created_at: "2026-12-18T17:48:48Z"
-updated_at: "2026-12-19T06:32:17.596Z"
+updated_at: "2026-12-20T06:37:02.525Z"
 closed_at: "2026-12-18T22:31:02Z"
 completed_at: "2026-12-18T22:31:02Z"
 author: pm-github
+release: v2026.12.19
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   ops-rb3h,related,"2026-12-19T06:32:17.560Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-12-18T22:31:02Z; closing PR https://github.com/unbraind/pm-ops/pull/526 (\"Refresh a stale release candidate from reconcile-only runs\")"
@@ -18,7 +19,7 @@ github_closed_at: "2026-12-18T22:31:02Z"
 github_created_at: "2026-12-18T17:48:48Z"
 github_link_only: false
 github_number: 525
-github_release: ""
+github_release: v2026.12.19
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-18T22:31:02Z"
