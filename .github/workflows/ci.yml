@@ -377,6 +377,7 @@ jobs:
       commit: ${{ steps.bundle.outputs.commit }}
       tree: ${{ steps.bundle.outputs.tree }}
       lifecycle: ${{ steps.bundle.outputs.lifecycle }}
+      prepare_attempt: ${{ steps.bundle.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -431,7 +432,7 @@ jobs:
           handoff="$RUNNER_TEMP/release-artifact"
           mkdir "$handoff"
           git bundle create "$handoff/metadata.bundle" verified-release --tags
-          printf 'commit=%s\ntree=%s\nlifecycle=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$lifecycle" >> "$GITHUB_OUTPUT"
+          printf 'commit=%s\ntree=%s\nlifecycle=%s\nattempt=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$lifecycle" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Upload prepared coverage fixture
         if: steps.changes.outputs.run == 'true'
         id: upload
@@ -458,6 +459,8 @@ jobs:
       commit: ${{ needs.coverage_fixture_prepare.outputs.commit }}
       tree: ${{ needs.coverage_fixture_prepare.outputs.tree }}
       lifecycle: ${{ needs.coverage_fixture_prepare.outputs.lifecycle }}
+      prepare-attempt: ${{ needs.coverage_fixture_prepare.outputs.prepare_attempt }}
+      timeout-minutes: 3
       shard-count: 2
       indices: '[0,1]'
 
@@ -477,5 +480,7 @@ jobs:
       commit: ${{ needs.coverage_fixture_prepare.outputs.commit }}
       tree: ${{ needs.coverage_fixture_prepare.outputs.tree }}
       lifecycle: ${{ needs.coverage_fixture_prepare.outputs.lifecycle }}
+      prepare-attempt: ${{ needs.coverage_fixture_prepare.outputs.prepare_attempt }}
+      timeout-minutes: 3
       shard-count: 2
       indices: '[0]'

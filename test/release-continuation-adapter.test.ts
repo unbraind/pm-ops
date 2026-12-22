@@ -4890,6 +4890,25 @@ test("trusted tool source is bound to the original run and preserves legacy rece
   await assert.rejects(inspectCandidate(version.receipt, version.options, api, version.registry), /tools version/);
 });
 
+test("preparation authenticates both workflow references at one commit", async () => {
+  const f = remoteFixture();
+  const daily = f.run.referenced_workflows[0];
+  const nested = { path: "unbraind/pm-ops/.github/workflows/release-coverage.yml@" + daily.sha, sha: daily.sha };
+  f.run.referenced_workflows = [nested, daily];
+  assert.equal((await f.inspect()).toolsSha, daily.sha);
+  // The shard and report jobs both call the same reusable workflow.
+  f.run.referenced_workflows = [daily, nested, nested];
+  assert.equal((await f.inspect()).toolsSha, daily.sha);
+  for (const refs of [
+    [daily, { ...nested, sha: "9".repeat(40) }],
+    [daily, nested, { ...nested, path: "unbraind/pm-ops/.github/workflows/unknown.yml@main" }],
+    [nested],
+  ]) {
+    f.run.referenced_workflows = refs;
+    await assert.rejects(f.inspect(), /tools commit/);
+  }
+});
+
 test("a forged registry signature preserves active intent instead of repairing or clearing it", async () => {
   await withAdapter(async f => {
     f.state.registry = true;

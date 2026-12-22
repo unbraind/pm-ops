@@ -283,25 +283,33 @@ and raw inventory for every receipt, then enforce the full coverage gate.
 Pin an exact Node version so all jobs use the same runtime.
 
 Both matrices have only `contents: read`. Each job restores the same tagged
-bundle by preparation artifact ID, checks the commit, tree and run attempt,
-sets `origin/main` to the stamped base without a network fetch,
-then installs with `npm ci`, restores the tracked merge-driver fence and
-rebuilds with the configured hook. It checks lifecycle evidence and tracked
-content before running the package script. Coverage artifacts last one day
-and are scoped by run, attempt, tree, lane and index. The request reads only the success or failure
-of the matrices. It still verifies the original bundle and tarball from
-preparation.
+bundle by preparation artifact ID. It verifies the commit, tree, run ID,
+base and recorded preparation attempt, then sets `origin/main` to that base
+locally. It installs with `npm ci`, restores the tracked merge-driver fence,
+and runs the configured build hook. It checks lifecycle evidence and tracked
+content before running the package script. The preparation run must identify
+the trusted `daily-release.yml` workflow. Its optional `release-coverage.yml`
+reference must resolve to the same SHA. Other pm-ops workflow references
+are refused.
+
+Coverage artifacts last one day and are scoped by run ID, preparation
+attempt, tree, lane and index. **Re-run failed jobs** can reuse a successful
+preparation, its successful shards, and any successful report jobs. A
+re-uploaded shard replaces the artifact for that same index. **Re-run all
+jobs** creates a fresh preparation and a separate set of shard artifacts.
+The request continues to verify the original bundle and tarball. A moved
+base or UTC heading rollover requires fresh preparation and both matrices.
 
 Reconciliation-only runs, retirement, no-release decisions and tag
 continuations skip both matrices. A missing shard or failed report blocks
-the request. Rerun **all jobs** for a fresh attempt. A moved base or UTC
-heading rollover restarts preparation and both matrices together.
+the request. Each coverage job has a 90-minute timeout in release runs.
 
 CI exercises both calls to `release-coverage.yml` on GitHub-hosted Ubuntu
-using a stamped fixture with two indices per lane. The fixture runs on changes
-to the coverage handoff and on manual CI runs. Node and Bun setup live at job
-level so their post steps still work after the shell-only restore composite
-moves the tools out of the package checkout.
+using a stamped fixture with two indices per lane and a three-minute timeout
+per job. The fixture runs on changes to the coverage handoff and on manual
+CI runs. Node and Bun setup live at job level so their post steps still work
+after the shell-only restore composite moves the tools out of the package
+checkout.
 
 ## Caller check
 

@@ -1011,6 +1011,7 @@ jobs:
       artifact-id: ${{ needs.prepare.outputs.artifact_id }}
       commit: ${{ needs.prepare.outputs.commit }}
       tree: ${{ needs.prepare.outputs.tree }}
+      prepare-attempt: ${{ needs.prepare.outputs.prepare_attempt }}
       lifecycle: ${{ needs.prepare.outputs.lifecycle }}
       shard-count: ${{ inputs.coverage-shards }}
       indices: ${{ needs.prepare.outputs.indices }}
@@ -1031,6 +1032,7 @@ jobs:
       artifact-id: ${{ needs.prepare.outputs.artifact_id }}
       commit: ${{ needs.prepare.outputs.commit }}
       tree: ${{ needs.prepare.outputs.tree }}
+      prepare-attempt: ${{ needs.prepare.outputs.prepare_attempt }}
       lifecycle: ${{ needs.prepare.outputs.lifecycle }}
       shard-count: ${{ inputs.coverage-shards }}
       indices: '[0]'
@@ -1039,9 +1041,7 @@ jobs:
     if: >-
       !cancelled() && inputs.release-enabled && github.ref == 'refs/heads/main' &&
       needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.artifact_id != '' &&
-      (inputs.coverage-shards == 0 || (inputs.coverage-shards > 0 &&
-      needs.prepare.outputs.prepare_attempt == github.run_attempt &&
-      needs.coverage_shard.result == 'success' && needs.coverage_report.result == 'success'))
+      (inputs.coverage-shards == 0 || (needs.coverage_shard.result == 'success' && needs.coverage_report.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       actions: read

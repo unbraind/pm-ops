@@ -32,6 +32,12 @@ on:
       shard-count:
         type: number
         required: true
+      prepare-attempt:
+        type: string
+        required: true
+      timeout-minutes:
+        type: number
+        default: 90
       indices:
         type: string
         required: true
@@ -39,6 +45,7 @@ permissions: {}
 jobs:
   coverage:
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     strategy:
@@ -49,10 +56,11 @@ jobs:
     env:
       npm_config_script_shell: ${{ inputs.npm-script-shell }}
       COVERAGE_MODE: ${{ inputs.mode }}
+      PREPARE_ATTEMPT: ${{ inputs.prepare-attempt }}
       LANE: ${{ matrix.lane }}
       SHARD_COUNT: ${{ inputs.shard-count }}
       VERIFIED_TREE: ${{ inputs.tree }}
-      COVERAGE_PREFIX: coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.tree }}-${{ matrix.lane }}-
+      COVERAGE_PREFIX: coverage-${{ github.run_id }}-${{ inputs.prepare-attempt }}-${{ inputs.tree }}-${{ matrix.lane }}-
       SHARD_INDEX: ${{ matrix.index }}
     steps:
       - name: Setup Node.js
@@ -95,6 +103,7 @@ jobs:
           commit: ${{ inputs.commit }}
           tree: ${{ inputs.tree }}
           lifecycle: ${{ inputs.lifecycle }}
+          prepare-attempt: ${{ inputs.prepare-attempt }}
       - name: Download coverage shards
         if: inputs.mode == 'report'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -113,3 +122,4 @@ jobs:
           path: ${{ runner.temp }}/coverage-shards/${{ matrix.lane }}/${{ matrix.index }}
           if-no-files-found: error
           retention-days: 1
+          overwrite: true

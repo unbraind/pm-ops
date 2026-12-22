@@ -4,11 +4,11 @@ description: "Extend ops-reusable-daily-release for pm-memory-release-shards-pm-
 type: Feature
 status: in_progress
 priority: 1
-tags[1]: "area:release"
+tags[2]: "area:release","gh:unbraind/pm-ops#544"
 created_at: "2026-12-22T17:16:12.699Z"
-updated_at: "2026-12-22T17:57:50.786Z"
+updated_at: "2026-12-22T18:14:38.834Z"
 author: codex-release-shards
-comments[9]{created_at,author,text}:
+comments[12]{created_at,author,text}:
   "2026-12-22T17:16:19.270Z",codex-release-shards,"Use one numeric coverage-shards input, zero by default. Fixed coverage:collect and coverage:report conventions match both lanes. The existing verify-script selects all remaining checks once per manager in prepare. No new caller jobs or command strings. Start with failing parsed workflow and shell tests, then exercise mutations and restore."
   "2026-12-22T17:20:20.290Z",codex-release-shards,"Initial red run found four missing workflow contracts (input, admission, request and transfers). Existing caller and cross-run download were green. Preserve the digest of pre-option receipts when the count is zero. Use a composite from the exact executing workflow revision because executable YAML aliases are forbidden by the npm guard. Keep the existing stamped artifact and bind coverage to its ID, tree, run and attempt."
   "2026-12-22T17:30:51.118Z",codex-release-shards,"The first wider run passed 556 of 559 tests. The attestation scanner treated a literal lane argument as a command, the exact dispatch inventory needed the new input, and a Bun scratch tracker inherited an ignored directory. Quoted matrix arguments, explicit literal inventory and isolated scratch fixed all three. The targeted rerun passed 5 of 5 including the new missing artifact ID and empty coverage guards. Build and test typecheck passed. No change to caller policy or attestation rules."
@@ -18,7 +18,10 @@ comments[9]{created_at,author,text}:
   "2026-12-22T17:45:31.886Z",codex-release-shards,"Follow-up review accepts the release contract and identified a hosted post-action failure. Share the coverage matrices through a same-commit reusable workflow, move runtime setup to job steps, and execute that workflow in CI against a stamped fixture."
   "2026-12-22T17:51:52.853Z",codex-release-shards,The regression test failed before the change and failed again when setup-node and setup-bun were independently returned to the local composite. Both mutations were restored. The canonical caller capability reader resolves ordinary YAML aliases through toJS. The npm guard rejects aliases in executable fields and the attestation reader requires physical command locations. Dependabot enables aliases and tracks source metadata for aliased pins. Replaced the with-map aliases with a same-commit reusable workflow shared by CI and Daily Release.
   "2026-12-22T17:57:48.908Z",codex-release-shards,"Follow-up verified with npm 11.21.0. pm test ops-release-check-shards --run --progress passed 9/9. node --test --test-concurrency=1 test/daily-release-workflow.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-workflow.test.ts test/ci-tiers.test.ts passed 570/570. node --test --test-name-pattern='no workflow replaces' test/job-local-npm.test.ts passed. npm run typecheck, npm run build:test, npm run lint, npm run verify:release-publish-attestation and npm run verify:release-changelog-date passed. A local replay used the CI stamp and bundle shell, the composite restore shell and the coverage launcher for four shards and two joined reports. The first replay's separate checkout paths correctly failed the receipt comparison. Matching the hosted checkout path across simulated jobs made both reports pass. GitHub Actions artifact transport, post phases and the three-minute wall time remain for the hosted CI run. No push or dispatch authorized."
-files[17]{path,scope}:
+  "2026-12-22T18:04:56.424Z",codex-release-shards,"Round 3 starts with failing tests for preparation-scoped retries, exact authentication of the nested coverage workflow, and bounded coverage jobs."
+  "2026-12-22T18:08:54.049Z",codex-release-shards,"Round 3 red tests caught the request rerun guard, attempt-scoped artifact names, mismatched restore input, missing nested workflow proof and missing timeout. Eleven restored mutations covered those guards plus same SHA, unknown pm-ops reference, repeated matching coverage calls, upload overwrite and CI timeout. The original signer lookup selects daily-release.yml specifically and needs no production change. Added a regression to that suite as well."
+  "2026-12-22T18:14:37.393Z",codex-release-shards,"Round 3 final verification with npm 11.21.0. node --test --test-concurrency=1 test/release-shards.test.ts test/release-continuation-adapter.test.ts test/release-continuation.test.ts test/release-recovery-signer.test.ts passed 614/614. node --test --test-concurrency=1 test/daily-release-workflow.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-workflow.test.ts test/ci-tiers.test.ts passed 570/570. pm test ops-release-check-shards --run --progress passed 9/9. Local replay of the actual CI stamp, bundle, restore and coverage commands passed four collectors and two reports across run attempts 1 through 3 with preparation attempt 1. npm run build, npm run typecheck, npm run build:test, npm run lint, npm run verify:release-publish-attestation and npm run verify:release-changelog-date passed. The rebuild produced no tracked dist changes. Docs cover retry scope, one-day shard retention, trusted nested references and timeout limits. Hosted failed-job reruns remain unverified under the no-push and no-dispatch rules."
+files[20]{path,scope}:
   .github/actions/prepare-coverage/action.yml,project
   .github/actions/prepare-coverage/coverage.ts,project
   .github/workflows/ci.yml,project
@@ -27,6 +30,7 @@ files[17]{path,scope}:
   dist/release-continuation.js,project
   dist/release-continuation.js.map,project
   release-continuation.ts,project
+  scripts/release-continuation.ts,project
   templates/release-caller.yml,project
   test/ci-tiers.test.ts,project
   test/daily-release-workflow.test.ts,project
@@ -34,6 +38,8 @@ files[17]{path,scope}:
   test/fixtures/prepared-coverage/package-lock.json,project
   test/fixtures/prepared-coverage/package.json,project
   test/release-caller-attestation.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-recovery-signer.test.ts,project
   test/release-shards.test.ts,project
   test/resume-merged-release.test.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

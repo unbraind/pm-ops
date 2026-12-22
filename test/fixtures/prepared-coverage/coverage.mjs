@@ -13,7 +13,7 @@ assert.equal(stamp.version, "2099.1.1");
 assert.equal(pkg.version, stamp.version);
 assert.equal(record("package-lock.json").packages[""].version, stamp.version);
 assert.equal(readFileSync("CHANGELOG.md", "utf8"), "# Fixture\n\n## 2099.1.1\n");
-assert.equal(stamp.runAttempt, Number(process.env.GITHUB_RUN_ATTEMPT));
+assert.equal(stamp.runAttempt, Number(process.env.PREPARE_ATTEMPT));
 assert.equal(stamp.runId, Number(process.env.GITHUB_RUN_ID));
 assert.equal(existsSync(join(root, ".pm-ops-release-tools")), false);
 if (mode === "build") {

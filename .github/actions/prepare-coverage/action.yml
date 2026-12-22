@@ -13,6 +13,9 @@ inputs:
   tree:
     description: Prepared tree
     required: true
+  prepare-attempt:
+    description: Run attempt recorded by the job that prepared the candidate
+    required: true
   lifecycle:
     description: Digest of the prepared npm lifecycle policy
     required: true
@@ -23,6 +26,7 @@ runs:
     - name: Restore prepared coverage tree
       shell: bash
       env:
+        PREPARE_ATTEMPT: ${{ inputs.prepare-attempt }}
         VERIFIED_COMMIT: ${{ inputs.commit }}
         VERIFIED_TREE: ${{ inputs.tree }}
         PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ inputs.lifecycle }}
@@ -43,7 +47,7 @@ runs:
           git diff --exit-code HEAD -- .
         }
         verify_tree
-        jq -e '.baseSha == env.GITHUB_SHA and .runId == (env.GITHUB_RUN_ID | tonumber) and .runAttempt == (env.GITHUB_RUN_ATTEMPT | tonumber)' \
+        jq -e '.baseSha == env.GITHUB_SHA and .runId == (env.GITHUB_RUN_ID | tonumber) and .runAttempt == (env.PREPARE_ATTEMPT | tonumber)' \
           .github/pm-release-candidate.json >/dev/null
         # Keep the base ref used by history checks fixed at the stamped trigger.
         git update-ref refs/remotes/origin/main "$GITHUB_SHA"

@@ -20,7 +20,7 @@ const { prepare, request, release, coverage_shard: shard, coverage_report: repor
 const coverageSource = readFileSync(".github/workflows/release-coverage.yml", "utf8");
 const coverage = parse(coverageSource).jobs.coverage as Job;
 const action = ".github/actions/prepare-coverage";
-const prefix = "coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.tree }}-${{ matrix.lane }}-";
+const prefix = "coverage-${{ github.run_id }}-${{ inputs.prepare-attempt }}-${{ inputs.tree }}-${{ matrix.lane }}-";
 
 /** Locate exactly one named step in the parsed workflow or composite. */
 function step(job: Pick<Job, "steps">, name: string): Step {
@@ -62,7 +62,7 @@ test("hosted CI and Daily Release use the same coverage workflow and entry point
     assert.equal(fixture.with.mode, mode);
     assert.equal(fixture.with["shard-count"], 2);
     assert.equal(fixture.with.indices, mode === "collect" ? "[0,1]" : "[0]");
-    for (const input of ["artifact-id", "commit", "tree", "lifecycle"]) {
+    for (const input of ["artifact-id", "commit", "tree", "lifecycle", "prepare-attempt"]) {
       assert.equal(fixture.with[input], String(production.with[input]).replace("needs.prepare.", "needs.coverage_fixture_prepare."));
     }
   }
@@ -78,6 +78,7 @@ test("hosted CI and Daily Release use the same coverage workflow and entry point
   assert.deepEqual(prepared.outputs, {
     artifact_id: "${{ steps.upload.outputs.artifact-id }}", commit: "${{ steps.bundle.outputs.commit }}",
     tree: "${{ steps.bundle.outputs.tree }}", lifecycle: "${{ steps.bundle.outputs.lifecycle }}",
+    prepare_attempt: "${{ steps.bundle.outputs.attempt }}",
   });
   assert.equal(ci.jobs.coverage_fixture_shard.needs, "coverage_fixture_prepare");
   assert.deepEqual(ci.jobs.coverage_fixture_report.needs, ["coverage_fixture_prepare", "coverage_fixture_shard"]);
@@ -134,6 +135,7 @@ test("only fresh main releases collect and join both lanes with read-only packag
     assert.equal(job.outputs, undefined);
     assert.equal(job.with["npm-script-shell"], "${{ inputs.npm-script-shell }}");
     assert.equal(job.with["shard-count"], "${{ inputs.coverage-shards }}");
+    assert.equal(job.with["prepare-attempt"], "${{ needs.prepare.outputs.prepare_attempt }}");
     assert.equal(job.with["artifact-id"], "${{ needs.prepare.outputs.artifact_id }}");
     assert.equal(job.with.commit, "${{ needs.prepare.outputs.commit }}");
     assert.equal(job.with.tree, "${{ needs.prepare.outputs.tree }}");
@@ -151,6 +153,7 @@ test("only fresh main releases collect and join both lanes with read-only packag
   assert.deepEqual(restore.with, {
     "project-dir": "${{ inputs.project-dir }}", "build-script": "${{ inputs.build-script }}",
     commit: "${{ inputs.commit }}", tree: "${{ inputs.tree }}", lifecycle: "${{ inputs.lifecycle }}",
+    "prepare-attempt": "${{ inputs.prepare-attempt }}",
   });
   assert.equal(coverage.env.npm_config_script_shell, "${{ inputs.npm-script-shell }}");
   assert.equal(coverage.env.LANE, "${{ matrix.lane }}");
@@ -165,11 +168,11 @@ test("only fresh main releases collect and join both lanes with read-only packag
   });
 });
 
-test("request requires successful prepare and both matrices only on the current opted-in attempt", () => {
+test("request reuses successful prepare and both matrices on failed-job reruns", () => {
   assert.deepEqual(request.needs, ["prepare", "coverage_shard", "coverage_report"]);
   assert.equal(request.if, "!cancelled() && inputs.release-enabled && github.ref == 'refs/heads/main' && "
     + "needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.artifact_id != '' && "
-    + "(inputs.coverage-shards == 0 || (inputs.coverage-shards > 0 && needs.prepare.outputs.prepare_attempt == github.run_attempt && "
+    + "(inputs.coverage-shards == 0 || ("
     + "needs.coverage_shard.result == 'success' && needs.coverage_report.result == 'success'))");
   assert.equal(prepare.env.VERIFY_SCRIPT, "${{ inputs.verify-script }}");
   const checks = prepare.steps.filter(entry => entry.run?.includes("verifyReleaseScripts(process.argv[2])"));
@@ -192,12 +195,13 @@ test("request requires successful prepare and both matrices only on the current 
   assert.match(restart.if, /needs.request.outputs.restart_base != '' .*needs.request.outputs.restart_heading_day != ''/);
 });
 
-test("shard artifact names isolate attempts, trees, lanes and indices before joining", () => {
+test("shard artifacts are scoped to preparation and replaced when re-uploaded", () => {
   const upload = step(coverage, "Upload coverage shard");
   assert.match(upload.uses!, /^actions\/upload-artifact@/);
   assert.equal(upload.with.name, "${{ env.COVERAGE_PREFIX }}${{ matrix.index }}");
   assert.equal(upload.with.path, "${{ runner.temp }}/coverage-shards/${{ matrix.lane }}/${{ matrix.index }}");
   assert.equal(upload.with["if-no-files-found"], "error");
+  assert.equal(upload.with.overwrite, true);
   assert.equal(coverage.env.SHARD_INDEX, "${{ matrix.index }}");
   assert.equal(coverage.env.COVERAGE_PREFIX, prefix);
   assert.equal(coverage.env.VERIFIED_TREE, "${{ inputs.tree }}");
@@ -243,12 +247,13 @@ test("coverage checkout rejects a stale commit, tree, stamp, lifecycle or dirty 
     env: { ...env, GITHUB_WORKSPACE: repo, NPM_PROJECT_PATH: project } });
   assert.equal(packed.status, 0, packed.stderr);
   const outputs = stepOutputs(readFileSync(join(root, "outputs"), "utf8"));
-  const expected = { GITHUB_SHA: baseSha, VERIFIED_COMMIT: outputs.commit, VERIFIED_TREE: outputs.tree,
+  const expected = { GITHUB_SHA: baseSha, PREPARE_ATTEMPT: "2", VERIFIED_COMMIT: outputs.commit, VERIFIED_TREE: outputs.tree,
     PREPARED_NPM_LIFECYCLE_EVIDENCE: npmLifecycleEvidence(projectNpmLifecyclePolicy(project, env)) };
   const restore = step(setup(), "Restore prepared coverage tree");
   assert.deepEqual(restore.env, {
     VERIFIED_COMMIT: "${{ inputs.commit }}", VERIFIED_TREE: "${{ inputs.tree }}", PREPARED_NPM_LIFECYCLE_EVIDENCE: "${{ inputs.lifecycle }}",
     NPM_PROJECT_DIR: "${{ inputs.project-dir }}", BUILD_SCRIPT: "${{ inputs.build-script }}",
+    PREPARE_ATTEMPT: "${{ inputs.prepare-attempt }}",
   });
   const cwd = join(root, "workspace");
   const run = (change: NodeJS.ProcessEnv) => {
@@ -257,13 +262,15 @@ test("coverage checkout rejects a stale commit, tree, stamp, lifecycle or dirty 
     cpSync("dist", join(cwd, ".pm-ops-release-tools/dist"), { recursive: true });
     return runBashFixture(restore.run, { cwd, encoding: "utf8", env: { ...env, GITHUB_WORKSPACE: cwd, ...expected, ...change } });
   };
-  const ok = run({});
-  assert.equal(ok.status, 0, ok.stderr);
+  for (const attempt of ["2", "3"]) {
+    const ok = run({ GITHUB_RUN_ATTEMPT: attempt });
+    assert.equal(ok.status, 0, "Restoring the same preparation on attempt " + attempt);
+  }
   assert.equal(readFileSync(join(cwd, ".git/build"), "utf8").trim(), baseSha);
   assert.equal(readFileSync(join(cwd, ".gitattributes"), "utf8"), "# tracked\n");
   assert.equal(stepOutputs(readFileSync(join(root, "exports"), "utf8")).NPM_PROJECT_PATH, join(cwd, "pkg"));
   for (const change of [{ VERIFIED_COMMIT: git("rev-parse", "HEAD^") }, { VERIFIED_TREE: git("rev-parse", "HEAD^^{tree}") },
-    { GITHUB_SHA: outputs.commit }, { GITHUB_RUN_ATTEMPT: "3" }, { GITHUB_RUN_ID: "24" }, { PREPARED_NPM_LIFECYCLE_EVIDENCE: "0".repeat(64) }, { BUILD_SCRIPT: "dirty" }]) {
+    { GITHUB_SHA: outputs.commit }, { PREPARE_ATTEMPT: "3", GITHUB_RUN_ATTEMPT: "3" }, { PREPARE_ATTEMPT: "" }, { GITHUB_RUN_ID: "24" }, { PREPARED_NPM_LIFECYCLE_EVIDENCE: "0".repeat(64) }, { BUILD_SCRIPT: "dirty" }]) {
     assert.notEqual(run(change).status, 0, Object.keys(change)[0]);
   }
 });

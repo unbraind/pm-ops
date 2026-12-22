@@ -78,10 +78,15 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
   assert.equal(ci.on.push, undefined);
   assert.deepEqual(ci.jobs.test.strategy.matrix["node-version"], [22, 26]);
   assert.equal(ci.jobs.test["runs-on"], "ubuntu-latest");
-  for (const job of Object.values(ci.jobs) as Record<string, unknown>[]) {
-    if (job.uses === "./.github/workflows/release-coverage.yml") continue;
-    assert.ok(Number(job["timeout-minutes"]) <= 30);
+  const coverage = parse(readFileSync(".github/workflows/release-coverage.yml", "utf8"));
+  for (const [name, job] of Object.entries(ci.jobs) as [string, { uses?: string; with?: Record<string, unknown>; "timeout-minutes"?: number }][]) {
+    const timeout = job.uses === "./.github/workflows/release-coverage.yml" ? job.with?.["timeout-minutes"] : job["timeout-minutes"];
+    assert.ok(typeof timeout === "number" && timeout > 0 && timeout <= 30, name);
   }
+  assert.equal(coverage.on.workflow_call.inputs["timeout-minutes"].default, 90);
+  assert.equal(coverage.on.workflow_call.inputs["timeout-minutes"].type, "number");
+  assert.equal(coverage.jobs.coverage["timeout-minutes"], "${{ inputs.timeout-minutes }}");
+  for (const name of ["coverage_fixture_shard", "coverage_fixture_report"]) assert.equal(ci.jobs[name].with["timeout-minutes"], 3);
   assert.equal(ci.jobs["windows-consumers"]["runs-on"], "windows-2025");
   assert.equal(ci.jobs["release-lock"]["runs-on"], "ubuntu-latest");
   assert.match(deep.jobs.deep["runs-on"], /PM_LOCAL_DEEP.*self-hosted.*pm-local.*ubuntu-latest/);

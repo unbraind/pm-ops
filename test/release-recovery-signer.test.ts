@@ -46,6 +46,12 @@ test('legacy direct repair still verifies real signed provenance without origina
   });
 });
 
+test("original publication lookup selects the daily signer when coverage is also referenced", async () => {
+  const run = publicationRun();
+  run.referenced_workflows.push({ path: "unbraind/pm-ops/.github/workflows/release-coverage.yml@" + sha, sha });
+  assert.equal(await originalPublicationSigner(fixture(), identity, async () => run), canonical + sha);
+});
+
 test('reusable repair resolves original signer before the cryptographic boundary and never accepts lookup alone', async () => {
   await withIdentity(async () => {
     const seen: (string | undefined)[] = [];
