@@ -12,15 +12,15 @@
  *
  * TypeScript 7 removed the stable compiler API (`createSourceFile`,
  * `forEachChild`, …), so there is no AST to walk: `import ts from "typescript"`
- * yields only `{ version }` at run time. What the `typescript/unstable/ast`
- * surface still exposes is the lexer — `createScanner` — which emits exactly
+ * yields only `{ version }` at run time. What the scanner surface still
+ * exposes is the lexer — `createScanner` — which emits exactly
  * the punctuation and keywords that exist in the file. A brace inside a string,
  * template literal, regex, or comment is never a `OpenBraceToken`; a declaration
  * written inside a comment produces no tokens at all. That is precisely the
  * property a brace-counting regex lacks, and it is what makes the rules below
  * trustworthy.
  *
- * The scanner needs two corrections the unstable surface does not apply
+ * The scanner needs two corrections the scanner surface does not apply
  * automatically, both handled in {@link tokenize}:
  *
  * 1. A template substitution `${ … }` emits a `CloseBraceToken` for the `}`
@@ -86,8 +86,8 @@
  * documented rule with a reason, not a configuration entry.
  */
 import { readRegularText } from "./regular-input.ts";
-import { createScanner, getLeadingCommentRanges } from "typescript/unstable/ast/scanner";
-import { SyntaxKind, LanguageVariant } from "typescript/unstable/ast";
+import { createScanner, getLeadingCommentRanges } from "typescript/ast/scanner";
+import { SyntaxKind, LanguageVariant } from "typescript/ast";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -306,7 +306,7 @@ function isKeyword(kind: SyntaxKind): boolean {
 }
 
 /**
- * Convert a token stream into a clean array of braces. Runs the unstable
+ * Convert a token stream into a clean array of braces. Runs the lexer
  * scanner with trivia skipped and applies the two corrections documented at the
  * top of this file: template-substitution `}` is rescanned into a template
  * continuation, and `/` is rescanned as a regex only in regex context. TSX

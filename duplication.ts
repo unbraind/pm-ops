@@ -488,8 +488,30 @@ function resolveJscpdEntry(repoRoot: string): JscpdInstallation {
  * Analyze with jscpd 5's binary through its JSON reporter.
  *
  * jscpd 5 is a self-contained Rust binary driven by `run-jscpd.js`, and its
- * JSON report carries only aggregate source counts. A second one-token scan
- * proves that its format filter read every in-scope file, including short ones.
+ * JSON report carries only aggregate source counts. A second zero-token
+ * scan proves that its format filter read every in-scope file, including
+ * one-line files, while its report stays bounded for any tree: a duplicate
+ * window needs at least one token, so the zero-token floor detects no clones
+ * on any jscpd 5.x and the report is a fixed-size statistics receipt. A
+ * one-token floor cannot serve that proof any more: jscpd 5.4.4 fixed an
+ * off-by-one in `--min-lines` (`--min-lines 1` used to drop clones of
+ * exactly one line, so 5.4.3 emitted no one-token, one-line clones), and at
+ * that floor 5.4.4 reports every repeated token, which made the report grow
+ * past the bounded-read cap on real trees. The zero-token receipt is
+ * required to contain zero clones, so a future jscpd that changes the
+ * zero-floor semantics fails the gate loudly instead of writing an
+ * unbounded report; and a file with at least one line but no tokens
+ * (whitespace-only) is counted as read, where the old one-token floor
+ * rejected it as a side effect of the token-count coupling.
+ *
+ * The main scan keeps `--min-lines 1` together with the configured
+ * `minTokens` (50 by default): a duplicate of exactly one line is real
+ * duplication when it carries that many tokens, so the 5.4.4 fix does not
+ * weaken or change the policy, and thresholds stay unchanged. Measured on
+ * this package's own sources and on the changelog package's sources, 5.4.4
+ * reports no single-line clone at the 50-token floor (it even reports one
+ * clone fewer than 5.4.3 there).
+ *
  * The scan targets come from {@link jscpdScanArguments}, so the walker scans
  * exactly the discovered sources, including a scope outside the root.
  */
@@ -530,9 +552,17 @@ function analyzeWithBinary(
       return parseJscpdReport(rawReport);
     };
     const reported = run(minTokens);
-    const verifiedSources = minTokens === 1 ? reported.statistics.total.sources : run(1).statistics.total.sources;
-    if (verifiedSources !== matchedSources.length) {
-      throw new Error(`duplication: jscpd scanned ${verifiedSources} of ${matchedSources.length} in-scope TypeScript sources at the one-token floor`);
+    // A duplicate window needs at least one token, so the zero-token floor
+    // detects no clones on any jscpd 5.x while the walker still reads,
+    // format-filters and counts every in-scope file with at least one line:
+    // the receipt stays a fixed-size report whatever the tree size, where a
+    // one-token floor has emitted an unbounded clone list since jscpd 5.4.4.
+    const counted = run(0);
+    if (counted.duplicates.length > 0) {
+      throw new Error(`duplication: jscpd reported ${counted.duplicates.length} clone pair(s) at the zero-token source-count floor`);
+    }
+    if (counted.statistics.total.sources !== matchedSources.length) {
+      throw new Error(`duplication: jscpd scanned ${counted.statistics.total.sources} of ${matchedSources.length} in-scope TypeScript sources at the zero-token counting floor`);
     }
     return {
       percentage: percentageOf(reported.statistics.total.duplicatedLines, reported.statistics.total.lines),

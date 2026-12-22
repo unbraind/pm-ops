@@ -1,29 +1,18 @@
-import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
-import { testTime } from "./support/time.ts";
+import { scratchRemovalOptions } from "./support/scratch.ts";
+import { packedConsumerEnv, runPackedConsumer } from "./support/packed-npm-consumer.ts";
 /** Verify packed duplication gates in npm and native Bun consumers without fast-glob. */
 import assert from "node:assert/strict";
-import { spawnSync } from "../subprocess.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { npmLauncher } from "./npm-launcher.ts";
 
 const source = process.cwd();
 const root = mkdtempSync(join(tmpdir(), "pm-ops-packed-duplication-"));
-const env: NodeJS.ProcessEnv = { ...process.env, ...scratchTelemetryOff, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
-delete env.PM_PATH;
-delete env.PM_AUTHOR;
-env.NPM_CONFIG_USERCONFIG = devNull;
-for (const key of Object.keys(env)) {
-  if (key.toLowerCase() === "npm_config_allow_scripts") delete env[key];
-}
+const env = packedConsumerEnv();
 
 /** Run a consumer command, requiring its exact expected exit status. */
 function run(cwd: string, executable: string, args: string[], status = 0): string {
-  const launch = executable === "npm" ? npmLauncher(executable, args, env) : { executable, args };
-  const result = spawnSync(launch.executable, launch.args, { cwd, env, encoding: "utf8", timeout: testTime(180_000) });
-  assert.equal(result.status, status, `${executable} ${args.join(" ")}\n${result.stdout}\n${result.stderr}`);
-  return result.stdout + result.stderr;
+  return runPackedConsumer(cwd, executable, args, env, status);
 }
 
 try {

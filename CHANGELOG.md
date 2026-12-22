@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Support TypeScript 7.1 and jscpd 5.4.4 in the docstring and duplication gates ([ops-l0tw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-l0tw.toon))
+
 ## 2026.12.22 - 2026-12-22
 
 ### Dependencies
