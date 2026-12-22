@@ -15,10 +15,11 @@ Before this fix, release defaults used Node 22.18.0 (bundled npm 10.9.3); caller
 
 | Install site | npm before | npm after |
 | --- | --- | --- |
-| `daily-release.yml`: global npm bootstrap in prepare, request, release | Node-bundled npm installs 11.19.0, after early tool work | Node-bundled npm installs and verifies 11.21.0 after Node setup in five jobs and after Bun mirror verification for a configured caller hook; reconciliation installs it on demand before a locked runtime install; metadata request needs no npm bootstrap |
+| `daily-release.yml`: global npm bootstrap in prepare, request, release | Node-bundled npm installs 11.19.0, after early tool work | Node-bundled npm installs and verifies 11.21.0 after Node setup in five jobs, in each optional coverage job and after Bun mirror verification for a configured caller hook; reconciliation installs it on demand before a locked runtime install; metadata request needs no npm bootstrap |
 | `scripts/release-runtime.ts`: `installReleaseTools` production `ci` at the trusted source commit (prepare, release, recover) | Node-bundled npm; 10.9.3 by default | 11.21.0 |
 | `scripts/release-runtime.ts`: `ensureReleaseRuntime` production `ci` in the private provenance runtime | Node-bundled npm for early continuation/recovery; 11.19.0 after the late upgrade | 11.21.0 |
 | `daily-release.yml`: prepare / Install dependencies (`npm ci`) | 11.19.0 | 11.21.0 |
+| `prepare-coverage/action.yml`: shard and report jobs (`npm ci`) | New | 11.21.0 |
 | `daily-release.yml`: release / Install optional hook dependencies (`npm ci --ignore-scripts`) | 11.19.0 | 11.21.0 |
 | `daily-release.yml`: audit / Audit release completeness (`npm ci --ignore-scripts`) | Node-bundled npm; 10.9.3 by default | 11.21.0 |
 | `daily-release.yml`: alert / Report release failure (`npm ci --ignore-scripts`) | Node-bundled npm; 10.9.3 by default | 11.21.0; failed setup skips dependency installation; a failed configured alert falls back to a dependency-free GitHub issue, deduplicated by run |
@@ -167,6 +168,8 @@ These are the explicit job permission requests in `.github/workflows/daily-relea
 | `check_resume_heading` | `contents: read` | Check the prepared npm hooks at the verified merge before tag creation. |
 | `resume_merged` | `contents: write`, `actions: write`, `pull-requests: read` | Recheck the owned merge, create or reuse its tag and dispatch its caller. |
 | `prepare` | `contents: read`, `pull-requests: read` | Read source and candidate PRs; prepare verified artifacts. |
+| `coverage_shard` | `contents: read` | Collect one index from the stamped tree. |
+| `coverage_report` | `contents: read` | Validate and join one lane of coverage receipts. |
 | `restart_prepare` | `contents: read`, `actions: write` | Redispatch only a rejected preparation, after checking the daily cap and two-restart bound. |
 | `resume_refresh` | `actions: read`, `contents: write`, `pull-requests: write` | Read the recorded artifact and request protected auto-merge for an interrupted refresh. |
 | `request` | `actions: read`, `contents: write`, `pull-requests: write`, `id-token: write` | Read retirement run evidence, archive verified orphaned heads and request protected auto-merge after the npm OIDC preflight. |
@@ -182,7 +185,7 @@ Publication requires `release-enabled`. On a bot tag dispatch with approval disa
 
 | Caller ref | Jobs |
 | --- | --- |
-| Main only | `check_resume_heading`, `prepare`, `recover`, `request`, `restart_prepare`, `resume_merged`, `resume_refresh` |
+| Main only | `check_resume_heading`, `coverage_shard`, `coverage_report`, `prepare`, `recover`, `request`, `restart_prepare`, `resume_merged`, `resume_refresh` |
 | Main or exact bot dispatch | `alert`, `reconcile`, `release`, `verify_bun` |
 | Main or successful release | `audit` |
 
@@ -197,7 +200,7 @@ The `resume_merged` job uses `GITHUB_TOKEN` to read the owned PR, create the rel
 | `reconcile-only` | boolean | `false` | Hourly recovery without admitting a fresh release |
 | `release-enabled` | boolean | `true` | Approval gate; pass the existing repository variable comparison for unapproved packages |
 | `npm-project-dir` | string | `.` | Relative npm project directory; Rust uses the crate root |
-| `npm-script-shell` | string | `(empty)` | Overrides npm's script shell in the prepare, pre-dispatch heading check and release jobs. Hooks that use `pipefail` must use a supported shell from this input or a literal `script-shell` in the npm project's committed `.npmrc`. |
+| `npm-script-shell` | string | `(empty)` | Overrides npm's script shell in the prepare, coverage, pre-dispatch heading check and release jobs. Hooks that use `pipefail` must use a supported shell from this input or a literal `script-shell` in the npm project's committed `.npmrc`. |
 | `node-version` | string | `22.18.0` | Node runtime for release tools; npm is pinned separately to 11.21.0; semver selectors must admit a supported stable runtime |
 | `retire-unpublished` | boolean | `false` | Explicit operator cancellation with reconcile-only enabled. Supports owned open, manually closed or merged intent, including failed npm attempts after the visibility window. See [operator retirement](#operator-retirement). |
 | `release-timezone` | string | `Europe/Vienna` | Calendar timezone for the single daily release |
@@ -207,6 +210,7 @@ The `resume_merged` job uses `GITHUB_TOKEN` to read the owned PR, create the rel
 | `prepare-script` | string | `(empty)` | Optional npm script after version stamping, before the build |
 | `build-script` | string | `build` | npm build script; empty skips the build |
 | `verify-script` | string | `release:check` | Required npm gate for release preparation |
+| `coverage-shards` | number | `0` | Optional [prepared-tree coverage](#prepared-tree-coverage) for npm projects. Use 1–128 shards per lane. |
 | `changelog-script` | string | `changelog:full` | pm-changelog generation npm script |
 | `changelog-check-script` | string | `changelog:check` | Single pm-changelog verification invocation. Preparation passes `--check-pending` to the selected hook. |
 | `notes-script` | string | `release:notes` | pm-changelog release notes npm script |
@@ -241,6 +245,71 @@ The `prepare-script` hook covers pm-todos' `release:update-version` and other pa
 Daily Release runs the validated check with `--check-pending` before capturing release notes. The ordinary `changelog:check` can still accept drift confined to pending notes during issue sync.
 
 GitHub documents that [`workflow_dispatch` creates a run even with `GITHUB_TOKEN`](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow), and the [dispatch endpoint requires Actions write](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event). Redispatch covers the separate request runner queue without duplicating the preparation steps or requiring paid orchestration. The caller already grants that permission. The restart job never writes a release branch or publishes.
+
+## Prepared-tree coverage
+
+Leave `coverage-shards` at zero for the existing gate and receipt digest.
+To split coverage, pin a release that includes this input and add two lines
+under the existing call job’s `with` block. Keep the single reusable job.
+
+```yml
+coverage-shards: 8
+verify-script: release:check:remaining
+```
+
+Define `release:check:remaining` to run every check except coverage. Keep the
+standalone `release:check` complete. Preparation runs the selected script once
+with npm and once with Bun before committing and packing. Leaving the full
+gate selected would run coverage twice.
+
+For a fresh main release, each lane collects indices zero through count minus
+one. Each report runs after both lanes finish. The commands for count eight
+are shown below. The package must provide both scripts and use a count that
+assigns tests to every index.
+
+```sh
+npm run coverage:collect -- npm "$RUNNER_TEMP/coverage-shards" 8 "$SHARD_INDEX"
+bun run coverage:collect bun "$RUNNER_TEMP/coverage-shards" 8 "$SHARD_INDEX"
+npm run coverage:report -- npm "$RUNNER_TEMP/coverage-shards" 8
+bun run coverage:report bun "$RUNNER_TEMP/coverage-shards" 8
+```
+
+The collector writes `<directory>/<lane>/<index>/raw/` and a sibling
+`receipt.json` only after successful full-depth tests. Include the Git tree
+as `tree`, `lane`, numeric `count` and `index`. Each report job verifies those
+fields before handing the reassembled directories to the package. Its
+`coverage:report` must check the file plan, runtime, absolute checkout root
+and raw inventory for every receipt, then enforce the full coverage gate.
+Pin an exact Node version so all jobs use the same runtime.
+
+Both matrices have only `contents: read`. Each job restores the same tagged
+bundle by preparation artifact ID. It verifies the commit, tree, run ID,
+base and recorded preparation attempt, then sets `origin/main` to that base
+locally. It installs with `npm ci`, restores the tracked merge-driver fence,
+and runs the configured build hook. It checks lifecycle evidence and tracked
+content before running the package script. The preparation run must identify
+the trusted `daily-release.yml` workflow. Its optional `release-coverage.yml`
+reference must resolve to the same SHA. Other pm-ops workflow references
+are refused.
+
+Coverage artifacts last one day and are scoped by run ID, preparation
+attempt, tree, lane and index. **Re-run failed jobs** can reuse a successful
+preparation, its successful shards, and any successful report jobs. A
+re-uploaded shard replaces the artifact for that same index. **Re-run all
+jobs** creates a fresh preparation and a separate set of shard artifacts.
+The request continues to verify the original bundle and tarball. A moved
+base or UTC heading rollover requires fresh preparation and both matrices.
+
+Reconciliation-only runs, retirement, no-release decisions and tag
+continuations skip both matrices. A missing shard or failed report blocks
+the request. Each coverage job has a 90-minute timeout in release runs.
+
+CI exercises both calls to `release-coverage.yml` on GitHub-hosted Ubuntu
+using a stamped fixture with two indices per lane and a three-minute timeout
+per job. The fixture runs on changes to the coverage handoff and on manual
+CI runs. Node and Bun setup live at job level so their post steps still work
+after the shell-only restore composite moves the tools out of the package
+checkout.
 
 ## Caller check
 

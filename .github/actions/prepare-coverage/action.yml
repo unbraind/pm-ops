@@ -1,0 +1,72 @@
+name: Prepare release coverage
+description: Restore and build the stamped Git bundle in an isolated coverage job.
+inputs:
+  project-dir:
+    description: Validated package directory
+    required: true
+  build-script:
+    description: Preparation build hook, empty to skip
+    required: true
+  commit:
+    description: Prepared commit
+    required: true
+  tree:
+    description: Prepared tree
+    required: true
+  prepare-attempt:
+    description: Run attempt recorded by the job that prepared the candidate
+    required: true
+  lifecycle:
+    description: Digest of the prepared npm lifecycle policy
+    required: true
+runs:
+  # The restore step moves this action directory. Keep nested actions at job level.
+  using: composite
+  steps:
+    - name: Restore prepared coverage tree
+      shell: bash
+      env:
+        PREPARE_ATTEMPT: ${{ inputs.prepare-attempt }}
+        VERIFIED_COMMIT: ${{ inputs.commit }}
+        VERIFIED_TREE: ${{ inputs.tree }}
+        PREPARED_NPM_LIFECYCLE_EVIDENCE: ${{ inputs.lifecycle }}
+        NPM_PROJECT_DIR: ${{ inputs.project-dir }}
+        BUILD_SCRIPT: ${{ inputs.build-script }}
+      run: |
+        set -euo pipefail
+        tools="$RUNNER_TEMP/pm-ops-release-tools"
+        mv .pm-ops-release-tools "$tools"
+        bundle="$RUNNER_TEMP/release-artifact/metadata.bundle"
+        git init -q
+        git bundle verify "$bundle"
+        git fetch --tags "$bundle" refs/heads/verified-release:refs/heads/verified-release
+        git checkout --detach refs/heads/verified-release
+        verify_tree() {
+          [[ "$(git rev-parse HEAD)" == "$VERIFIED_COMMIT" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$VERIFIED_TREE" ]]
+          git diff --exit-code HEAD -- .
+        }
+        verify_tree
+        jq -e '.baseSha == env.GITHUB_SHA and .runId == (env.GITHUB_RUN_ID | tonumber) and .runAttempt == (env.PREPARE_ATTEMPT | tonumber)' \
+          .github/pm-release-candidate.json >/dev/null
+        # Keep the base ref used by history checks fixed at the stamped trigger.
+        git update-ref refs/remotes/origin/main "$GITHUB_SHA"
+        project="$(realpath -e -- "$GITHUB_WORKSPACE/$NPM_PROJECT_DIR")"
+        [[ "$project" == "$GITHUB_WORKSPACE" || "$project" == "$GITHUB_WORKSPACE/"* ]]
+        [[ "$project" != *[$'\r\n:']* ]]
+        verify_lifecycle() {
+          local policy
+          policy="$(cd "$project" && node "$tools/dist/scripts/project-npm-lifecycle.js" --evidence)"
+          [[ "$policy" == "$PREPARED_NPM_LIFECYCLE_EVIDENCE" ]]
+        }
+        verify_lifecycle
+        (cd "$project" && npm ci)
+        if git ls-files --error-unmatch .gitattributes >/dev/null 2>&1; then
+          git restore --source=HEAD --worktree -- .gitattributes
+        fi
+        if [[ -n "$BUILD_SCRIPT" ]]; then
+          (cd "$project" && rm -rf -- dist && npm run "$BUILD_SCRIPT")
+        fi
+        verify_lifecycle
+        verify_tree
+        printf 'NPM_PROJECT_PATH=%s\n' "$project" >> "$GITHUB_ENV"

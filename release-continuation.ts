@@ -110,10 +110,10 @@ export function releaseDigest(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/** Select receipt-bound inputs while preserving receipts predating the optional npm shell. */
+/** Select receipt-bound inputs while preserving older receipts for defaulted optional inputs. */
 function releaseConfigEntries(inputs: Record<string, unknown>): [string, unknown][] {
   return Object.entries(inputs).filter(([key, value]) => key !== "reconcile-only" && key !== "retire-unpublished"
-    && !(key === "npm-script-shell" && value === ""));
+    && !(key === "coverage-shards" && value === 0) && !(key === "npm-script-shell" && value === ""));
 }
 
 /** Bind the caller configuration without depending on input key order. */

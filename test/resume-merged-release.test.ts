@@ -268,7 +268,7 @@ test("tag continuation grammar accepts the self-pilot", async () => {
 
 const reusableSource = readFileSync(new URL("../.github/workflows/daily-release.yml", import.meta.url), "utf8");
 const reusableInputs = (publicationYaml().parseDocument(reusableSource).toJS() as {
-  on: { workflow_call: { inputs: Record<string, { default: boolean | string }> } };
+  on: { workflow_call: { inputs: Record<string, { default: boolean | string | number }> } };
 }).on.workflow_call.inputs;
 const modeInputs = ["reconcile-only", "retire-unpublished"];
 const digestDefaults = Object.fromEntries(Object.entries(reusableInputs).map(([name, input]) => [name, input.default]));
@@ -291,7 +291,7 @@ const contextExpressions = {
 test("every reusable release input has an explicit tag-dispatch rule", () => {
   const literals = [
     "npm-project-dir", "node-version", "release-timezone", "rust", "rust-toolchain", "rust-nightly",
-    "prepare-script", "build-script", "verify-script", "changelog-script", "changelog-check-script",
+    "prepare-script", "build-script", "verify-script", "coverage-shards", "changelog-script", "changelog-check-script",
     "notes-script", "publish-script", "post-release-script", "audit-script", "release-files",
     "npm-publish", "npm-script-shell", "bun-verify", "bunx-script", "postgres", "alert-script", "version-policy",
   ];
@@ -408,7 +408,7 @@ test("a caller with a non-mapping with block is refused before tag creation", as
 for (const [name, input] of Object.entries(reusableInputs)) {
   if (name === "release-enabled" || modeInputs.includes(name)) continue;
   const expression = "${{ github.ref == 'refs/heads/main' }}";
-  const literalInput = name === "npm-script-shell" ? "/bin/bash" : input.default;
+  const literalInput = name === "npm-script-shell" ? "/bin/bash" : name === "coverage-shards" ? 8 : input.default;
 
   test(`tag dispatch digest policy requires a literal ${name}`, () => {
     const source = withCallerInput(callerSource, name, expression);

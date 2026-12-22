@@ -58,6 +58,11 @@ on:
         type: string
         required: false
         default: release:check
+      coverage-shards:
+        description: Coverage shards per npm and Bun lane (0 disables, 1 to 128 enables)
+        type: number
+        required: false
+        default: 0
       changelog-script:
         description: pm-changelog generation npm script
         type: string
@@ -433,6 +438,8 @@ jobs:
       ops_version: ${{ steps.ops_version.outputs.version }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       prepare_attempt: ${{ steps.preparation.outputs.attempt }}
+      indices: ${{ steps.coverage.outputs.indices }}
+      lifecycle: ${{ steps.changelog.outputs.npm_lifecycle_evidence }}
     steps:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -853,6 +860,19 @@ jobs:
           NPM_VERSION: ${{ steps.decide.outputs.npm_version }}
         shell: bash
         run: node "$CONTINUATION_SCRIPT" stamp
+      - name: Plan coverage shards
+        id: coverage
+        if: steps.decide.outputs.should_release == 'true' && inputs.coverage-shards != 0
+        env:
+          SHARD_COUNT: ${{ inputs.coverage-shards }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$IS_RUST" == true || ! "$SHARD_COUNT" =~ ^[1-9][0-9]{0,2}$ ]] || (( SHARD_COUNT > 128 )); then
+            echo "::error::coverage-shards requires an npm project and an integer from 1 to 128."
+            exit 1
+          fi
+          printf 'indices=%s\n' "$(jq -cn --argjson count "$SHARD_COUNT" '[range($count)]')" >> "$GITHUB_OUTPUT"
       - name: Run release checks
         if: steps.decide.outputs.should_release == 'true'
         working-directory: ${{ env.NPM_PROJECT_PATH }}
@@ -905,6 +925,7 @@ jobs:
         shell: bash
         env:
           BUN_VERIFY: ${{ inputs.npm-publish && inputs.bun-verify }}
+          COVERAGE_SHARDS: ${{ inputs.coverage-shards }}
         run: |
           set -euo pipefail
           # npm ci may refresh the local SDK merge-driver fence. It is not release metadata.
@@ -934,7 +955,9 @@ jobs:
           fi
           cd "$GITHUB_WORKSPACE"
           git branch verified-release HEAD
-          git bundle create "$handoff/metadata.bundle" verified-release
+          refs=(verified-release)
+          if [[ "${COVERAGE_SHARDS:-0}" != 0 ]]; then refs+=(--tags); fi
+          git bundle create "$handoff/metadata.bundle" "${refs[@]}"
           cp "$RUNNER_TEMP/RELEASE_NOTES.md" "$handoff/RELEASE_NOTES.md"
           printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           printf 'tree=%s\n' "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -971,8 +994,54 @@ jobs:
           retention-days: 90
         id: upload
     needs: reconcile
+  coverage_shard:
+    needs: prepare
+    if: >-
+      inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && !inputs.retire-unpublished &&
+      needs.prepare.outputs.should_release == 'true' && inputs.coverage-shards > 0
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-coverage.yml
+    with:
+      mode: collect
+      node-version: ${{ inputs.node-version }}
+      npm-script-shell: ${{ inputs.npm-script-shell }}
+      project-dir: ${{ inputs.npm-project-dir }}
+      build-script: ${{ inputs.build-script }}
+      artifact-id: ${{ needs.prepare.outputs.artifact_id }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      tree: ${{ needs.prepare.outputs.tree }}
+      prepare-attempt: ${{ needs.prepare.outputs.prepare_attempt }}
+      lifecycle: ${{ needs.prepare.outputs.lifecycle }}
+      shard-count: ${{ inputs.coverage-shards }}
+      indices: ${{ needs.prepare.outputs.indices }}
+  coverage_report:
+    needs: [prepare, coverage_shard]
+    if: >-
+      inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && !inputs.retire-unpublished &&
+      needs.prepare.outputs.should_release == 'true' && inputs.coverage-shards > 0
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-coverage.yml
+    with:
+      mode: report
+      node-version: ${{ inputs.node-version }}
+      npm-script-shell: ${{ inputs.npm-script-shell }}
+      project-dir: ${{ inputs.npm-project-dir }}
+      build-script: ${{ inputs.build-script }}
+      artifact-id: ${{ needs.prepare.outputs.artifact_id }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      tree: ${{ needs.prepare.outputs.tree }}
+      prepare-attempt: ${{ needs.prepare.outputs.prepare_attempt }}
+      lifecycle: ${{ needs.prepare.outputs.lifecycle }}
+      shard-count: ${{ inputs.coverage-shards }}
+      indices: '[0]'
   request:
-    if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.prepare.outputs.should_release == 'true'
+    needs: [prepare, coverage_shard, coverage_report]
+    if: >-
+      !cancelled() && inputs.release-enabled && github.ref == 'refs/heads/main' &&
+      needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.artifact_id != '' &&
+      (inputs.coverage-shards == 0 || (needs.coverage_shard.result == 'success' && needs.coverage_report.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -1036,7 +1105,8 @@ jobs:
       - name: Download verified release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: verified-daily-release-${{ needs.prepare.outputs.commit }}
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/release-artifact
       - name: Verify artifact handoff
         shell: bash
@@ -1426,7 +1496,6 @@ jobs:
           SUPERSEDED_PR_HEADS: ${{ needs.prepare.outputs.superseded_pr_heads }}
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: node "$CONTINUATION_SCRIPT" supersede
-    needs: prepare
   resume_refresh:
     needs: reconcile
     if: inputs.release-enabled && github.ref == 'refs/heads/main' && needs.reconcile.outputs.resume_refresh == 'true'

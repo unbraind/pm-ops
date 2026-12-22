@@ -885,9 +885,13 @@ const retirementSnapshotFile = "pm-ops-release-retirement.json";
 
 /** Bind a reusable run to tools, including local workflows whose reference GitHub omits. */
 function callerToolsCommit(run: Pick<ReleaseRunIdentity, "referenced_workflows">, repository: string, base: string, recorded?: string): string | undefined {
-  const refs = run.referenced_workflows?.filter(ref => ref.path.startsWith("unbraind/pm-ops/")) ?? [];
-  const sha = refs.length === 0 && repository === "unbraind/pm-ops" ? base
-    : refs.length === 1 && refs[0].path.startsWith("unbraind/pm-ops/.github/workflows/daily-release.yml@") ? refs[0].sha : "";
+  const prefix = "unbraind/pm-ops/";
+  const refs = run.referenced_workflows?.filter(ref => ref.path.startsWith(prefix)) ?? [];
+  const daily = refs.filter(ref => ref.path.startsWith(prefix + ".github/workflows/daily-release.yml@"));
+  const coverage = refs.filter(ref => ref.path.startsWith(prefix + ".github/workflows/release-coverage.yml@"));
+  if (daily.length > 1 || daily.length + coverage.length !== refs.length) return undefined;
+  const sha = refs.length === 0 && repository === "unbraind/pm-ops" ? base : daily[0]?.sha ?? "";
+  if (coverage.some(ref => ref.sha !== sha)) return undefined;
   return /^[a-f0-9]{40}$/.test(sha) && (recorded === undefined || sha === recorded) ? sha : undefined;
 }
 
