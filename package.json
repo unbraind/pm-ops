@@ -143,7 +143,7 @@
   "dependencies": {
     "@toon-format/toon": "^4.1.0",
     "semver": "7.8.6",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "yaml": "2.9.1"
   },
   "peerDependencies": {
@@ -168,7 +168,7 @@
     }
   },
   "devDependencies": {
-    "@babel/eslint-parser": "8.1.7",
+    "@babel/eslint-parser": "8.1.8",
     "@babel/plugin-syntax-typescript": "8.1.5",
     "@sigstore/protobuf-specs": "0.5.2",
     "@types/node": "26.6.12",
@@ -176,7 +176,7 @@
     "@unbrained/pm-cli": "2026.12.15",
     "c8": "12.0.0",
     "eslint": "10.17.0",
-    "jscpd": "5.4.3",
+    "jscpd": "5.4.4",
     "pm-changelog": "2026.12.18",
     "pm-github": "2026.12.18",
     "sigstore": "4.1.1"
