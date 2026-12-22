@@ -419,8 +419,9 @@ default (including root sources, `scripts/`, UI components, and tests, while
 skipping `.d.ts` / `.d.mts` / `.d.cts` ambient declarations), reports every
 clone pair with both file line ranges, and fails when the measured percentage
 is above the configured threshold. jscpd 5 scans TS, TSX, MTS, and
-CTS sources; the gate checks its source count with a one-token pass
-and refuses an incomplete scan. `globs` and `minTokens` can be overridden for direct analysis;
+CTS sources; the gate checks its source count with a zero-token counting pass
+that reports no clones on any jscpd 5.x, so its receipt stays bounded for any
+tree size, and refuses an incomplete scan. `globs` and `minTokens` can be overridden for direct analysis;
 the gate uses `minTokens: 50` when the field is omitted. Comma brace unions in
 a configured glob are expanded with a single linear pass and left-to-right
 order, and a glob whose brace expansion would produce more than 1024

@@ -1,4 +1,4 @@
-import { SyntaxKind } from "typescript/unstable/ast";
+import { SyntaxKind } from "typescript/ast";
 /**
  * Minimum number of meaningful words a docstring must contain after filler
  * removal. Below this the comment is too thin to document anything.
@@ -58,7 +58,7 @@ export interface Token {
     readonly text: string;
 }
 /**
- * Convert a token stream into a clean array of braces. Runs the unstable
+ * Convert a token stream into a clean array of braces. Runs the lexer
  * scanner with trivia skipped and applies the two corrections documented at the
  * top of this file: template-substitution `}` is rescanned into a template
  * continuation, and `/` is rescanned as a regex only in regex context. TSX

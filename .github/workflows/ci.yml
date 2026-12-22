@@ -250,6 +250,7 @@ jobs:
           Remove-Item Env:npm_execpath -ErrorAction SilentlyContinue
           node test/packed-consumer.acceptance.ts
           node test/duplication-packed.acceptance.ts
+          node test/docstrings-packed-typescript.acceptance.ts
 
       - name: Native Windows locked release runtime
         if: steps.changes.outputs.code == 'true'
