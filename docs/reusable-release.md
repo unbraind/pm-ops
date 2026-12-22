@@ -297,6 +297,12 @@ continuations skip both matrices. A missing shard or failed report blocks
 the request. Rerun **all jobs** for a fresh attempt. A moved base or UTC
 heading rollover restarts preparation and both matrices together.
 
+CI exercises both calls to `release-coverage.yml` on GitHub-hosted Ubuntu
+using a stamped fixture with two indices per lane. The fixture runs on changes
+to the coverage handoff and on manual CI runs. Node and Bun setup live at job
+level so their post steps still work after the shell-only restore composite
+moves the tools out of the package checkout.
+
 ## Caller check
 
 `npm run release-caller -- path/to/release.yml` fails on a copied implementation, additional jobs/steps, unsafe triggers, inherited secrets, missing least-privilege grants, a non-SHA reference, a zero placeholder SHA, a missing version comment, or a second pm-ops version input. The exported `pm-ops/release-caller` function is also available to package gates.

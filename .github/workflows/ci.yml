@@ -365,3 +365,117 @@ jobs:
         run: |
           npm run build
           node --test --test-concurrency=2 test/release-provenance.test.ts
+
+  coverage_fixture_prepare:
+    name: Prepare coverage fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      commit: ${{ steps.bundle.outputs.commit }}
+      tree: ${{ steps.bundle.outputs.tree }}
+      lifecycle: ${{ steps.bundle.outputs.lifecycle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect coverage handoff changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/coverage-changed-paths"
+            matched=false
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                .github/workflows/ci.yml|.github/workflows/daily-release.yml|.github/workflows/release-coverage.yml|.github/actions/prepare-coverage/*|test/fixtures/prepared-coverage/*|scripts/release-continuation.ts|dist/*) matched=true ;;
+              esac
+            done < "$RUNNER_TEMP/coverage-changed-paths"
+            if [[ "$matched" == false ]]; then exit 0; fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: steps.changes.outputs.run == 'true'
+        with:
+          node-version: '22.18.0'
+          package-manager-cache: false
+      - name: Stamp and bundle the coverage fixture
+        if: steps.changes.outputs.run == 'true'
+        id: bundle
+        shell: bash
+        env:
+          CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          RELEASE_BASE_SHA: ${{ github.sha }}
+          RELEASE_CONFIG: '{}'
+          NPM_VERSION: '2099.1.1'
+        run: |
+          set -euo pipefail
+          node scripts/release-continuation.ts stamp
+          fixture=test/fixtures/prepared-coverage
+          lifecycle="$(cd "$fixture" && node "$GITHUB_WORKSPACE/dist/scripts/project-npm-lifecycle.js" --evidence)"
+          (
+            cd "$fixture"
+            npm version "$NPM_VERSION" --no-git-tag-version --ignore-scripts
+            printf '# Fixture\n\n## %s\n' "$NPM_VERSION" > CHANGELOG.md
+          )
+          git add -- .github/pm-release-candidate.json "$fixture"
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Stamp coverage fixture"
+          git branch verified-release HEAD
+          handoff="$RUNNER_TEMP/release-artifact"
+          mkdir "$handoff"
+          git bundle create "$handoff/metadata.bundle" verified-release --tags
+          printf 'commit=%s\ntree=%s\nlifecycle=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$lifecycle" >> "$GITHUB_OUTPUT"
+      - name: Upload prepared coverage fixture
+        if: steps.changes.outputs.run == 'true'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: prepared-coverage-fixture-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-artifact/
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage_fixture_shard:
+    needs: coverage_fixture_prepare
+    if: needs.coverage_fixture_prepare.outputs.artifact_id != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-coverage.yml
+    with:
+      mode: collect
+      node-version: '22.18.0'
+      npm-script-shell: ''
+      project-dir: test/fixtures/prepared-coverage
+      build-script: build
+      artifact-id: ${{ needs.coverage_fixture_prepare.outputs.artifact_id }}
+      commit: ${{ needs.coverage_fixture_prepare.outputs.commit }}
+      tree: ${{ needs.coverage_fixture_prepare.outputs.tree }}
+      lifecycle: ${{ needs.coverage_fixture_prepare.outputs.lifecycle }}
+      shard-count: 2
+      indices: '[0,1]'
+
+  coverage_fixture_report:
+    needs: [coverage_fixture_prepare, coverage_fixture_shard]
+    if: needs.coverage_fixture_prepare.outputs.artifact_id != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-coverage.yml
+    with:
+      mode: report
+      node-version: '22.18.0'
+      npm-script-shell: ''
+      project-dir: test/fixtures/prepared-coverage
+      build-script: build
+      artifact-id: ${{ needs.coverage_fixture_prepare.outputs.artifact_id }}
+      commit: ${{ needs.coverage_fixture_prepare.outputs.commit }}
+      tree: ${{ needs.coverage_fixture_prepare.outputs.tree }}
+      lifecycle: ${{ needs.coverage_fixture_prepare.outputs.lifecycle }}
+      shard-count: 2
+      indices: '[0]'

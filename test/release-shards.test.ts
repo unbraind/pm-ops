@@ -13,18 +13,19 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 import { scratchRemovalOptions } from "./support/scratch.ts";
 
 type Step = { "working-directory"?: string; id?: string; name: string; uses?: string; run: string; with: Record<string, unknown>; env: Record<string, string>; if?: string };
-type Job = { steps: Step[]; if: string; needs: string | string[]; permissions: Record<string, string>;
+type Job = { uses?: string; with: Record<string, unknown>; steps: Step[]; if: string; needs: string | string[]; permissions: Record<string, string>;
   strategy: { matrix: Record<string, unknown> }; outputs?: Record<string, string>; env: Record<string, string> };
 const workflow = parse(readFileSync(".github/workflows/daily-release.yml", "utf8"));
 const { prepare, request, release, coverage_shard: shard, coverage_report: report, restart_prepare: restart } = workflow.jobs as Record<string, Job>;
+const coverageSource = readFileSync(".github/workflows/release-coverage.yml", "utf8");
+const coverage = parse(coverageSource).jobs.coverage as Job;
 const action = ".github/actions/prepare-coverage";
-const prefix = "coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.prepare.outputs.tree }}-${{ matrix.lane }}-";
+const prefix = "coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.tree }}-${{ matrix.lane }}-";
 
-/** Require an unconditional step in a job that already enforces admission. */
+/** Locate exactly one named step in the parsed workflow or composite. */
 function step(job: Pick<Job, "steps">, name: string): Step {
   const matches = job.steps.filter(entry => entry.name === name);
   assert.equal(matches.length, 1, name);
-  assert.equal(matches[0].if, undefined);
   return matches[0];
 }
 
@@ -32,6 +33,55 @@ function step(job: Pick<Job, "steps">, name: string): Step {
 function setup(): Pick<Job, "steps"> {
   return parse(readFileSync(action + "/action.yml", "utf8")).runs;
 }
+
+test("the moving coverage composite has no nested action post phase", () => {
+  const local = setup().steps;
+  const restore = step({ steps: local }, "Restore prepared coverage tree");
+  assert.ok(restore.run.includes('mv .pm-ops-release-tools "$tools"'));
+  assert.equal(local.at(-1), restore);
+  const localIndex = coverage.steps.indexOf(step(coverage, "Prepare coverage"));
+  for (const [name, pin] of [["Setup Node.js", "actions/setup-node"], ["Setup Bun", "oven-sh/setup-bun"]]) {
+    const runtime = step(coverage, name);
+    assert.ok(coverage.steps.indexOf(runtime) < localIndex);
+    assert.ok(runtime.uses?.startsWith(pin + "@"));
+    assert.equal(runtime.if, undefined);
+  }
+  for (const entry of local) assert.equal(entry.uses, undefined, "Moving the local action directory requires shell-only steps");
+});
+
+test("hosted CI and Daily Release use the same coverage workflow and entry points", () => {
+  const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  for (const [mode, production, fixture] of [
+    ["collect", shard, ci.jobs.coverage_fixture_shard],
+    ["report", report, ci.jobs.coverage_fixture_report],
+  ] as const) {
+    assert.equal(production.uses, "./.github/workflows/release-coverage.yml");
+    assert.equal(fixture.uses, production.uses);
+    assert.deepEqual(fixture.permissions, { contents: "read" });
+    assert.equal(production.with.mode, mode);
+    assert.equal(fixture.with.mode, mode);
+    assert.equal(fixture.with["shard-count"], 2);
+    assert.equal(fixture.with.indices, mode === "collect" ? "[0,1]" : "[0]");
+    for (const input of ["artifact-id", "commit", "tree", "lifecycle"]) {
+      assert.equal(fixture.with[input], String(production.with[input]).replace("needs.prepare.", "needs.coverage_fixture_prepare."));
+    }
+  }
+  const prepared = ci.jobs.coverage_fixture_prepare as Job;
+  assert.deepEqual(prepared.permissions, { contents: "read" });
+  const bundle = step(prepared, "Stamp and bundle the coverage fixture");
+  const upload = step(prepared, "Upload prepared coverage fixture");
+  assert.match(bundle.run, /node scripts\/release-continuation.ts stamp/);
+  assert.match(bundle.run, /git bundle create "\$handoff\/metadata.bundle" verified-release --tags/);
+  assert.equal(bundle.if, "steps.changes.outputs.run == 'true'");
+  assert.equal(upload.if, bundle.if);
+  assert.equal(upload.with.path, "${{ runner.temp }}/release-artifact/");
+  assert.deepEqual(prepared.outputs, {
+    artifact_id: "${{ steps.upload.outputs.artifact-id }}", commit: "${{ steps.bundle.outputs.commit }}",
+    tree: "${{ steps.bundle.outputs.tree }}", lifecycle: "${{ steps.bundle.outputs.lifecycle }}",
+  });
+  assert.equal(ci.jobs.coverage_fixture_shard.needs, "coverage_fixture_prepare");
+  assert.deepEqual(ci.jobs.coverage_fixture_report.needs, ["coverage_fixture_prepare", "coverage_fixture_shard"]);
+});
 
 test("cross-run release download requires the reconciliation run, token and artifact ID", () => {
   const download = step(release, "Download verified release");
@@ -74,31 +124,43 @@ test("coverage shards default off without changing old receipts and plan bounded
 test("only fresh main releases collect and join both lanes with read-only package jobs", () => {
   assert.equal(shard.needs, "prepare");
   assert.deepEqual(report.needs, ["prepare", "coverage_shard"]);
-  assert.deepEqual(shard.strategy.matrix, { lane: ["npm", "bun"], index: "${{ fromJSON(needs.prepare.outputs.indices) }}" });
-  assert.deepEqual(report.strategy.matrix, { lane: ["npm", "bun"] });
+  assert.deepEqual(coverage.strategy.matrix, { lane: ["npm", "bun"], index: "${{ fromJSON(inputs.indices) }}" });
+  assert.equal(shard.with.indices, "${{ needs.prepare.outputs.indices }}");
+  assert.equal(report.with.indices, "[0]");
   for (const job of [shard, report]) {
     assert.equal(job.if, "inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && !inputs.retire-unpublished && "
       + "needs.prepare.outputs.should_release == 'true' && inputs.coverage-shards > 0");
     assert.deepEqual(job.permissions, { contents: "read" });
     assert.equal(job.outputs, undefined);
-    assert.doesNotMatch(JSON.stringify([job, setup()]), /secrets\.|github\.token|id-token|continue-on-error|always\(\)|GH_TOKEN/);
-    const [tools, restore] = job.steps;
-    assert.match(tools.uses!, /^actions\/checkout@/);
-    assert.deepEqual(tools.with, { repository: "unbraind/pm-ops", ref: "${{ job.workflow_sha }}",
-      path: ".pm-ops-release-tools", "persist-credentials": false });
-    assert.equal(restore.uses, "./.pm-ops-release-tools/" + action);
-    assert.deepEqual(restore.with, {
-      "node-version": "${{ inputs.node-version }}", "project-dir": "${{ inputs.npm-project-dir }}", "build-script": "${{ inputs.build-script }}",
-      "artifact-id": "${{ needs.prepare.outputs.artifact_id }}", commit: "${{ needs.prepare.outputs.commit }}",
-      tree: "${{ needs.prepare.outputs.tree }}", lifecycle: "${{ needs.prepare.outputs.lifecycle }}",
-    });
-    assert.equal(job.env.npm_config_script_shell, "${{ inputs.npm-script-shell }}");
-    assert.equal(job.env.LANE, "${{ matrix.lane }}");
-    assert.equal(job.env.SHARD_COUNT, "${{ inputs.coverage-shards }}");
-    for (const entry of [...job.steps, ...setup().steps]) assert.equal(entry.if, undefined);
+    assert.equal(job.with["npm-script-shell"], "${{ inputs.npm-script-shell }}");
+    assert.equal(job.with["shard-count"], "${{ inputs.coverage-shards }}");
+    assert.equal(job.with["artifact-id"], "${{ needs.prepare.outputs.artifact_id }}");
+    assert.equal(job.with.commit, "${{ needs.prepare.outputs.commit }}");
+    assert.equal(job.with.tree, "${{ needs.prepare.outputs.tree }}");
+    assert.equal(job.with.lifecycle, "${{ needs.prepare.outputs.lifecycle }}");
+  }
+  assert.deepEqual(coverage.permissions, { contents: "read" });
+  assert.equal(coverage.outputs, undefined);
+  assert.doesNotMatch(JSON.stringify([shard, report, coverage, setup()]), /secrets\.|github\.token|id-token|continue-on-error|always\(\)|GH_TOKEN/);
+  const tools = step(coverage, "Checkout trusted coverage setup");
+  assert.match(tools.uses!, /^actions\/checkout@/);
+  assert.deepEqual(tools.with, { repository: "unbraind/pm-ops", ref: "${{ job.workflow_sha }}",
+    path: ".pm-ops-release-tools", "persist-credentials": false });
+  const restore = step(coverage, "Prepare coverage");
+  assert.equal(restore.uses, "./.pm-ops-release-tools/" + action);
+  assert.deepEqual(restore.with, {
+    "project-dir": "${{ inputs.project-dir }}", "build-script": "${{ inputs.build-script }}",
+    commit: "${{ inputs.commit }}", tree: "${{ inputs.tree }}", lifecycle: "${{ inputs.lifecycle }}",
+  });
+  assert.equal(coverage.env.npm_config_script_shell, "${{ inputs.npm-script-shell }}");
+  assert.equal(coverage.env.LANE, "${{ matrix.lane }}");
+  assert.equal(coverage.env.SHARD_COUNT, "${{ inputs.shard-count }}");
+  for (const entry of [...coverage.steps, ...setup().steps]) {
+    const condition = { "Upload coverage shard": "inputs.mode == 'collect'", "Download coverage shards": "inputs.mode == 'report'" };
+    assert.equal(entry.if, condition[entry.name as keyof typeof condition]);
   }
   assert.equal(prepare.outputs?.lifecycle, "${{ steps.changelog.outputs.npm_lifecycle_evidence }}");
-  assert.deepEqual(step(setup(), "Download prepared release").with, {
+  assert.deepEqual(step(coverage, "Download prepared release").with, {
     "artifact-ids": "${{ inputs.artifact-id }}", path: "${{ runner.temp }}/release-artifact", "merge-multiple": true,
   });
 });
@@ -114,7 +176,7 @@ test("request requires successful prepare and both matrices only on the current 
   assert.equal(checks.length, 1);
   assert.equal(checks[0].if, "steps.decide.outputs.should_release == 'true'");
   assert.ok(prepare.steps.indexOf(checks[0]) < prepare.steps.findIndex(entry => entry.id === "pack"));
-  assert.doesNotMatch(JSON.stringify([shard, report, setup()]), /VERIFY_SCRIPT|release:check/);
+  assert.doesNotMatch(JSON.stringify([shard, report, coverage, setup()]), /VERIFY_SCRIPT|release:check/);
   assert.deepEqual(request.steps.filter(s => s.uses?.includes("download-artifact")).map(s => s.with), [{
     "artifact-ids": "${{ needs.prepare.outputs.artifact_id }}", path: "${{ runner.temp }}/release-artifact", "merge-multiple": true,
   }]);
@@ -131,15 +193,15 @@ test("request requires successful prepare and both matrices only on the current 
 });
 
 test("shard artifact names isolate attempts, trees, lanes and indices before joining", () => {
-  const upload = step(shard, "Upload coverage shard");
+  const upload = step(coverage, "Upload coverage shard");
   assert.match(upload.uses!, /^actions\/upload-artifact@/);
-  assert.equal(upload.with.name, prefix + "${{ matrix.index }}");
+  assert.equal(upload.with.name, "${{ env.COVERAGE_PREFIX }}${{ matrix.index }}");
   assert.equal(upload.with.path, "${{ runner.temp }}/coverage-shards/${{ matrix.lane }}/${{ matrix.index }}");
   assert.equal(upload.with["if-no-files-found"], "error");
-  assert.equal(shard.env.SHARD_INDEX, "${{ matrix.index }}");
-  assert.equal(report.env.COVERAGE_PREFIX, prefix);
-  assert.equal(report.env.VERIFIED_TREE, "${{ needs.prepare.outputs.tree }}");
-  assert.deepEqual(step(report, "Download coverage shards").with, {
+  assert.equal(coverage.env.SHARD_INDEX, "${{ matrix.index }}");
+  assert.equal(coverage.env.COVERAGE_PREFIX, prefix);
+  assert.equal(coverage.env.VERIFIED_TREE, "${{ inputs.tree }}");
+  assert.deepEqual(step(coverage, "Download coverage shards").with, {
     pattern: "${{ env.COVERAGE_PREFIX }}*", path: "${{ runner.temp }}/coverage-downloads",
   });
 });
@@ -209,11 +271,10 @@ test("coverage checkout rejects a stale commit, tree, stamp, lifecycle or dirty 
 test("npm and Bun collect and report the full index set and refuse absent or foreign receipts", t => {
   const root = mkdtempSync(join(tmpdir(), "coverage-command-"));
   t.after(() => rmSync(root, scratchRemovalOptions));
-  const collect = step(shard, "Collect coverage"), joinStep = step(report, "Report coverage");
-  for (const [entry, mode] of [[collect, "collect"], [joinStep, "report"]] as const) {
-    assert.equal(entry["working-directory"], "${{ env.NPM_PROJECT_PATH }}");
-    assert.equal(entry.run, 'node "$RUNNER_TEMP/pm-ops-release-tools/' + action + '/coverage.ts" ' + mode);
-  }
+  const hook = step(coverage, "Run coverage hook");
+  assert.equal(hook["working-directory"], "${{ env.NPM_PROJECT_PATH }}");
+  assert.equal(hook.run, 'node "$RUNNER_TEMP/pm-ops-release-tools/' + action + '/coverage.ts" "$COVERAGE_MODE"');
+  assert.equal(coverage.env.COVERAGE_MODE, "${{ inputs.mode }}");
   cpSync(action, join(root, "pm-ops-release-tools", action), { recursive: true });
   assert.match(readFileSync(join(action, "coverage.ts"), "utf8"), /execFileSync\(LANE, /);
   const record = "node -e \"if (process.env.FAIL_GATE) process.exit(17); require('fs').writeFileSync('called', JSON.stringify(process.argv.slice(1)))\"";
@@ -223,15 +284,15 @@ test("npm and Bun collect and report the full index set and refuse absent or for
   const directory = join(root, "coverage-shards"), tree = "a".repeat(40);
   for (const lane of ["npm", "bun"]) {
     const env = { ...process.env, LANE: lane, SHARD_COUNT: "2", SHARD_INDEX: "0", RUNNER_TEMP: root, COVERAGE_PREFIX: lane + "-", VERIFIED_TREE: tree };
-    const run = (entry: Step) => runBashFixture(entry.run, { cwd: root, env, encoding: "utf8" });
-    const check = (entry: Step, ...args: string[]) => {
-      const result = run(entry);
+    const run = (mode: string, extra = {}) => runBashFixture(hook.run, { cwd: root, env: { ...env, COVERAGE_MODE: mode, ...extra }, encoding: "utf8" });
+    const check = (mode: string, ...args: string[]) => {
+      const result = run(mode);
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(JSON.parse(readFileSync(join(root, "called"), "utf8")), args);
       rmSync(join(root, "called"));
     };
-    check(collect, "collect", lane, directory, "2", "0");
-    assert.notEqual(runBashFixture(collect.run, { cwd: root, env: { ...env, FAIL_GATE: "yes" }, encoding: "utf8" }).status, 0);
+    check("collect", "collect", lane, directory, "2", "0");
+    assert.notEqual(run("collect", { FAIL_GATE: "yes" }).status, 0);
     for (const defect of ["missing", "empty", "tree", "lane", "index", "count", "failed gate", "valid"]) {
       rmSync(directory, scratchRemovalOptions);
       rmSync(join(root, "coverage-downloads"), scratchRemovalOptions);
@@ -244,11 +305,11 @@ test("npm and Bun collect and report the full index set and refuse absent or for
         writeFileSync(join(path, "receipt.json"), JSON.stringify(receipt));
       }
       if (defect === "valid") {
-        check(joinStep, "report", lane, directory, "2");
+        check("report", "report", lane, directory, "2");
         for (const index of [0, 1]) assert.equal(readFileSync(join(directory, lane, String(index), "raw/coverage-1-2-3.json"), "utf8"), "{}");
       } else if (defect === "failed gate") {
-        assert.notEqual(runBashFixture(joinStep.run, { cwd: root, env: { ...env, FAIL_GATE: "yes" }, encoding: "utf8" }).status, 0);
-      } else assert.notEqual(run(joinStep).status, 0, defect);
+        assert.notEqual(run("report", { FAIL_GATE: "yes" }).status, 0);
+      } else assert.notEqual(run("report").status, 0, defect);
     }
   }
 });

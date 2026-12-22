@@ -1,0 +1,10 @@
+{
+  "name": "prepared-coverage-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node coverage.mjs build",
+    "coverage:collect": "node coverage.mjs collect",
+    "coverage:report": "node coverage.mjs report"
+  }
+}

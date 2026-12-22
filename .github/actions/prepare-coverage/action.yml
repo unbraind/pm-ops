@@ -1,17 +1,11 @@
 name: Prepare release coverage
 description: Restore and build the stamped Git bundle in an isolated coverage job.
 inputs:
-  node-version:
-    description: Same Node selection as preparation
-    required: true
   project-dir:
     description: Validated package directory
     required: true
   build-script:
     description: Preparation build hook, empty to skip
-    required: true
-  artifact-id:
-    description: Immutable artifact uploaded by prepare
     required: true
   commit:
     description: Prepared commit
@@ -23,33 +17,9 @@ inputs:
     description: Digest of the prepared npm lifecycle policy
     required: true
 runs:
+  # The restore step moves this action directory. Keep nested actions at job level.
   using: composite
   steps:
-    - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-      with:
-        node-version: ${{ inputs.node-version }}
-        package-manager-cache: false
-    - name: Use an npm that supports trusted publishing
-      shell: bash
-      run: |
-        set -euo pipefail
-        npm install --prefix "$RUNNER_TEMP/npm-11.21.0" npm@11.21.0 --ignore-scripts --no-audit --no-fund
-        echo "$RUNNER_TEMP/npm-11.21.0/node_modules/.bin" >> "$GITHUB_PATH"
-        export PATH="$RUNNER_TEMP/npm-11.21.0/node_modules/.bin:$PATH"
-        active="$(npm --version)"
-        [[ "$active" == "11.21.0" ]]
-    - name: Verify job-local npm version
-      shell: bash
-      run: test "$(npm --version)" = "11.21.0"
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-    - name: Download prepared release
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        artifact-ids: ${{ inputs.artifact-id }}
-        merge-multiple: true
-        path: ${{ runner.temp }}/release-artifact
     - name: Restore prepared coverage tree
       shell: bash
       env:

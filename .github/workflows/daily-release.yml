@@ -999,82 +999,41 @@ jobs:
     if: >-
       inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && !inputs.retire-unpublished &&
       needs.prepare.outputs.should_release == 'true' && inputs.coverage-shards > 0
-    runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [npm, bun]
-        index: ${{ fromJSON(needs.prepare.outputs.indices) }}
-    env:
-      npm_config_script_shell: ${{ inputs.npm-script-shell }}
-      LANE: ${{ matrix.lane }}
-      SHARD_COUNT: ${{ inputs.coverage-shards }}
-      SHARD_INDEX: ${{ matrix.index }}
-    steps:
-      - name: Checkout trusted coverage setup
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: &coverage_tools
-          repository: unbraind/pm-ops
-          ref: ${{ job.workflow_sha }}
-          path: .pm-ops-release-tools
-          persist-credentials: false
-      - name: Prepare coverage
-        uses: ./.pm-ops-release-tools/.github/actions/prepare-coverage
-        with: &coverage_setup
-          node-version: ${{ inputs.node-version }}
-          project-dir: ${{ inputs.npm-project-dir }}
-          build-script: ${{ inputs.build-script }}
-          artifact-id: ${{ needs.prepare.outputs.artifact_id }}
-          commit: ${{ needs.prepare.outputs.commit }}
-          tree: ${{ needs.prepare.outputs.tree }}
-          lifecycle: ${{ needs.prepare.outputs.lifecycle }}
-      - name: Collect coverage
-        working-directory: ${{ env.NPM_PROJECT_PATH }}
-        shell: bash
-        run: node "$RUNNER_TEMP/pm-ops-release-tools/.github/actions/prepare-coverage/coverage.ts" collect
-      - name: Upload coverage shard
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.prepare.outputs.tree }}-${{ matrix.lane }}-${{ matrix.index }}
-          path: ${{ runner.temp }}/coverage-shards/${{ matrix.lane }}/${{ matrix.index }}
-          if-no-files-found: error
-          retention-days: 1
+    uses: ./.github/workflows/release-coverage.yml
+    with:
+      mode: collect
+      node-version: ${{ inputs.node-version }}
+      npm-script-shell: ${{ inputs.npm-script-shell }}
+      project-dir: ${{ inputs.npm-project-dir }}
+      build-script: ${{ inputs.build-script }}
+      artifact-id: ${{ needs.prepare.outputs.artifact_id }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      tree: ${{ needs.prepare.outputs.tree }}
+      lifecycle: ${{ needs.prepare.outputs.lifecycle }}
+      shard-count: ${{ inputs.coverage-shards }}
+      indices: ${{ needs.prepare.outputs.indices }}
   coverage_report:
     needs: [prepare, coverage_shard]
     if: >-
       inputs.release-enabled && github.ref == 'refs/heads/main' && !inputs.reconcile-only && !inputs.retire-unpublished &&
       needs.prepare.outputs.should_release == 'true' && inputs.coverage-shards > 0
-    runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [npm, bun]
-    env:
-      npm_config_script_shell: ${{ inputs.npm-script-shell }}
-      LANE: ${{ matrix.lane }}
-      SHARD_COUNT: ${{ inputs.coverage-shards }}
-      VERIFIED_TREE: ${{ needs.prepare.outputs.tree }}
-      COVERAGE_PREFIX: coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.prepare.outputs.tree }}-${{ matrix.lane }}-
-    steps:
-      - name: Checkout trusted coverage setup
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: *coverage_tools
-      - name: Prepare coverage
-        uses: ./.pm-ops-release-tools/.github/actions/prepare-coverage
-        with: *coverage_setup
-      - name: Download coverage shards
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: ${{ env.COVERAGE_PREFIX }}*
-          path: ${{ runner.temp }}/coverage-downloads
-      - name: Report coverage
-        working-directory: ${{ env.NPM_PROJECT_PATH }}
-        shell: bash
-        run: node "$RUNNER_TEMP/pm-ops-release-tools/.github/actions/prepare-coverage/coverage.ts" report
+    uses: ./.github/workflows/release-coverage.yml
+    with:
+      mode: report
+      node-version: ${{ inputs.node-version }}
+      npm-script-shell: ${{ inputs.npm-script-shell }}
+      project-dir: ${{ inputs.npm-project-dir }}
+      build-script: ${{ inputs.build-script }}
+      artifact-id: ${{ needs.prepare.outputs.artifact_id }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      tree: ${{ needs.prepare.outputs.tree }}
+      lifecycle: ${{ needs.prepare.outputs.lifecycle }}
+      shard-count: ${{ inputs.coverage-shards }}
+      indices: '[0]'
   request:
     needs: [prepare, coverage_shard, coverage_report]
     if: >-

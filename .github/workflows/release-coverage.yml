@@ -1,0 +1,115 @@
+name: Prepared release coverage
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      node-version:
+        type: string
+        required: true
+      project-dir:
+        type: string
+        required: true
+      build-script:
+        type: string
+        required: true
+      npm-script-shell:
+        type: string
+        required: true
+      artifact-id:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      tree:
+        type: string
+        required: true
+      lifecycle:
+        type: string
+        required: true
+      shard-count:
+        type: number
+        required: true
+      indices:
+        type: string
+        required: true
+permissions: {}
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [npm, bun]
+        index: ${{ fromJSON(inputs.indices) }}
+    env:
+      npm_config_script_shell: ${{ inputs.npm-script-shell }}
+      COVERAGE_MODE: ${{ inputs.mode }}
+      LANE: ${{ matrix.lane }}
+      SHARD_COUNT: ${{ inputs.shard-count }}
+      VERIFIED_TREE: ${{ inputs.tree }}
+      COVERAGE_PREFIX: coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.tree }}-${{ matrix.lane }}-
+      SHARD_INDEX: ${{ matrix.index }}
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Use an npm that supports trusted publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/npm-11.21.0" npm@11.21.0 --ignore-scripts --no-audit --no-fund
+          echo "$RUNNER_TEMP/npm-11.21.0/node_modules/.bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/npm-11.21.0/node_modules/.bin:$PATH"
+          active="$(npm --version)"
+          [[ "$active" == "11.21.0" ]]
+      - name: Verify job-local npm version
+        shell: bash
+        run: test "$(npm --version)" = "11.21.0"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - name: Checkout trusted coverage setup
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: unbraind/pm-ops
+          ref: ${{ job.workflow_sha }}
+          path: .pm-ops-release-tools
+          persist-credentials: false
+      - name: Download prepared release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-artifact
+      - name: Prepare coverage
+        uses: ./.pm-ops-release-tools/.github/actions/prepare-coverage
+        with:
+          project-dir: ${{ inputs.project-dir }}
+          build-script: ${{ inputs.build-script }}
+          commit: ${{ inputs.commit }}
+          tree: ${{ inputs.tree }}
+          lifecycle: ${{ inputs.lifecycle }}
+      - name: Download coverage shards
+        if: inputs.mode == 'report'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: ${{ env.COVERAGE_PREFIX }}*
+          path: ${{ runner.temp }}/coverage-downloads
+      - name: Run coverage hook
+        working-directory: ${{ env.NPM_PROJECT_PATH }}
+        shell: bash
+        run: node "$RUNNER_TEMP/pm-ops-release-tools/.github/actions/prepare-coverage/coverage.ts" "$COVERAGE_MODE"
+      - name: Upload coverage shard
+        if: inputs.mode == 'collect'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ env.COVERAGE_PREFIX }}${{ matrix.index }}
+          path: ${{ runner.temp }}/coverage-shards/${{ matrix.lane }}/${{ matrix.index }}
+          if-no-files-found: error
+          retention-days: 1

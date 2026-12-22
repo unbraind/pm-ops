@@ -45,16 +45,12 @@ const workflow = parse(source) as {
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
 const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_refresh", "resume_merged"];
-// Apply the same action-pin, shell and npm bootstrap checks inside the trusted composite.
-for (const job of Object.values(workflow.jobs)) {
-  job.steps = job.steps.flatMap(entry => {
-    if (entry.uses !== "./.pm-ops-release-tools/.github/actions/prepare-coverage") return [entry];
-    const action = parse(readFileSync(new URL("../.github/actions/prepare-coverage/action.yml", import.meta.url), "utf8"));
-    assert.equal(action.runs.using, "composite");
-    return action.runs.steps as Step[];
-  });
-}
-const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
+const coverage = parse(readFileSync(new URL("../.github/workflows/release-coverage.yml", import.meta.url), "utf8")) as Pick<typeof workflow, "jobs">;
+const coverageSetup = parse(readFileSync(new URL("../.github/actions/prepare-coverage/action.yml", import.meta.url), "utf8")) as {
+  runs: { steps: Step[] };
+};
+const executableJobs = { ...workflow.jobs, ...coverage.jobs };
+const steps = [...Object.values(executableJobs).flatMap(job => job.steps ?? []), ...coverageSetup.runs.steps];
 
 /** Read a required executable step, failing if it was removed or renamed. */
 function step(name: string): Step & { run: string } {
@@ -79,8 +75,8 @@ test("shared workflow grants permissions per job, pins actions, and gates every 
   assert.equal(workflow.concurrency.group, "daily-release");
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
   assert.equal(workflow.concurrency.queue, "max");
-  for (const job of Object.values(workflow.jobs)) for (const current of job.steps) {
-    if (current.uses) assert.match(current.uses, /@[a-f0-9]{40}$/);
+  for (const current of steps) {
+    if (current.uses && current.uses !== "./.pm-ops-release-tools/.github/actions/prepare-coverage") assert.match(current.uses, /@[a-f0-9]{40}$/);
     if (current.run) {
       assert.doesNotMatch(current.run, /\$\{\{/);
       const syntax = spawnSync("bash", ["-n"], { input: current.run, encoding: "utf8" });
@@ -670,7 +666,7 @@ test("release guides describe the executable caller refs and scoped credential",
   assert.equal(workflow.on.workflow_call.secrets, undefined);
   assert.doesNotMatch(source, /secrets\.|pm-ops-publication-policy/);
   const verificationJobs = Object.entries(workflow.jobs).filter(([, job]) =>
-    job.steps.some(step => step.run?.includes("verifyReleaseScripts(process.argv[2])")));
+    job.steps?.some(step => step.run?.includes("verifyReleaseScripts(process.argv[2])")));
   assert.deepEqual(verificationJobs.map(([id]) => id), ["prepare"]);
   assert.doesNotMatch(source, /npm run "\$VERIFY_SCRIPT"/);
   assert.match(guide, /`verify-script`[^\n]*Required npm gate for release preparation/);
@@ -713,7 +709,7 @@ test("continuation workflow gates use explicit action allowlists", () => {
   ]);
   const observed = new Map<string, string>();
   for (const [id, job] of Object.entries(workflow.jobs)) {
-    for (const [name, condition] of [[id, job.if] as const, ...job.steps.map(s => [`${id} / ${s.name ?? s.id}`, s.if] as const)]) {
+    for (const [name, condition] of [[id, job.if] as const, ...(job.steps ?? []).map(s => [`${id} / ${s.name ?? s.id}`, s.if] as const)]) {
       if (!condition?.includes(verified) && !condition?.includes(probed)) continue;
       assert.ok(!observed.has(name), `duplicate continuation gate: ${name}`);
       observed.set(name, condition.trim().replace(/\s+/g, " "));
@@ -1444,7 +1440,7 @@ test("all tool bootstraps use trusted source, and publication replays the record
 
 test("every continuation job enforces its runtime floor before executing TypeScript", () => {
   for (const job of Object.values(workflow.jobs)) {
-    const locate = job.steps.findIndex(s => s.name === "Locate trusted continuation tools");
+    const locate = job.steps?.findIndex(s => s.name === "Locate trusted continuation tools") ?? -1;
     if (locate < 0) continue;
     const guard = job.steps.findIndex(s => s.name === "Enforce continuation runtime floor");
     const first = job.steps.findIndex(s => s.run?.includes('node "$CONTINUATION_SCRIPT"'));
@@ -1472,7 +1468,8 @@ test("every installing reusable job pins npm while reconciliation stays installa
   const runtime = JSON.parse(readFileSync(new URL("../.github/release-runtime/package.json", import.meta.url), "utf8")) as { packageManager: string };
   assert.equal(pkg.packageManager, "npm@11.21.0");
   assert.equal(runtime.packageManager, pkg.packageManager);
-  for (const [name, job] of Object.entries(workflow.jobs)) {
+  for (const [name, job] of Object.entries(executableJobs)) {
+    if (!job.steps) continue;
     const node = job.steps.findIndex(s => s.uses?.startsWith("actions/setup-node@"));
     const setup = job.steps.findIndex(s => s.name === "Use an npm that supports trusted publishing");
     const selected = job.steps[node] as Step & { with: Record<string, unknown> };
@@ -1511,7 +1508,8 @@ test("every reusable and CI npm setup refuses failed installs and wrong active v
       assert.throws(() => assertNoNpmInstalls((current.run ?? "") + "\n" + install), /must not install/);
     }
     writeFileSync(join(root, "npm"), '#!/bin/sh\ncase "$1" in\ninstall) exit "$INSTALL_STATUS" ;;\n--version) echo "$ACTIVE_NPM" ;;\nesac\n', { mode: 0o755 });
-    for (const [file, jobs] of [["reusable", workflow.jobs], ["CI", ci.jobs]] as const) for (const [name, job] of Object.entries(jobs)) {
+    for (const [file, jobs] of [["reusable", executableJobs], ["CI", ci.jobs]] as const) for (const [name, job] of Object.entries(jobs)) {
+      if (!job.steps || name === "coverage_fixture_prepare") continue;
       const setupName = file === "reusable" ? "Use an npm that supports trusted publishing" : "Install npm 11.21.0";
       const setups = job.steps.filter((s: Step) => s.name === setupName);
       assert.equal(setups.length, file === "reusable" && installFreeJobs.includes(name) ? 0 : 1, `${file}/${name}`);
@@ -1761,7 +1759,8 @@ test("PR lock gate uses both committed locks and the exact script-disabled relea
   ].join("\n"));
   const helper = readFileSync(new URL("../scripts/release-runtime.ts", import.meta.url), "utf8");
   assert.equal(helper.split(JSON.stringify(command.split(" ").slice(1)).replaceAll(",", ", ")).length - 1, 2);
-  for (const entry of Object.values(ci.jobs)) {
+  for (const name of ["test", "windows-consumers", "release-lock"]) {
+    const entry = ci.jobs[name];
     const setup = entry.steps.findIndex(s => s.name === "Install npm 11.21.0");
     assert.ok(setup >= 0);
     assert.match(entry.steps[setup].run!, /npm --version/);

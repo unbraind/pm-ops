@@ -78,7 +78,10 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
   assert.equal(ci.on.push, undefined);
   assert.deepEqual(ci.jobs.test.strategy.matrix["node-version"], [22, 26]);
   assert.equal(ci.jobs.test["runs-on"], "ubuntu-latest");
-  for (const job of Object.values(ci.jobs) as Record<string, unknown>[]) assert.ok(Number(job["timeout-minutes"]) <= 30);
+  for (const job of Object.values(ci.jobs) as Record<string, unknown>[]) {
+    if (job.uses === "./.github/workflows/release-coverage.yml") continue;
+    assert.ok(Number(job["timeout-minutes"]) <= 30);
+  }
   assert.equal(ci.jobs["windows-consumers"]["runs-on"], "windows-2025");
   assert.equal(ci.jobs["release-lock"]["runs-on"], "ubuntu-latest");
   assert.match(deep.jobs.deep["runs-on"], /PM_LOCAL_DEEP.*self-hosted.*pm-local.*ubuntu-latest/);
