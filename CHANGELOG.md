@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Run opt-in npm and Bun coverage shards on the prepared daily release ([ops-release-check-shards](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/features/ops-release-check-shards.toon))
+
 ### Fixed
 
 - Support TypeScript 7.1 and jscpd 5.4.4 in the docstring and duplication gates ([ops-l0tw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-l0tw.toon))

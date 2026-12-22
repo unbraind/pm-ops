@@ -84,13 +84,16 @@ test("hosted CI and Daily Release use the same coverage workflow and entry point
   assert.deepEqual(ci.jobs.coverage_fixture_report.needs, ["coverage_fixture_prepare", "coverage_fixture_shard"]);
 });
 
-test("cross-run release download requires the reconciliation run, token and artifact ID", () => {
-  const download = step(release, "Download verified release");
-  assert.match(download.uses!, /^actions\/download-artifact@/);
-  assert.deepEqual(download.with, {
+test("every cross-run release download requires the reconciliation run, token and artifact ID", () => {
+  // Selected by the artifact ID alone, so a step that loses its run or token is still checked.
+  const downloads = Object.entries(workflow.jobs as Record<string, Partial<Job>>).flatMap(([job, { steps }]) => (steps ?? [])
+    .filter(({ uses, with: inputs }) => uses?.startsWith("actions/download-artifact@") && String(inputs["artifact-ids"]).includes("needs.reconcile."))
+    .map(entry => ({ job, with: entry.with })));
+  const inputs = {
     "artifact-ids": "${{ needs.reconcile.outputs.artifact_id }}", "run-id": "${{ needs.reconcile.outputs.runId }}",
     "github-token": "${{ github.token }}", path: "${{ runner.temp }}/release-artifact", "merge-multiple": true,
-  });
+  };
+  assert.deepEqual(downloads, [{ job: "resume_refresh", with: inputs }, { job: "release", with: inputs }]);
 });
 
 test("coverage shards default off without changing old receipts and plan bounded zero-based indices", t => {
