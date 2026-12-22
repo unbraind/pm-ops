@@ -1,0 +1,35 @@
+id: ops-release-check-shards
+title: Run opt-in npm and Bun coverage shards on the prepared daily release
+description: "Extend ops-reusable-daily-release for pm-memory-release-shards-pm-ops and pm-memory-z472. Preserve verified publication bytes, require complete coverage and remaining gates, and protect the cross-run download for pm-cli-website-4i5o."
+type: Feature
+status: in_progress
+priority: 1
+tags[1]: "area:release"
+created_at: "2026-12-22T17:16:12.699Z"
+updated_at: "2026-12-22T17:42:05.591Z"
+author: codex-release-shards
+comments[6]{created_at,author,text}:
+  "2026-12-22T17:16:19.270Z",codex-release-shards,"Use one numeric coverage-shards input, zero by default. Fixed coverage:collect and coverage:report conventions match both lanes. The existing verify-script selects all remaining checks once per manager in prepare. No new caller jobs or command strings. Start with failing parsed workflow and shell tests, then exercise mutations and restore."
+  "2026-12-22T17:20:20.290Z",codex-release-shards,"Initial red run found four missing workflow contracts (input, admission, request and transfers). Existing caller and cross-run download were green. Preserve the digest of pre-option receipts when the count is zero. Use a composite from the exact executing workflow revision because executable YAML aliases are forbidden by the npm guard. Keep the existing stamped artifact and bind coverage to its ID, tree, run and attempt."
+  "2026-12-22T17:30:51.118Z",codex-release-shards,"The first wider run passed 556 of 559 tests. The attestation scanner treated a literal lane argument as a command, the exact dispatch inventory needed the new input, and a Bun scratch tracker inherited an ignored directory. Quoted matrix arguments, explicit literal inventory and isolated scratch fixed all three. The targeted rerun passed 5 of 5 including the new missing artifact ID and empty coverage guards. Build and test typecheck passed. No change to caller policy or attestation rules."
+  "2026-12-22T17:36:17.908Z",codex-release-shards,"The remaining gates stay in prepare. The composite restores the tagged bundle by artifact ID, checks the commit, tree, stamped trigger and attempt, restores origin/main locally, and checks lifecycle and build cleanliness. The identity fixture failed before restoring that base ref. The direct shell form tripped the nested-directory changelog audit, and a Bash launcher tripped the evaluator audit. A fixed Node argv launcher now runs the same package commands. Both repository verifiers pass without exclusions."
+  "2026-12-22T17:38:55.952Z",codex-release-shards,"Mutation evidence on the final files. All 50 one-at-a-time edits failed the intended test and were restored byte-for-byte. The edits covered the disabled default and receipt digest, index plan, prepare and remaining checks, skipped or failed matrices, cancellation, stale attempt, request artifact ID, tree and bytes, contents write, OIDC, token, continue-on-error, reconciliation, retirement, tags, no release, missing Bun join, missing dependency, lane and attempt naming, extra caller job, input rejection, commit and tree verification, stamp, lifecycle, build drift, tags and base ref, moved main and UTC rollover, receipt tree, lane, count and index, missing index, empty raw data, wrong arguments or manager and ignored script failure. Removing github-token and run-id independently from the cross-run release download each failed the dedicated test. Restored linked pm test passed 1/1 commands and 7/7 cases."
+  "2026-12-22T17:42:04.751Z",codex-release-shards,"Final npm 11.21.0 local evidence. node --test --test-concurrency=1 test/daily-release-workflow.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts test/release-permissions-docs.test.ts test/release-prepare-restart.test.ts test/release-workflow.test.ts passed 559/559. node --test --test-concurrency=1 test/release-caller.test.ts test/release-continuation.test.ts test/release-verification.test.ts passed 84/84. node --test --test-name-pattern='no workflow replaces' test/job-local-npm.test.ts passed 1/1. With the linked shard suite, 651/651 passed with no skips. npm run build, npm run build:test, npm run lint, npm run duplication (zero clone pairs), npm run docstring, npm run verify:release-publish-attestation and npm run verify:release-changelog-date passed. node_modules/.bin/tsc --ignoreConfig --noEmit --target es2022 --module nodenext --types node --skipLibCheck --strict .github/actions/prepare-coverage/coverage.ts passed. Estimated full-depth gate exceeds the shared-host 30-minute allowance based on suite size and focused timings, so npm run release:check remains for CI. No hosted execution, dispatch, consumer edits or publication. Consumer adoption requires a released pin and the remaining-checks script."
+files[11]{path,scope}:
+  .github/actions/prepare-coverage/action.yml,project
+  .github/actions/prepare-coverage/coverage.ts,project
+  .github/workflows/daily-release.yml,project
+  dist/release-continuation.js,project
+  dist/release-continuation.js.map,project
+  release-continuation.ts,project
+  templates/release-caller.yml,project
+  test/daily-release-workflow.test.ts,project
+  test/release-caller-attestation.test.ts,project
+  test/release-shards.test.ts,project
+  test/resume-merged-release.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/release-shards.test.ts,project,codex-release-shards,"2026-12-22T17:24:08.520Z",local_mutation,feat/release-check-shards
+docs[2]{path,scope}:
+  docs/release-migration.md,project
+  docs/reusable-release.md,project
+body: ""

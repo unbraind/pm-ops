@@ -85,6 +85,8 @@ jobs:
       retire-unpublished: ${{ github.event_name == 'workflow_dispatch' && inputs.retire-unpublished == true }}
 ```
 
+Keep `coverage-shards: 0` unless adopting [prepared-tree coverage](reusable-release.md#prepared-tree-coverage) with a `verify-script` that retains all remaining checks.
+
 Keep defaults npm-project-dir: '.', node-version: 22.18.0, release-timezone: Europe/Vienna, build-script: build, verify-script: release:check, changelog-script: changelog:full, changelog-check-script: changelog:check, notes-script: release:notes, npm-publish: true and bun-verify: true unless the inventory below names an exception. Existing scripts retain pm-changelog as the generator; no shared changelog implementation replaces them. Add missing named hooks inside each future package migration, then replace its local workflow-shape tests with caller/input assertions while retaining its gate names. Upgrade its pm-ops dependency through Dependabot before using the new caller checker. Checks-read is the additional permission needed to inspect protected-check evidence; the reusable jobs reduce the caller ceiling individually.
 
 ## Read-only copy inventory

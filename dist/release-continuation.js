@@ -29,10 +29,10 @@ export function sameReleaseTagCoordinate(coordinate, observed) {
 export function releaseDigest(value) {
     return createHash("sha256").update(value).digest("hex");
 }
-/** Select receipt-bound inputs while preserving receipts predating the optional npm shell. */
+/** Select receipt-bound inputs while preserving older receipts for defaulted optional inputs. */
 function releaseConfigEntries(inputs) {
     return Object.entries(inputs).filter(([key, value]) => key !== "reconcile-only" && key !== "retire-unpublished"
-        && !(key === "npm-script-shell" && value === ""));
+        && !(key === "coverage-shards" && value === 0) && !(key === "npm-script-shell" && value === ""));
 }
 /** Bind the caller configuration without depending on input key order. */
 export function releaseConfigDigest(inputs) {

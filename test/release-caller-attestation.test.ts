@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { auditPublishAttestation, verify, report } from "../attestation.ts";
 
+import { inspectReleaseCaller } from "../release-caller.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import { replaceFixtureOnce, withCallerInput } from "./fixture-contracts.ts";
 
@@ -132,4 +133,15 @@ test("a bare main-only legacy caller is recognized as the canonical publish dele
   assert.deepEqual(result.failures, []);
   assert.match(result.notes[0], /canonical release delegation/);
   assert.match(result.notes[0], /tag continuation is disabled for this caller/);
+});
+
+test("coverage shards keep one exact caller and one attested delegation", () => {
+  const sharded = withCallerInput(withCallerInput(caller, "coverage-shards", 8), "verify-script", "release:check:remaining");
+  assert.equal(inspectReleaseCaller(sharded, () => canonical).status, "verified");
+  const result = auditPublishAttestation([{ file, text: sharded }]);
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.recognition, { kind: "recognized", count: 1 });
+  const extra = sharded + "  coverage: { runs-on: ubuntu-latest, steps: [{ run: echo extra }] }\n";
+  assert.match(inspectReleaseCaller(extra, () => canonical).errors.join(), /exactly one reusable/);
+  assert.deepEqual(auditPublishAttestation([{ file, text: extra }]).recognition, { kind: "none" });
 });

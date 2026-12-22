@@ -45,6 +45,15 @@ const workflow = parse(source) as {
 };
 const ci = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as { jobs: Record<string, { strategy: { matrix: { "node-version": (string | number)[] } }; steps: Step[] }> };
 const installFreeJobs = ["reconcile", "request", "restart_prepare", "resume_refresh", "resume_merged"];
+// Apply the same action-pin, shell and npm bootstrap checks inside the trusted composite.
+for (const job of Object.values(workflow.jobs)) {
+  job.steps = job.steps.flatMap(entry => {
+    if (entry.uses !== "./.pm-ops-release-tools/.github/actions/prepare-coverage") return [entry];
+    const action = parse(readFileSync(new URL("../.github/actions/prepare-coverage/action.yml", import.meta.url), "utf8"));
+    assert.equal(action.runs.using, "composite");
+    return action.runs.steps as Step[];
+  });
+}
 const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
 
 /** Read a required executable step, failing if it was removed or renamed. */
@@ -191,7 +200,7 @@ test("the reusable request journals before pushing and resumes the same preparat
   const finish = request.indexOf("transition=finish-refresh");
   assert.ok(0 < disable && disable < stage && stage < push && push < finish);
   assert.equal(workflow.jobs.prepare.needs, "reconcile");
-  assert.equal(workflow.jobs.request.needs, "prepare");
+  assert.deepEqual(workflow.jobs.request.needs, ["prepare", "coverage_shard", "coverage_report"]);
   assert.match(request.slice(finish), /transition=%s/);
   const submit = step("Request protected squash for verified candidate");
   assert.equal(submit.env?.RELEASE_TRANSITION, "${{ steps.release_pr.outputs.transition }}");
@@ -1988,7 +1997,7 @@ test("heading checks receive the npm lifecycle evidence recorded for the verifie
   assert.equal(workflow.on.workflow_call.inputs["npm-script-shell"].default, "");
   for (const job of [workflow.jobs.prepare, workflow.jobs.release]) assert.equal(job.env.npm_config_script_shell, shellInput);
   for (const entry of [policy, ...checks]) assert.equal(entry.env?.RELEASE_NPM_SCRIPT_SHELL, shellInput);
-  assert.deepEqual([workflow.jobs.request.needs].flat(), ["prepare"]);
+  assert.ok(workflow.jobs.request.needs.includes("prepare"));
   for (const [name, prepared, candidate] of [
     ["PREPARED_NPM_LIFECYCLE", "npm_lifecycle", "npmLifecycle"],
     ["PREPARED_NPM_LIFECYCLE_CONFIGURED", "npm_lifecycle_configured", "npmLifecycleConfigured"],
