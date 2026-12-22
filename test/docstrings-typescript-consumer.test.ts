@@ -85,7 +85,7 @@ function buildConsumer(name: string): string {
   symlinkSync(
     resolve(source, "node_modules", "typescript"),
     join(packageDir, "node_modules", "typescript"),
-    "dir",
+    "junction",
   );
   return consumer;
 }

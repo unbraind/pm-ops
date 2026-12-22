@@ -77,3 +77,25 @@ test("the source-count receipt still refuses a file the format filter skipped", 
     /jscpd scanned 0 of 1 in-scope TypeScript sources at the zero-token counting floor/,
   );
 });
+test("clones reported at the zero-token floor are refused, also when the policy scan itself uses it", async () => {
+  const fixture = packageFixture("clones-at-zero", { threshold: 100, minTokens: 50 });
+  writeFileSync(join(fixture, "src", "input.ts"), "export const test = 1;\n");
+  const analyzer = join(fixture, "node_modules", "jscpd");
+  mkdirSync(analyzer, { recursive: true });
+  writeFileSync(join(analyzer, "package.json"), '{"name":"jscpd","version":"5.4.4"}');
+  // An engine that reports a clone only at the counting floor.
+  writeFileSync(join(analyzer, "run-jscpd.js"), `
+    const tokens = Number(process.argv[process.argv.indexOf("--min-tokens") + 1]);
+    const end = { name: ${JSON.stringify(join(fixture, "src", "input.ts"))}, start: 1, end: 1 };
+    require("node:fs").writeFileSync("jscpd-report.json", JSON.stringify({
+      duplicates: tokens === 0 ? [{ lines: 1, firstFile: end, secondFile: end }] : [],
+      statistics: { total: { lines: 1, duplicatedLines: 0, sources: 1 } },
+    }));
+  `);
+  for (const minTokens of [50, 0]) {
+    await assert.rejects(
+      analyzeDuplication({ repoRoot: fixture, minTokens }),
+      /jscpd reported 1 clone pair\(s\) at the zero-token source-count floor/,
+    );
+  }
+});

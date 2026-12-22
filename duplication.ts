@@ -557,7 +557,7 @@ function analyzeWithBinary(
     // format-filters and counts every in-scope file with at least one line:
     // the receipt stays a fixed-size report whatever the tree size, where a
     // one-token floor has emitted an unbounded clone list since jscpd 5.4.4.
-    const counted = minTokens === 0 ? reported : run(0);
+    const counted = run(0);
     if (counted.duplicates.length > 0) {
       throw new Error(`duplication: jscpd reported ${counted.duplicates.length} clone pair(s) at the zero-token source-count floor`);
     }

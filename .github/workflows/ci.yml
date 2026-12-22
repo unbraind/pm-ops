@@ -244,12 +244,23 @@ jobs:
           Remove-Item Env:npm_execpath -ErrorAction SilentlyContinue
           node --test test/pack-prepare.test.ts
 
+      # One command per step: PowerShell reports only the last command's exit code.
       - name: Packed npm and native Bun consumers
         if: ${{ steps.changes.outputs.code == 'true' && !cancelled() && steps.build.outcome == 'success' }}
         run: |
           Remove-Item Env:npm_execpath -ErrorAction SilentlyContinue
           node test/packed-consumer.acceptance.ts
+
+      - name: Packed duplication gate
+        if: ${{ steps.changes.outputs.code == 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          Remove-Item Env:npm_execpath -ErrorAction SilentlyContinue
           node test/duplication-packed.acceptance.ts
+
+      - name: Packed docstring gate with another TypeScript at the root
+        if: ${{ steps.changes.outputs.code == 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          Remove-Item Env:npm_execpath -ErrorAction SilentlyContinue
           node test/docstrings-packed-typescript.acceptance.ts
 
       - name: Native Windows locked release runtime
