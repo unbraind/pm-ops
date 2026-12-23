@@ -2,12 +2,17 @@ id: ops-github-db3225403a4b-349
 title: Count comment-backed Daily Release candidates in the migration inventory
 description: "GH issue #349: https://github.com/unbraind/pm-ops/issues/349 · author @unbraind · created 2026-12-01T01:00:20Z · updated 2026-12-01T01:00:20Z"
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#349","github_author:unbraind"
 created_at: "2026-12-01T01:00:20Z"
-updated_at: "2026-12-12T03:25:37.397Z"
+updated_at: "2026-12-23T05:16:48.245Z"
 author: pm-github
+comments[2]{created_at,author,text}:
+  "2026-12-23T05:11:37.575Z",pi-glm,"Fix: the hourly probe's discovery loop is now the exported activeIntentInventory in scripts/release-continuation.ts, reused by the new read-only entry point scripts/release-inventory.ts (GH_TOKEN=... node scripts/release-inventory.ts OWNER/REPO [BASE] [WORKFLOW]). It reads complete creator-filtered pagination (reports the record total against the 10000 bound), legacy description receipts, authenticated workflow comment receipts and the same exact-head terminal classification; it reports the probe's admission decision without acting. docs/release-migration.md replaces the description-marker-only command with the inventory and explains the output. Fixture test: one comment-backed candidate plus a completed release are classified as the probe does; a forged comment by another author does not count (test/release-inventory.test.ts)."
+  "2026-12-23T05:16:43.283Z",pi-glm,"Closing evidence: node --test test/release-inventory.test.ts test/release-discovery-evidence.test.ts test/release-continuation.test.ts test/release-continuation-adapter.test.ts (603 pass with npm 11.21.0 on PATH); c8 on the new entry point reports 100% statements/branches/functions/lines. Build, typecheck, lint, duplication, docstring and changelog:check pass. Open point: none; the command needs GH_TOKEN and runs from a pm-ops checkout."
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-inventory.test.ts test/release-discovery-evidence.test.ts test/release-continuation.test.ts,project,pi-glm,"2026-12-23T05:11:29.333Z",local_mutation,fix/deep-ci-inventory-offline-callee
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T01:00:20Z"

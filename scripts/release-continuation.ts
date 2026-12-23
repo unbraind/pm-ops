@@ -472,6 +472,60 @@ function assertCandidateState(pr: RestPr, live: RestPr, repository: string, disa
   }
 }
 
+/** One authenticated receipt the probe still treats as active. */
+export interface ActiveReceipt {
+  /** The receipt an admitted continuation would publish from. */
+  receipt: CandidateReceipt;
+  /** Whether a workflow comment journal carries the receipt; otherwise it is read from the PR description. */
+  source: "description" | "comment";
+}
+
+/** Owned release intent that the production probe still treats as active, read without any write. */
+export interface ActiveIntentInventory {
+  /** Authenticated active receipts keyed by their bot release PR number. */
+  candidates: Map<number, ActiveReceipt>;
+  /** Admission facts for the shared probe decision. */
+  facts: ReceiptTransitionFacts[];
+  /** Numbers of the open release PRs; a leader may supersede these. */
+  open: Set<number>;
+  /** A closed receipt whose orphan tag removal can be replayed. */
+  artifactReplay?: RemovedReleaseTag;
+}
+
+/**
+ * Discover and classify every active release intent exactly as the hourly probe does.
+ *
+ * Shared by the probe and the read-only migration inventory, so both read description
+ * and authenticated comment receipts, apply the exact-head terminal classification
+ * and refuse incomplete pagination. It performs reads only.
+ */
+export async function activeIntentInventory(repository: string, base: string, workflow: string, api: ReleaseApi, operator = false): Promise<ActiveIntentInventory> {
+  const prs = await discoverCandidatePrs(repository, base, api, operator ? "operator" : "active", workflow);
+  const candidates = new Map<number, ActiveReceipt>();
+  const facts: ReceiptTransitionFacts[] = [];
+  const open = new Set<number>();
+  let artifactReplay: RemovedReleaseTag | undefined;
+  for (const pr of prs) {
+    if (pr.state === "open") open.add(pr.number);
+    const comments = await workflowComments(pr, repository, api);
+    const selected = selectFromJournal(pr, repository, workflow, comments, true, operator, operator);
+    if (selected.receipt && selected.retirement && pr.state === "closed") {
+      artifactReplay = completedTagRemoval(pr, selected.receipt, selected.retirement, comments) ?? artifactReplay;
+      continue;
+    }
+    if (selected.journal) await checkCandidateState(pr, repository, api);
+    if (!selected.receipt) continue;
+    const currentReceipt = JSON.stringify(selected.receipt);
+    const landed = comments.filter(body => body.startsWith(refreshMarker))
+      .map(body => decodeRefresh(body, pr, repository))
+      .filter(intent => intent.next.candidate.headSha === pr.head.sha && JSON.stringify(intent.next) === currentReceipt);
+    facts.push({ ...receiptTransitionFacts(pr), receiptHead: selected.receipt.candidate.headSha,
+      landedFrom: landed.map(intent => intent.oldHead), supersededHeads: landed.at(-1)?.supersededHeads });
+    candidates.set(pr.number, { receipt: selected.receipt, source: selected.journal === null ? "description" : "comment" });
+  }
+  return { candidates, facts, open, artifactReplay };
+}
+
 /** Re-read the PR before using its exact receipt and state. */
 async function checkCandidateState(pr: RestPr, repository: string, api: ReleaseApi, disabled = false): Promise<RestPr> {
   const live = await api(`repos/${repository}/pulls/${pr.number}`) as RestPr;
@@ -2162,28 +2216,8 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   let receipt: CandidateReceipt;
   const open = new Set<number>();
   if (mode === "probe") {
-    const prs = await discoverCandidatePrs(repository, "main", githubApi, options.retireUnpublished ? "operator" : "active", workflow);
-    const candidates = new Map<number, CandidateReceipt>();
-    const facts: ReceiptTransitionFacts[] = [];
-    let artifactReplay: RemovedReleaseTag | undefined;
-    for (const pr of prs) {
-      if (pr.state === "open") open.add(pr.number);
-      const comments = await workflowComments(pr, repository, githubApi);
-      const selected = selectFromJournal(pr, repository, workflow, comments, true, options.retireUnpublished, options.retireUnpublished);
-      if (selected.receipt && selected.retirement && pr.state === "closed") {
-        artifactReplay = completedTagRemoval(pr, selected.receipt, selected.retirement, comments) ?? artifactReplay;
-        continue;
-      }
-      if (selected.journal) await checkCandidateState(pr, repository, githubApi);
-      if (!selected.receipt) continue;
-      const currentReceipt = JSON.stringify(selected.receipt);
-      const landed = comments.filter(body => body.startsWith(refreshMarker))
-        .map(body => decodeRefresh(body, pr, repository))
-        .filter(intent => intent.next.candidate.headSha === pr.head.sha && JSON.stringify(intent.next) === currentReceipt);
-      facts.push({ ...receiptTransitionFacts(pr), receiptHead: selected.receipt.candidate.headSha,
-        landedFrom: landed.map(intent => intent.oldHead), supersededHeads: landed.at(-1)?.supersededHeads });
-      candidates.set(pr.number, selected.receipt);
-    }
+    const { candidates, facts, open: openPrs, artifactReplay } = await activeIntentInventory(repository, "main", workflow, githubApi, options.retireUnpublished);
+    for (const number of openPrs) open.add(number);
     const decision = decideReceiptTransition(facts, { operation: "probe", operator: options.retireUnpublished });
     if (decision.kind === "refuse") throw new Error(decision.reason);
     if (decision.kind !== "leader") {
@@ -2191,7 +2225,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
       if (artifactReplay) outputRemovedTag(artifactReplay);
       output("pending", "false"); return;
     }
-    receipt = candidates.get(decision.number)!;
+    receipt = candidates.get(decision.number)!.receipt;
     Object.assign(options, { prNumber: decision.number });
   } else {
     receipt = JSON.parse(required("CANDIDATE_RECEIPT")) as CandidateReceipt;

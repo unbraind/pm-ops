@@ -144,7 +144,14 @@ Before migrating each remaining caller, its migration PR must record the creator
 
 ```sh
 counts=$(gh api --paginate 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq 'length') && printf '%s\n' "$counts" | awk '{ sum += $1 } END { print sum+0 }'
-gh api --paginate 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq '.[] | select(.pull_request and ((.body // "") | contains("<!-- pm-ops-candidate-v1"))) | .number'
 ```
+
+Count the active receipts from a pm-ops checkout with the read-only inventory, which the hourly probe shares:
+
+```sh
+GH_TOKEN="$(gh auth token)" node scripts/release-inventory.ts OWNER/REPO
+```
+
+A marker in a PR description alone undercounts: the reusable workflow also stores a pending candidate in a workflow-authored PR comment. The inventory reads authenticated `github-actions[bot]` comment receipts alongside legacy description receipts, keeps complete pagination and the same exact-head terminal classification as the production discovery, and ignores comments by any other author. It prints `records=N limit=10000`, one `#PR state head tag source` line per active receipt (`description` or `comment`), and the admission decision the probe would take. It exits 1 for a refusal such as incomplete pagination or multiple pending intents, and 2 for invalid arguments. Pass the default branch and caller path as the optional second and third arguments.
 
 The [repository issues endpoint](https://docs.github.com/en/rest/issues/issues#list-repository-issues) includes PRs and supports the creator filter. The reconcile and publishing jobs request only issues-read for this discovery operation.
