@@ -143,7 +143,7 @@ Rollback the local caller migration through a reviewed revert. Keep candidate ar
 Before migrating each remaining caller, its migration PR must record the creator-filtered bot-created issue/PR count and active receipt count, and explicitly assess the discovery total against the pagination limit. Discovery uses that direct REST index rather than a search index or all pull-request history; creation order prevents ordinary updates from moving records between pages; only receipt-bearing PRs are hydrated, and the probe passes its freshly read PR number to verification instead of scanning twice. Both paths refuse incomplete pagination at 100 full pages (100 records per page): 10,000 records reach the bound and must block rollout until an explicit durable index is in place. Repositories approaching that bound require an explicit durable index before migration. On 2026-11-06 the read-only pm-ops pilot preflight returned 58 bot-created records in one page; counts for other packages remain required in their own migration PRs.
 
 ```sh
-counts=$(gh api --paginate 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq 'length') && printf '%s\n' "$counts" | awk '{ sum += $1 } END { print sum+0 }'
+counts=$(gh api --hostname github.com --paginate 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq 'length') && printf '%s\n' "$counts" | awk '{ sum += $1 } END { print sum+0 }'
 ```
 
 Count the active receipts from a pm-ops checkout with the read-only inventory, which the hourly probe shares:
