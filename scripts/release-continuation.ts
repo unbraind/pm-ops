@@ -488,8 +488,6 @@ export interface ActiveIntentInventory {
   facts: ReceiptTransitionFacts[];
   /** Numbers of the open release PRs; a leader may supersede these. */
   open: Set<number>;
-  /** Open release PRs that carry any pm-ops release record, whether or not it is active. */
-  recorded: Set<number>;
   /** A closed receipt whose orphan tag removal can be replayed. */
   artifactReplay?: RemovedReleaseTag;
 }
@@ -506,12 +504,10 @@ export async function activeIntentInventory(repository: string, workflow: string
   const candidates = new Map<number, ActiveReceipt>();
   const facts: ReceiptTransitionFacts[] = [];
   const open = new Set<number>();
-  const recorded = new Set<number>();
   let artifactReplay: RemovedReleaseTag | undefined;
   for (const pr of prs) {
     if (pr.state === "open") open.add(pr.number);
     const comments = await workflowComments(pr, repository, api);
-    if (pr.state === "open" && [pr.body ?? "", ...comments].some(text => text.includes("<!-- pm-ops-"))) recorded.add(pr.number);
     const selected = selectFromJournal(pr, repository, workflow, comments, true, operator, operator);
     if (selected.receipt && selected.retirement && pr.state === "closed") {
       artifactReplay = completedTagRemoval(pr, selected.receipt, selected.retirement, comments) ?? artifactReplay;
@@ -529,7 +525,7 @@ export async function activeIntentInventory(repository: string, workflow: string
     const journaled = selected.intent !== null && (selected.pushed || selected.intent.previous !== undefined);
     candidates.set(pr.number, { receipt: selected.receipt, source: journaled ? "comment" : "description" });
   }
-  return { candidates, facts, open, recorded, artifactReplay };
+  return { candidates, facts, open, artifactReplay };
 }
 
 /** Re-read the PR before using its exact receipt and state. */

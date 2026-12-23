@@ -25,8 +25,8 @@ export interface IntentInventoryRow {
 export interface IntentInventory {
   /** Active receipts in discovery order. */
   rows: IntentInventoryRow[];
-  /** Open release PRs without an active receipt; `recorded` tells a staged or retired record from none at all. */
-  inactive: { number: number; recorded: boolean }[];
+  /** Open release PRs without an active receipt; they may still hold a staged, retired or superseded record. */
+  inactive: number[];
   /** Bot-created issue and PR records read across every creator-filtered page. */
   records: number;
   /** Admission decision the hourly probe takes for the same receipts; it is reported, never acted on. */
@@ -50,12 +50,12 @@ export async function inventoryReleaseIntents(repository: string, workflow: stri
   // GitHub answers any letter case, but ownership compares the canonical name exactly.
   const found = await api(`repos/${repository}`) as { full_name: string } | null;
   if (!found) throw new Error(`Repository ${repository} does not exist or the token cannot read it`);
-  const { candidates, facts, open, recorded } = await activeIntentInventory(found.full_name, workflow, counting);
+  const { candidates, facts, open } = await activeIntentInventory(found.full_name, workflow, counting);
   const rows = [...candidates].map(([number, { receipt, source }]) => ({
     number, state: facts.find(fact => fact.number === number)!.state, head: receipt.candidate.headSha,
     version: receipt.candidate.version, tag: receipt.candidate.tag, source,
   }));
-  return { rows, inactive: [...open].filter(number => !candidates.has(number)).map(number => ({ number, recorded: recorded.has(number) })), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
+  return { rows, inactive: [...open].filter(number => !candidates.has(number)), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
 }
 
 /** Render the inventory as stable lines for a migration PR. */
@@ -65,7 +65,7 @@ export function formatIntentInventory(inventory: IntentInventory): string[] {
   return [
     `records=${inventory.records} limit=${discoveryRecordLimit}`,
     ...inventory.rows.map(row => `#${row.number} ${row.state} ${row.head} ${row.tag} ${row.source}`),
-    ...inventory.inactive.map(pr => `#${pr.number} open ${pr.recorded ? "inactive-record" : "without-record"}`),
+    ...inventory.inactive.map(number => `#${number} open no-active-receipt`),
     `active=${inventory.rows.length} decision=${outcome}`,
   ];
 }

@@ -88,8 +88,8 @@ test("the inventory counts a comment-backed candidate, skips a completed release
   assert.equal(inventory.records, 103, "the discovery total counts every bot-created record, not only receipt-bearing PRs");
   assert.deepEqual(inventory.rows, [{ number: 7, state: "open", head, version: "2026.11.7", tag: "v2026.11.07", source: "comment" }]);
   assert.deepEqual(inventory.decision, { kind: "leader", number: 7 });
-  assert.deepEqual(inventory.inactive, [{ number: 8, recorded: false }], "an open release PR whose only receipt is forged is named, not counted");
-  assert.deepEqual(formatIntentInventory(inventory).slice(-2), ["#8 open without-record", "active=1 decision=leader"]);
+  assert.deepEqual(inventory.inactive, [8], "an open release PR whose only receipt is forged is named, not counted");
+  assert.deepEqual(formatIntentInventory(inventory).slice(-2), ["#8 open no-active-receipt", "active=1 decision=leader"]);
   assert.ok(calls.some(call => call.path.includes("/issues/7/comments?")), "authenticated comment receipts are read");
   assert.ok(!calls.some(call => call.method !== "GET"));
 
@@ -110,7 +110,7 @@ test("legacy description receipts stay readable and multiple pending intents are
   assert.equal(inventory.records, 2);
 });
 
-test("a staged refresh keeps the source of the active receipt and never reads as a missing record", async () => {
+test("a staged refresh keeps the source of the active receipt and an inactive record is never counted", async () => {
   const before = receiptAt("a".repeat(40), "2026.11.10", 30), next = receiptAt("b".repeat(40), "2026.11.10", 31);
   const oldHead = before.candidate.headSha;
   const pulls = {
@@ -128,10 +128,10 @@ test("a staged refresh keeps the source of the active receipt and never reads as
   assert.deepEqual(await lines(12, refreshJournal(12, "release/2026.11.12", next, oldHead, before, false)),
     ["records=1 limit=10000", `#12 open ${oldHead} v2026.11.10 comment`, "active=1 decision=leader"], "the comment itself carries the active receipt");
   assert.deepEqual(await lines(11, refreshJournal(11, "release/2026.11.11", next, oldHead, null, false)),
-    ["records=1 limit=10000", "#11 open inactive-record", "active=0 decision=hold:no-receipt"]);
+    ["records=1 limit=10000", "#11 open no-active-receipt", "active=0 decision=hold:no-receipt"]);
   pulls[11].body = retiredCandidateBody(before, "Retired before closure.");
   assert.deepEqual(await lines(11, "unrelated workflow comment"),
-    ["records=1 limit=10000", "#11 open inactive-record", "active=0 decision=hold:no-receipt"], "a retirement saved before closure is a record");
+    ["records=1 limit=10000", "#11 open no-active-receipt", "active=0 decision=hold:no-receipt"], "a retirement saved before closure is not active");
   Object.assign(pulls[11], { body: "No receipt yet\n", state: "closed", merged: true, merge_commit_sha: "d".repeat(40) });
   assert.deepEqual(await lines(11, refreshJournal(11, "release/2026.11.11", next, oldHead, null, false), "closed"),
     ["records=1 limit=10000", "active=0 decision=hold:no-receipt"], "a merged pull request is never listed as open");
