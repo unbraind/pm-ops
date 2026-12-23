@@ -2,12 +2,24 @@ id: ops-github-db3225403a4b-349
 title: Count comment-backed Daily Release candidates in the migration inventory
 description: "GH issue #349: https://github.com/unbraind/pm-ops/issues/349 · author @unbraind · created 2026-12-01T01:00:20Z · updated 2026-12-23T05:28:09Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#349","github_author:unbraind"
 created_at: "2026-12-01T01:00:20Z"
 updated_at: "2026-12-23T07:28:41.482Z"
+closed_at: "2026-12-23T05:26:15.545Z"
+completed_at: "2026-12-23T05:26:15.545Z"
 author: pm-github
+repro_steps: Store a pending candidate in a comment written by the release workflow and leave the PR description without a marker. Run the inventory command from docs/release-migration.md. It reports zero candidates.
+resolution: Added scripts/release-inventory.ts on top of the production discovery code
+expected_result: The inventory counts authenticated comment receipts and legacy description receipts
+actual_result: "Both kinds are counted, forged comments are ignored, and open release PRs without a receipt are named"
+comments[2]{created_at,author,text}:
+  "2026-12-23T05:11:37.575Z",pi-glm,"Fix: the hourly probe's discovery loop is now the exported activeIntentInventory in scripts/release-continuation.ts, reused by the new read-only entry point scripts/release-inventory.ts (GH_TOKEN=... node scripts/release-inventory.ts OWNER/REPO [BASE] [WORKFLOW]). It reads complete creator-filtered pagination (reports the record total against the 10000 bound), legacy description receipts, authenticated workflow comment receipts and the same exact-head terminal classification; it reports the probe's admission decision without acting. docs/release-migration.md replaces the description-marker-only command with the inventory and explains the output. Fixture test: one comment-backed candidate plus a completed release are classified as the probe does; a forged comment by another author does not count (test/release-inventory.test.ts)."
+  "2026-12-23T05:16:43.283Z",pi-glm,"Closing evidence: node --test test/release-inventory.test.ts test/release-discovery-evidence.test.ts test/release-continuation.test.ts test/release-continuation-adapter.test.ts (603 pass with npm 11.21.0 on PATH); c8 on the new entry point reports 100% statements/branches/functions/lines. Build, typecheck, lint, duplication, docstring and changelog:check pass. Open point: none; the command needs GH_TOKEN and runs from a pm-ops checkout."
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/release-inventory.test.ts test/release-discovery-evidence.test.ts test/release-continuation.test.ts,project,pi-glm,"2026-12-23T05:11:29.333Z",local_mutation,fix/deep-ci-inventory-offline-callee
+close_reason: "Fixture test with a comment-backed candidate, a completed release and a forged comment; read-only runs against three real repositories"
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T01:00:20Z"

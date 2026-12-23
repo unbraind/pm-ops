@@ -7,6 +7,7 @@ import { devNull, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
+import { runInNewContext } from "node:vm";
 import { runBashFixture } from "./bash-fixture.ts";
 import { testTime } from "./support/time.ts";
 
@@ -100,6 +101,71 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
   assert.equal(deep.jobs.deep.env.PM_TEST_DEPTH, "full");
   assert.equal(deep.jobs.deep.env.PM_TEST_TIME_SCALE, 3);
   assert.ok(Number.isInteger(testTime(1.1)));
+});
+
+/** One CI Deep workflow run competing for the concurrency group. */
+interface DeepRun {
+  /** Trigger that started the run. */
+  event: "push" | "schedule" | "workflow_dispatch";
+  /** Commit the run validates. */
+  sha: string;
+}
+
+/** Render a workflow expression for one trigger the way GitHub evaluates it. */
+function deepExpression(value: unknown, run: DeepRun): string {
+  const context = { github: { event_name: run.event, ref: "refs/heads/main", sha: run.sha } };
+  return String(value).replace(/\$\{\{ (.*?) \}\}/g, (_match, expression: string) => String(runInNewContext(expression, context)));
+}
+
+/** Apply GitHub's documented rule: one running and one pending run per group, and a newer pending run replaces an older one. */
+function admitDeepRun(group: { running?: DeepRun; pending?: DeepRun }, incoming: DeepRun, cancel: (event: DeepRun["event"]) => boolean): "running" | "pending" | "replaced" | "cancelled" {
+  if (!group.running) {
+    group.running = incoming;
+    return "running";
+  }
+  if (cancel(incoming.event)) {
+    group.running = incoming;
+    group.pending = undefined;
+    return "cancelled";
+  }
+  const outcome = group.pending ? "replaced" : "pending";
+  group.pending = incoming;
+  return outcome;
+}
+
+test("a same-SHA scheduled wake waits behind an admitted Deep matrix instead of cancelling it", () => {
+  const deep = parse(readFileSync(".github/workflows/ci-deep.yml", "utf8")) as {
+    on: Record<string, unknown>; concurrency: { group: string; "cancel-in-progress": boolean | string };
+    jobs: { deep: { strategy: { matrix: Record<string, string[]> } } };
+  };
+  const events: DeepRun["event"][] = ["push", "schedule", "workflow_dispatch"];
+  assert.deepEqual(Object.keys(deep.on).sort(), [...events].sort(), "all three triggers stay");
+  // Every trigger shares one group: a scheduled wake can neither cancel nor run beside the push matrix at the same SHA.
+  assert.equal(new Set(events.map(event => deepExpression(deep.concurrency.group, { event, sha: "a".repeat(40) }))).size, 1);
+  const cancel = (event: DeepRun["event"]) => deepExpression(deep.concurrency["cancel-in-progress"], { event, sha: "a".repeat(40) }) === "true";
+  const lanes = deep.jobs.deep.strategy.matrix["node-version"].length * deep.jobs.deep.strategy.matrix["package-manager"].length;
+  assert.equal(lanes, 4, "the four compatibility lanes stay");
+
+  const sha = "b".repeat(40);
+  const group: { running?: DeepRun; pending?: DeepRun } = {};
+  assert.equal(admitDeepRun(group, { event: "push", sha }, cancel), "running");
+  assert.equal(admitDeepRun(group, { event: "schedule", sha }, cancel), "pending", "a scheduled wake for the admitted SHA must wait");
+  assert.equal(group.running?.event, "push", "the admitted matrix keeps its lanes");
+  assert.equal(admitDeepRun(group, { event: "schedule", sha }, cancel), "replaced", "a second wake replaces the pending one");
+  assert.equal(group.pending?.event, "schedule");
+  assert.equal(admitDeepRun(group, { event: "push", sha: "c".repeat(40) }, cancel), "cancelled", "a newer commit still supersedes the waiting wake");
+  assert.equal(group.pending, undefined, "no backlog survives the superseding push");
+});
+
+test("a newer push SHA and a manual Deep run keep superseding the running matrix", () => {
+  const { concurrency } = parse(readFileSync(".github/workflows/ci-deep.yml", "utf8")) as {
+    concurrency: { group: string; "cancel-in-progress": boolean | string };
+  };
+  const cancel = (event: DeepRun["event"]) => deepExpression(concurrency["cancel-in-progress"], { event, sha: "a".repeat(40) }) === "true";
+  const group: { running?: DeepRun; pending?: DeepRun } = {};
+  assert.equal(admitDeepRun(group, { event: "push", sha: "a".repeat(40) }, cancel), "running");
+  assert.equal(admitDeepRun(group, { event: "push", sha: "c".repeat(40) }, cancel), "cancelled", "a newer commit supersedes the older matrix");
+  assert.equal(admitDeepRun(group, { event: "workflow_dispatch", sha: "c".repeat(40) }, cancel), "cancelled", "an operator request is explicit");
 });
 
 test("hosted CI audits the root dev graph once after the locked dependency install", () => {

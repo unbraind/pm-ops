@@ -34,7 +34,14 @@ assertions retain exact engine floors, install ordering and native contracts.
 Deep runs main pushes, dispatch and daily at 02:11 UTC, separate from release
 and weekly CodeQL. Four jobs `deep (22, npm)`, `deep (22, bun)`,
 `deep (26, npm)`, `deep (26, bun)` each run one original full release gate.
-Each has a 120-minute ceiling, per-ref cancellation, full depth and time scale 3.
+Each has a 120-minute ceiling, full depth and time scale 3. All three
+triggers share one concurrency group per ref. GitHub admits one running and one
+pending run per group, and a newer pending run replaces an older pending one. A
+newer main push or a manual run cancels the running matrix; a scheduled wake never
+does. When the daily wake finds its SHA already admitted, it waits as the single
+pending run and then runs once more after that matrix finishes, so an unfinished
+matrix keeps all four lanes and no backlog builds. A newer push replaces that
+waiting wake. A matrix with cancelled lanes is not complete coverage.
 The local pool is selected unless `PM_LOCAL_DEEP=off`. Dependency setup can
 reuse the local npm cache and preinstalled Bun. Hosted fallback uses setup Bun
 and npm cache restoration. The Bun version is always logged.

@@ -143,8 +143,15 @@ Rollback the local caller migration through a reviewed revert. Keep candidate ar
 Before migrating each remaining caller, its migration PR must record the creator-filtered bot-created issue/PR count and active receipt count, and explicitly assess the discovery total against the pagination limit. Discovery uses that direct REST index rather than a search index or all pull-request history; creation order prevents ordinary updates from moving records between pages; only receipt-bearing PRs are hydrated, and the probe passes its freshly read PR number to verification instead of scanning twice. Both paths refuse incomplete pagination at 100 full pages (100 records per page): 10,000 records reach the bound and must block rollout until an explicit durable index is in place. Repositories approaching that bound require an explicit durable index before migration. On 2026-11-06 the read-only pm-ops pilot preflight returned 58 bot-created records in one page; counts for other packages remain required in their own migration PRs.
 
 ```sh
-counts=$(gh api --paginate 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq 'length') && printf '%s\n' "$counts" | awk '{ sum += $1 } END { print sum+0 }'
-gh api --paginate 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq '.[] | select(.pull_request and ((.body // "") | contains("<!-- pm-ops-candidate-v1"))) | .number'
+counts=$(gh api --paginate --hostname github.com 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' --jq 'length') && printf '%s\n' "$counts" | awk '{ sum += $1 } END { print sum+0 }'
 ```
+
+Count the active receipts from a pm-ops checkout with the read-only inventory, which the hourly probe shares:
+
+```sh
+GH_TOKEN="$(gh auth token --hostname github.com)" node scripts/release-inventory.ts OWNER/REPO
+```
+
+A marker in a PR description alone undercounts: the reusable workflow also stores a pending candidate in a workflow-authored PR comment. The inventory reads authenticated `github-actions[bot]` comment receipts alongside legacy description receipts, keeps complete pagination and the same exact-head terminal classification as the production discovery, and ignores comments by any other author. It prints `records=N limit=10000`, one `#PR state head tag source` line per active receipt (`description` or `comment`), one `#PR open no-active-receipt` line per open release PR without one, and the admission decision the probe would take. It exits 1 for a refusal such as incomplete pagination or multiple pending intents, and 2 for invalid arguments. A `no-active-receipt` line is not permission to close the PR: it may hold a staged, retired or superseded record, and its push can still land. Leave closing to the workflow's retirement path. It covers release PRs into `main`, as the reusable workflow does. Pass the caller path as the optional second argument.
 
 The [repository issues endpoint](https://docs.github.com/en/rest/issues/issues#list-repository-issues) includes PRs and supports the creator filter. The reconcile and publishing jobs request only issues-read for this discovery operation.

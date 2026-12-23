@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "e272edcd-c70d-4029-be64-8d3b998b848d",
+  "item_path": ".agents/pm/issues/ops-github-db3225403a4b-322.toon",
+  "item_id": "ops-github-db3225403a4b-322",
+  "requested_preference": "ours",
+  "requested_preference_applied": false,
+  "conflict_resolution": "latest_document_update",
+  "fields_from_theirs": [
+    "description",
+    "github_updated_at"
+  ],
+  "union_fields": [],
+  "merged_field_hashes": {
+    "description": "8e359bb039d147d6a43d00f7f5e5f3b3a49ae60a13d52f4ed40a1e853b5aa167",
+    "github_updated_at": "6db3393aed7d445ddba3b4eccc9864c66d299930028da9a03a4fe06692183d42"
+  },
+  "decisions": [],
+  "operation": {
+    "kind": "merge",
+    "original_head": "022268bc5c82b1551b7da40654873a18cc70c524",
+    "original_blob": "2b7cb4f6457d8588fbd8c16e302e2b59571f6a03"
+  },
+  "state": "reconciled",
+  "created_at": "2026-12-23T08:48:19.474Z",
+  "value_availability": "hash_only",
+  "value_policy": "bounded_non_sensitive_scalars_v1",
+  "reconciled_at": "2026-12-23T08:50:55.759Z"
+}

@@ -1,6 +1,6 @@
 /** Exercise parsed caller policy and its actual command-line entry point. */
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -690,4 +690,59 @@ test("metadata refresh fails closed when the callee read cannot run at all", () 
   } finally {
     process.env.PATH = previousPath;
   }
+});
+
+/** Pin a caller at a SHA outside the bundled snapshot and install transports that only record calls. */
+function offlineCalleeSpy(root: string, sha: string, tag: string) {
+  const log = join(root, "transport-calls");
+  for (const command of ["gh", "curl"]) {
+    writeFileSync(join(root, command), `#!/bin/sh\nprintf '%s %s\\n' '${command}' "$*" >> '${log}'\nexit 99\n`);
+    chmodSync(join(root, command), 0o755);
+  }
+  const previous = { PATH: process.env.PATH, PM_OPS_OFFLINE: process.env.PM_OPS_OFFLINE };
+  process.env.PATH = `${root}:${previous.PATH}`;
+  process.env.PM_OPS_OFFLINE = "1";
+  return {
+    log, source: caller.replace(releasedSha, sha).replace("v2026.10.21", tag),
+    restore: () => {
+      for (const key of ["PATH", "PM_OPS_OFFLINE"] as const) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("offline inspection verifies from a supplied callee and defers without one, starting no transport", () => {
+  const sha = "e".repeat(40), tag = "v2099.01.01";
+  const f = offlineCalleeSpy(mkdtempSync(join(tmpdir(), "offline-callee-")), sha, tag);
+  try {
+    const resolve = () => ({ [tag]: sha });
+    let reads = 0;
+    const supplied = (expected: string) => { reads++; assert.equal(expected, sha); return continuationCallee; };
+    assert.deepEqual(inspectReleaseCaller(f.source, resolve), {
+      status: "unverified-offline", errors: ["unverified-offline: canonical daily-release.yml could not be read; retry online to verify the callee"],
+    }, "offline without a local or bundled callee keeps the deferred result");
+    const transports = () => existsSync(f.log) ? readFileSync(f.log, "utf8") : "";
+    assert.equal(transports(), "", "no gh or curl transport may start while offline");
+    assert.deepEqual(inspectReleaseCaller(f.source, resolve, supplied), { status: "verified", errors: [] });
+    assert.equal(reads, 1);
+    assert.match(inspectReleaseCaller(f.source, resolve, () => null).errors.join("\n"), /no reusable daily-release\.yml/);
+    assert.match(inspectReleaseCaller(f.source, resolve, () => "jobs: [").errors.join("\n"), /invalid YAML/);
+    assert.equal(inspectReleaseCaller(f.source, resolve, () => "on: push").status, "refused");
+    assert.equal(transports(), "", "a supplied callee is never replaced by a transport");
+  } finally { f.restore(); }
+});
+
+test("a supplied callee is consulted only after the exact tag check and never replaces a bundled callee", () => {
+  const sha = "e".repeat(40), tag = "v2099.01.01";
+  const source = caller.replace(releasedSha, sha).replace("v2026.10.21", tag);
+  let reads = 0;
+  const supplied = () => { reads++; return continuationCallee; };
+  assert.match(inspectReleaseCaller(source, () => ({ [tag]: "f".repeat(40) }), supplied).errors.join("\n"), /must match the exact canonical/);
+  assert.equal(inspectReleaseCaller(source, () => { throw new Error("synthetic offline transport"); }, supplied).status, "unverified-offline");
+  assert.equal(reads, 0, "a tag mismatch or an unresolved tag never consults the callee");
+  assert.deepEqual(inspectReleaseCaller(caller, undefined, supplied), { status: "verified", errors: [] });
+  assert.equal(reads, 0, "a bundled callee is used as before");
 });

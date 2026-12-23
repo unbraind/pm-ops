@@ -279,9 +279,10 @@ test("documented discovery count totals every page and refuses incomplete reads"
     { pages: "100\n", exit: 7, expected: "" },
   ]) {
     const result = runBashFixture(`gh() {
-  test "$#" -eq 5 && test "$1" = api && test "$2" = --paginate &&
-    test "$3" = 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' &&
-    test "$4" = --jq && test "$5" = length || return 9
+  test "$#" -eq 7 && test "$1" = api && test "$2" = --paginate &&
+    test "$3" = --hostname && test "$4" = github.com &&
+    test "$5" = 'repos/OWNER/REPO/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100' &&
+    test "$6" = --jq && test "$7" = length || return 9
   printf '%s' "$DISCOVERY_PAGES"
   return "$DISCOVERY_EXIT"
 }

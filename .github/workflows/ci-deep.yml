@@ -14,7 +14,12 @@ permissions:
 
 concurrency:
   group: ci-deep-${{ github.ref }}
-  cancel-in-progress: true
+  # GitHub keeps one running and one pending run per group; a newer pending run
+  # replaces an older pending one. A newer main SHA or a manual run supersedes the
+  # running matrix. A scheduled wake never does: when its SHA is already admitted it
+  # waits as the single pending run instead of cancelling unfinished lanes or
+  # queueing a backlog.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 # Distinct check names prevent a manual branch run from matching required PR checks.
 jobs:
