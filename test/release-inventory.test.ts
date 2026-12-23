@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { candidateFixture } from "./release-continuation-fixture.ts";
-import { activeIntentInventory, candidateBody, type CandidateReceipt, type ReleaseApi } from "../scripts/release-continuation.ts";
+import { activeIntentInventory, candidateBody, retiredCandidateBody, type CandidateReceipt, type ReleaseApi } from "../scripts/release-continuation.ts";
 import { releaseDigest } from "../release-continuation.ts";
 import { spawnSync } from "../subprocess.ts";
 import { formatIntentInventory, inventoryReleaseIntents, parseInventoryArguments, runIntentInventory, type IntentInventory } from "../scripts/release-inventory.ts";
@@ -88,8 +88,8 @@ test("the inventory counts a comment-backed candidate, skips a completed release
   assert.equal(inventory.records, 103, "the discovery total counts every bot-created record, not only receipt-bearing PRs");
   assert.deepEqual(inventory.rows, [{ number: 7, state: "open", head, version: "2026.11.7", tag: "v2026.11.07", source: "comment" }]);
   assert.deepEqual(inventory.decision, { kind: "leader", number: 7 });
-  assert.deepEqual(inventory.unreceipted, [8], "an open release PR whose only receipt is forged is named, not counted");
-  assert.deepEqual(formatIntentInventory(inventory).slice(-2), ["#8 open without-receipt", "active=1 decision=leader"]);
+  assert.deepEqual(inventory.inactive, [{ number: 8, recorded: false }], "an open release PR whose only receipt is forged is named, not counted");
+  assert.deepEqual(formatIntentInventory(inventory).slice(-2), ["#8 open without-record", "active=1 decision=leader"]);
   assert.ok(calls.some(call => call.path.includes("/issues/7/comments?")), "authenticated comment receipts are read");
   assert.ok(!calls.some(call => call.method !== "GET"));
 
@@ -119,8 +119,8 @@ test("a staged refresh keeps the source of the active receipt and never reads as
     12: releasePr(12, "open", oldHead, "Receipt moved to the journal\n"),
   };
   /** Read the inventory of one pull request with one workflow comment. */
-  async function lines(number: 10 | 11 | 12, comment: string) {
-    const { api } = fixtureApi([{ number, body: pulls[number].body, state: "open", pull_request: {} }], pulls, { [number]: [{ user: bot, body: comment }] });
+  async function lines(number: 10 | 11 | 12, comment: string, state = "open") {
+    const { api } = fixtureApi([{ number, body: pulls[number].body, state, pull_request: { merged_at: state === "closed" ? "2026-11-11T00:00:00Z" : null } }], pulls, { [number]: [{ user: bot, body: comment }] });
     return formatIntentInventory(await inventoryReleaseIntents(repository, workflow, api));
   }
   assert.deepEqual(await lines(10, refreshJournal(10, "release/2026.11.10", next, oldHead, before)),
@@ -128,7 +128,13 @@ test("a staged refresh keeps the source of the active receipt and never reads as
   assert.deepEqual(await lines(12, refreshJournal(12, "release/2026.11.12", next, oldHead, before, false)),
     ["records=1 limit=10000", `#12 open ${oldHead} v2026.11.10 comment`, "active=1 decision=leader"], "the comment itself carries the active receipt");
   assert.deepEqual(await lines(11, refreshJournal(11, "release/2026.11.11", next, oldHead, null, false)),
-    ["records=1 limit=10000", "#11 open staged-receipt", "active=0 decision=hold:no-receipt"]);
+    ["records=1 limit=10000", "#11 open inactive-record", "active=0 decision=hold:no-receipt"]);
+  pulls[11].body = retiredCandidateBody(before, "Retired before closure.");
+  assert.deepEqual(await lines(11, "unrelated workflow comment"),
+    ["records=1 limit=10000", "#11 open inactive-record", "active=0 decision=hold:no-receipt"], "a retirement saved before closure is a record");
+  Object.assign(pulls[11], { body: "No receipt yet\n", state: "closed", merged: true, merge_commit_sha: "d".repeat(40) });
+  assert.deepEqual(await lines(11, refreshJournal(11, "release/2026.11.11", next, oldHead, null, false), "closed"),
+    ["records=1 limit=10000", "active=0 decision=hold:no-receipt"], "a merged pull request is never listed as open");
 });
 
 test("a repository name in another letter case finds the same receipts", async () => {
@@ -137,6 +143,7 @@ test("a repository name in another letter case finds the same receipts", async (
   const { api, calls } = fixtureApi([{ number: 13, body: pulls[13].body, state: "open", pull_request: {} }], pulls, {});
   assert.deepEqual((await inventoryReleaseIntents("Example/PACKAGE", workflow, api)).rows.map(row => row.number), [13]);
   assert.equal(calls[0].path, "repos/Example/PACKAGE");
+  await assert.rejects(inventoryReleaseIntents("example/missing", workflow, async () => null), /Repository example\/missing does not exist or the token cannot read it/);
 });
 
 test("the inventory formats one line per active receipt, the discovery total and the shared admission decision", async () => {
@@ -176,7 +183,7 @@ test("the command-line inventory reports its lines and fails on refused admissio
   assert.deepEqual(run.err, []);
   assert.deepEqual(requested, [repository, workflow], "the documented defaults are passed through");
 
-  const held: IntentInventory = { rows: [], staged: [], unreceipted: [], records: 0, decision: { kind: "hold", reason: "no-receipt" } };
+  const held: IntentInventory = { rows: [], inactive: [], records: 0, decision: { kind: "hold", reason: "no-receipt" } };
   const waiting = collect([repository], async () => held);
   assert.equal(await waiting.code, 0, "a hold without any receipt is a complete inventory");
   assert.deepEqual(waiting.out, ["records=0 limit=10000", "active=0 decision=hold:no-receipt"]);

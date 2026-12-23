@@ -25,10 +25,8 @@ export interface IntentInventoryRow {
 export interface IntentInventory {
   /** Active receipts in discovery order. */
   rows: IntentInventoryRow[];
-  /** Open release PRs whose comment stages a replacement receipt that is not active yet. */
-  staged: number[];
-  /** Open release PRs without any receipt record, such as leftovers of an earlier release workflow. */
-  unreceipted: number[];
+  /** Open release PRs without an active receipt; `recorded` tells a staged or retired record from none at all. */
+  inactive: { number: number; recorded: boolean }[];
   /** Bot-created issue and PR records read across every creator-filtered page. */
   records: number;
   /** Admission decision the hourly probe takes for the same receipts; it is reported, never acted on. */
@@ -50,13 +48,14 @@ export async function inventoryReleaseIntents(repository: string, workflow: stri
     return data;
   };
   // GitHub answers any letter case, but ownership compares the canonical name exactly.
-  const { full_name: canonical } = await api(`repos/${repository}`) as { full_name: string };
-  const { candidates, facts, open, staged } = await activeIntentInventory(canonical, workflow, counting);
+  const found = await api(`repos/${repository}`) as { full_name: string } | null;
+  if (!found) throw new Error(`Repository ${repository} does not exist or the token cannot read it`);
+  const { candidates, facts, open, recorded } = await activeIntentInventory(found.full_name, workflow, counting);
   const rows = [...candidates].map(([number, { receipt, source }]) => ({
     number, state: facts.find(fact => fact.number === number)!.state, head: receipt.candidate.headSha,
     version: receipt.candidate.version, tag: receipt.candidate.tag, source,
   }));
-  return { rows, staged: [...staged], unreceipted: [...open].filter(number => !candidates.has(number) && !staged.has(number)), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
+  return { rows, inactive: [...open].filter(number => !candidates.has(number)).map(number => ({ number, recorded: recorded.has(number) })), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
 }
 
 /** Render the inventory as stable lines for a migration PR. */
@@ -66,8 +65,7 @@ export function formatIntentInventory(inventory: IntentInventory): string[] {
   return [
     `records=${inventory.records} limit=${discoveryRecordLimit}`,
     ...inventory.rows.map(row => `#${row.number} ${row.state} ${row.head} ${row.tag} ${row.source}`),
-    ...inventory.staged.map(number => `#${number} open staged-receipt`),
-    ...inventory.unreceipted.map(number => `#${number} open without-receipt`),
+    ...inventory.inactive.map(pr => `#${pr.number} open ${pr.recorded ? "inactive-record" : "without-record"}`),
     `active=${inventory.rows.length} decision=${outcome}`,
   ];
 }
