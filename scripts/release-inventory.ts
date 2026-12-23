@@ -25,6 +25,8 @@ export interface IntentInventoryRow {
 export interface IntentInventory {
   /** Active receipts in discovery order. */
   rows: IntentInventoryRow[];
+  /** Open release PRs without any active receipt, such as leftovers of an earlier release workflow. */
+  unreceipted: number[];
   /** Bot-created issue and PR records read across every creator-filtered page. */
   records: number;
   /** Admission decision the hourly probe takes for the same receipts; it is reported, never acted on. */
@@ -45,12 +47,12 @@ export async function inventoryReleaseIntents(repository: string, base: string, 
     if (path.includes("/issues?state=all&creator=")) records += (data as unknown[]).length;
     return data;
   };
-  const { candidates, facts } = await activeIntentInventory(repository, base, workflow, counting);
+  const { candidates, facts, open } = await activeIntentInventory(repository, base, workflow, counting);
   const rows = [...candidates].map(([number, { receipt, source }]) => ({
     number, state: facts.find(fact => fact.number === number)!.state, head: receipt.candidate.headSha,
     version: receipt.candidate.version, tag: receipt.candidate.tag, source,
   }));
-  return { rows, records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
+  return { rows, unreceipted: [...open].filter(number => !candidates.has(number)), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
 }
 
 /** Render the inventory as stable lines for a migration PR. */
@@ -60,6 +62,7 @@ export function formatIntentInventory(inventory: IntentInventory): string[] {
   return [
     `records=${inventory.records} limit=${discoveryRecordLimit}`,
     ...inventory.rows.map(row => `#${row.number} ${row.state} ${row.head} ${row.tag} ${row.source}`),
+    ...inventory.unreceipted.map(number => `#${number} open without-receipt`),
     `active=${inventory.rows.length} decision=${outcome}`,
   ];
 }

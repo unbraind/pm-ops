@@ -6,7 +6,7 @@ import { candidateFixture } from "./release-continuation-fixture.ts";
 import { activeIntentInventory, candidateBody, type CandidateReceipt, type ReleaseApi } from "../scripts/release-continuation.ts";
 import { releaseDigest } from "../release-continuation.ts";
 import { spawnSync } from "../subprocess.ts";
-import { formatIntentInventory, inventoryReleaseIntents, parseInventoryArguments, runIntentInventory } from "../scripts/release-inventory.ts";
+import { formatIntentInventory, inventoryReleaseIntents, parseInventoryArguments, runIntentInventory, type IntentInventory } from "../scripts/release-inventory.ts";
 
 const repository = "example/package", workflow = ".github/workflows/release.yml";
 const bot = { login: "github-actions[bot]" };
@@ -87,6 +87,8 @@ test("the inventory counts a comment-backed candidate, skips a completed release
   assert.equal(inventory.records, 103, "the discovery total counts every bot-created record, not only receipt-bearing PRs");
   assert.deepEqual(inventory.rows, [{ number: 7, state: "open", head, version: "2026.11.7", tag: "v2026.11.07", source: "comment" }]);
   assert.deepEqual(inventory.decision, { kind: "leader", number: 7 });
+  assert.deepEqual(inventory.unreceipted, [8], "an open release PR whose only receipt is forged is named, not counted");
+  assert.deepEqual(formatIntentInventory(inventory).slice(-2), ["#8 open without-receipt", "active=1 decision=leader"]);
   assert.ok(calls.some(call => call.path.includes("/issues/7/comments?")), "authenticated comment receipts are read");
   assert.ok(!calls.some(call => call.method !== "GET"));
 
@@ -144,7 +146,7 @@ test("the command-line inventory reports its lines and fails on refused admissio
   assert.deepEqual(run.err, []);
   assert.deepEqual(requested, [repository, "main", workflow], "the documented defaults are passed through");
 
-  const held: IntentInventory = { rows: [], records: 0, decision: { kind: "hold", reason: "no-receipt" } };
+  const held: IntentInventory = { rows: [], unreceipted: [], records: 0, decision: { kind: "hold", reason: "no-receipt" } };
   const waiting = collect([repository], async () => held);
   assert.equal(await waiting.code, 0, "a hold without any receipt is a complete inventory");
   assert.deepEqual(waiting.out, ["records=0 limit=10000", "active=0 decision=hold:no-receipt"]);
