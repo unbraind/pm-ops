@@ -2,17 +2,24 @@ id: ops-github-db3225403a4b-512
 title: Allow offline release caller inspection from a preloaded callee blob
 description: "GH issue #512: https://github.com/unbraind/pm-ops/issues/512 · author @unbraind · created 2026-12-16T05:05:58Z · updated 2026-12-16T05:05:58Z"
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#512","github_author:unbraind"
 created_at: "2026-12-16T05:05:58Z"
-updated_at: "2026-12-23T05:16:50.112Z"
+updated_at: "2026-12-23T05:26:18.904Z"
+closed_at: "2026-12-23T05:26:18.852Z"
+completed_at: "2026-12-23T05:26:18.852Z"
 author: pm-github
+repro_steps: Set PM_OPS_OFFLINE=1 and call inspectReleaseCaller with a tag resolver for a commit outside the bundled snapshot. A subprocess spy records gh and curl requests for daily-release.yml.
+resolution: inspectReleaseCaller accepts a callee reader next to the tag resolver
+expected_result: A preloaded callee is used after the tag check; offline without a callee defers without a transport
+actual_result: "Supplied, missing, invalid and offline cases covered; the online path is unchanged"
 comments[2]{created_at,author,text}:
   "2026-12-23T05:00:56.269Z",pi-glm,"Fix: inspectReleaseCaller accepts a third argument, a callee reader returning the deployed daily-release.yml text or null. It is consulted only after the exact tag/SHA check and only for a commit outside the bundled snapshot. With PM_OPS_OFFLINE=1 and no supplied or bundled callee the existing unverified-offline result is returned before gh or curl start. A supplied callee that is missing or invalid refuses; online behaviour is unchanged. Tests: a PATH spy records zero gh/curl calls while offline (it recorded both transports before the change), supplied/missing/invalid callee, tag mismatch never consulting the callee, bundled callee unchanged."
   "2026-12-23T05:16:44.824Z",pi-glm,"Closing evidence: node --test test/release-caller.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts test/release-review.test.ts (525 pass); c8 on release-caller.ts reports 100% in all four thresholds. Build, typecheck, lint, duplication, docstring and changelog:check pass; committed dist output rebuilt. Open point: the policy extension (index.ts) and the CLI still take only the tag resolver; supplying the callee is available through the inspectReleaseCaller API only."
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-caller.test.ts test/release-caller-attestation.test.ts test/resume-merged-release.test.ts test/release-review.test.ts,project,pi-glm,"2026-12-23T05:00:22.926Z",local_mutation,fix/deep-ci-inventory-offline-callee
+close_reason: Transport spy records zero gh or curl calls offline; the test fails with the previous code
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-16T05:05:58Z"
