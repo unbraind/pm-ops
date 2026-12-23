@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.23 - 2026-12-23
 
 ### Added
 
@@ -9,6 +9,10 @@
 ### Fixed
 
 - Support TypeScript 7.1 and jscpd 5.4.4 in the docstring and duplication gates ([ops-l0tw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-l0tw.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#546](https://github.com/unbraind/pm-ops/pull/546))
 
 ## 2026.12.22 - 2026-12-22
 
