@@ -67,8 +67,14 @@ export function defaultCanonicalTagResolver(tag) {
     return fetchCanonicalReleaseTags(runCanonicalTagApi, tag);
 }
 const bundledWorkflows = metadata.workflows;
-/** Verify a SHA-pinned caller with no embedded jobs, private steps, or inherited secrets. */
-export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagResolver) {
+/**
+ * Verify a SHA-pinned caller with no embedded jobs, private steps, or inherited secrets.
+ *
+ * Beyond the tag resolver, a caller with a preloaded Git store can supply the callee
+ * workflow. It is consulted only after the exact tag/SHA check and only for a commit
+ * outside the bundled snapshot; its missing or invalid result refuses the inspection.
+ */
+export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagResolver, readCallee) {
     const document = parseDocument(source, { uniqueKeys: true });
     if (document.errors.length > 0)
         return { status: "refused", errors: ["release.yml is invalid YAML"] };
@@ -155,18 +161,27 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
         return { status: "refused", errors: ["release SHA must match the exact canonical pm-ops release tag named in its comment (including v prefix, zero padding and any -N suffix)"] };
     }
     // A canonical tag is provenance, not proof it contains a reusable workflow.
+    const calleeRead = "unverified-offline: canonical daily-release.yml could not be read; retry online to verify the callee";
     if (bundledWorkflows[pin.sha] === undefined) {
+        // Offline without a local or bundled callee defers before any transport starts.
+        if (readCallee === undefined && isPmOpsOffline())
+            return { status: "unverified-offline", errors: [calleeRead], ...observed };
+        let callee;
         try {
-            const source = readCanonicalWorkflow(pin.sha);
-            if (source === null)
-                return { status: "refused", errors: ["the canonical release commit has no reusable daily-release.yml"] };
-            workflowCapabilities(source);
+            callee = readCallee === undefined ? readCanonicalWorkflow(pin.sha) : readCallee(pin.sha);
+            if (callee !== null)
+                workflowCapabilities(callee);
         }
         catch (error) {
             if (error instanceof CaptureRefusal)
                 return { status: "refused", errors: [error.message] };
-            return { status: "unverified-offline", errors: ["unverified-offline: canonical daily-release.yml could not be read; retry online to verify the callee"], ...observed };
+            // A preloaded callee that cannot be read or parsed is a local defect, not an offline deferral.
+            return readCallee === undefined
+                ? { status: "unverified-offline", errors: [calleeRead], ...observed }
+                : { status: "refused", errors: [error.message] };
         }
+        if (callee === null)
+            return { status: "refused", errors: ["the canonical release commit has no reusable daily-release.yml"] };
     }
     return { status: "verified", errors: [], ...observed };
 }
