@@ -1,0 +1,15 @@
+id: ops-repair-untracked-build
+title: Verify historical repair for packages that build dist only during release
+description: "Release repair compares the published tarball with a script-disabled pack of the tag tree. Packages that do not commit dist, for example pm-csv and pm-memory, are refused with 'published tarball does not match the release tag tree' although their signed provenance is valid."
+type: Issue
+status: open
+priority: 3
+tags: []
+created_at: "2026-12-23T22:03:14.212Z"
+updated_at: "2026-12-23T22:03:16.621Z"
+author: claude-orchestrator
+acceptance_criteria: "A documented decision for packages without committed build output: either a proof that is as strong as the tree comparison, for example a signed build of the exact release tag, or a refusal that names this reason. Tampered archives stay refused."
+repro_steps: Run the read-only client npmEvidence and verifyReleaseSource for pm-csv 2026.12.23 against its release tag.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  ops-github-db3225403a4b-341,related,"2026-12-23T22:03:16.549Z",claude-orchestrator,"cli:update:dep",detected
+body: ""
