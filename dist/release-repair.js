@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { auditReleaseCompleteness, defaultExec, isReleaseTag, npmVersionToTag, repoSlugFromUrl, repositoryUrl, tagToNpmVersion, } from "./release-completeness.js";
 /** The only workflow file whose npm provenance may authorize tag and release repair. */
 const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
-/** The only ref whose release builds may authorize repair. */
+/** The branch whose release builds may authorize repair; a continued release is built from its own tag instead. */
 const RELEASE_WORKFLOW_REF = "refs/heads/main";
 /** The package URL npm provenance uses as the subject name; scoped names encode the leading `@`. */
 function npmPurl(name, version) {
@@ -48,7 +48,8 @@ export function evidenceFromAudit(name, version, gitHead, output, integrity) {
             throw new Error("provenance subject does not match the package coordinate and tarball digest");
         }
         const workflow = statement.predicate.buildDefinition.externalParameters?.workflow;
-        if (workflow?.path !== RELEASE_WORKFLOW_PATH || workflow.ref !== RELEASE_WORKFLOW_REF || typeof workflow.repository !== "string") {
+        const continued = workflow?.ref === `refs/tags/${npmVersionToTag(version)}`;
+        if (workflow?.path !== RELEASE_WORKFLOW_PATH || !continued && workflow.ref !== RELEASE_WORKFLOW_REF || typeof workflow.repository !== "string") {
             throw new Error("provenance was not built by the approved release workflow and ref");
         }
         const workflowRepository = repoSlugFromUrl(workflow.repository);
@@ -59,6 +60,9 @@ export function evidenceFromAudit(name, version, gitHead, output, integrity) {
                 throw new Error("unrecognized signed source identity");
             if (repository !== workflowRepository)
                 throw new Error("signed workflow repository differs from the signed source repository");
+            // A tag build runs at the tagged merge itself. Only a main build may precede the published commit.
+            if (continued && commit !== gitHead)
+                throw new Error("release tag provenance does not name the published commit");
             sources.push({ repository, commit });
         }
     }

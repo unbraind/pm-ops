@@ -460,6 +460,23 @@ test("release-note headings are matched in linear time on long runs of spaces", 
   assert.equal(committedReleaseNotes(`## ${version} - 2026-10-08\n\nnotes\n`, version), "notes\n");
 });
 
+test("a release continued from its own tag proves its source only at the published commit", async () => {
+  const from = (ref: string) => (record: typeof recorded) => { record.statement.predicate.buildDefinition.externalParameters!.workflow!.ref = ref; };
+  const f = await fixture({ release: false });
+  try {
+    Object.assign(f.evidence, evidenceFromAudit(name, version, f.commit, auditOutput(f.commit, from(`refs/tags/${tag}`)), integrity));
+    assert.deepEqual(repairReleaseCompleteness(f.cwd, f.fetcher, f.client).failures, []);
+    assert.deepEqual(f.writes, [`release ${tag}`]);
+    for (const ref of ["refs/tags/v2026.08.27", `refs/tags/v${version}`, `refs/tags/${tag}-1`, `refs/heads/${tag}`, tag, "refs/tags/", ""]) {
+      assert.throws(() => evidenceFromAudit(name, version, f.commit, auditOutput(f.commit, from(ref)), integrity), /approved release workflow and ref/, ref);
+    }
+    f.git(["commit", "--allow-empty", "-qm", "later commit", "--author=Fixture <fixture@example.test>"]);
+    const later = f.git(["rev-parse", "HEAD"]);
+    assert.equal(evidenceFromAudit(name, version, later, auditOutput(f.commit), integrity).commit, f.commit);
+    assert.throws(() => evidenceFromAudit(name, version, later, auditOutput(f.commit, from(`refs/tags/${tag}`)), integrity), /does not name the published commit/);
+  } finally { f.cleanup(); }
+});
+
 test("release audit accepts an attested ancestor and refuses a planted unrelated commit before repair", async () => {
   const f = await fixture();
   try {
