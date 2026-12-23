@@ -4,10 +4,11 @@
 
 ### Fixed
 
-- Daily preparation that crosses midnight UTC strands its candidate with the previous day's heading ([ops-github-db3225403a4b-509](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-509.toon))
+- Adopt moved-main release continuation in pinned callers and historical repair ([ops-github-db3225403a4b-341](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-341.toon))
 - Allow offline release caller inspection from a preloaded callee blob ([ops-github-db3225403a4b-512](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-512.toon))
 - Count comment-backed Daily Release candidates in the migration inventory ([ops-github-db3225403a4b-349](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-349.toon))
 - Keep a scheduled CI Deep run from replacing an incomplete matrix at the same SHA ([ops-github-db3225403a4b-322](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-322.toon))
+- Daily preparation that crosses midnight UTC strands its candidate with the previous day's heading ([ops-github-db3225403a4b-509](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-509.toon))
 
 ## 2026.12.23 - 2026-12-23
 

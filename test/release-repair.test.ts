@@ -460,6 +460,52 @@ test("release-note headings are matched in linear time on long runs of spaces", 
   assert.equal(committedReleaseNotes(`## ${version} - 2026-10-08\n\nnotes\n`, version), "notes\n");
 });
 
+/** Sign the fixture build for one workflow ref. */
+const signedRef = (ref: string) => (record: typeof recorded): void => { record.statement.predicate.buildDefinition.externalParameters!.workflow!.ref = ref; };
+
+test("a build of the release tag proves only the release commit", async () => {
+  const f = await fixture({ release: false });
+  try {
+    const own = auditOutput(f.commit, signedRef(`refs/tags/${tag}`));
+    Object.assign(f.evidence, evidenceFromAudit(name, version, f.commit, own, integrity));
+    assert.deepEqual(repairReleaseCompleteness(f.cwd, f.fetcher, f.client).failures, []);
+    assert.deepEqual(f.writes, [`release ${tag}`]);
+    for (const ref of ["refs/tags/v2026.08.27", `refs/tags/v${version}`, `refs/tags/${tag}-1`, `refs/heads/${tag}`, tag, "refs/tags/", ""]) {
+      assert.throws(() => evidenceFromAudit(name, version, f.commit, auditOutput(f.commit, signedRef(ref)), integrity), /approved release workflow and ref/, ref);
+    }
+    f.git(["commit", "--allow-empty", "-qm", "later commit", "--author=Fixture <fixture@example.test>"]);
+    const later = f.git(["rev-parse", "HEAD"]);
+    for (const gitHead of [later, null]) {
+      verifyReleaseSource(f.cwd, later, evidenceFromAudit(name, version, gitHead, auditOutput(f.commit), integrity), f.client);
+      assert.throws(() => verifyReleaseSource(f.cwd, later, evidenceFromAudit(name, version, gitHead, own, integrity), f.client), /does not name the release commit/);
+    }
+  } finally { f.cleanup(); }
+});
+
+test("a registry record without gitHead is repaired from the tag or a signed tag build, never by a guess", async () => {
+  for (const [ref, tagged, expected] of [
+    ["refs/heads/main", true, [`release ${tag}`]],
+    [`refs/tags/${tag}`, true, [`release ${tag}`]],
+    [`refs/tags/${tag}`, false, [`tag ${tag}`, `release ${tag}`]],
+    ["refs/heads/main", false, null],
+  ] as const) {
+    const f = await fixture({ tag: tagged });
+    try {
+      const evidence = makeRepairClient((command, args) => {
+        assert.equal(command, "npm");
+        return args[0] === "view" ? JSON.stringify({ name, version, dist: { integrity } }) : args[0] === "audit" ? auditOutput(f.commit, signedRef(ref)) : "";
+      }).npmEvidence(name, version);
+      assert.equal(evidence.gitHead, null);
+      f.client.npmEvidence = () => evidence;
+      const compared: string[] = []; f.client.verifyTarball = (_root, commit) => { compared.push(commit); };
+      const { failures } = repairReleaseCompleteness(f.cwd, f.fetcher, f.client);
+      if (expected === null) assert.match(failures[0]!, /records no release commit/); else assert.deepEqual(failures, []);
+      assert.deepEqual(f.writes, expected ?? []);
+      assert.deepEqual(compared, expected === null ? [] : [f.commit]);
+    } finally { f.cleanup(); }
+  }
+});
+
 test("release audit accepts an attested ancestor and refuses a planted unrelated commit before repair", async () => {
   const f = await fixture();
   try {

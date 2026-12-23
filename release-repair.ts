@@ -25,12 +25,14 @@ export interface NpmEvidence {
   name: string;
   /** Registry version coordinate. */
   version: string;
-  /** Registry release commit; the signed workflow source must be its ancestor. */
-  gitHead: string;
+  /** Registry release commit, or null: npm records none for the prepacked tarballs Daily Release publishes. */
+  gitHead: string | null;
   /** Signed source repository slug. */
   repository: string;
-  /** Signed source commit, extracted only after npm verifies the bundle. */
+  /** Signed source commit, extracted only after npm verifies the bundle. An ancestor of the release commit for a build of main. */
   commit: string;
+  /** Set for a build of the release tag itself, whose signed source commit is the release commit. */
+  tagBuild?: true;
 }
 
 /** I/O contract for evidence and conditional writes; deliberately no publish API. */
@@ -80,7 +82,7 @@ interface SignatureReport {
 
 /** The only workflow file whose npm provenance may authorize tag and release repair. */
 const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
-/** The only ref whose release builds may authorize repair. */
+/** The branch whose release builds may authorize repair; a continued release is built from its own tag instead. */
 const RELEASE_WORKFLOW_REF = "refs/heads/main";
 
 /** The package URL npm provenance uses as the subject name; scoped names encode the leading `@`. */
@@ -97,14 +99,14 @@ function integrityHex(integrity: string): string | null {
  * Extract a unique source identity from npm's successful signature-audit output.
  * Raw registry metadata or a merely present attestation is never sufficient.
  */
-export function evidenceFromAudit(name: string, version: string, gitHead: string, output: string, integrity: string): NpmEvidence {
+export function evidenceFromAudit(name: string, version: string, gitHead: string | null, output: string, integrity: string): NpmEvidence {
   const report = JSON.parse(output) as SignatureReport;
   if (!Array.isArray(report.invalid) || report.invalid.length !== 0 || !Array.isArray(report.verified)) {
     throw new Error("npm signature audit is incomplete or contains invalid evidence");
   }
   const entries = report.verified.filter((entry) => entry.name === name && entry.version === version && entry.registry === "https://registry.npmjs.org/");
   if (entries.length !== 1) throw new Error("npm did not verify exactly one matching package coordinate");
-  const sources: { repository: string; commit: string }[] = [];
+  const sources: { repository: string; commit: string; tagBuild?: true }[] = [];
   for (const attestation of entries[0]!.attestationBundles) {
     if (attestation.predicateType !== "https://slsa.dev/provenance/v1") continue;
     const statement = JSON.parse(Buffer.from(attestation.bundle.dsseEnvelope.payload, "base64").toString("utf8")) as ProvenanceStatement;
@@ -115,7 +117,8 @@ export function evidenceFromAudit(name: string, version: string, gitHead: string
       throw new Error("provenance subject does not match the package coordinate and tarball digest");
     }
     const workflow = statement.predicate.buildDefinition.externalParameters?.workflow;
-    if (workflow?.path !== RELEASE_WORKFLOW_PATH || workflow.ref !== RELEASE_WORKFLOW_REF || typeof workflow.repository !== "string") {
+    const tagBuild = workflow?.ref === `refs/tags/${npmVersionToTag(version)}`;
+    if (workflow?.path !== RELEASE_WORKFLOW_PATH || !tagBuild && workflow.ref !== RELEASE_WORKFLOW_REF || typeof workflow.repository !== "string") {
       throw new Error("provenance was not built by the approved release workflow and ref");
     }
     const workflowRepository = repoSlugFromUrl(workflow.repository);
@@ -124,10 +127,10 @@ export function evidenceFromAudit(name: string, version: string, gitHead: string
       const commit = dependency.digest.gitCommit;
       if (!repository || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("unrecognized signed source identity");
       if (repository !== workflowRepository) throw new Error("signed workflow repository differs from the signed source repository");
-      sources.push({ repository, commit });
+      sources.push({ repository, commit, ...(tagBuild ? { tagBuild } : {}) });
     }
   }
-  if (sources.length !== 1 || !/^[a-f0-9]{40}$/.test(gitHead)) {
+  if (sources.length !== 1 || gitHead !== null && !/^[a-f0-9]{40}$/.test(gitHead)) {
     throw new Error("npm gitHead or unique verified provenance is invalid");
   }
   return { name, version, gitHead, ...sources[0]! };
@@ -182,7 +185,9 @@ function withRepairScratch<T>(directory: string, run: () => T): T {
 
 /** Verify signed workflow ancestry and exact package bytes at the release commit before permitting repair. */
 export function verifyReleaseSource(root: string, commit: string, evidence: NpmEvidence, client: RepairClient): void {
-  if (commit !== evidence.gitHead) throw new Error("tag and npm gitHead mismatch");
+  if (evidence.gitHead !== null && commit !== evidence.gitHead) throw new Error("tag and npm gitHead mismatch");
+  // A tag build runs at the tagged merge itself. Only a build of main may precede the release commit.
+  if (evidence.tagBuild && commit !== evidence.commit) throw new Error("release tag provenance does not name the release commit");
   if (client.git(root, ["rev-parse", `${commit}^{commit}`]) !== commit) throw new Error("release commit unavailable");
   if (client.git(root, ["merge-base", evidence.commit, commit]) !== evidence.commit) throw new Error("attested source is not an ancestor of the release tag commit");
   client.verifyTarball(root, commit, evidence);
@@ -194,14 +199,14 @@ export function makeRepairClient(exec: RepairExecutor = defaultExec): RepairClie
   return {
     /** Verify the exact registry coordinate in a disposable script-disabled install. */
     npmEvidence(name, version) {
-      const metadata = JSON.parse(exec("npm", ["view", `${name}@${version}`, "--json", "--prefer-online", "--registry=https://registry.npmjs.org/"], {})) as { name: string; version: string; gitHead: string; dist?: { integrity?: string } };
+      const metadata = JSON.parse(exec("npm", ["view", `${name}@${version}`, "--json", "--prefer-online", "--registry=https://registry.npmjs.org/"], {})) as { name: string; version: string; gitHead?: string; dist?: { integrity?: string } };
       if (metadata.name !== name || metadata.version !== version) throw new Error("registry coordinate mismatch");
       const scratch = mkdtempSync(join(tmpdir(), "pm-ops-provenance-"));
       const evidence = withRepairScratch(scratch, () => {
         writeFileSync(join(scratch, "package.json"), JSON.stringify({ name: "release-evidence", version: "1.0.0", private: true }));
         exec("npm", ["install", `${name}@${version}`, "--ignore-scripts", "--no-audit", "--no-fund", "--legacy-peer-deps", "--registry=https://registry.npmjs.org/"], { cwd: scratch });
         const output = exec("npm", ["audit", "signatures", "--json", "--include-attestations", "--registry=https://registry.npmjs.org/"], { cwd: scratch });
-        return evidenceFromAudit(name, version, metadata.gitHead, output, metadata.dist?.integrity ?? "");
+        return evidenceFromAudit(name, version, metadata.gitHead ?? null, output, metadata.dist?.integrity ?? "");
       });
       integrities.set(`${name}@${version}`, metadata.dist!.integrity!);
       return evidence;
@@ -333,8 +338,9 @@ export function repairReleaseCompleteness(root: string, fetcher: CompletenessFet
       if (!exists) notes.push(`github_release_absent: ${tag}; confirm access and verify source and tarball before repair (the API uses HTTP 404 for absent releases).`);
       if (remote !== null && exists) continue;
       const evidence = client.npmEvidence(name, version);
-      if (evidence.name !== name || evidence.version !== version || evidence.repository !== slug || !/^[a-f0-9]{40}$/.test(evidence.commit) || !/^[a-f0-9]{40}$/.test(evidence.gitHead)) throw new Error(`npm evidence mismatch for ${tag}`);
-      const commit = remote ?? evidence.gitHead;
+      if (evidence.name !== name || evidence.version !== version || evidence.repository !== slug || !/^[a-f0-9]{40}$/.test(evidence.commit) || evidence.gitHead !== null && !/^[a-f0-9]{40}$/.test(evidence.gitHead)) throw new Error(`npm evidence mismatch for ${tag}`);
+      const commit = remote ?? evidence.gitHead ?? (evidence.tagBuild ? evidence.commit : null);
+      if (commit === null) throw new Error(`${tag} is absent and npm records no release commit for ${version}; a build of main signs only an ancestor of it`);
       if (tags.includes(tag) && client.git(root, ["rev-parse", `refs/tags/${tag}^{commit}`]) !== commit) throw new Error(`local tag and npm gitHead mismatch for ${tag}`);
       verifyReleaseSource(root, commit, evidence, client);
       const committed = JSON.parse(client.git(root, ["show", `${commit}:package.json`])) as { name: string; version: string; repository?: string | { url?: string } };

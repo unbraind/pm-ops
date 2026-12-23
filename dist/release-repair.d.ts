@@ -8,12 +8,14 @@ export interface NpmEvidence {
     name: string;
     /** Registry version coordinate. */
     version: string;
-    /** Registry release commit; the signed workflow source must be its ancestor. */
-    gitHead: string;
+    /** Registry release commit, or null: npm records none for the prepacked tarballs Daily Release publishes. */
+    gitHead: string | null;
     /** Signed source repository slug. */
     repository: string;
-    /** Signed source commit, extracted only after npm verifies the bundle. */
+    /** Signed source commit, extracted only after npm verifies the bundle. An ancestor of the release commit for a build of main. */
     commit: string;
+    /** Set for a build of the release tag itself, whose signed source commit is the release commit. */
+    tagBuild?: true;
 }
 /** I/O contract for evidence and conditional writes; deliberately no publish API. */
 export interface RepairClient {
@@ -65,7 +67,7 @@ export interface ProvenanceStatement {
  * Extract a unique source identity from npm's successful signature-audit output.
  * Raw registry metadata or a merely present attestation is never sufficient.
  */
-export declare function evidenceFromAudit(name: string, version: string, gitHead: string, output: string, integrity: string): NpmEvidence;
+export declare function evidenceFromAudit(name: string, version: string, gitHead: string | null, output: string, integrity: string): NpmEvidence;
 /** Verify signed workflow ancestry and exact package bytes at the release commit before permitting repair. */
 export declare function verifyReleaseSource(root: string, commit: string, evidence: NpmEvidence, client: RepairClient): void;
 /** Build the live adapter. All npm operations download/read; scripts are disabled. */
