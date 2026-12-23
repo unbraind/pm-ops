@@ -58,7 +58,7 @@ export async function inventoryReleaseIntents(repository: string, base: string, 
 /** Render the inventory as stable lines for a migration PR. */
 export function formatIntentInventory(inventory: IntentInventory): string[] {
   const { decision } = inventory;
-  const outcome = decision.kind === "leader" ? `leader` : `${decision.kind}:${decision.reason}`;
+  const outcome = "reason" in decision ? `${decision.kind}:${decision.reason}` : decision.kind;
   return [
     `records=${inventory.records} limit=${discoveryRecordLimit}`,
     ...inventory.rows.map(row => `#${row.number} ${row.state} ${row.head} ${row.tag} ${row.source}`),
