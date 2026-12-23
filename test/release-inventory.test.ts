@@ -21,9 +21,9 @@ function receiptAt(head: string, version: string, artifactId: number): Candidate
 }
 
 /** A workflow-authored refresh journal that carries the receipt for a PR's exact head. */
-function refreshJournal(number: number, branch: string, receipt: CandidateReceipt, oldHead = "1".repeat(40)): string {
+function refreshJournal(number: number, branch: string, receipt: CandidateReceipt, oldHead = "1".repeat(40), before: CandidateReceipt | null = null, digestOnly = true): string {
   return "<!-- pm-ops-refresh-v1\n" + JSON.stringify({
-    number, branch, oldHead, previousDigest: releaseDigest(JSON.stringify(null)), next: receipt,
+    number, branch, oldHead, previousDigest: releaseDigest(JSON.stringify(before)), ...(digestOnly ? {} : { previous: before }), next: receipt,
   }) + "\n-->";
 }
 
@@ -53,6 +53,7 @@ function fixtureApi(issues: unknown[], pulls: Record<number, ReturnType<typeof r
       const size = 100, start = (page - 1) * size;
       return issues.slice(start, start + size);
     }
+    if (/^repos\/[^/]+\/[^/]+$/.test(path)) return { full_name: repository };
     const number = Number(/\/pulls\/(\d+)$/.exec(path)?.[1] ?? /\/issues\/(\d+)\/comments\?/.exec(path)?.[1]);
     assert.ok(number, `unexpected read ${path}`);
     if (path.includes("/comments?")) return comments[number] ?? [];
@@ -82,7 +83,7 @@ test("the inventory counts a comment-backed candidate, skips a completed release
   let pages = 0;
   const { api, calls } = fixtureApi(issues, pulls, comments, () => { pages++; });
 
-  const inventory = await inventoryReleaseIntents(repository, "main", workflow, api);
+  const inventory = await inventoryReleaseIntents(repository, workflow, api);
   assert.equal(pages, 2, "every creator-filtered page is read before the inventory is complete");
   assert.equal(inventory.records, 103, "the discovery total counts every bot-created record, not only receipt-bearing PRs");
   assert.deepEqual(inventory.rows, [{ number: 7, state: "open", head, version: "2026.11.7", tag: "v2026.11.07", source: "comment" }]);
@@ -93,7 +94,7 @@ test("the inventory counts a comment-backed candidate, skips a completed release
   assert.ok(!calls.some(call => call.method !== "GET"));
 
   // The production probe shares the same discovery and classification code.
-  assert.deepEqual([...(await activeIntentInventory(repository, "main", workflow, api)).candidates.keys()], [7]);
+  assert.deepEqual([...(await activeIntentInventory(repository, workflow, api)).candidates.keys()], [7]);
 });
 
 test("legacy description receipts stay readable and multiple pending intents are reported, never resolved", async () => {
@@ -103,31 +104,60 @@ test("legacy description receipts stay readable and multiple pending intents are
     4: releasePr(4, "open", other.candidate.headSha, candidateBody(other)),
   };
   const { api } = fixtureApi(Object.values(pulls).map(pr => ({ number: pr.number, body: pr.body, state: "open", pull_request: {} })), pulls, {});
-  const inventory = await inventoryReleaseIntents(repository, "main", workflow, api);
+  const inventory = await inventoryReleaseIntents(repository, workflow, api);
   assert.deepEqual(inventory.rows.map(row => [row.number, row.source]), [[4, "description"], [5, "description"]]);
   assert.deepEqual(inventory.decision, { kind: "refuse", reason: "Multiple pending release intents; reconcile explicitly before admitting more work" });
   assert.equal(inventory.records, 2);
+});
+
+test("a staged refresh keeps the source of the active receipt and never reads as a missing record", async () => {
+  const before = receiptAt("a".repeat(40), "2026.11.10", 30), next = receiptAt("b".repeat(40), "2026.11.10", 31);
+  const oldHead = before.candidate.headSha;
+  const pulls = {
+    10: releasePr(10, "open", oldHead, candidateBody(before)),
+    11: releasePr(11, "open", oldHead, "No receipt yet\n"),
+    12: releasePr(12, "open", oldHead, "Receipt moved to the journal\n"),
+  };
+  /** Read the inventory of one pull request with one workflow comment. */
+  async function lines(number: 10 | 11 | 12, comment: string) {
+    const { api } = fixtureApi([{ number, body: pulls[number].body, state: "open", pull_request: {} }], pulls, { [number]: [{ user: bot, body: comment }] });
+    return formatIntentInventory(await inventoryReleaseIntents(repository, workflow, api));
+  }
+  assert.deepEqual(await lines(10, refreshJournal(10, "release/2026.11.10", next, oldHead, before)),
+    ["records=1 limit=10000", `#10 open ${oldHead} v2026.11.10 description`, "active=1 decision=leader"], "a digest-only comment does not carry the active receipt");
+  assert.deepEqual(await lines(12, refreshJournal(12, "release/2026.11.12", next, oldHead, before, false)),
+    ["records=1 limit=10000", `#12 open ${oldHead} v2026.11.10 comment`, "active=1 decision=leader"], "the comment itself carries the active receipt");
+  assert.deepEqual(await lines(11, refreshJournal(11, "release/2026.11.11", next, oldHead, null, false)),
+    ["records=1 limit=10000", "#11 open staged-receipt", "active=0 decision=hold:no-receipt"]);
+});
+
+test("a repository name in another letter case finds the same receipts", async () => {
+  const receipt = receiptAt("c".repeat(40), "2026.11.13", 32);
+  const pulls = { 13: releasePr(13, "open", receipt.candidate.headSha, candidateBody(receipt)) };
+  const { api, calls } = fixtureApi([{ number: 13, body: pulls[13].body, state: "open", pull_request: {} }], pulls, {});
+  assert.deepEqual((await inventoryReleaseIntents("Example/PACKAGE", workflow, api)).rows.map(row => row.number), [13]);
+  assert.equal(calls[0].path, "repos/Example/PACKAGE");
 });
 
 test("the inventory formats one line per active receipt, the discovery total and the shared admission decision", async () => {
   const receipt = receiptAt("3".repeat(40), "2026.11.3", 17);
   const pulls = { 3: releasePr(3, "open", receipt.candidate.headSha, candidateBody(receipt)) };
   const { api } = fixtureApi([{ number: 3, body: pulls[3].body, state: "open", pull_request: {} }], pulls, {});
-  const inventory = await inventoryReleaseIntents(repository, "main", workflow, api);
+  const inventory = await inventoryReleaseIntents(repository, workflow, api);
   assert.deepEqual(formatIntentInventory(inventory), [
     "records=1 limit=10000",
     "#3 open 3333333333333333333333333333333333333333 v2026.11.03 description",
     "active=1 decision=leader",
   ]);
-  assert.deepEqual(parseInventoryArguments(["OWNER/REPO"]), { repository: "OWNER/REPO", base: "main", workflow });
-  assert.deepEqual(parseInventoryArguments(["OWNER/REPO", "develop", ".github/workflows/daily.yml"]),
-    { repository: "OWNER/REPO", base: "develop", workflow: ".github/workflows/daily.yml" });
-  for (const argv of [[], ["OWNER"], ["OWNER/REPO", "main branch", workflow], ["OWNER/REPO", "main", "release.yml"],
-    ["OWNER/REPO", "main", "a.yml", "b.yml"], ["/REPO"], ["OWNER/REPO", "", workflow]]) {
-    assert.throws(() => parseInventoryArguments(argv), /usage: node scripts\/release-inventory\.ts OWNER\/REPO \[BASE\] \[WORKFLOW\]/, argv.join(" "));
+  assert.deepEqual(parseInventoryArguments(["OWNER/REPO"]), { repository: "OWNER/REPO", workflow });
+  assert.deepEqual(parseInventoryArguments(["OWNER/REPO", ".github/workflows/daily.yml"]),
+    { repository: "OWNER/REPO", workflow: ".github/workflows/daily.yml" });
+  for (const argv of [[], ["OWNER"], ["OWNER/REPO", "main"], ["OWNER/REPO", "release.yml"],
+    ["OWNER/REPO", workflow, "b.yml"], ["/REPO"], ["OWNER/REPO", ""]]) {
+    assert.throws(() => parseInventoryArguments(argv), /usage: node scripts\/release-inventory\.ts OWNER\/REPO \[WORKFLOW\]/, argv.join(" "));
   }
   const guide = readFileSync(new URL("../docs/release-migration.md", import.meta.url), "utf8");
-  assert.match(guide, /node scripts\/release-inventory\.ts OWNER\/REPO/);
+  assert.match(guide, /gh auth token --hostname github\.com\)" node scripts\/release-inventory\.ts OWNER\/REPO/, "the token must belong to the host the reader contacts");
 });
 
 test("the command-line inventory reports its lines and fails on refused admission, unreadable evidence and bad usage", async () => {
@@ -136,17 +166,17 @@ test("the command-line inventory reports its lines and fails on refused admissio
   const { api } = fixtureApi([{ number: 2, body: pulls[2].body, state: "open", pull_request: {} }], pulls, {});
   const requested: string[] = [];
   /** Capture the lines of one run; a fresh collector per run keeps each assertion independent. */
-  function collect(argv: readonly string[], inventory: (owner: string, branch: string, path: string) => Promise<IntentInventory>) {
+  function collect(argv: readonly string[], inventory: (name: string, path: string) => Promise<IntentInventory>) {
     const out: string[] = [], err: string[] = [];
     return { out, err, code: runIntentInventory(argv, line => out.push(line), line => err.push(line), inventory) };
   }
-  const run = collect([repository], (owner, branch, path) => { requested.push(owner, branch, path); return inventoryReleaseIntents(owner, branch, path, api); });
+  const run = collect([repository], (name, path) => { requested.push(name, path); return inventoryReleaseIntents(name, path, api); });
   assert.equal(await run.code, 0);
   assert.deepEqual(run.out, ["records=1 limit=10000", "#2 open 2222222222222222222222222222222222222222 v2026.11.02 description", "active=1 decision=leader"]);
   assert.deepEqual(run.err, []);
-  assert.deepEqual(requested, [repository, "main", workflow], "the documented defaults are passed through");
+  assert.deepEqual(requested, [repository, workflow], "the documented defaults are passed through");
 
-  const held: IntentInventory = { rows: [], unreceipted: [], records: 0, decision: { kind: "hold", reason: "no-receipt" } };
+  const held: IntentInventory = { rows: [], staged: [], unreceipted: [], records: 0, decision: { kind: "hold", reason: "no-receipt" } };
   const waiting = collect([repository], async () => held);
   assert.equal(await waiting.code, 0, "a hold without any receipt is a complete inventory");
   assert.deepEqual(waiting.out, ["records=0 limit=10000", "active=0 decision=hold:no-receipt"]);
@@ -159,7 +189,7 @@ test("the command-line inventory reports its lines and fails on refused admissio
   assert.deepEqual(unreadable.err, ["Error: Release evidence exceeds the bounded pagination limit"]);
   const invalid = collect(["bad"], async () => assert.fail("no request for invalid arguments"));
   assert.equal(await invalid.code, 2);
-  assert.match(invalid.err.at(-1)!, /usage: node scripts\/release-inventory\.ts OWNER\/REPO \[BASE\] \[WORKFLOW\]/);
+  assert.match(invalid.err.at(-1)!, /usage: node scripts\/release-inventory\.ts OWNER\/REPO \[WORKFLOW\]/);
 });
 
 test("the executable entry point refuses bad usage and an unreadable repository without a token", { skip: process.platform === "win32" }, () => {

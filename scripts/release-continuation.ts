@@ -488,6 +488,8 @@ export interface ActiveIntentInventory {
   facts: ReceiptTransitionFacts[];
   /** Numbers of the open release PRs; a leader may supersede these. */
   open: Set<number>;
+  /** Open release PRs whose journal stages a replacement while no receipt is active yet. */
+  staged: Set<number>;
   /** A closed receipt whose orphan tag removal can be replayed. */
   artifactReplay?: RemovedReleaseTag;
 }
@@ -499,11 +501,12 @@ export interface ActiveIntentInventory {
  * and authenticated comment receipts, apply the exact-head terminal classification
  * and refuse incomplete pagination. It performs reads only.
  */
-export async function activeIntentInventory(repository: string, base: string, workflow: string, api: ReleaseApi, operator = false): Promise<ActiveIntentInventory> {
-  const prs = await discoverCandidatePrs(repository, base, api, operator ? "operator" : "active", workflow);
+export async function activeIntentInventory(repository: string, workflow: string, api: ReleaseApi, operator = false): Promise<ActiveIntentInventory> {
+  const prs = await discoverCandidatePrs(repository, "main", api, operator ? "operator" : "active", workflow);
   const candidates = new Map<number, ActiveReceipt>();
   const facts: ReceiptTransitionFacts[] = [];
   const open = new Set<number>();
+  const staged = new Set<number>();
   let artifactReplay: RemovedReleaseTag | undefined;
   for (const pr of prs) {
     if (pr.state === "open") open.add(pr.number);
@@ -514,16 +517,21 @@ export async function activeIntentInventory(repository: string, base: string, wo
       continue;
     }
     if (selected.journal) await checkCandidateState(pr, repository, api);
-    if (!selected.receipt) continue;
+    if (!selected.receipt) {
+      if (selected.journal) staged.add(pr.number);
+      continue;
+    }
     const currentReceipt = JSON.stringify(selected.receipt);
     const landed = comments.filter(body => body.startsWith(refreshMarker))
       .map(body => decodeRefresh(body, pr, repository))
       .filter(intent => intent.next.candidate.headSha === pr.head.sha && JSON.stringify(intent.next) === currentReceipt);
     facts.push({ ...receiptTransitionFacts(pr), receiptHead: selected.receipt.candidate.headSha,
       landedFrom: landed.map(intent => intent.oldHead), supersededHeads: landed.at(-1)?.supersededHeads });
-    candidates.set(pr.number, { receipt: selected.receipt, source: selected.journal === null ? "description" : "comment" });
+    // An unpushed digest-only refresh proves its active receipt from the description; the comment only stages the replacement.
+    const journaled = selected.intent !== null && (selected.pushed || selected.intent.previous !== undefined);
+    candidates.set(pr.number, { receipt: selected.receipt, source: journaled ? "comment" : "description" });
   }
-  return { candidates, facts, open, artifactReplay };
+  return { candidates, facts, open, staged, artifactReplay };
 }
 
 /** Re-read the PR before using its exact receipt and state. */
@@ -2216,7 +2224,7 @@ export async function runReleaseContinuation(mode: string | undefined, verifyPro
   let receipt: CandidateReceipt;
   const open = new Set<number>();
   if (mode === "probe") {
-    const { candidates, facts, open: openPrs, artifactReplay } = await activeIntentInventory(repository, "main", workflow, githubApi, options.retireUnpublished);
+    const { candidates, facts, open: openPrs, artifactReplay } = await activeIntentInventory(repository, workflow, githubApi, options.retireUnpublished);
     for (const number of openPrs) open.add(number);
     const decision = decideReceiptTransition(facts, { operation: "probe", operator: options.retireUnpublished });
     if (decision.kind === "refuse") throw new Error(decision.reason);

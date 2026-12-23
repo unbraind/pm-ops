@@ -25,7 +25,9 @@ export interface IntentInventoryRow {
 export interface IntentInventory {
   /** Active receipts in discovery order. */
   rows: IntentInventoryRow[];
-  /** Open release PRs without any active receipt, such as leftovers of an earlier release workflow. */
+  /** Open release PRs whose comment stages a replacement receipt that is not active yet. */
+  staged: number[];
+  /** Open release PRs without any receipt record, such as leftovers of an earlier release workflow. */
   unreceipted: number[];
   /** Bot-created issue and PR records read across every creator-filtered page. */
   records: number;
@@ -40,19 +42,21 @@ export interface IntentInventory {
  * receipts, authenticated workflow comment receipts and the exact-head terminal
  * classification. Unreadable or incomplete evidence propagates as an error.
  */
-export async function inventoryReleaseIntents(repository: string, base: string, workflow: string, api: ReleaseApi = githubApi): Promise<IntentInventory> {
+export async function inventoryReleaseIntents(repository: string, workflow: string, api: ReleaseApi = githubApi): Promise<IntentInventory> {
   let records = 0;
   const counting: ReleaseApi = async (path, method, body) => {
     const data = await api(path, method, body);
     if (path.includes("/issues?state=all&creator=")) records += (data as unknown[]).length;
     return data;
   };
-  const { candidates, facts, open } = await activeIntentInventory(repository, base, workflow, counting);
+  // GitHub answers any letter case, but ownership compares the canonical name exactly.
+  const { full_name: canonical } = await api(`repos/${repository}`) as { full_name: string };
+  const { candidates, facts, open, staged } = await activeIntentInventory(canonical, workflow, counting);
   const rows = [...candidates].map(([number, { receipt, source }]) => ({
     number, state: facts.find(fact => fact.number === number)!.state, head: receipt.candidate.headSha,
     version: receipt.candidate.version, tag: receipt.candidate.tag, source,
   }));
-  return { rows, unreceipted: [...open].filter(number => !candidates.has(number)), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
+  return { rows, staged: [...staged], unreceipted: [...open].filter(number => !candidates.has(number) && !staged.has(number)), records, decision: decideReceiptTransition(facts, { operation: "probe", operator: false }) };
 }
 
 /** Render the inventory as stable lines for a migration PR. */
@@ -62,6 +66,7 @@ export function formatIntentInventory(inventory: IntentInventory): string[] {
   return [
     `records=${inventory.records} limit=${discoveryRecordLimit}`,
     ...inventory.rows.map(row => `#${row.number} ${row.state} ${row.head} ${row.tag} ${row.source}`),
+    ...inventory.staged.map(number => `#${number} open staged-receipt`),
     ...inventory.unreceipted.map(number => `#${number} open without-receipt`),
     `active=${inventory.rows.length} decision=${outcome}`,
   ];
@@ -71,25 +76,23 @@ export function formatIntentInventory(inventory: IntentInventory): string[] {
 export interface InventoryArguments {
   /** OWNER/REPO of the fleet package. */
   repository: string;
-  /** Default branch the release PRs target. */
-  base: string;
   /** Path of the package's Daily Release caller workflow. */
   workflow: string;
 }
 
-const usage = "usage: node scripts/release-inventory.ts OWNER/REPO [BASE] [WORKFLOW]";
+const usage = "usage: node scripts/release-inventory.ts OWNER/REPO [WORKFLOW]";
 
 /** Validate the positional inventory arguments. */
 export function parseInventoryArguments(argv: readonly string[]): InventoryArguments {
-  const [repository, base = "main", workflow = ".github/workflows/release.yml", ...extra] = argv;
-  if (!/^[A-Za-z0-9_][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(repository ?? "") || !/^[\w.-]+$/.test(base)
+  const [repository, workflow = ".github/workflows/release.yml", ...extra] = argv;
+  if (!/^[A-Za-z0-9_][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(repository ?? "")
     || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(workflow) || extra.length) throw new Error(usage);
-  return { repository: repository!, base, workflow };
+  return { repository: repository!, workflow };
 }
 
 /** Exit code of one inventory run; unreadable evidence or a refused admission fails. */
 export async function runIntentInventory(argv: readonly string[], write: (line: string) => void, warn: (line: string) => void,
-  inventory: (repository: string, base: string, workflow: string) => Promise<IntentInventory> = (r, b, w) => inventoryReleaseIntents(r, b, w)): Promise<number> {
+  inventory: (repository: string, workflow: string) => Promise<IntentInventory> = (r, w) => inventoryReleaseIntents(r, w)): Promise<number> {
   let args: InventoryArguments;
   try {
     args = parseInventoryArguments(argv);
@@ -99,7 +102,7 @@ export async function runIntentInventory(argv: readonly string[], write: (line: 
   }
   let result: IntentInventory;
   try {
-    result = await inventory(args.repository, args.base, args.workflow);
+    result = await inventory(args.repository, args.workflow);
   } catch (error) {
     warn(String(error));
     return 1;
