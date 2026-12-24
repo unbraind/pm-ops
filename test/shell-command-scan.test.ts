@@ -13,7 +13,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
-import { bashArrayDeclarations, bashArrays, commandArguments, commandName, dedentRunBlocks, expandArrays, heredocBodyLines, joinContinuations, packageScriptCommand, redirectsShellStdin, redirectsShellStdout, releaseHookCommand, shellRedirection, tokenizeCommands } from "../shell-scan.ts";
+import { bashArrayDeclarations, bashArrays, commandArguments, commandName, dedentRunBlocks, expandArrays, heredocBodyLines, joinContinuations, npmShellWordMaySplit, packageScriptCommand, redirectsShellStdin, redirectsShellStdout, releaseHookCommand, shellRedirection, tokenizeCommands } from "../shell-scan.ts";
 import * as publishedShellScan from "pm-ops/shell-scan";
 import { auditPublishAttestation, publishInvocationsIn } from "../attestation.ts";
 import { isShellAssignment } from "../release-shell-constructs.ts";
@@ -53,6 +53,17 @@ test("exec options use decoded argv while shell assignments still require an unq
     const [command] = tokenizeCommands(`${prefix} npm run writer`);
     assert.equal(commandName(command), prefix.startsWith('"') ? "TITLE=release" : "npm");
   }
+});
+
+test("#353 quoted npm option values keep glob characters literal", () => {
+  const closed = tokenizeCommands("npm --logs-dir 'quoted*' ci");
+  const unterminated = tokenizeCommands("npm --logs-dir 'quoted*");
+  assert.equal(npmShellWordMaySplit(closed[0]![2]!), false);
+  assert.equal(npmShellWordMaySplit(unterminated[0]![2]!), false);
+  assert.equal(unterminated[1]?.[0]?.unresolved, true);
+  const escapedQuote = tokenizeCommands(String.raw`npm --logs-dir "a\"*" ci`);
+  assert.equal(escapedQuote[0]?.[2]?.value, 'a"*');
+  assert.equal(npmShellWordMaySplit(escapedQuote[0]![2]!), false);
 });
 
 test("joined numeric redirection targets preserve the next option", () => {

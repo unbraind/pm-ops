@@ -8,8 +8,8 @@ const custom = "node notes.js --include-empty";
 const markers = [marker, "npm run inner", custom, "npm exec -- pm-changelog --stdout"];
 const diagnostics = ["echo pm-changelog", "printf %s 'npm run inner'", "echo ready >&2"];
 /** Spelling changes this branch is permitted to make to hook verdicts. */
-export const execSpellings = ["builtin exec >/dev/null", 'exec "-laname\npart" true', 'exec "-laname\npart" 3>/dev/null'];
-const effects = ["cd docs", "false && cd docs", "exit 0", "exec true", "exec >/dev/null", ...execSpellings];
+export const execSpellings = ['exec "-laname\npart" true', 'exec "-laname\npart" 3>/dev/null'];
+const effects = ["cd docs", "false && cd docs", "exit 0", "exec true", "exec >/dev/null", "builtin exec >/dev/null", ...execSpellings];
 const wrappers = ["group", "subshell", "if", "for", "eval", "cat", "head"] as const;
 
 /** Produce repeatable, distinct scripts with one marker and up to four levels of composition. */
@@ -72,7 +72,7 @@ export function shellHookDecisions(
   });
 }
 
-// Preparation and forwarding refusal bits from origin/main at d980bb6.
+// Preparation and forwarding refusal bits from origin/main at fe649c4.
 const mainRefusal = "0000000000000000000000000000001111111111111111111100000011001111" +
   "1111111111111111000000000000000000000000000000111111111111111111" +
   "1100000011001111111111111111111110101010101010101010101010101011" +

@@ -219,6 +219,12 @@ test("npm run publish is a script runner, not a publish", () => {
   assert.equal(isPublishCommand(onlyCommand("npm --ignore-scripts publish")), true);
 });
 
+test("#353 Windows npm.cmd publish uses the same attestation policy as npm", () => {
+  const check = (text: string) => auditPublishAttestation([{ file: "release.sh", text }]);
+  assert.deepEqual(check("npm.cmd publish --provenance").failures, []);
+  assert.match(check("npm.cmd publish").failures[0]!, /does not enable --provenance/);
+});
+
 test("finding no publish at all fails, because an empty scan and a clean tree look identical", () => {
   const result = auditPublishAttestation([{ file: "release.yml", text: "          npm ci\n" }]);
   assert.deepEqual(result.failures, ["no npm publish invocation was found in any tracked file - the scan is looking in the wrong place"]);

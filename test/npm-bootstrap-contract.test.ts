@@ -51,6 +51,15 @@ test("#353 negated host-dependent npm options leave an ambiguous boundary", () =
   assert.deepEqual(parseNpmArgv(indexed(["--local-address", "fixture", "view"])).positional.map(arg => arg.value), ["view"]);
 });
 
+test("#353 a negated npm depth option can consume a numeric operand", () => {
+  const args = ["--no-depth", "5", "view"];
+  const pinned = npmNopt(npmOptionTypes, npmShorthands, args, 0);
+  const parsed = parseNpmArgv(indexed(args));
+  assert.deepEqual(parsed.positional.map(arg => arg.value), pinned.argv.remain);
+  assert.deepEqual(parsed.options, [{ key: "depth", value: 5, argumentIndex: 0 }]);
+  assert.equal(parsed.options[0]?.value, "depth" in pinned ? pinned.depth : undefined);
+});
+
 test("#353 seeded mixed npm argv agrees with pinned nopt", context => {
   const seed = 0x353c0de;
   let state = seed;

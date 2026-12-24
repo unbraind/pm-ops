@@ -5066,15 +5066,25 @@ const releaseEffectCases = [
   ["persist", "partially quoted, no command", 'e"x"ec -- >/dev/nu"ll"', false],
   ["persist", "option with name but no command", 'exec -la "name" >/dev/null', false],
   ["persist", "unrelated descriptor", "exec 3>/dev/null", true],
-  ["persist", "redirect classified through the builtin wrapper", "builtin exec >/dev/null", false],
+  ["persist", "local redirect through the builtin wrapper", "builtin exec >/dev/null", true],
+  ["persist", "local redirect through command builtin", "command builtin exec >/dev/null", true],
+  ["persist", "local redirect through nested builtins", "builtin builtin exec >/dev/null", true],
   ["persist", "restore saved stdout in a later exec", "exec 3>&1 >/dev/null; exec 1>&3-", true],
   ["persist", "hidden stdout restored for one command", "exec 3>&1 >/dev/null; " + visibleGenerator + " 1>&3", true],
 ] as const;
 
-test("#397 commandless builtin and attached exec option spellings share one classification", () => {
+test("#397 exec options preserve replacement and respect builtin-local redirects", () => {
   for (const [source, effect] of [
-    ["builtin exec >/dev/null", "redirects"],
-    ["builtin -- exec -cl -a name >/dev/null", "redirects"],
+    ["builtin exec >/dev/null", undefined],
+    ["command builtin exec >/dev/null", undefined],
+    ["builtin builtin exec >/dev/null", undefined],
+    ["builtin -- exec -cl -a name >/dev/null", undefined],
+    ["exec >/dev/null", "redirects"],
+    ["command exec >/dev/null", "redirects"],
+    ["command exec -la alias true", "replace"],
+    ["builtin exec -laalias true", "replace"],
+    ["command builtin exec -aalias true", "replace"],
+    ["builtin builtin exec -a alias true", "replace"],
     ['exec "-laname\npart" >output', "redirects"],
     ['exec "-laname\npart" true', "replace"],
     ["exec -ca alias -- true", "replace"],
@@ -5088,7 +5098,7 @@ test("#397 commandless builtin and attached exec option spellings share one clas
   ] as const) {
     assert.equal(releaseShellExec(parseReleaseHook(source).commands[0]), effect, source);
   }
-  assertOptionalNotes("builtin exec >/dev/null; " + visibleGenerator, false);
+  assertOptionalNotes("builtin exec >/dev/null; " + visibleGenerator, true);
   assertOptionalNotes('exec "-aname\npart" 3>/dev/null; ' + visibleGenerator, true);
 });
 

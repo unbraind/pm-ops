@@ -433,17 +433,24 @@ export function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefine
   return command;
 }
 
-/** Read literal shell builtins with their own arguments through shell-only wrappers. */
-export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
+/** Identify the shell builtin and whether Bash's builtin wrapper owns its redirects. */
+function shellBuiltinInvocation(words: ShellCommand): { argv: ShellCommand; viaBuiltin: boolean } | undefined {
   const argv = withoutRedirections(words);
   let index = argv.findIndex(word => !word.releaseKeyword && !isShellAssignment(word));
+  let viaBuiltin = false;
   while (argv[index]?.value === "command" || argv[index]?.value === "builtin") {
     const command = argv[index].value === "command";
+    viaBuiltin ||= !command;
     index++;
     if (command && argv[index]?.value === "-p") index++;
     if (argv[index]?.value === "--") index++;
   }
-  return argv[index] && !argv[index].unresolved ? argv.slice(index) : undefined;
+  return argv[index] && !argv[index].unresolved ? { argv: argv.slice(index), viaBuiltin } : undefined;
+}
+
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
+  return shellBuiltinInvocation(words)?.argv;
 }
 
 /** Bash exec short options and whether they consume a process name. */
@@ -451,8 +458,9 @@ const EXEC_OPTION_TAKES_NAME = new Map([["a", true], ["c", false], ["l", false]]
 
 /** Classify exec before peeling the wrapper or interpreting the program it would run. */
 export function releaseShellExec(words: ShellCommand): "replace" | "redirects" | undefined {
-  const argv = releaseShellBuiltin(words);
-  if (argv?.[0].value !== "exec") return undefined;
+  const invocation = shellBuiltinInvocation(words);
+  if (invocation?.argv[0].value !== "exec") return undefined;
+  const { argv, viaBuiltin } = invocation;
   let index = 1;
   for (; index < argv.length; index++) {
     const flag = argv[index];
@@ -470,7 +478,9 @@ export function releaseShellExec(words: ShellCommand): "replace" | "redirects" |
       break;
     }
   }
-  return index < argv.length ? "replace" : "redirects";
+  if (index < argv.length) return "replace";
+  // Bash restores the descriptor changes made through a builtin wrapper.
+  return viaBuiltin ? undefined : "redirects";
 }
 
 /** Recognize commands that can stop the current shell or script. */
