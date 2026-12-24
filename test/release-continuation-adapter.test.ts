@@ -5784,7 +5784,9 @@ test("scheduled reconciliation after an unrelated commit dispatches the merge, p
     await runReleaseContinuation("resume-merged");
     assert.equal(creations, 1); assert.equal(dispatches, 2); assert.deepEqual(parseCandidateReceipt(f.pr.body), f.receipt);
     f.options.publishingWorkflowRef = "unbraind/pm-ops/.github/workflows/daily-release.yml@" + f.c.toolsSha;
-    Object.assign(process.env, { TRIGGER_SHA: merged, PUBLICATION_COMMIT: merged, GITHUB_REF: ref, PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef });
+    // GitHub adds the caller's dispatch input to the reusable workflow's toJSON(inputs).
+    Object.assign(process.env, { TRIGGER_SHA: merged, PUBLICATION_COMMIT: merged, GITHUB_REF: ref, PUBLISHING_WORKFLOW_REF: f.options.publishingWorkflowRef,
+      RELEASE_CONFIG: JSON.stringify({ "publication-commit": merged }) });
     assert.match(await probeOutput(f), /action=publish/);
     await runReleaseContinuation("verify");
     Object.assign(f.state, { tag: advanced });

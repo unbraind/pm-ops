@@ -53,7 +53,10 @@ test("operator retirement unblocks non-green merged intent without granting publ
       const blocked = structuredClone(e); change(blocked); assert.throws(() => decideReleaseContinuation(c, blocked), /retirement refused/);
     }
   }
-  assert.equal(releaseConfigDigest({ "retire-unpublished": true }), releaseConfigDigest({}));
+  for (const control of [{ "retire-unpublished": true }, { "reconcile-only": true }, { "publication-commit": "a".repeat(40) }]) {
+    assert.equal(releaseConfigDigest(control), releaseConfigDigest({}));
+  }
+  assert.notEqual(releaseConfigDigest({ "node-version": "26" }), releaseConfigDigest({}));
 });
 
 test("operator retirement admits only unpublished owned intent even when open, manually closed or expired", () => {
