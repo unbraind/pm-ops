@@ -1,6 +1,6 @@
 /** Regenerate the release guards' option data from the pinned npm distribution. */
 import { readFileSync, writeFileSync } from "node:fs";
-import { npmShorthands, pinnedNpmOptionKinds } from "./npm-argv.ts";
+import { npmCommands, npmShorthands, pinnedNpmOptionKinds } from "./npm-argv.ts";
 
 const { packageManager } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { packageManager: string };
 const data = [
@@ -22,4 +22,10 @@ writeFileSync(new URL("../npm-option-data.ts", import.meta.url), `/**
 export type NpmValueKind = "boolean" | "string" | "number" | "null" | "value" | "host-value" | \`=\${string}\`;
 
 ${blocks.join("\n\n")}
+
+/** Canonical npm subcommands and their explicit aliases. */
+export const npmCommands: Readonly<Record<string, string>> = {
+${Object.entries(Object.fromEntries(npmCommands.commands.map(command => [command, command]).concat(Object.entries(npmCommands.aliases))))
+    .sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)},`).join("\n")}
+};
 `);

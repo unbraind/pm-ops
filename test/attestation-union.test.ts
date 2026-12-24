@@ -35,6 +35,7 @@ import {
 } from "../scripts/verify-release-publish-attestation.ts";
 import { commandArguments, commandCandidates, commandName, expandScalars, heredocBodyLines, shellScalars, tokenizeCommands, unsetNames } from "../scripts/shell-command-scan.ts";
 import { assertCleanReport, assertFailingReport } from "./command-test-helpers.ts";
+import { executableShellBodies } from "../attestation.ts";
 
 // The attestation verifier also calls Git in this test process.
 after(isolateFixtureGitEnv());
@@ -1255,6 +1256,21 @@ test("a real manifest is still read as a manifest", () => {
   }]);
   assert.equal(result.failures.length, 0, "an attested manifest publish must still pass");
   assert.equal(result.recognition.kind, "recognized");
+});
+
+test("the audit retains opaque workflow defaults and refuses an invalid manifest script", () => {
+  const file = ".github/workflows/release.yml";
+  assert.deepEqual(executableShellBodies({ file, text: "null" }), []);
+  const text = 'defaults:\n  run: ${{ inputs.defaults }}\njobs:\n  release:\n    steps:\n      - run: npm publish --provenance';
+  assert.equal(executableShellBodies({ file, text })[0]?.workingDirectory, "${{ inputs.defaults }}");
+  const invalid = auditPublishAttestation([{ file: "package.json", text: '{"scripts":{"release":42}}' }]);
+  assert.match(invalid.failures[0] ?? "", /cannot be parsed/);
+});
+
+test("an expanded array in command position cannot establish publish provenance", () => {
+  const text = 'ARGS=(npm publish)\n"${ARGS[@]}"\nnpm publish --provenance';
+  const result = auditPublishAttestation([{ file: "release.sh", text }]);
+  assert.ok(result.failures.some(failure => failure.includes("array executable expansion")));
 });
 
 test("the publish scanner discovers the release workflow while launcher specimens stay data", () => {

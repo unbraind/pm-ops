@@ -8,4 +8,6 @@ export type NpmValueKind = "boolean" | "string" | "number" | "null" | "value" | 
 export declare const npmOptionKinds: Readonly<Record<string, readonly NpmValueKind[]>>;
 /** Option expansions by npm shorthand. */
 export declare const npmShorthands: Readonly<Record<string, readonly string[]>>;
+/** Canonical npm subcommands and their explicit aliases. */
+export declare const npmCommands: Readonly<Record<string, string>>;
 //# sourceMappingURL=npm-option-data.d.ts.map

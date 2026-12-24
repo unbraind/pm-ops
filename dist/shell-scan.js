@@ -1124,9 +1124,8 @@ export function withoutRedirections(command) {
  * operand rather than a command, and audited `npm --version` as a publish.
  *
  * The value of an option NOT in that map is still left in place, because
- * guessing wrong about an unknown option would move the reported program rather
- * than merely widen the search. {@link commandCandidates} covers that case by
- * offering it as a further reading.
+ * guessing wrong about an unknown option would move the reported program.
+ * The audit can also continue from the cursor that consumes that value.
  *
  * A {@link SPAWNING_WRAPPERS} wrapper (`xargs`, `parallel`) is consumed like any
  * other prefix but also flagged: the program it names draws its arguments from
@@ -1137,16 +1136,12 @@ export function withoutRedirections(command) {
  *
  * @param command - One simple command's tokens.
  * @param preserveBunRun - Keep Bun script execution available to package-script callers.
+ * @param cursor - Resume just after a possible wrapper option operand.
+ * @param offer - Save the other reading of an unknown option.
  * @returns The program index and whether a spawning wrapper was consumed.
  */
-function scanCommandPrefix(command, preserveBunRun = false) {
-    let index = 0;
-    let sawPrefix = false;
-    let spawned = false;
-    let maybeOperand;
-    // Which prefix introduced the options being walked, so an option's operand is
-    // resolved against the command that actually defines it.
-    let lastPrefix;
+function scanCommandPrefix(command, preserveBunRun = false, cursor, offer) {
+    let { index, sawPrefix, input, lastPrefix } = cursor ?? { index: 0, sawPrefix: false };
     while (index < command.length) {
         const token = command[index];
         if (isShellAssignment(token, lastPrefix === "env")) {
@@ -1155,7 +1150,7 @@ function scanCommandPrefix(command, preserveBunRun = false) {
         }
         const base = basename(token.value);
         if (SPAWNING_WRAPPERS.has(base)) {
-            spawned = true;
+            input = base === "parallel" || input === "substitute" ? "substitute" : "append";
             sawPrefix = true;
             lastPrefix = base;
             index += 1;
@@ -1168,7 +1163,7 @@ function scanCommandPrefix(command, preserveBunRun = false) {
             while (command[option]?.value === "-p")
                 option += 1;
             if (/^-p*[vV][pvV]*$/.test(command[option]?.value ?? ""))
-                return { index, spawned, lookup: true };
+                return { index, input, lookup: true };
         }
         if (COMMAND_PREFIXES.has(base)) {
             sawPrefix = true;
@@ -1180,6 +1175,11 @@ function scanCommandPrefix(command, preserveBunRun = false) {
         // BusyBox selects its shell with an applet operand. Consume only the
         // router so sh/ash remains the evaluator, including its -c payload.
         if (base === "busybox" && (second?.value === "sh" || second?.value === "ash")) {
+            sawPrefix = true;
+            index += 1;
+            continue;
+        }
+        if (base.toLowerCase() === "call" && second && npmLauncher(second)) {
             sawPrefix = true;
             index += 1;
             continue;
@@ -1196,11 +1196,18 @@ function scanCommandPrefix(command, preserveBunRun = false) {
             // takes one, so the operand is never mistaken for the program. `env -u
             // parallel npm --version` must not read `parallel` as a spawning wrapper.
             index += 1;
-            if (lastPrefix !== undefined && PREFIX_OPTIONS_WITH_OPERAND.get(lastPrefix)?.has(token.value) === true) {
+            const replacement = lastPrefix === "xargs" && /^(?:-I(.*)|-i(.*)|--replace(?:=(.*))?)$/u.exec(token.value);
+            if (replacement) {
+                const separate = token.value === "-I";
+                const marker = separate ? command[index++]?.value : replacement[1] || replacement[2] || replacement[3] || "{}";
+                if (marker && command.slice(index).some(word => word.value.includes(marker)))
+                    input = "substitute";
+            }
+            else if (lastPrefix !== undefined && PREFIX_OPTIONS_WITH_OPERAND.get(lastPrefix)?.has(token.value) === true) {
                 index += 1;
             }
             else if (lastPrefix && token.value !== "--" && !token.value.includes("=") && !RELEASE_WRAPPERS[lastPrefix]?.test(token.value)) {
-                maybeOperand = index;
+                offer?.({ index: index + 1, input, sawPrefix, lastPrefix });
             }
             continue;
         }
@@ -1227,9 +1234,9 @@ function scanCommandPrefix(command, preserveBunRun = false) {
             index += 1;
             continue;
         }
-        return { index, spawned, maybeOperand };
+        return { index, input };
     }
-    return { index, spawned };
+    return { index, input };
 }
 /**
  * Mask quoted and escaped text, so only braces and globs the shell can expand remain.
@@ -1279,22 +1286,37 @@ export function npmShellWordMaySplit(token, raw = releaseShellWordSource(token) 
     recordBraceExpansion(probe, skeleton);
     return hasBraceExpansion(probe);
 }
+/** Identify native npm programs and decoded Windows command launchers. */
+export function npmLauncher(word) {
+    const raw = releaseShellWordSource(word);
+    const windowsPath = raw && word.startsQuoted && /^["'](?:[a-z]:\\|\\\\)/iu.test(raw)
+        ? raw.slice(1, -1) : word.value;
+    const name = /\.cmd$/iu.test(windowsPath) ? windowsPath.split(/[\\/]/u).at(-1)?.slice(0, -4).toLowerCase()
+        : basename(word.value);
+    return name === "npm" || name === "npx" ? name : undefined;
+}
 /** Read npm through its real argv boundary, retaining shell-word metadata by index. */
 export function npmShellInvocation(command) {
-    const name = basename(command[0]?.value ?? "").replace(/\.cmd$/, "");
-    if (name !== "npm" && name !== "npx")
+    const program = command[0] && npmLauncher(command[0]);
+    if (!program)
         return undefined;
     const args = command.slice(1);
-    return classifyNpmArgv(name, args.map((word, argumentIndex) => ({
-        value: word.value,
-        argumentIndex,
-        unresolved: word.unresolved,
-        maySplit: npmShellWordMaySplit(word),
-    })));
+    return { program, ...classifyNpmArgv(program, args.map((word, argumentIndex) => ({
+            value: word.value,
+            argumentIndex,
+            unresolved: word.unresolved,
+            maySplit: npmShellWordMaySplit(word),
+        }))) };
 }
-/** Recover the original child tokens after separating the npm-owned argv. */
-function npmChildCommand(argv, operands) {
-    const child = operands.map(({ argumentIndex }) => argv[argumentIndex + 1]);
+/** Recover the child argv only when the npm invocation and its boundary are proved. */
+function npmChildCommand(argv, npm, input) {
+    if (!npm?.child || npm.ambiguous || npm.verb?.unresolved || npm.call || npm.childUnresolved ||
+        (input && (input === "substitute" || !npm.endOfOptions || !npm.child.length)))
+        return undefined;
+    const child = npm.child.map(({ argumentIndex, value }) => {
+        const word = argv[argumentIndex + 1];
+        return word.value === value ? word : { ...word, value };
+    });
     const executable = child[0];
     if (executable && /^npm@[^/]+$/.test(basename(executable.value))) {
         child[0] = { ...executable, value: "npm" };
@@ -1305,31 +1327,8 @@ function npmChildCommand(argv, operands) {
 function scanExecutable(command, preserveBunRun = false) {
     const scan = scanCommandPrefix(command, preserveBunRun);
     const argv = command.slice(scan.index);
-    const npm = npmShellInvocation(argv);
-    if (!npm)
-        return { ...scan, argv };
-    if (scan.spawned || !npm.child || npm.ambiguous || npm.verb?.unresolved || npm.call) {
-        return { ...scan, argv, npmBoundary: true };
-    }
-    const child = npmChildCommand(argv, npm.child);
-    const next = scanExecutable(child, preserveBunRun);
-    return { ...scan, argv: next.argv, spawned: next.spawned, npmBoundary: true };
-}
-/**
- * Whether a command's program is reached through a spawning wrapper.
- *
- * `xargs npm` and `parallel npm` name a publisher whose arguments arrive on
- * stdin (or via `-a`/`--arg-file`), so the scanner can never see a literal
- * `publish` word. The wrapper was already consumed by the prefix walk; this
- * surfaces the flag it set, so an auditor treats the argument list as
- * unresolved the way `$CMD` makes the program unresolved -- without a separate
- * pipe-or-stdin detector.
- *
- * @param input - One simple command's tokens.
- * @returns True when a spawning wrapper precedes the program word.
- */
-export function spawnedAsCommand(input) {
-    return scanExecutable(withoutRedirections(input)).spawned;
+    const child = npmChildCommand(argv, npmShellInvocation(argv), scan.input);
+    return child ? scanExecutable(child, preserveBunRun) : argv;
 }
 /**
  * Name the program a command runs, or nothing when it runs none.
@@ -1344,7 +1343,7 @@ export function spawnedAsCommand(input) {
  * @returns The program's basename, or undefined for an empty or assignment-only command.
  */
 export function commandName(input) {
-    const token = scanExecutable(withoutRedirections(input)).argv[0];
+    const token = scanExecutable(withoutRedirections(input))[0];
     return token === undefined ? undefined : basename(token.value);
 }
 /**
@@ -1377,36 +1376,61 @@ export function commandName(input) {
  * @returns Each candidate reading, the command's own first.
  */
 export function commandCandidates(input) {
-    const command = withoutRedirections(input);
-    const { index: start, lookup, argv, npmBoundary, maybeOperand } = scanExecutable(command);
-    const candidates = [];
-    if (argv.length)
-        candidates.push(argv);
-    if (npmBoundary && maybeOperand === start) {
-        // The outer wrapper might consume the npm word itself. Keep that
-        // alternative without treating npm-owned argv as independent programs.
-        candidates.push(...commandCandidates(command.slice(start + 1)));
-    }
-    if (start === 0 || lookup || npmBoundary)
-        return candidates;
-    for (let index = start + 1; index < command.length; index += 1) {
-        const token = command[index];
-        if (token.value.startsWith("-"))
-            continue;
-        const remaining = command.slice(index);
-        const reading = scanExecutable(remaining);
-        if (reading.npmBoundary) {
-            if (reading.argv.length)
-                candidates.push(reading.argv);
-            break;
+    return commandReadings(input).map(({ argv }) => argv);
+}
+/** Keep wrapper state with each executable, including alternatives inside npm runners. */
+export function commandReadings(input) {
+    const readings = [];
+    const seen = new Set();
+    const append = (argv, input) => {
+        const key = JSON.stringify([input, argv]);
+        if (seen.has(key))
+            return;
+        seen.add(key);
+        readings.push({ argv, input });
+    };
+    const visit = (command, inheritedInput) => {
+        const pending = [undefined];
+        const visited = new Set();
+        for (const cursor of pending) {
+            const { index: start, lookup, input: wrapperInput } = scanCommandPrefix(command, false, cursor, alternative => {
+                const key = JSON.stringify(alternative);
+                if (visited.has(key))
+                    return;
+                visited.add(key);
+                pending.push(alternative);
+            });
+            const argv = command.slice(start);
+            if (!argv.length)
+                continue;
+            const input = wrapperInput ?? inheritedInput;
+            const npm = npmShellInvocation(argv);
+            const child = npmChildCommand(argv, npm, input);
+            if (child)
+                visit(child, input);
+            else
+                append(argv, input);
+            if (cursor || lookup || npm || start === 0)
+                continue;
+            // Preserve the legacy foreign-program fallback. Npm candidates come
+            // only from the actual prefix readings above.
+            for (let index = start + 1; index < command.length; index++) {
+                if (command[index].value.startsWith("-"))
+                    continue;
+                const remaining = command.slice(index);
+                const reading = scanCommandPrefix(remaining);
+                if (npmShellInvocation(remaining.slice(reading.index)))
+                    break;
+                append(remaining, input);
+            }
         }
-        candidates.push(remaining);
-    }
-    return candidates;
+    };
+    visit(withoutRedirections(input));
+    return readings;
 }
 /** Read the first executable command, retaining Bun's run subcommand so callers can resolve scripts. */
 export function packageScriptCommand(input) {
-    const { argv } = scanExecutable(withoutRedirections(input), true);
+    const argv = scanExecutable(withoutRedirections(input), true);
     return argv.length ? argv : undefined;
 }
 /** Canonical release wrappers and the option spellings that take no separate operand. */
@@ -1487,7 +1511,7 @@ export function releaseHookCommand(input, context, assignments) {
  * @returns The argument tokens, in order.
  */
 export function commandArguments(input) {
-    return scanExecutable(withoutRedirections(input)).argv.slice(1);
+    return scanExecutable(withoutRedirections(input)).slice(1);
 }
 /** Read source quoting before deciding whether a last backslash joins the next line. */
 function joinsShellSourceLine(line, state) {
@@ -2836,5 +2860,15 @@ export function expandArrays(line, arrays) {
     return line.replace(/"?\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\}"?/g, (whole, name, offset) => isExpandableReference(line, offset)
         ? arrays.get(name) ?? whole
         : whole);
+}
+/** Whether the primary executable gets arguments from a spawning wrapper. */
+export function spawnedAsCommand(input) {
+    const command = withoutRedirections(input);
+    const prefix = scanCommandPrefix(command);
+    if (prefix.input)
+        return true;
+    const argv = command.slice(prefix.index);
+    const child = npmChildCommand(argv, npmShellInvocation(argv), prefix.input);
+    return child ? spawnedAsCommand(child) : false;
 }
 //# sourceMappingURL=shell-scan.js.map

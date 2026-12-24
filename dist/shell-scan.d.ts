@@ -32,7 +32,6 @@
  * @packageDocumentation
  */
 import { type ReleaseShellClass, type ReleaseShellScope } from "./release-shell-constructs.ts";
-import { type NpmArgument } from "./npm-argv.ts";
 /** One word of a command, after quote resolution. */
 export interface ShellToken {
     /** The word's text with its quoting removed. */
@@ -196,38 +195,40 @@ export declare function isolateShellChildren(source: string, depth?: number, ari
  * @returns The command without its redirections.
  */
 export declare function withoutRedirections(command: ShellCommand): ShellCommand;
+/** The index of a command's program word and whether a spawning wrapper precedes it. */
+interface PrefixScan {
+    /** The index past the consumed prefix, or the command's length when there is none. */
+    readonly index: number;
+    /** How a spawning wrapper can change the eventual argv. */
+    readonly input?: "append" | "substitute";
+    /** Whether the remainder is lookup data, not candidate executable argv. */
+    readonly lookup?: true;
+}
 /**
  * Check for shell expansions that can change argv before npm sees it.
  * The shared tokenizer leaves brace and pathname expansion to the caller.
  */
 export declare function npmShellWordMaySplit(token: ShellToken, raw?: string): boolean;
+/** Identify native npm programs and decoded Windows command launchers. */
+export declare function npmLauncher(word: ShellToken): "npm" | "npx" | undefined;
 /** Read npm through its real argv boundary, retaining shell-word metadata by index. */
 export declare function npmShellInvocation(command: ShellCommand): {
-    positional: NpmArgument[];
+    positional: import("./npm-argv.ts").NpmArgument[];
     options: import("./npm-argv.ts").NpmOption[];
     ambiguous: boolean;
     leadingAmbiguous: boolean;
+    endOfOptions: boolean;
     yes?: boolean | null;
     packages: string[];
-    call?: NpmArgument;
-    verb: NpmArgument | undefined;
+    verb: import("./npm-argv.ts").NpmArgument | undefined;
     name: string | undefined;
-    child: NpmArgument[] | undefined;
+    canonical: string | undefined;
+    child: import("./npm-argv.ts").NpmArgument[] | undefined;
+    childUnresolved: boolean;
+    call: import("./npm-argv.ts").NpmArgument | undefined;
+    conflictingCall: boolean;
+    program: "npm" | "npx";
 } | undefined;
-/**
- * Whether a command's program is reached through a spawning wrapper.
- *
- * `xargs npm` and `parallel npm` name a publisher whose arguments arrive on
- * stdin (or via `-a`/`--arg-file`), so the scanner can never see a literal
- * `publish` word. The wrapper was already consumed by the prefix walk; this
- * surfaces the flag it set, so an auditor treats the argument list as
- * unresolved the way `$CMD` makes the program unresolved -- without a separate
- * pipe-or-stdin detector.
- *
- * @param input - One simple command's tokens.
- * @returns True when a spawning wrapper precedes the program word.
- */
-export declare function spawnedAsCommand(input: ShellCommand): boolean;
 /**
  * Name the program a command runs, or nothing when it runs none.
  *
@@ -271,6 +272,11 @@ export declare function commandName(input: ShellCommand): string | undefined;
  * @returns Each candidate reading, the command's own first.
  */
 export declare function commandCandidates(input: ShellCommand): ShellCommand[];
+/** Keep wrapper state with each executable, including alternatives inside npm runners. */
+export declare function commandReadings(input: ShellCommand): {
+    argv: ShellCommand;
+    input?: PrefixScan["input"];
+}[];
 /** Read the first executable command, retaining Bun's run subcommand so callers can resolve scripts. */
 export declare function packageScriptCommand(input: ShellCommand): ShellCommand | undefined;
 /** Options that can select a project other than the release hook's own manifest. */
@@ -689,5 +695,7 @@ export interface VerifierResult {
     /** Lines describing what was checked, for the operator. */
     notes: string[];
 }
+/** Whether the primary executable gets arguments from a spawning wrapper. */
+export declare function spawnedAsCommand(input: ShellCommand): boolean;
 export {};
 //# sourceMappingURL=shell-scan.d.ts.map

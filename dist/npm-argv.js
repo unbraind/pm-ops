@@ -1,5 +1,5 @@
 /** Token-preserving npm argument parsing shared by the shell and release contracts. */
-import { npmOptionKinds, npmShorthands } from "./npm-option-data.js";
+import { npmCommands, npmOptionKinds, npmShorthands } from "./npm-option-data.js";
 /** Include exact names and unique prefixes, giving exact names precedence. */
 function optionPrefixes(names) {
     const prefixes = new Map();
@@ -15,6 +15,7 @@ function optionPrefixes(names) {
 }
 const configPrefixes = optionPrefixes(Object.keys(npmOptionKinds));
 const aliasPrefixes = optionPrefixes(Object.keys(npmShorthands));
+const commandPrefixes = optionPrefixes(Object.keys(npmCommands));
 const singleAliases = new Set(Object.keys(npmShorthands).filter(name => name.length === 1));
 /** Resolve exact options, exact aliases, grouped aliases, then unique abbreviations. */
 function expandShorthand(name) {
@@ -71,6 +72,11 @@ export function npxFrontend(args) {
         const takesNext = inline === undefined && !frontendSwitches.has(key) &&
             (frontendOptions.has(key) || !words[index + 1]?.value.startsWith("-"));
         if (retired) {
+            // An expansion may disappear or produce extra words. Do not discard
+            // evidence of an unproved operand while applying npx's retired options.
+            const operand = takesNext ? words[index + 1] : undefined;
+            if (word.unresolved || word.maySplit || operand?.unresolved || operand?.maySplit)
+                break;
             words.splice(index, takesNext ? 2 : 1);
             index--;
         }
@@ -114,11 +120,13 @@ export function parseNpmArgv(args) {
     let yes;
     const packages = [];
     let ambiguous = false;
+    let endOfOptions = false;
     let leadingAmbiguous;
     let call;
     for (let index = 0; index < words.length; index++) {
         const word = words[index];
         if (/^-{2,}$/.test(word.value)) {
+            endOfOptions = true;
             leadingAmbiguous ??= ambiguous;
             positional.push(...words.slice(index + 1));
             break;
@@ -126,6 +134,7 @@ export function parseNpmArgv(args) {
         if (!word.value.startsWith("-") || word.value === "-") {
             leadingAmbiguous ??= ambiguous;
             positional.push(word);
+            ambiguous ||= word.unresolved === true || word.maySplit === true;
             continue;
         }
         const equals = word.value.indexOf("=");
@@ -165,14 +174,22 @@ export function parseNpmArgv(args) {
         if (key === "call")
             call = { ...(read.consumes ? operand : word), value: String(read.value).trim() };
     }
-    return { positional, options, ambiguous, leadingAmbiguous: leadingAmbiguous ?? ambiguous, yes, packages, call };
+    return { positional, options, ambiguous, leadingAmbiguous: leadingAmbiguous ?? ambiguous, endOfOptions, yes, packages, call };
 }
 /** Split npm's own configuration and verb from positional arguments and exec argv. */
 export function classifyNpmArgv(program, words) {
     const parsed = parseNpmArgv(program === "npx" ? npxFrontend(words) : words);
     const verb = program === "npm" ? parsed.positional.shift() : undefined;
     const name = program === "npx" ? "exec" : verb?.value.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-    const child = name === "exec" || name === "x" || name === "exe" ? parsed.positional : undefined;
-    return { ...parsed, verb, name, child };
+    const command = name && commandPrefixes.get(name);
+    const canonical = command === undefined ? undefined : npmCommands[command];
+    const child = canonical === "exec" ? parsed.positional : undefined;
+    const childUnresolved = child?.[0]?.unresolved === true || child?.[0]?.maySplit === true;
+    const call = parsed.call && (parsed.call.value !== "" || parsed.call.unresolved || parsed.call.maySplit) ? parsed.call : undefined;
+    // npm rejects a nonempty call alongside a positional command before it
+    // acquires or launches anything. Expanding words can remove that conflict.
+    const conflictingCall = Boolean(call?.value && child?.length && !parsed.ambiguous &&
+        words.every(word => !word.unresolved && !word.maySplit));
+    return { ...parsed, verb, name, canonical, child, childUnresolved, call, conflictingCall };
 }
 //# sourceMappingURL=npm-argv.js.map

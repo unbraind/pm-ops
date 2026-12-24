@@ -32,6 +32,7 @@ import {
   commandArguments,
   commandCandidates,
   commandName,
+  commandReadings,
   declarationPrefixLength,
   expandArrays,
   expandScalars,
@@ -45,7 +46,6 @@ import {
   type ShellCommand,
   type ShellToken,
   type SourceFile,
-  spawnedAsCommand,
   startsEnclosingCaseArm,
   tokenizeCommands,
   unsetNames,
@@ -88,7 +88,7 @@ export interface PublishInvocation {
 }
 
 /** Literal npm verbs whose unknown operands cannot turn them into a publish. */
-const NON_PUBLISH_VERBS = new Set([
+const NON_PUBLISH_VERBS: ReadonlySet<string | undefined> = new Set([
   "add", "audit", "ci", "config", "install", "ls", "pack", "ping", "pkg", "run", "test", "version", "view", "whoami",
 ]);
 
@@ -309,7 +309,7 @@ const VALUE_TAKING_FLAGS = new Set([
 export function isPublishCommand(command: ShellCommand): boolean {
   const executable = commandCandidates(command)[0];
   const npm = executable && npmShellInvocation(executable);
-  if (npm) return !!npm.name && npm.name.length >= 2 && "publish".startsWith(npm.name);
+  if (npm) return npm.canonical === "publish";
   if (!executable || !FOREIGN_PUBLISHERS.has(leafName(executable[0].value))) return false;
   const args = commandArguments(command);
   for (let index = 0; index < args.length; index += 1) {
@@ -541,14 +541,16 @@ function publishInvocationsInShell(source: SourceFile, raw: string, depth = 0, a
 /** Classify already separated command words without reinterpreting argv as shell source. */
 function classifyPublishCommands(source: SourceFile, commands: ShellCommand[]): PublishInvocation[] {
   const found: PublishInvocation[] = [];
+  const shellSource = isExecutableSource(source.file, source.text.split("\n", 1)[0]!);
   for (const command of commands) {
     // Every reading, not just the command's own: a wrapper option that takes a
     // value (`sudo -u root npm publish`) moves the program past where naming it
     // once would look. Missing a publish is a failed audit; offering one that no
     // shell would run is noise an operator dismisses.
     const primaryProgram = commandName(command);
-    for (const candidate of commandCandidates(command)) {
-      const program = commandName(candidate);
+    for (const { argv: candidate, input } of commandReadings(command)) {
+      const npm = npmShellInvocation(candidate);
+      const program = npm?.program ?? commandName(candidate);
       if (program === undefined) continue;
       // Alias expansion changes command words before execution. Our tokenizer
       // cannot prove alias state across shell scopes or evaluator boundaries;
@@ -577,25 +579,29 @@ function classifyPublishCommands(source: SourceFile, commands: ShellCommand[]): 
       // non-publisher reached this way (`xargs rm -f`) is still dismissed: only
       // a named publisher with unresolved arguments is a publish the scanner
       // cannot disprove.
-      const wrapper = dependencyPublishWrapper(candidate,
-        spawnedAsCommand(command) || spawnedAsCommand(candidate));
+      const wrapper = dependencyPublishWrapper(candidate, input !== undefined);
       if (wrapper !== undefined) {
         found.push({ file: source.file, program: wrapper, command: candidate, wrapper });
         continue;
       }
       const args = commandArguments(candidate);
-      const npm = npmShellInvocation(candidate);
       const publisher = npm !== undefined || FOREIGN_PUBLISHERS.has(program);
-      const spawned = spawnedAsCommand(command) || spawnedAsCommand(candidate);
       const forwarded = args.some(token => token.unresolved === true);
       const verb = npm ? npm.name : args[0]?.value;
+      const unresolvedVerb = npm ? npm.verb?.unresolved : args[0]?.unresolved;
+      const prefixExpansion = npm && args.slice(0, npm.verb?.argumentIndex).some(token => token.unresolved);
       // Options after a proved subcommand cannot turn it into publish. A child
       // command stays unproved until its whole npm-owned argv is known.
-      const settledVerb = npm !== undefined && !npm.child && NON_PUBLISH_VERBS.has(verb ?? "");
-      const unprovedNpm = npm && ((settledVerb ? npm.leadingAmbiguous : npm.ambiguous) || npm.verb?.maySplit || (npm.child && npm.call));
-      const unresolvedVerb = npm ? npm.verb?.unresolved : args[0]?.unresolved;
-      const unresolvedArguments = publisher && (spawned || unprovedNpm || (forwarded &&
-        (unresolvedVerb || !NON_PUBLISH_VERBS.has(verb ?? ""))));
+      const settledVerb = npm?.name !== undefined && npm.canonical !== "publish" && npm.canonical !== "explore" && !npm.child;
+      const unprovedNpm = npm && !npm.conflictingCall &&
+        ((settledVerb ? npm.leadingAmbiguous : npm.ambiguous) || unresolvedVerb || npm.verb?.maySplit ||
+          (npm.child && npm.call) || npm.childUnresolved || npm.canonical === "explore" ||
+          (npm.canonical === undefined && prefixExpansion) ||
+          // Other source types can supply text without proving shell word
+          // boundaries. Keep the legacy expansion finding there.
+          (!shellSource && forwarded && !NON_PUBLISH_VERBS.has(verb)));
+      const unresolvedArguments = publisher && ((input && (input === "substitute" || !settledVerb || prefixExpansion)) || unprovedNpm || (!npm && forwarded &&
+        (unresolvedVerb || !NON_PUBLISH_VERBS.has(verb))));
       const unresolved = unresolvedProgram || unresolvedArguments;
       if (!publisher && !unresolvedProgram) continue;
       // A fully literal program must name a publisher and carry the publish
@@ -611,7 +617,7 @@ function classifyPublishCommands(source: SourceFile, commands: ShellCommand[]): 
       // collapsing them would report one of them as if the other did not exist.
       const unresolvedReason = unresolvedProgram ? "executable expansion"
         : unresolvedArguments ? "publisher arguments from expansion or spawning input" : undefined;
-      found.push({ file: source.file, program: npm && program === "npm.cmd" ? "npm" : program, command: candidate, unresolved: unresolvedReason });
+      found.push({ file: source.file, program, command: candidate, unresolved: unresolvedReason });
     }
   }
   return found;

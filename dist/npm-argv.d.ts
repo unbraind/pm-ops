@@ -20,6 +20,7 @@ export declare function parseNpmArgv(args: NpmArgument[]): {
     ambiguous: boolean;
     /** Whether an option before the first positional leaves its identity unproved. */
     leadingAmbiguous: boolean;
+    endOfOptions: boolean;
     yes?: boolean | null;
     packages: string[];
     call?: NpmArgument;
@@ -31,11 +32,15 @@ export declare function classifyNpmArgv(program: "npm" | "npx", words: NpmArgume
     ambiguous: boolean;
     /** Whether an option before the first positional leaves its identity unproved. */
     leadingAmbiguous: boolean;
+    endOfOptions: boolean;
     yes?: boolean | null;
     packages: string[];
-    call?: NpmArgument;
     verb: NpmArgument | undefined;
     name: string | undefined;
+    canonical: string | undefined;
     child: NpmArgument[] | undefined;
+    childUnresolved: boolean;
+    call: NpmArgument | undefined;
+    conflictingCall: boolean;
 };
 //# sourceMappingURL=npm-argv.d.ts.map

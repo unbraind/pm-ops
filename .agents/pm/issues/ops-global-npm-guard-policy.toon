@@ -1,0 +1,14 @@
+id: ops-global-npm-guard-policy
+title: Decide whether the runner npm guard should reject unrelated global installs
+description: The current guard protects the runner shared npm. Both origin/main and the operand-classification branch allow call npm install -g fixture while rejecting call npm install -g npm and call npm update -g fixture. Rejecting proved unrelated installs would expand the guard policy beyond issue #353.
+type: Issue
+status: open
+priority: 3
+tags: []
+created_at: "2026-12-24T14:53:32.199Z"
+updated_at: "2026-12-24T14:53:32.199Z"
+deadline: "2027-01-07T14:53:32.199Z"
+author: codex-agent
+estimated_minutes: 45
+acceptance_criteria: Decide whether all global installs should be forbidden or only shared npm mutations. Encode the decision for plain and Windows evaluator commands using parser-only fixtures.
+body: ""

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { compileFunction } from "node:vm";
 import { npmCli } from "../scripts/release-runtime.ts";
 import type { NpmValueKind } from "../npm-option-data.ts";
 
@@ -57,10 +58,32 @@ const { getTypesFromDefinitions } = fromNpm("@npmcli/config") as {
 };
 export const npmOptionTypes = getTypesFromDefinitions(definitions).types;
 export const npmShorthands = shorthands;
+/** npm's command registry and aliases, used for regeneration and oracle comparisons. */
+export const npmCommands = fromNpm("./lib/utils/cmd-list.js") as {
+  commands: string[];
+  aliases: Record<string, string>;
+  deref: (name: string) => string | undefined;
+};
 /** The type validators and aliases bundled with the pinned CLI. */
 export const npmNopt = fromNpm("nopt") as (
   types: typeof npmOptionTypes, aliases: typeof npmShorthands, args: string[], slice: number,
-) => { argv: { remain: string[] }; yes?: boolean | null; package?: string[]; call?: string };
+) => { argv: { remain: string[]; cooked: string[] }; yes?: boolean | null; package?: string[]; call?: string; global?: boolean; location?: string };
+
+const npxFile = join(npmRoot, "bin/npx-cli.js");
+const runNpx = compileFunction(readFileSync(npxFile, "utf8"), ["require", "process", "console"]);
+const fromNpx = createRequire(npxFile);
+
+/** Run just the bundled npx frontend, intercepting the handoff to npm. */
+export function upstreamNpx(args: string[]): string[] {
+  const proc = { argv: ["node", npxFile, ...args] };
+  const requireStub = (name: string) => {
+    if (name === "../lib/cli.js") return () => {};
+    assert.equal(name, "@npmcli/config/lib/definitions");
+    return fromNpx(name) as unknown;
+  };
+  runNpx(Object.assign(requireStub, { resolve: fromNpx.resolve }), proc, { error: () => {} });
+  return proc.argv.slice(2);
+}
 
 /** Project npm validators onto the kinds that can change operand ownership. */
 export function pinnedNpmOptionKinds(): Record<string, NpmValueKind[]> {

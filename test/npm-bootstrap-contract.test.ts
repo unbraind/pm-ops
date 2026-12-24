@@ -1,34 +1,17 @@
 import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileFunction } from "node:vm";
 import test from "node:test";
 import { parse } from "yaml";
 import { spawnSync } from "../subprocess.ts";
-import { npmNopt, npmOptionTypes, npmRoot, npmShorthands, pinnedNpmOptionKinds } from "./npm-argv.ts";
-import { npxFrontend, parseNpmArgv } from "../npm-argv.ts";
-import { npmOptionKinds, npmShorthands as generatedShorthands } from "../npm-option-data.ts";
+import { npmCommands, npmNopt, npmOptionTypes, npmRoot, npmShorthands, pinnedNpmOptionKinds, upstreamNpx } from "./npm-argv.ts";
+import { classifyNpmArgv, npxFrontend, parseNpmArgv } from "../npm-argv.ts";
+import { npmCommands as generatedCommands, npmOptionKinds, npmShorthands as generatedShorthands } from "../npm-option-data.ts";
 import { assertNoNpmInstalls, assertPinnedNpmBootstrap, npmInstalls } from "./npm-bootstrap-contract.ts";
 
 const indexed = (words: string[]) => words.map((value, argumentIndex) => ({ value, argumentIndex }));
-
-/** Read the actual npx frontend without starting npm, touching config files or installing packages. */
-const npxFile = join(npmRoot, "bin/npx-cli.js");
-const runNpx = compileFunction(readFileSync(npxFile, "utf8"), ["require", "process", "console"]);
-const fromNpx = createRequire(npxFile);
-function upstreamNpx(args: string[]): string[] {
-  const proc = { argv: ["node", npxFile, ...args] };
-  const requireStub = (name: string) => {
-    if (name === "../lib/cli.js") return () => {};
-    assert.equal(name, "@npmcli/config/lib/definitions");
-    return fromNpx(name) as unknown;
-  };
-  runNpx(Object.assign(requireStub, { resolve: fromNpx.resolve }), proc, { error: () => {} });
-  return proc.argv.slice(2);
-}
 
 const npmArgvUrl = new URL("npm-argv.ts", import.meta.url).href;
 const npmCliFile = join(npmRoot, "bin/npm-cli.js");
@@ -37,11 +20,20 @@ test("#353 option snapshot matches each pinned npm definition and shorthand", ()
   for (const [kind, actual, expected] of [
     ["option", npmOptionKinds, pinnedNpmOptionKinds()],
     ["shorthand", generatedShorthands, npmShorthands],
+    ["command", generatedCommands, Object.fromEntries([...npmCommands.commands, ...Object.keys(npmCommands.aliases)]
+      .map(name => [name, npmCommands.deref(name)]))],
   ] as const) {
     for (const name of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
       assert.ok(JSON.stringify(actual[name]) === JSON.stringify(expected[name]),
         `npm ${kind} ${name} differs from the pinned CLI. Regenerate with node test/generate-npm-options.ts using the pinned CLI.`);
     }
+  }
+});
+
+test("#353 resolves every npm command prefix like the pinned CLI", () => {
+  const prefixes = new Set(Object.keys(generatedCommands).flatMap(name => Array.from(name, (_, index) => name.slice(0, index + 1))));
+  for (const prefix of prefixes) {
+    assert.equal(classifyNpmArgv("npm", indexed([prefix])).canonical, npmCommands.deref(prefix), prefix);
   }
 });
 

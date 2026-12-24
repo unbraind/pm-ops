@@ -198,8 +198,6 @@ const rejected = [
   'npm install --glob npm',
   'npm install --glob=yes some-tool@1',
   'npm install --gl npm',
-  'npm install --loc npm',
-  'npm install -L user npm',
   'if true; then npm install -g npm@11.19.0; fi',
   'command npm install -g npm@11.19.0',
   'npx -y npm@latest install -g npm@latest',
@@ -207,7 +205,6 @@ const rejected = [
   'npm install -g pnpm',
   'npm install -gpld pnpm',
   'npm install --global -- npm-helper',
-  'npm install --global=false npm',
   // An npm_config_global assignment contains the marker substring regardless
   // of its value; only a false/0/empty env scope (not a script line) stays safe.
   'export NPM_CONFIG_GLOBAL=false; npm install npm',
@@ -218,6 +215,10 @@ const rejected = [
   'printf "location=global\\n" | tee -a .npmrc >/dev/null',
 ];
 const accepted = [
+  // The pinned parser selects local scope for each spelling.
+  'npm install --loc npm',
+  'npm install -L user npm',
+  'npm install --global=false npm',
   'npm install -g --loglevel=warn some-tool@1',
   'npm install -g --loglevel warn some-tool@1',
   'npm install -g --ignore-scripts some-tool',

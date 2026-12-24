@@ -6,7 +6,7 @@
  * shell aliases, and scripts outside the workflow YAML would not pass review.
  */
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
-import { commandCandidates, isShellEvaluator, npmShellInvocation, tokenizeCommands } from '../shell-scan.ts';
+import { commandReadings, isShellEvaluator, npmLauncher, npmShellInvocation, tokenizeCommands, type ShellCommand } from '../shell-scan.ts';
 import type { NpmArgument } from '../npm-argv.ts';
 
 /** Family words from npm 11.21.0 commands and aliases, without expanded abbreviations. */
@@ -120,7 +120,18 @@ function unsafeTextInvocation(line: string, globalConfigured: boolean): boolean 
     (tokens.some(word => textFamilyCommand(word, updateFamily)) || !safeTextOperands(line, link));
 }
 
-const npmLauncherWord = /(?:^|[/\\])n(?:pm|px)(?:\.cmd)?$/u;
+/** Accept a Windows call prefix when npm owns the rest of the payload. */
+function startsNpmCommand(words: ShellCommand): boolean {
+  const first = words[0];
+  if (!first) return false;
+  const launcher = first.value.toLowerCase() === 'call' ? words[1] : first;
+  return launcher !== undefined && npmLauncher(launcher) !== undefined;
+}
+
+/** Convert already decoded, literal words to scanner tokens. */
+function literalWords(words: string[]): ShellCommand {
+  return words.map(value => ({ value, quoted: false, startsQuoted: false }));
+}
 
 /** Classify npm arguments already exposed by the shell scanner. */
 function lineNpmInvocations(line: string) {
@@ -128,7 +139,8 @@ function lineNpmInvocations(line: string) {
   let evaluator = false;
   let knownPayload = false;
   const textPayloads = new Set<string>();
-  const candidates = commands.flatMap(commandCandidates).flatMap(command => {
+  const candidates = commands.flatMap(commandReadings).flatMap(reading => {
+    const { argv: command } = reading;
     const program = command[0]?.value.split(/[/\\]/u).at(-1)?.toLowerCase().replace(/\.exe$/u, '') ?? '';
     const windows = /^(?:cmd|powershell|pwsh)$/u.test(program);
     if (windows || isShellEvaluator(program)) {
@@ -138,30 +150,34 @@ function lineNpmInvocations(line: string) {
       const start = program === 'eval' ? 1 : marker + 1;
       const payload = start > 0 ? command[start] : undefined;
       let payloadWords: typeof command | undefined;
-      if (payload && npmLauncherWord.test(payload.value)) payloadWords = command.slice(start);
+      if (payload && startsNpmCommand(command.slice(start))) payloadWords = command.slice(start);
       else if (windows && payload?.startsQuoted &&
         command.slice(start + 1).every(word => word.quoted && word.value === '') && /\bnpm\b/iu.test(payload.value)) {
         const words = payload.value.trim().split(/[ \t]+/u);
-        if (npmLauncherWord.test(words[0]) && words.every(word => /^[\w@./:=+,-]+$/u.test(word))) {
-          payloadWords = words.map(value => ({ value, quoted: false, startsQuoted: false }));
+        const tokens = literalWords(words);
+        if (startsNpmCommand(tokens) && words.every(word => /^[\w@./:=+,-]+$/u.test(word))) {
+          payloadWords = tokens;
         } else textPayloads.add(payload.value);
       }
       if (payloadWords) {
         knownPayload = true;
-        return commandCandidates(payloadWords);
+        return commandReadings(payloadWords);
       }
     }
-    return [command];
+    return [reading];
   });
-  const invocations = candidates.map(npmShellInvocation).filter(npm => npm !== undefined);
+  const invocations = candidates.flatMap(({ argv, input }) => {
+    const npm = npmShellInvocation(argv);
+    return npm ? [{ ...npm, input }] : [];
+  });
   const hasLauncher = knownPayload || invocations.length > 0 || !evaluator &&
-    commands.some(command => command.some(word => npmLauncherWord.test(word.value)));
+    commands.some(command => command.some(npmLauncher));
   const comments = (line.match(/"(?:[^"\\]|\\.)*"|'[^']*'|(^|\s)(#.*$)/gu) ?? []).filter(piece => piece.trimStart().startsWith('#'));
   for (const fragment of hasLauncher || evaluator ? comments : [line]) {
     const words = lineTokens(fragment.replace(/['"]/gu, '').replace(/^\s*#\s*/u, ''));
     const start = words.indexOf('npm');
-    const npm = start >= 0 ? npmShellInvocation(words.slice(start).map(value => ({ value, quoted: false, startsQuoted: false }))) : undefined;
-    if (npm) invocations.push(npm);
+    const npm = start >= 0 ? npmShellInvocation(literalWords(words.slice(start))) : undefined;
+    if (npm) invocations.push({ ...npm, input: undefined });
   }
   if (evaluator && !hasLauncher && /\bnpm\b/iu.test(line)) textPayloads.add(line);
   return { invocations, textPayloads: [...textPayloads] };
@@ -192,12 +208,12 @@ function targetsNpmrc(line: string, paths: Set<string>): boolean {
 /** Persistent global/location setters affect later steps even without an install in this run. */
 function setsGlobalConfig({ invocations, textPayloads }: ReturnType<typeof lineNpmInvocations>): boolean {
   if (textPayloads.some(text => lineTokens(text).includes('set') && /global|location/iu.test(text))) return true;
-  return invocations.some(({ name, positional, options }) => {
-    const direct = name === 'set';
-    if (!direct && !(familyCommand(name, ['config']) && positional[0]?.value === 'set')) return false;
+  return invocations.some(({ canonical, positional, options, input }) => {
+    const direct = canonical === 'set';
+    if (!direct && !(canonical === 'config' && positional[0]?.value === 'set')) return false;
     const last = [...options].reverse();
-    return last.find(({ key }) => key === 'global')?.value === true || last.find(({ key }) => key === 'location')?.value === 'global' ||
-      positional.slice(direct ? 0 : 1).some(({ value }) => /^(?:global|location)(?:=|$)/iu.test(value));
+    return input !== undefined || last.find(({ key }) => key === 'global')?.value === true || last.find(({ key }) => key === 'location')?.value === 'global' ||
+      positional.slice(direct ? 0 : 1).some(({ value, unresolved, maySplit }) => unresolved || maySplit || /^(?:global|location)(?:=|$)/iu.test(value));
   });
 }
 
@@ -272,14 +288,23 @@ function scanNpmLines(run: string, env?: Record<string, string>): string[][] {
   for (const entry of parsedLines) {
     const { line, invocations, textPayloads } = entry;
     const unsafeText = !setsGlobalConfig(entry) && textPayloads.some(text => unsafeTextInvocation(text, globalConfigured));
-    const unsafe = unsafeText || invocations.some(({ name, verb, options, ambiguous, child, call, positional }) => {
-      if (ambiguous || verb?.unresolved || verb?.maySplit || (child && call)) return true;
-      if (name === 'c' || !familyCommand(name, installFamily)) return false;
+    const unsafe = unsafeText || invocations.some(({ canonical, verb, options, leadingAmbiguous, ambiguous, endOfOptions, child, childUnresolved, call, conflictingCall, positional, input }) => {
+      const spawned = input !== undefined;
+      if (conflictingCall && !spawned) return false;
+      if (input === 'substitute' || canonical === 'explore' || leadingAmbiguous || childUnresolved || verb?.unresolved || verb?.maySplit ||
+        (child && (spawned || call || ambiguous))) return true;
+      if (canonical === 'config' || canonical === 'set') return ambiguous || spawned && positional.length === 0;
+      if (!canonical) return spawned && !verb;
+      if (!installFamily.includes(canonical)) return false;
+      if (ambiguous) return true;
       // Explicit global/location settings and npm link keep the guard conservative.
-      if (!globalConfigured && !options.some(({ key }) => key === 'global' || key === 'location') &&
-        !familyCommand(name, ['link', 'ln']) && !/\bnpm_config_global\s*=/iu.test(line)) return false;
+      const last = [...options].reverse();
+      const global = last.find(({ key }) => key === 'global');
+      const location = last.find(({ key }) => key === 'location');
+      if (!globalConfigured && global?.value !== true && location?.value !== 'global' &&
+        canonical !== 'link' && !/\bnpm_config_global\s*=/iu.test(line)) return spawned && !endOfOptions;
       const unbalancedQuote = /["']/u.test(line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/gu, ''));
-      return unbalancedQuote || familyCommand(name, updateFamily) || !safeGlobalOperands(positional);
+      return spawned || unbalancedQuote || canonical === 'update' || !safeGlobalOperands(positional);
     });
     if (unsafe && !approvedBootstrapShapes.some(shape => shape.test(line))) findings.push(lineTokens(line));
   }
