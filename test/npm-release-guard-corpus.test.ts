@@ -8,7 +8,7 @@ import { auditPublishAttestation, publishInvocationsIn } from "../attestation.ts
 import { commandCandidates, commandName, packageScriptCommand, releaseHookCommand, spawnedAsCommand, tokenizeCommands } from "../shell-scan.ts";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { globalNpmInstalls } from "./global-npm-guard.ts";
-import { bashArgv, compareNpmRows, corpusSeeds, generatedNpmLines } from "./npm-release-guard-corpus.ts";
+import { bashArgv, compareNpmRows, corpusSeeds, generatedNpmLines, refusalBits } from "./npm-release-guard-corpus.ts";
 
 // Independently recorded from origin/main fe649c4, in seed order. Each digit
 // holds the audit refusal in bit 0 and the shared-npm refusal in bit 1.
@@ -63,6 +63,25 @@ test("#353 differential obeys the no-lost-finding and no-new-noise rules", conte
     const groups = compareNpmRows(lines, words, main);
     if (size !== undefined) context.diagnostic(JSON.stringify({ seed, rows: lines.length, groups }));
     assert.deepEqual(Object.fromEntries(Object.entries(groups).filter(([, group]) => group.forbidden)), {}, `seed ${seed}`);
+  }
+});
+
+test("#353 quoting one literal word never changes a refusal", () => {
+  for (const seed of corpusSeeds) {
+    for (const [index, line] of generatedNpmLines(seed, 120).entries()) {
+      // Only POSIX shells drop these quotes before the program sees the word.
+      if (/^(?:call|cmd|powershell|pwsh) /.test(line)) continue;
+      const words = line.split(" ");
+      const quotable = words.findIndex(word => /["']/.test(word));
+      const literal = words.slice(0, quotable < 0 ? words.length : quotable).flatMap((word, position) => /^[\w./:@-]+$/.test(word) ? [position] : []);
+      const expected = refusalBits(line);
+      // Every prefix option once, and one later word per line.
+      for (const position of new Set([literal[1], literal[index % literal.length]])) {
+        if (position === undefined) continue;
+        const variant = words.with(position, `"${words[position]}"`).join(" ");
+        assert.equal(refusalBits(variant), expected, variant);
+      }
+    }
   }
 });
 
