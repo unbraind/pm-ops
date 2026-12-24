@@ -15,7 +15,7 @@ import {
 } from "./shell-scan.ts";
 import {
   describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseCommandStateLocal, releasePipelineStage, releasePipelineValue, type ReleasePipelineStage,
-  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
+  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, rendererStatusName, unconditionalReleaseCommands,
 } from "./release-hook-grammar.ts";
 
 /** The flag that makes an untagged heading version-derived. */
@@ -2058,41 +2058,6 @@ function customRendererOptions(invocation: ShellCommand, hook: string): { termin
   return { options };
 }
 
-const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "false", ":"]);
-
-/** Read the actual status command name through its wrappers. */
-function rendererStatusName(words: ShellCommand): string | undefined {
-  const builtin = releaseShellBuiltin(words)?.[0].value;
-  if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isReleaseCommandStateLocal(words))) return builtin;
-  const command = releaseHookCommand(words);
-  const name = command && basename(command[0].value);
-  if (name === "echo" && stderrRendererLog(words)) return "stderr log";
-  return name && RENDERER_STATUS_COMMANDS.has(name) ? name : undefined;
-}
-
-/** Determine whether a literal logging command sends stdout to stderr. */
-function stderrRendererLog(words: ShellCommand): boolean {
-  // Duplicating a descriptor refers to its current destination, so walk left to right.
-  let stdout = false;
-  let stderr = true;
-  for (const [index, token] of words.entries()) {
-    const redirect = shellRedirection(token);
-    if (!redirect) continue;
-    const { operator, joined } = redirect;
-    const match = /^([12]?)(>|>>|>\||>&)$/.exec(operator);
-    if (operator === "&>" || operator === "&>>") {
-      stdout = false;
-      stderr = false;
-    }
-    if (!match) continue;
-    const target = joined ? token.value.slice(operator.length) : words[index + 1]?.value;
-    const toStderr: boolean = match[2] === ">&" ? target === "2" ? stderr : target === "1" && stdout : target === "/dev/stderr" && stderr;
-    if (match[1] === "2") stderr = toStderr;
-    else stdout = toStderr;
-  }
-  return stdout;
-}
-
 /** Identify bookkeeping or stderr logging after rendering. */
 function rendererStatusCommand(words: ShellCommand): boolean {
   return rendererStatusName(words) !== undefined;
@@ -2107,7 +2072,7 @@ function overridesFailureWithSuccess(words: ShellCommand): boolean {
 }
 
 /** Alternatives need no custom argument when all of their terminal generators receive the flag directly. */
-function finalHookCommand(
+function selectFinalHookCommand(
   commands: ShellCommand[], hasGenerator: boolean, scripts: ReadonlyMap<string, string>, allowStatusOnly: boolean, hook: string,
 ): ShellCommand | undefined {
   const { last, skippedByLoopControl } = finalHookCommands(commands);
@@ -2145,6 +2110,29 @@ function finalHookCommand(
   if (renderers.length === 1) return renderers[0];
   if (allPreparedRenderers(renderers, scripts, new Set(scripts.keys()), hasGenerator, 0, hook)) return undefined;
   refuseHook("Cannot identify one renderer before the trailing status command. Use a single script entry point");
+}
+
+/** A selected custom renderer needs the project directory just like a declared generator. */
+function finalHookCommand(
+  commands: ShellCommand[], hasGenerator: boolean, scripts: ReadonlyMap<string, string>, allowStatusOnly: boolean, hook: string,
+): ShellCommand | undefined {
+  const terminal = selectFinalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
+  if (!terminal) return;
+  const producer = releaseOutputProducer(terminal);
+  const invocation = releaseHookCommand(producer);
+  if (!invocation || generatorCommand(invocation) || rendererStatusCommand(producer)) return terminal;
+  const [program, ...args] = invocation;
+  if (DATA_CONSUMERS.has(basename(program.value)) || scriptForward(basename(program.value), args)) return terminal;
+  const context = new ReleaseShellContext();
+  for (const words of commands) {
+    if (words === producer) {
+      const change = context.read(words);
+      if (change?.directory) refuseHook(describeReleaseContextChange(change.construct));
+      break;
+    }
+    context.advance(words);
+  }
+  return terminal;
 }
 
 /** Count npm option boundaries between a configured custom hook and its final executable. */

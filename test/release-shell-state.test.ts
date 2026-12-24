@@ -4,10 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { includeEmptyCustomHook, visitChangelogScriptCommands } from "../release-changelog-options.ts";
+import { changelogArguments, includeEmptyCustomHook, visitChangelogScriptCommands } from "../release-changelog-options.ts";
+import { releaseHookCommand } from "../shell-scan.ts";
 import { spawnSync } from "../subprocess.ts";
 
 const marker = "pm-changelog --stdout";
+const custom = "node notes.js --include-empty";
+const markers = [marker, "npm run inner", custom];
+const diagnostics = ["echo pm-changelog", "printf %s 'npm run inner'", "echo 'node notes.js'"];
 const effects = ["cd docs", "exit 0", "exec true", "exec >/dev/null"];
 const wrappers = ["group", "subshell", "if", "for", "eval", "cat", "head"] as const;
 
@@ -32,18 +36,18 @@ export function shellStateScripts(count: number): string[] {
   };
   const effect = () => effects[pick(effects.length)];
   // Exercise every effect in both directions across a pipeline boundary first.
-  const scripts = new Set(effects.flatMap(change => [
-    `{ eval '${change}'; } | head; ${marker}`,
-    `{ eval '${change}'; ${marker}; } | head`,
-    `{ ${marker}; eval '${change}'; } | head`,
-    `eval '{ ${change}; } | head'; ${marker}`,
-    `eval '${change}'; ${marker}`,
-  ]));
+  const scripts = new Set(markers.flatMap(render => effects.flatMap(change => [
+    `{ eval '${change}'; } | head; ${render}`,
+    `{ eval '${change}'; ${render}; } | head`,
+    `{ ${render}; eval '${change}'; } | head`,
+    `eval '{ ${change}; } | head'; ${render}`,
+    `eval '${change}'; ${render}`,
+  ])));
   while (scripts.size < count) {
-    let source = marker;
+    let source = markers[pick(markers.length)];
     const levels = 1 + pick(4);
     for (let level = 0; level < levels; level++) {
-      let other = effect();
+      let other = pick(4) === 0 ? diagnostics[pick(diagnostics.length)] : effect();
       const depth = pick(4);
       for (let nesting = 0; nesting < depth; nesting++) other = wrap(other, wrappers[pick(wrappers.length)]);
       const order = pick(3);
@@ -64,12 +68,27 @@ type ParserProbe = { verdict: "proved"; observation: typeof visibleFromProject }
 /** Ask the real renderer and its context scanner whether they prove a visible project-local marker. */
 export function shellStateProof(
   source: string, include = includeEmptyCustomHook, visit = visitChangelogScriptCommands,
+  readCommand = releaseHookCommand, readGenerator = changelogArguments,
 ): ParserProbe {
   try {
-    include(source + "; npm run --if-present missing", new Map(), true);
+    const scripts = new Map([["inner", marker]]);
+    if (source.includes(custom)) {
+      // Check that preparation puts the flag on the actual marker, rather than
+      // accepting the script because it selected a different command.
+      if (include(source.replace(custom, "node notes.js"), scripts, true) !== source) {
+        return { verdict: "unproved", reason: "custom marker not selected as the renderer" };
+      }
+    } else include(source, scripts, true);
     let visible = false;
-    visit(new Map([["notes", source]]), command => {
-      if (command.effective.some(token => token.value === "pm-changelog") && command.stdoutVisible) visible = true;
+    scripts.set("notes", source);
+    visit(scripts, command => {
+      if (!command.stdoutVisible) return;
+      const argv = readCommand(command.effective);
+      if (argv?.[0]?.value === "npm" && argv[1]?.value === "run" && argv[2]?.value === "inner") {
+        readGenerator(command.effective, command.names, command.name);
+      }
+      if ((argv?.[0]?.value === "pm-changelog" && readGenerator(command.effective, command.names, command.name)) ||
+        (argv?.[0]?.value === "node" && argv[1]?.value === "notes.js")) visible = true;
     }, ["notes"], undefined, undefined, { lifecycle: true, mainOnly: true, unconditionalOutput: true });
     return visible ? { verdict: "proved", observation: visibleFromProject } : { verdict: "unproved", reason: "marker not proved visible and reachable" };
   } catch (error) {
@@ -78,7 +97,7 @@ export function shellStateProof(
 }
 
 // Proof bits for the same corpus prefix with origin/main at d980bb6.
-const mainProof = "111111111100000000000000000000000000000001000000000000000000000000000000000000000000010000000000";
+const mainProof = "111111111100000000001111111111000000000010011100110000000000000000000000000000000010000000100000";
 
 test("#397 seeded renderer proofs agree with Bash process state", t => {
   const bash = spawnSync("bash", ["--version"]);
@@ -99,6 +118,15 @@ test("#397 seeded renderer proofs agree with Bash process state", t => {
   }
 });
 
+test("#397 eval state reaches delegated and custom renderers but ignores literal diagnostic output", () => {
+  for (const render of markers.slice(1)) {
+    assert.throws(() => includeEmptyCustomHook(`{ eval 'exec true'; ${render}; } | head`,
+      new Map([["inner", marker]]), true), /exec replaces the shell/u);
+  }
+  assert.throws(() => includeEmptyCustomHook("cd docs; node notes.js --include-empty", new Map(), true), /context change cd/u);
+  assert.doesNotThrow(() => includeEmptyCustomHook("eval '{ cd docs; echo pm-changelog; } | head'", new Map(), true));
+});
+
 /** Run Bash with a side channel for reachability and a separate witness on inherited stdout. */
 export function bashShellStates(scripts: readonly string[]): Observation[] {
   const root = mkdtempSync(join(tmpdir(), "pm-ops-shell-state-"));
@@ -112,8 +140,10 @@ pm-changelog() {
   printf '%s\\n' "$PWD" > "$marker_log"
   if [[ "$PWD" == "$marker_root" ]]; then printf '%s\\n' project >> "$marker_log"; fi
   if [[ /dev/fd/1 -ef /dev/fd/8 ]]; then printf '%s\\n' original >> "$marker_log"; fi
-  printf '%s\\n' state-marker
+  printf '\\n%s\\n' state-marker
 }
+npm() { if [[ "$*" == "run inner" ]]; then pm-changelog; fi; }
+node() { if [[ "$*" == "notes.js --include-empty" ]]; then pm-changelog; fi; }
 : > "$marker_log"
 `;
       const run = spawnSync("bash", ["--noprofile", "--norc", "-c", probe + source], {

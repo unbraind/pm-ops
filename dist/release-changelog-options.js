@@ -10,7 +10,7 @@
 import { describeUnsupportedReleaseHook, isShellAssignment, ReleaseShellSubsetError, unsupportedReleaseConstruct } from "./release-shell-constructs.js";
 import { basename, posix } from "node:path";
 import { hasBraceExpansion, isShellEvaluator, redirectOnly, releaseCommandUsesPipefail, RELEASE_CONTEXT_VARIABLE, RELEASE_PROJECT_OPTION, releaseHookCommand, releaseShellBuiltin, releaseShellTerminator, shellRedirection, shellWordMayExpandToMultiple, unwrapShellBuiltin, withoutRedirections, } from "./shell-scan.js";
-import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseCommandStateLocal, releasePipelineStage, releasePipelineValue, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
+import { describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseCommandStateLocal, releasePipelineStage, releasePipelineValue, isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, rendererStatusName, unconditionalReleaseCommands, } from "./release-hook-grammar.js";
 /** The flag that makes an untagged heading version-derived. */
 export const DATE_FLAG = "--date-from-version";
 /** The option that pins the heading day of a resumed release. */
@@ -1997,44 +1997,6 @@ function customRendererOptions(invocation, hook) {
     }
     return { options };
 }
-const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "false", ":"]);
-/** Read the actual status command name through its wrappers. */
-function rendererStatusName(words) {
-    const builtin = releaseShellBuiltin(words)?.[0].value;
-    if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isReleaseCommandStateLocal(words)))
-        return builtin;
-    const command = releaseHookCommand(words);
-    const name = command && basename(command[0].value);
-    if (name === "echo" && stderrRendererLog(words))
-        return "stderr log";
-    return name && RENDERER_STATUS_COMMANDS.has(name) ? name : undefined;
-}
-/** Determine whether a literal logging command sends stdout to stderr. */
-function stderrRendererLog(words) {
-    // Duplicating a descriptor refers to its current destination, so walk left to right.
-    let stdout = false;
-    let stderr = true;
-    for (const [index, token] of words.entries()) {
-        const redirect = shellRedirection(token);
-        if (!redirect)
-            continue;
-        const { operator, joined } = redirect;
-        const match = /^([12]?)(>|>>|>\||>&)$/.exec(operator);
-        if (operator === "&>" || operator === "&>>") {
-            stdout = false;
-            stderr = false;
-        }
-        if (!match)
-            continue;
-        const target = joined ? token.value.slice(operator.length) : words[index + 1]?.value;
-        const toStderr = match[2] === ">&" ? target === "2" ? stderr : target === "1" && stdout : target === "/dev/stderr" && stderr;
-        if (match[1] === "2")
-            stderr = toStderr;
-        else
-            stdout = toStderr;
-    }
-    return stdout;
-}
 /** Identify bookkeeping or stderr logging after rendering. */
 function rendererStatusCommand(words) {
     return rendererStatusName(words) !== undefined;
@@ -2047,7 +2009,7 @@ function overridesFailureWithSuccess(words) {
         || (/^[+-]?\d+$/.test(operand.value) && BigInt(operand.value) % 256n === 0n));
 }
 /** Alternatives need no custom argument when all of their terminal generators receive the flag directly. */
-function finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook) {
+function selectFinalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook) {
     const { last, skippedByLoopControl } = finalHookCommands(commands);
     assertLoopRendererReachable(last, skippedByLoopControl);
     if (last.length > 1) {
@@ -2088,6 +2050,30 @@ function finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook
     if (allPreparedRenderers(renderers, scripts, new Set(scripts.keys()), hasGenerator, 0, hook))
         return undefined;
     refuseHook("Cannot identify one renderer before the trailing status command. Use a single script entry point");
+}
+/** A selected custom renderer needs the project directory just like a declared generator. */
+function finalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook) {
+    const terminal = selectFinalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
+    if (!terminal)
+        return;
+    const producer = releaseOutputProducer(terminal);
+    const invocation = releaseHookCommand(producer);
+    if (!invocation || generatorCommand(invocation) || rendererStatusCommand(producer))
+        return terminal;
+    const [program, ...args] = invocation;
+    if (DATA_CONSUMERS.has(basename(program.value)) || scriptForward(basename(program.value), args))
+        return terminal;
+    const context = new ReleaseShellContext();
+    for (const words of commands) {
+        if (words === producer) {
+            const change = context.read(words);
+            if (change?.directory)
+                refuseHook(describeReleaseContextChange(change.construct));
+            break;
+        }
+        context.advance(words);
+    }
+    return terminal;
 }
 /** Count npm option boundaries between a configured custom hook and its final executable. */
 function customForwardDelimiters(invocation, scripts, hasGenerator, allowStatusOnly, rendersNotes, hook, locations) {

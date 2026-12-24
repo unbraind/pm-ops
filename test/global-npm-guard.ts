@@ -139,7 +139,10 @@ function lineNpmInvocations(line: string) {
       if (payload && npmLauncherWord.test(payload.value)) command = command.slice(start);
       else if (windows && payload?.startsQuoted &&
         command.slice(start + 1).every(word => word.quoted && word.value === '') && /\bnpm\b/iu.test(payload.value)) {
-        textPayloads.add(payload.value);
+        const words = payload.value.trim().split(/[ \t]+/u);
+        if (npmLauncherWord.test(words[0]) && words.every(word => /^[\w@./:=+,-]+$/u.test(word))) {
+          command = words.map(value => ({ value, quoted: false, startsQuoted: false }));
+        } else textPayloads.add(payload.value);
       }
     }
     const npm = npmShellInvocation(command);

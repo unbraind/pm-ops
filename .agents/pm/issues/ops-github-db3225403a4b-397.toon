@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#397","github_author:unbraind"
 created_at: "2026-12-07T17:06:47Z"
-updated_at: "2026-12-24T12:08:30.548Z"
+updated_at: "2026-12-24T12:57:43.309Z"
 deadline: "2026-12-24T00:00:00.000Z"
 closed_at: "2026-12-24T10:29:40.295Z"
 completed_at: "2026-12-24T10:29:40.295Z"
@@ -16,11 +16,12 @@ repro_steps: "Parse a release hook with exec -aNAME over two lines, or a changel
 resolution: "Attached exec -a names may contain line breaks, and a pipe around braces or keywords now applies to every command inside."
 expected_result: Redirect-only exec and replacing exec are told apart; notes behind a compound pipe are classified correctly
 actual_result: Regression tests for both forms fail without the change.
-comments[4]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-24T09:03:13.494Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
   "2026-12-24T09:17:16.336Z",codex-agent,Scratch Bash confirmed builtin exec restores its own redirects and attached single-line names already replace the shell on the base. Existing tests cover both. Compound pipeline stdout restoration and a commandless multiline attached name reproduced on the base.
   "2026-12-24T09:29:05.927Z",codex-agent,The grouped pipeline passes stdout and stdin to its body before per-command descriptor changes. The restored stdout case now passes and the hidden control still refuses. The exec table accepts newline characters in attached names. Bash and existing tests verify that commandless builtin exec redirects are local and that a single-line attached name preserves command replacement. The five linked tests passed. All three rule removals failed their regressions and scratch source restoration was byte-identical.
   "2026-12-24T12:08:30.547Z",codex-agent,"Review 4 evidence for #397 and #353. Reproduced 5 false renderer proofs and 8 refusals of safe scripts in the previous branch on a seeded 3,200-script Bash corpus. The updated parser has zero such mismatches and leaves 3,086 scripts unproved versus 3,134 on main. The 100-script fast test also handles a missing Bash. The 144 quoted Windows evaluator inputs retain all 120 main refusals and flag 18 additional trailing -g cases. All six rule removals failed their test and were restored byte-for-byte. Targeted in-process tests covered 203 of 203 changed lines. Typecheck, build, build:test, lint, docstring and duplication passed. Both items stay closed."
+  "2026-12-24T12:57:43.309Z",codex-agent,"Review 5 evidence for #397 and #353. Both complete release fixture suites passed 124 tests after switching to entry-relative source copies. The Bash corpus checked 3,200 scripts with zero false proofs and zero losses of Bash-safe proofs made by main. Raw hook preparation refused 36 scripts main prepared. The Windows matrix checks 336 quoted script-name and forwarded-flag combinations and preserves the opaque fallback. All seven rule-removal controls failed the expected test and restored exact bytes. Typecheck, build, build:test, lint, docstring and duplication passed. Both items stay closed."
 files[3]{path,scope}:
   release-hook-grammar.ts,project
   shell-scan.ts,project

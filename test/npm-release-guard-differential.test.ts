@@ -34,6 +34,14 @@ function quotedWindowsPayloads(command: string): string[] {
 const quotedUpdates = quotedWindowsPayloads("npm update -g");
 const quotedPayloadMatrix = ["npm update -g npm", "npm update --global", "npm install -g npm",
   "npm install -g typescript", "npm config set --location=global fixture=value"].flatMap(quotedWindowsPayloads);
+const scriptNames = ["update", "install", "link", "set", "publish", "up", "config"];
+const quotedScriptPayloads = scriptNames.flatMap(name => ["-g", "--global"].flatMap(flag => quotedWindowsPayloads(`npm run ${name} -- ${flag}`)));
+const quotedOpaqueUpdates = quotedWindowsPayloads("npm update %PACKAGE% -g");
+
+/** Select the balanced spelling for each shell and quote style. */
+function balancedWindowsPayloads(command: string): string[] {
+  return quotedWindowsPayloads(command).filter((_, index) => index % 4 === 0);
+}
 
 export const commands = {
   foreign: foreign.flatMap(program => ["", "--cwd docs", "--store-dir cache", "--filter fixture", "--tag run", "--quiet", "--unknown", "--"].flatMap(option =>
@@ -59,7 +67,7 @@ export const commands = {
     "npm config set --location=global foo=bar --location=project", "npm --global config set --no-global foo=bar",
     'npm config set --location "$SCOPE" foo=bar', 'npm config set --global "$SCOPE" foo=bar',
     "npm install -g --ignore-scripts some-tool", "npm link --loglevel warn some-tool", "npm install --logs-dir global npm", "npm install --global npm",
-    ...quotedUpdates, ...quotedPayloadMatrix,
+    ...quotedUpdates, ...quotedPayloadMatrix, ...quotedScriptPayloads, ...quotedOpaqueUpdates,
   ],
   hook: [
     "eval '{ exec true; } | head'", "eval '{ cd docs; } | head'", "eval '{ exec >/dev/null; } | head'",
@@ -104,7 +112,11 @@ const mainRefusal = {
     "1111111111111100001111111111111111111000111111111111111111000111111111000111" +
     "1111111111110001000100010001000100011111111111111111111111111111111111111111" +
     "1111111111111111111111111111111111101110111011101110111011111111111111111111" +
-    "1111",
+    "1111000100010001000100010001111111111111111111111111000100010001000100010001" +
+    "1111111111111111111111111111111111111111111111111111111111111111111111110000" +
+    "0000000000000000000011111111111111111111111100000000000000000000000000000000" +
+    "0000000000000000000100010001000100010001111111111111111111111111000000000000" +
+    "000000000000000000000000000000000000000100010001000100010001",
   hook: "1011110100110",
 };
 
@@ -124,8 +136,16 @@ const allowedDifferences = {
     [["npm exec -- node npm publish", "npx -- node semantic-release"], "Node owns the remaining argv."],
   ],
   guard: [
-    [evaluators.flatMap((shell, index) => payloads(shell, "npm run update -- --global").slice(0, index < 3 ? 1 : 3)),
+    [evaluators.flatMap(shell => payloads(shell, "npm run update -- --global")),
       "The npm words are available from the shell scanner. Update names a script and the delimiter forwards its flag."],
+    [
+      ["update", "install", "up", "link", "set"].flatMap(name => quotedWindowsPayloads(`npm run ${name} -- --global`))
+        .concat(quotedWindowsPayloads("npm run link -- -g"))
+        .concat(["update", "install", "up"].flatMap(name =>
+          quotedWindowsPayloads(`npm run ${name} -- -g`).filter(command => command.endsWith("-g")))),
+      "The decoded argv gives npm the run verb. The script name and forwarded flags cannot select a global npm operation.",
+    ],
+    [balancedWindowsPayloads("npm install -g typescript"), "The scoped install has a proved non-npm package operand."],
     [setters.flatMap(setter => [setterCommands(setter, "--loc=global")[0], ...setterCommands(setter, "--loc=global").slice(3)]),
       "Pinned npm expands loc to local. The leftover global word interrupts the setter verb or action."],
     [setters.flatMap(setter => setterCommands(setter, "--logs-dir global")), "Global is an option value naming a log directory."],
@@ -149,13 +169,15 @@ const refusedDifferences = {
     [["npm --logs-dir run publish"], "Run is the log directory and publish is the verb."],
   ],
   guard: [
-    [evaluators.flatMap((shell, index) => payloads(shell, "npm config set -g foo=bar").slice(0, index < 3 ? 1 : 3))
+    [evaluators.flatMap(shell => payloads(shell, "npm config set -g foo=bar"))
       .concat(["config set", "set"].flatMap(setter => setterCommands(setter, "-g"))),
       "The parsed -g shorthand selects a persistent global write."],
     [evaluators.slice(3).flatMap(shell => payloads(shell, "npm update -g").slice(1)),
       "The shell scanner has npm argv from the quoted payload and proves a global update."],
-    [quotedUpdates.filter(command => !command.endsWith("-g")),
+    [[...quotedUpdates, ...quotedOpaqueUpdates].filter(command => !command.endsWith("-g")),
       "The decoded single-token payload exposes -g without a trailing quote. The legacy raw-line scan could miss that option."],
+    [quotedWindowsPayloads("npm install -g typescript").filter(command => command.endsWith("typescript")),
+      "The payload has an unterminated quote, so the guard cannot prove the package operand."],
   ],
   hook: [
     [[commands.hook[6], commands.hook[8], commands.hook[9]],
@@ -194,6 +216,8 @@ test("#353 evaluator payloads and persistent setters keep their option boundarie
     }
   }
   for (const command of quotedUpdates) assert.ok(globalNpmInstalls(command).length, command);
+  for (const command of quotedScriptPayloads) assert.deepEqual(globalNpmInstalls(command), [], command);
+  for (const command of quotedOpaqueUpdates) assert.ok(globalNpmInstalls(command).length, command);
   for (const setter of setters) for (const option of scopes.slice(0, 7)) {
     for (const command of setterCommands(setter, option)) {
       assert.ok(globalNpmInstalls(command).some(([finding]) => finding === "npm configuration persisted by set"), command);

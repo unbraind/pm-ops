@@ -12,7 +12,7 @@ import {
 } from "./shell-scan.ts";
 
 import {
-  hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK,
+  hasShellContinuation, isDoubleQuotedShellEscape, isShellAssignment, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK,
   ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, type ReleaseShellClass, type ReleaseShellScope, type ShellCaseState,
 } from "./release-shell-constructs.ts";
 
@@ -703,32 +703,67 @@ interface ReleaseForwardedWords {
   args: readonly ShellToken[];
 }
 
-/** Mark commands whose later renderer could inherit their state in the same process or a descendant. */
-function releaseStateObservers(commands: readonly ShellCommand[], observesCallerState: boolean): ReadonlySet<ShellCommand> {
-  const observed = new Set<ShellCommand>();
-  const stages = new Set<ReleasePipelineStage | undefined>();
-  if (observesCallerState) stages.add(undefined);
-  for (let index = commands.length - 1; index >= 0; index--) {
-    const words = commands[index];
-    let stage = releasePipelineStage(words);
-    if (stages.has(stage)) observed.add(words);
-    if (words.some(mentionsGenerator)) {
-      while (stage && !stages.has(stage)) {
-        stages.add(stage);
-        stage = stage.parent;
-      }
-      stages.add(stage);
-    }
-  }
-  return observed;
+const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "false", ":"]);
+
+/** Read the actual status command name through its wrappers. */
+export function rendererStatusName(words: ShellCommand): string | undefined {
+  const builtin = releaseShellBuiltin(words)?.[0].value;
+  if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isReleaseCommandStateLocal(words))) return builtin;
+  const command = releaseHookCommand(words);
+  const name = command && basename(command[0].value);
+  if (name === "echo" && stderrRendererLog(words)) return "stderr log";
+  return name && RENDERER_STATUS_COMMANDS.has(name) ? name : undefined;
 }
+
+/** Determine whether a literal logging command sends stdout to stderr. */
+function stderrRendererLog(words: ShellCommand): boolean {
+  // Duplicating a descriptor refers to its current destination, so walk left to right.
+  let stdout = false;
+  let stderr = true;
+  for (const [index, token] of words.entries()) {
+    const redirect = shellRedirection(token);
+    if (!redirect) continue;
+    const { operator, joined } = redirect;
+    const match = /^([12]?)(>|>>|>\||>&)$/.exec(operator);
+    if (operator === "&>" || operator === "&>>") {
+      stdout = false;
+      stderr = false;
+    }
+    if (!match) continue;
+    const target = joined ? token.value.slice(operator.length) : words[index + 1]?.value;
+    const toStderr: boolean = match[2] === ">&" ? target === "2" ? stderr : target === "1" && stdout : target === "/dev/stderr" && stderr;
+    if (match[1] === "2") stderr = toStderr;
+    else stdout = toStderr;
+  }
+  return stdout;
+}
+
+/** Recognize commands that only update state or produce literal diagnostic output. */
+function isStateOnlyCommand(words: ShellCommand): boolean {
+  const builtin = releaseShellBuiltin(words)?.[0].value;
+  if (builtin === "cd" || builtin === "pushd" || builtin === "popd" || builtin === "return") return true;
+  if (builtin === "echo" || builtin === "printf") return words.every(word => !word.unresolved && !shellRedirection(word));
+  return releaseShellExec(words) === "redirects" || rendererStatusName(words) !== undefined ||
+    isReleaseIterationHeader(words) || words.every(word => word.releaseKeyword || isShellAssignment(word));
+}
+
+/** A refusal retains the actual source words and their typed diagnostic. */
+type ReleaseShellInspection = { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError };
 
 /** The one decision point for the supported release-shell subset. */
 export function inspectReleaseHookSubset(
   parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit,
-  relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0, evaluatorShell?: string,
-  sharesHookShell = true, observesCallerState = false,
-): { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError } | undefined {
+  relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords,
+): ReleaseShellInspection | undefined {
+  return inspectReleaseShell(parsed, source, hook, audit, relevant, forward, 0, undefined, true, false).problem;
+}
+
+/** Walk backwards so each evaluator sees the later commands in its own process. */
+function inspectReleaseShell(
+  parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit,
+  relevant: (words: ShellCommand) => boolean, forward: ReleaseForwardedWords | undefined, depth: number,
+  evaluatorShell: string | undefined, sharesHookShell: boolean, observesCallerState: boolean,
+): { problem?: ReleaseShellInspection; observesState: boolean } {
   const { commands, spans } = parsed;
   const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
   const effective = (words: ShellCommand) => words === forward?.recipient ? [...words, ...forward.args] : words;
@@ -740,12 +775,29 @@ export function inspectReleaseHookSubset(
   };
   // The generic manifest audit does not impose release-entry-only policy on adjacent scripts.
   const existing = audit !== "manifest" && releaseHookConstructProblem(commands, source, spans, hook, scope, participates);
-  if (existing) return refuse(existing.kind, existing.construct, existing.words);
-  if (!commands.some(participates)) return undefined;
+  if (existing) return { problem: refuse(existing.kind, existing.construct, existing.words), observesState: true };
+  if (!commands.some(participates)) return { observesState: false };
   const grouped = groupedRedirectProblem(commands);
-  if (grouped) return refuse(grouped.kind, grouped.construct, grouped.words, grouped.target);
-  const observed = releaseStateObservers(commands, observesCallerState);
-  for (const words of commands) {
+  if (grouped) return { problem: refuse(grouped.kind, grouped.construct, grouped.words, grouped.target), observesState: true };
+  const observed = new Set<ReleasePipelineStage | undefined>();
+  if (observesCallerState) observed.add(undefined);
+  let observesState = false;
+  let problem: ReleaseShellInspection | undefined;
+
+  /** Record observers for their process and every process they inherit from. */
+  function observe(stage: ReleasePipelineStage | undefined): void {
+    observesState = true;
+    while (stage && !observed.has(stage)) {
+      observed.add(stage);
+      stage = stage.parent;
+    }
+    observed.add(stage);
+  }
+
+  /** Inspect one command after its successors have registered their observations. */
+  function inspect(words: ShellCommand): ReleaseShellInspection | undefined {
+    const stage = releasePipelineStage(words);
+    const affectsSuccessor = observed.has(stage);
     for (const token of words) {
       if (hasBraceExpansion(token)) return refuse("braceExpansion", "unquoted brace expansion in shell options or operands", words, token);
       const array = shellArrays.get(token);
@@ -756,33 +808,45 @@ export function inspectReleaseHookSubset(
       if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }
     const command = effective(words);
-    const stage = releasePipelineStage(words);
     const editsList = !isReleaseCommandStateLocal(words);
     if (depth > 0 && editsList) {
-      if (observed.has(words)) {
+      if (affectsSuccessor) {
         const builtin = releaseShellBuiltin(command)?.[0].value;
         if (builtin === "cd" || builtin === "pushd" || builtin === "popd") return refuse("control", "directory change " + builtin, words);
         if (builtin === "exit" || builtin === "return") return refuse("control", builtin + " leaves the shell list", words);
       }
-      const exec = (observed.has(words) || sharesHookShell && !stage) && releaseShellExec(command);
+      const exec = (affectsSuccessor || sharesHookShell && !stage) && releaseShellExec(command);
       if (exec === "replace") return refuse("control", "exec replaces the shell", words);
       if (exec === "redirects" && command.some(shellRedirection)) return refuse("redirect", "persistent exec redirection", words);
     }
     const mode = unsupportedShellSemantics(command, evaluatorShell);
     if (mode) return refuse("shellMode", mode, words, unwrapShellBuiltin(command)?.[0]);
     const evaluator = literalEvaluator(command, evaluatorShell);
-    if (!evaluator) continue;
+    if (!evaluator) {
+      // The renderer walk unwraps executable argv with the same status
+      // classification. Unclassified commands may also render notes.
+      if (!isStateOnlyCommand(command)) observe(stage);
+      return;
+    }
     if (evaluator.mode) return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
     const body = evaluator.body;
     if (body === undefined || depth >= MAX_EVALUATOR_DEPTH) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
     // An eval borrows the caller's process. Stages opened by the nested
     // source get their own observer set and cannot edit the caller.
     const inline = evaluator.inline === true && editsList;
-    const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell,
-      inline && sharesHookShell && !stage, inline && observed.has(words));
-    if (nested) return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
+    const nested = inspectReleaseShell(parseReleaseHook(body, scope), body, hook, audit, () => true, undefined, depth + 1,
+      evaluator.shell, inline && sharesHookShell && !stage, inline && affectsSuccessor);
+    if (nested.observesState) observe(stage);
+    if (nested.problem) {
+      const refusal = nested.problem.refusal;
+      return refuse(refusal.kind, refusal.construct + " in shell evaluator body at offset " + refusal.offset, words, evaluator.anchor);
+    }
   }
-  return undefined;
+
+  for (let index = commands.length - 1; index >= 0; index--) {
+    problem = inspect(commands[index]) ?? problem;
+  }
+  return { problem, observesState };
 }
 
 /** Commands on the unconditional path through the list, excluding branches and loop bodies. */

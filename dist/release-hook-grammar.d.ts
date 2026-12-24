@@ -71,12 +71,16 @@ interface ReleaseForwardedWords {
     /** Words parsed in the caller, including their quote and expansion facts. */
     args: readonly ShellToken[];
 }
-/** The one decision point for the supported release-shell subset. */
-export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number, evaluatorShell?: string, sharesHookShell?: boolean, observesCallerState?: boolean): {
+/** Read the actual status command name through its wrappers. */
+export declare function rendererStatusName(words: ShellCommand): string | undefined;
+/** A refusal retains the actual source words and their typed diagnostic. */
+type ReleaseShellInspection = {
     words: ShellCommand;
     problem: string;
     refusal: ReleaseShellSubsetError;
-} | undefined;
+};
+/** The one decision point for the supported release-shell subset. */
+export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords): ReleaseShellInspection | undefined;
 /** Commands on the unconditional path through the list, excluding branches and loop bodies. */
 export declare function unconditionalReleaseCommands(commands: readonly ShellCommand[]): ReadonlySet<ShellCommand>;
 export {};
