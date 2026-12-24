@@ -2,14 +2,20 @@ id: ops-github-db3225403a4b-397
 title: "Release-hook exec classification: builtin exec redirects and attached -a names"
 description: "GH issue #397: https://github.com/unbraind/pm-ops/issues/397 · author @unbraind · created 2026-12-07T17:06:47Z · updated 2026-12-07T17:53:59Z"
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#397","github_author:unbraind"
 created_at: "2026-12-07T17:06:47Z"
-updated_at: "2026-12-24T09:29:08.984Z"
+updated_at: "2026-12-24T10:29:47.839Z"
 deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T10:29:40.295Z"
+completed_at: "2026-12-24T10:29:40.295Z"
 author: pm-github
 estimated_minutes: 120
+repro_steps: "Parse a release hook with exec -aNAME over two lines, or a changelog command inside braces piped to head after an exec redirect."
+resolution: "Attached exec -a names may contain line breaks, and a pipe around braces or keywords now applies to every command inside."
+expected_result: Redirect-only exec and replacing exec are told apart; notes behind a compound pipe are classified correctly
+actual_result: Regression tests for both forms fail without the change.
 comments[3]{created_at,author,text}:
   "2026-12-24T09:03:13.494Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
   "2026-12-24T09:17:16.336Z",codex-agent,Scratch Bash confirmed builtin exec restores its own redirects and attached single-line names already replace the shell on the base. Existing tests cover both. Compound pipeline stdout restoration and a commandless multiline attached name reproduced on the base.
@@ -22,6 +28,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-name-pattern=#397 test/release-hook-grammar.test.ts,project,codex-agent,"2026-12-24T09:21:31.806Z",local_mutation,fix/npm-operand-classification
 docs[1]{path,scope}:
   docs/release-hook-shell-subset.md,project
+close_reason: Fixed release hook checks for attached exec names over several lines and for pipes into compound commands
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-07T17:06:47Z"

@@ -2,14 +2,20 @@ id: ops-github-db3225403a4b-353
 title: Classify npm operands in the publish and global npm guards
 description: "GH issue #353: https://github.com/unbraind/pm-ops/issues/353 · author @unbraind · created 2026-12-01T06:25:17Z · updated 2026-12-01T06:25:17Z"
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#353","github_author:unbraind"
 created_at: "2026-12-01T06:25:17Z"
-updated_at: "2026-12-24T10:05:26.741Z"
+updated_at: "2026-12-24T10:29:26.359Z"
 deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T10:29:19.935Z"
+completed_at: "2026-12-24T10:29:19.935Z"
 author: pm-github
 estimated_minutes: 120
+repro_steps: "Audit a workflow step with: npx --logs-dir semantic-release node --version. It is reported as a third-party publisher."
+resolution: "One npm argument reader with a generated option table for npm 11.21.0 separates options, subcommands and child commands for both checks. Options after a proved subcommand no longer matter."
+expected_result: Option values and child arguments are never read as commands; ambiguous publishers stay refused
+actual_result: "40,000 seeded command lines: no difference to npm's own parser wherever the reader gives an answer. 1,384 workflow and script files in 42 fleet repositories: no new refusal except one real npm.cmd call with an expanded argument list in pm-cli."
 comments[5]{created_at,author,text}:
   "2026-12-24T09:03:08.699Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
   "2026-12-24T09:17:06.122Z",codex-agent,"Base reproduced both runner false positives and both global-guard false positives. It also missed a direct publish behind a value spelling run. The bootstrap operand reader now uses npm configuration definitions in a shared module, with the shipped npm CLI retained as the independent oracle."
@@ -40,6 +46,7 @@ tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test test/npm-bootstrap-contract.test.ts,project,codex-agent,"2026-12-24T09:58:49.835Z",local_mutation,fix/npm-operand-classification
 docs[1]{path,scope}:
   test/README.md,project
+close_reason: Fixed npm option values that the publish and global npm checks read as commands
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T06:25:17Z"
