@@ -25,6 +25,16 @@ function payloads(shell: string, command: string): string[] {
   return [command, JSON.stringify(command), "'" + command + "'"].map(payload => shell + " " + payload);
 }
 
+/** Supply one Windows evaluator token with regular, extra or unfinished outer quotes. */
+function quotedWindowsPayloads(command: string): string[] {
+  return evaluators.slice(0, 3).flatMap(shell => ['"', "'"].flatMap(quote =>
+    [quote, quote + quote, quote + " " + quote, ""].map(end => shell + " " + quote + command + end)));
+}
+
+const quotedUpdates = quotedWindowsPayloads("npm update -g");
+const quotedPayloadMatrix = ["npm update -g npm", "npm update --global", "npm install -g npm",
+  "npm install -g typescript", "npm config set --location=global fixture=value"].flatMap(quotedWindowsPayloads);
+
 export const commands = {
   foreign: foreign.flatMap(program => ["", "--cwd docs", "--store-dir cache", "--filter fixture", "--tag run", "--quiet", "--unknown", "--"].flatMap(option =>
     ["", "npm", "recursive", "run", "install", "view", "exec", "dlx"].flatMap(verb =>
@@ -37,7 +47,8 @@ export const commands = {
     "npx --logs-dir semantic-release node --version", "npm exec -- node npm publish", "npx -- node semantic-release",
   ],
   guard: [
-    ...evaluators.flatMap(shell => ['npm --logs-dir "directory update" view --global', "npm update -g", "npm run update -- --global", "npm config set -g foo=bar"].flatMap(command => payloads(shell, command))),
+    ...evaluators.flatMap((shell, index) => ['npm --logs-dir "directory update" view --global', "npm update -g", "npm run update -- --global", "npm config set -g foo=bar"].flatMap(command =>
+      payloads(shell, command).slice(0, index < 3 && command === "npm update -g" ? 1 : 3))),
     ...["'npm update' -g npm", "'npm install' install -g some-tool", "'npm install' install --loc project npm",
       "'npm install' install -L project npm", "'npm link' link --loglevel warn some-tool",
       "'npm install' install -g -- some-tool", "'npm install' install -g some-tool >file",
@@ -48,6 +59,7 @@ export const commands = {
     "npm config set --location=global foo=bar --location=project", "npm --global config set --no-global foo=bar",
     'npm config set --location "$SCOPE" foo=bar', 'npm config set --global "$SCOPE" foo=bar',
     "npm install -g --ignore-scripts some-tool", "npm link --loglevel warn some-tool", "npm install --logs-dir global npm", "npm install --global npm",
+    ...quotedUpdates, ...quotedPayloadMatrix,
   ],
   hook: [
     "eval '{ exec true; } | head'", "eval '{ cd docs; } | head'", "eval '{ exec >/dev/null; } | head'",
@@ -78,7 +90,7 @@ export function decisions(audit = auditPublishAttestation, guard = globalNpmInst
 }
 
 // Refusal bits from running the same ordered corpus with the actual origin/main
-// modules from c88f7d2a79ce64c3c078263f47b376c3a5378298 in a disposable directory.
+// modules from d980bb6bbadccf498db1b353d047968cf77ad021 in a disposable directory.
 // Keep the recorded baseline independent of production option classification.
 const mainRefusal = {
   foreign: "11111100101001011111110111110111111111011111011111111101111101111111110111110111" +
@@ -87,10 +99,12 @@ const mainRefusal = {
     "11111101111101111111110110100111111111011111011111111101111101111111110111110111" +
     "1111110111110111111111011111011111111101111101111111110111110111",
   audit: "000111000111101111",
-  guard: "0001001110000001001110000001001110000001001110000001001110000011101111111111" +
-    "1111111111110000111111111111111111111111000011111111111111111111111111111111" +
-    "1111111111111111111100001111111111111111111000111111111111111111000111111111" +
-    "000111111111111111",
+  guard: "0001111000000111100000011110000001001110000001001110000011101111111111111111" +
+    "1111110000111111111111111111111111000011111111111111111111111111111111111111" +
+    "1111111111111100001111111111111111111000111111111111111111000111111111000111" +
+    "1111111111110001000100010001000100011111111111111111111111111111111111111111" +
+    "1111111111111111111111111111111111101110111011101110111011111111111111111111" +
+    "1111",
   hook: "1011110100110",
 };
 
@@ -140,6 +154,8 @@ const refusedDifferences = {
       "The parsed -g shorthand selects a persistent global write."],
     [evaluators.slice(3).flatMap(shell => payloads(shell, "npm update -g").slice(1)),
       "The shell scanner has npm argv from the quoted payload and proves a global update."],
+    [quotedUpdates.filter(command => !command.endsWith("-g")),
+      "The decoded single-token payload exposes -g without a trailing quote. The legacy raw-line scan could miss that option."],
   ],
   hook: [
     [[commands.hook[6], commands.hook[8], commands.hook[9]],
@@ -173,10 +189,11 @@ test("#353 opaque evaluator text keeps main's fallback", () => {
 
 test("#353 evaluator payloads and persistent setters keep their option boundaries", () => {
   for (const shell of evaluators) {
-    for (const [index, command] of payloads(shell, "npm update -g").entries()) {
-      assert.equal(globalNpmInstalls(command).length > 0, index === 0 || ["bash -c", "sh -c"].includes(shell), command);
+    for (const command of payloads(shell, "npm update -g")) {
+      assert.ok(globalNpmInstalls(command).length, command);
     }
   }
+  for (const command of quotedUpdates) assert.ok(globalNpmInstalls(command).length, command);
   for (const setter of setters) for (const option of scopes.slice(0, 7)) {
     for (const command of setterCommands(setter, option)) {
       assert.ok(globalNpmInstalls(command).some(([finding]) => finding === "npm configuration persisted by set"), command);

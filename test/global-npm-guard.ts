@@ -126,14 +126,21 @@ const npmLauncherWord = /(?:^|[/\\])n(?:pm|px)(?:\.cmd)?$/u;
 function lineNpmInvocations(line: string) {
   const commands = tokenizeCommands(line);
   let evaluator = false;
+  const textPayloads = new Set<string>();
   const invocations = commands.flatMap(commandCandidates).flatMap(command => {
     const program = command[0]?.value.split(/[/\\]/u).at(-1)?.toLowerCase().replace(/\.exe$/u, '') ?? '';
-    if (isShellEvaluator(program) || /^(?:cmd|powershell|pwsh)$/u.test(program)) {
+    const windows = /^(?:cmd|powershell|pwsh)$/u.test(program);
+    if (windows || isShellEvaluator(program)) {
       evaluator = true;
       const option = program === 'cmd' ? /^\/[ck]$/iu : /^-(?:c|command)$/iu;
       const marker = command.findIndex(word => option.test(word.value));
       const start = program === 'eval' ? 1 : marker + 1;
-      if (start > 0 && npmLauncherWord.test(command[start]?.value ?? '')) command = command.slice(start);
+      const payload = start > 0 ? command[start] : undefined;
+      if (payload && npmLauncherWord.test(payload.value)) command = command.slice(start);
+      else if (windows && payload?.startsQuoted &&
+        command.slice(start + 1).every(word => word.quoted && word.value === '') && /\bnpm\b/iu.test(payload.value)) {
+        textPayloads.add(payload.value);
+      }
     }
     const npm = npmShellInvocation(command);
     return npm ? [npm] : [];
@@ -147,7 +154,8 @@ function lineNpmInvocations(line: string) {
     const npm = start >= 0 ? npmShellInvocation(words.slice(start).map(value => ({ value, quoted: false, startsQuoted: false }))) : undefined;
     if (npm) invocations.push(npm);
   }
-  return { invocations, textOnly: evaluator && !hasLauncher && /\bnpm\b/iu.test(line) };
+  if (evaluator && !hasLauncher && /\bnpm\b/iu.test(line)) textPayloads.add(line);
+  return { invocations, textPayloads: [...textPayloads] };
 }
 
 /** Collect config paths from effective workflow env and assignments in this run. */
@@ -173,8 +181,8 @@ function targetsNpmrc(line: string, paths: Set<string>): boolean {
 }
 
 /** Persistent global/location setters affect later steps even without an install in this run. */
-function setsGlobalConfig({ line, invocations, textOnly }: ReturnType<typeof lineNpmInvocations> & { line: string }): boolean {
-  if (textOnly && lineTokens(line).includes('set') && /global|location/iu.test(line)) return true;
+function setsGlobalConfig({ invocations, textPayloads }: ReturnType<typeof lineNpmInvocations>): boolean {
+  if (textPayloads.some(text => lineTokens(text).includes('set') && /global|location/iu.test(text))) return true;
   return invocations.some(({ name, positional, options }) => {
     const direct = name === 'set';
     if (!direct && !(familyCommand(name, ['config']) && positional[0]?.value === 'set')) return false;
@@ -244,7 +252,7 @@ function scanNpmLines(run: string, env?: Record<string, string>): string[][] {
   const npmrcSettings = lines.filter(line => !line.startsWith('#')).join('\n').replace(/\\+[nr]/gu, '\n');
   const setsNpmrcKey = /(?:^|[^\w./\\-])(?:global|location)(?=$|[^\w./\\-])/imu.test(npmrcSettings);
   const configPaths = setsNpmrcKey ? npmConfigPaths(run, env ?? {}) : new Set<string>();
-  const parsedLines = lines.map(line => ({ line, ...(/\bn(?:pm|px)\b/iu.test(line) ? lineNpmInvocations(line) : { invocations: [], textOnly: false }) }));
+  const parsedLines = lines.map(line => ({ line, ...(/\bn(?:pm|px)\b/iu.test(line) ? lineNpmInvocations(line) : { invocations: [], textPayloads: [] }) }));
   for (const entry of parsedLines) {
     const { line } = entry;
     if (setsGlobalConfig(entry)) findings.push(['npm configuration persisted by set', line]);
@@ -253,8 +261,8 @@ function scanNpmLines(run: string, env?: Record<string, string>): string[][] {
   }
   const globalConfigured = envForcesGlobal(env ?? {}) || runForcesGlobal(run) || parsedLines.some(setsGlobalConfig);
   for (const entry of parsedLines) {
-    const { line, invocations, textOnly } = entry;
-    const unsafeText = textOnly && !setsGlobalConfig(entry) && unsafeTextInvocation(line, globalConfigured);
+    const { line, invocations, textPayloads } = entry;
+    const unsafeText = !setsGlobalConfig(entry) && textPayloads.some(text => unsafeTextInvocation(text, globalConfigured));
     const unsafe = unsafeText || invocations.some(({ name, verb, options, ambiguous, child, call, positional }) => {
       if (ambiguous || verb?.unresolved || verb?.maySplit || (child && call)) return true;
       if (name === 'c' || !familyCommand(name, installFamily)) return false;

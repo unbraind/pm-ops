@@ -759,8 +759,29 @@ function unclassifiedSyntax(problem, recursive) {
     return problem !== undefined && (/^(?:malformed shell|Incomplete shell|Shell background)/.test(problem)
         || recursive && (problem === OPAQUE_PIPELINE || /^(?:Shell command substitution|Shell grouping or substitution|Here-document with a possible generator)/.test(problem)));
 }
+/** Mark commands whose later renderer could inherit their state in the same process or a descendant. */
+function releaseStateObservers(commands, observesCallerState) {
+    const observed = new Set();
+    const stages = new Set();
+    if (observesCallerState)
+        stages.add(undefined);
+    for (let index = commands.length - 1; index >= 0; index--) {
+        const words = commands[index];
+        let stage = releasePipelineStage(words);
+        if (stages.has(stage))
+            observed.add(words);
+        if (words.some(mentionsGenerator)) {
+            while (stage && !stages.has(stage)) {
+                stages.add(stage);
+                stage = stage.parent;
+            }
+            stages.add(stage);
+        }
+    }
+    return observed;
+}
 /** The one decision point for the supported release-shell subset. */
-export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant = () => true, forward, depth = 0, evaluatorShell, sharesHookShell = true) {
+export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant = () => true, forward, depth = 0, evaluatorShell, sharesHookShell = true, observesCallerState = false) {
     const { commands, spans } = parsed;
     const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
     const effective = (words) => words === forward?.recipient ? [...words, ...forward.args] : words;
@@ -779,6 +800,7 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
     const grouped = groupedRedirectProblem(commands);
     if (grouped)
         return refuse(grouped.kind, grouped.construct, grouped.words, grouped.target);
+    const observed = releaseStateObservers(commands, observesCallerState);
     for (const words of commands) {
         for (const token of words) {
             if (hasBraceExpansion(token))
@@ -794,15 +816,17 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
                 return refuse("opaque", syntax, words, token);
         }
         const command = effective(words);
-        if (depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
-            if (sharesHookShell === "pipeline") {
+        const stage = releasePipelineStage(words);
+        const editsList = !isReleaseCommandStateLocal(words);
+        if (depth > 0 && editsList) {
+            if (observed.has(words)) {
                 const builtin = releaseShellBuiltin(command)?.[0].value;
                 if (builtin === "cd" || builtin === "pushd" || builtin === "popd")
                     return refuse("control", "directory change " + builtin, words);
                 if (builtin === "exit" || builtin === "return")
                     return refuse("control", builtin + " leaves the shell list", words);
             }
-            const exec = releaseShellExec(command);
+            const exec = (observed.has(words) || sharesHookShell && !stage) && releaseShellExec(command);
             if (exec === "replace")
                 return refuse("control", "exec replaces the shell", words);
             if (exec === "redirects" && command.some(shellRedirection))
@@ -819,8 +843,10 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
         const body = evaluator.body;
         if (body === undefined || depth >= MAX_EVALUATOR_DEPTH)
             return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
-        const shared = sharesHookShell && evaluator.inline === true && !isReleaseCommandStateLocal(words);
-        const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell, shared && (releasePipelineStage(words) ? "pipeline" : sharesHookShell));
+        // An eval borrows the caller's process. Stages opened by the nested
+        // source get their own observer set and cannot edit the caller.
+        const inline = evaluator.inline === true && editsList;
+        const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell, inline && sharesHookShell && !stage, inline && observed.has(words));
         if (nested)
             return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
     }

@@ -72,7 +72,7 @@ interface ReleaseForwardedWords {
     args: readonly ShellToken[];
 }
 /** The one decision point for the supported release-shell subset. */
-export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number, evaluatorShell?: string, sharesHookShell?: boolean | "pipeline"): {
+export declare function inspectReleaseHookSubset(parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit, relevant?: (words: ShellCommand) => boolean, forward?: ReleaseForwardedWords, depth?: number, evaluatorShell?: string, sharesHookShell?: boolean, observesCallerState?: boolean): {
     words: ShellCommand;
     problem: string;
     refusal: ReleaseShellSubsetError;
