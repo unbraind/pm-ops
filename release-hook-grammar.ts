@@ -551,8 +551,12 @@ function groupedRedirectProblem(commands: readonly ShellCommand[]) {
   let previousPipe = false;
   for (const words of commands) {
     const pipe = followingReleaseOperator(words) === "pipe";
-    const redirect = words.find(shellRedirection);
-    const persistent = redirect && !isIsolatedReleaseCommand(words) && releaseShellExec(words) === "redirects" ? redirect : undefined;
+    const targetRedirect = words.find(shellRedirection);
+    const execRedirect = targetRedirect && releaseShellExec(words) === "redirects";
+    // The stage descriptor walk already owns a provable persistent edit in its body.
+    const redirect = releasePipelineStage(words) && execRedirect && redirectShellDescriptors(words, new Map())
+      ? undefined : targetRedirect;
+    const persistent = redirect && !isIsolatedReleaseCommand(words) && execRedirect ? redirect : undefined;
     if (groups.length && redirect) groups.at(-1)!.redirect ??= redirect;
     for (const word of words) {
       const edges = parenthesisEdges.get(word) ?? (word.releaseKeyword || word === words[0] && isReleaseIterationHeader(words) ? [word.value] : []);
@@ -703,7 +707,7 @@ interface ReleaseForwardedWords {
 export function inspectReleaseHookSubset(
   parsed: ReturnType<typeof parseReleaseHook>, source: string, hook: string, audit: ReleaseShellAudit,
   relevant: (words: ShellCommand) => boolean = () => true, forward?: ReleaseForwardedWords, depth = 0, evaluatorShell?: string,
-  sharesHookShell = true,
+  sharesHookShell: boolean | "pipeline" = true,
 ): { words: ShellCommand; problem: string; refusal: ReleaseShellSubsetError } | undefined {
   const { commands, spans } = parsed;
   const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
@@ -731,7 +735,12 @@ export function inspectReleaseHookSubset(
       if (unclassifiedSyntax(syntax, depth > 0 && !array)) return refuse("opaque", syntax!, words, token);
     }
     const command = effective(words);
-    if (depth > 0 && sharesHookShell && !isReleaseCommandStateLocal(words)) {
+    if (depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
+      if (sharesHookShell === "pipeline") {
+        const builtin = releaseShellBuiltin(command)?.[0].value;
+        if (builtin === "cd" || builtin === "pushd" || builtin === "popd") return refuse("control", "directory change " + builtin, words);
+        if (builtin === "exit" || builtin === "return") return refuse("control", builtin + " leaves the shell list", words);
+      }
       const exec = releaseShellExec(command);
       if (exec === "replace") return refuse("control", "exec replaces the shell", words);
       if (exec === "redirects" && command.some(shellRedirection)) return refuse("redirect", "persistent exec redirection", words);
@@ -743,8 +752,9 @@ export function inspectReleaseHookSubset(
     if (evaluator.mode) return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
     const body = evaluator.body;
     if (body === undefined || depth >= MAX_EVALUATOR_DEPTH) return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
+    const shared = sharesHookShell && evaluator.inline === true && !isReleaseCommandStateLocal(words);
     const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell,
-      sharesHookShell && evaluator.inline === true && !isReleaseCommandStateLocal(words));
+      shared && (releasePipelineStage(words) ? "pipeline" : sharesHookShell));
     if (nested) return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
   }
   return undefined;

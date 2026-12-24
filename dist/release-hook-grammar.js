@@ -604,8 +604,12 @@ function groupedRedirectProblem(commands) {
     let previousPipe = false;
     for (const words of commands) {
         const pipe = followingReleaseOperator(words) === "pipe";
-        const redirect = words.find(shellRedirection);
-        const persistent = redirect && !isIsolatedReleaseCommand(words) && releaseShellExec(words) === "redirects" ? redirect : undefined;
+        const targetRedirect = words.find(shellRedirection);
+        const execRedirect = targetRedirect && releaseShellExec(words) === "redirects";
+        // The stage descriptor walk already owns a provable persistent edit in its body.
+        const redirect = releasePipelineStage(words) && execRedirect && redirectShellDescriptors(words, new Map())
+            ? undefined : targetRedirect;
+        const persistent = redirect && !isIsolatedReleaseCommand(words) && execRedirect ? redirect : undefined;
         if (groups.length && redirect)
             groups.at(-1).redirect ??= redirect;
         for (const word of words) {
@@ -790,7 +794,14 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
                 return refuse("opaque", syntax, words, token);
         }
         const command = effective(words);
-        if (depth > 0 && sharesHookShell && !isReleaseCommandStateLocal(words)) {
+        if (depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
+            if (sharesHookShell === "pipeline") {
+                const builtin = releaseShellBuiltin(command)?.[0].value;
+                if (builtin === "cd" || builtin === "pushd" || builtin === "popd")
+                    return refuse("control", "directory change " + builtin, words);
+                if (builtin === "exit" || builtin === "return")
+                    return refuse("control", builtin + " leaves the shell list", words);
+            }
             const exec = releaseShellExec(command);
             if (exec === "replace")
                 return refuse("control", "exec replaces the shell", words);
@@ -808,7 +819,8 @@ export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant =
         const body = evaluator.body;
         if (body === undefined || depth >= MAX_EVALUATOR_DEPTH)
             return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
-        const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell, sharesHookShell && evaluator.inline === true && !isReleaseCommandStateLocal(words));
+        const shared = sharesHookShell && evaluator.inline === true && !isReleaseCommandStateLocal(words);
+        const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell, shared && (releasePipelineStage(words) ? "pipeline" : sharesHookShell));
         if (nested)
             return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
     }

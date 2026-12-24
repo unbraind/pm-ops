@@ -24,7 +24,7 @@ import { execFileSync } from "./subprocess.js";
 import { closeSync, constants, fstatSync, statSync, openSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 import { isNode, parse, parseDocument } from "yaml";
-import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, foreignPackageCommand, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, npmShellInvocation, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
+import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, npmShellInvocation, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
 import { tallyFlaggedInvocations } from "./invocation-audit.js";
 import { inspectReleaseCaller } from "./release-caller.js";
 /** The flag that attaches a build attestation to the published tarball. */
@@ -220,15 +220,45 @@ export function manifestCommandLines(text) {
         .map((value) => value.replace(/\\+$/, ""))
         .join("\n");
 }
+// Legacy subcommand and option readings for foreign publishers.
+const RUNNER_SUBCOMMANDS = new Set(["run", "run-script", "exec", "explore", "x"]);
+/**
+ * Legacy flag spellings that consume the word after them.
+ *
+ * Their values sit where a subcommand would, so a value that happens to spell a
+ * runner word (`yarn --tag run publish`) otherwise reads as `yarn run` and the
+ * publish beside it is discarded. Joined forms (`--tag=run`) need no entry,
+ * because they are one word.
+ */
+const VALUE_TAKING_FLAGS = new Set([
+    "--tag", "--access", "--registry", "--otp", "--workspace", "-w",
+    "--userconfig", "--globalconfig", "--cache", "--prefix", "--loglevel",
+    "--provenance-file", "--auth-type", "--before", "--omit", "--include",
+]);
 /** Decide whether a direct publisher invocation selects its publish command. */
 export function isPublishCommand(command) {
     const executable = commandCandidates(command)[0];
-    if (!executable)
+    const npm = executable && npmShellInvocation(executable);
+    if (npm)
+        return !!npm.name && npm.name.length >= 2 && "publish".startsWith(npm.name);
+    if (!executable || !FOREIGN_PUBLISHERS.has(leafName(executable[0].value)))
         return false;
-    const npm = npmShellInvocation(executable);
-    const program = leafName(executable[0].value);
-    return npm ? !!npm.name && npm.name.length >= 2 && "publish".startsWith(npm.name)
-        : FOREIGN_PUBLISHERS.has(program) && foreignPackageCommand(program, commandArguments(executable)).verb?.value === "publish";
+    const args = commandArguments(command);
+    for (let index = 0; index < args.length; index += 1) {
+        const token = args[index];
+        // Preserve the historical foreign-publisher scan of separate flag values.
+        if (VALUE_TAKING_FLAGS.has(token.value)) {
+            index += 1;
+            continue;
+        }
+        if (token.value.startsWith("-"))
+            continue;
+        if (RUNNER_SUBCOMMANDS.has(token.value))
+            return false;
+        if (token.value === "publish")
+            return true;
+    }
+    return false;
 }
 /** Read the last effective provenance option among npm-owned arguments. */
 export function attestationEnabled(command) {
@@ -499,15 +529,13 @@ function classifyPublishCommands(source, commands) {
             const publisher = npm !== undefined || FOREIGN_PUBLISHERS.has(program);
             const spawned = spawnedAsCommand(command) || spawnedAsCommand(candidate);
             const forwarded = args.some(token => token.unresolved === true);
-            const foreign = FOREIGN_PUBLISHERS.has(program) ? foreignPackageCommand(program, args) : undefined;
-            const verb = npm?.name ?? foreign?.verb?.value;
+            const verb = npm ? npm.name : args[0]?.value;
             // Options after a proved subcommand cannot turn it into publish. A child
             // command stays unproved until its whole npm-owned argv is known.
             const settledVerb = npm !== undefined && !npm.child && NON_PUBLISH_VERBS.has(verb ?? "");
             const unprovedNpm = npm && ((settledVerb ? npm.leadingAmbiguous : npm.ambiguous) || npm.verb?.maySplit || (npm.child && npm.call));
-            const unprovedForeign = foreign?.ambiguous && args.some(token => token.value === "publish");
-            const unresolvedVerb = npm ? npm.verb?.unresolved : foreign?.verb?.unresolved;
-            const unresolvedArguments = publisher && (spawned || unprovedNpm || unprovedForeign || (forwarded &&
+            const unresolvedVerb = npm ? npm.verb?.unresolved : args[0]?.unresolved;
+            const unresolvedArguments = publisher && (spawned || unprovedNpm || (forwarded &&
                 (unresolvedVerb || !NON_PUBLISH_VERBS.has(verb ?? ""))));
             const unresolved = unresolvedProgram || unresolvedArguments;
             if (!publisher && !unresolvedProgram)

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { auditPublishAttestation } from "../attestation.ts";
+import { includeEmptyCustomHook } from "../release-changelog-options.ts";
 import { globalNpmInstalls } from "./global-npm-guard.ts";
 
 const foreign = ["yarn", "pnpm", "bun"];
@@ -25,10 +26,10 @@ function payloads(shell: string, command: string): string[] {
 }
 
 export const commands = {
+  foreign: foreign.flatMap(program => ["", "--cwd docs", "--store-dir cache", "--filter fixture", "--tag run", "--quiet", "--unknown", "--"].flatMap(option =>
+    ["", "npm", "recursive", "run", "install", "view", "exec", "dlx"].flatMap(verb =>
+      ["publish", '"$TARGET"'].map(operand => [program, option, verb, operand].filter(Boolean).join(" "))))),
   audit: [
-    ...foreign.flatMap(program => ["publish", "run publish", "run release -- publish", "view publish", "install publish", "help -- publish"].map(args => program + " " + args)),
-    "yarn --cwd docs publish", "pnpm --filter project publish", "bun --cwd docs publish",
-    "yarn --mutex network publish",
     ...["run", "view", "exec", "config"].flatMap(verb => [
       `npm ${verb} -- publish`, `npm --logs-dir ${verb} view publish`, `npm ${verb} publish --missing-option`,
     ]),
@@ -36,18 +37,43 @@ export const commands = {
     "npx --logs-dir semantic-release node --version", "npm exec -- node npm publish", "npx -- node semantic-release",
   ],
   guard: [
-    ...evaluators.flatMap(shell => ["npm update -g", "npm run update -- --global", "npm config set -g foo=bar"].flatMap(command => payloads(shell, command))),
+    ...evaluators.flatMap(shell => ['npm --logs-dir "directory update" view --global', "npm update -g", "npm run update -- --global", "npm config set -g foo=bar"].flatMap(command => payloads(shell, command))),
+    ...["'npm update' -g npm", "'npm install' install -g some-tool", "'npm install' install --loc project npm",
+      "'npm install' install -L project npm", "'npm link' link --loglevel warn some-tool",
+      "'npm install' install -g -- some-tool", "'npm install' install -g some-tool >file",
+      "'npm config' set --location=global foo=bar"].map(payload => "cmd /c " + payload),
     ...setters.flatMap(setter => scopes.flatMap(option => setterCommands(setter, option))),
     ...["global=true", "location global", "registry=fixture", "registry=global"].flatMap(setting => setters.map(setter => `npm ${setter} ${setting}`)),
     "npm run set -- --global", "npm run update -- --global", "npm --logs-dir update view --global", "npm --logs-dir view update --global",
+    "npm config set --location=global foo=bar --location=project", "npm --global config set --no-global foo=bar",
+    'npm config set --location "$SCOPE" foo=bar', 'npm config set --global "$SCOPE" foo=bar',
     "npm install -g --ignore-scripts some-tool", "npm link --loglevel warn some-tool", "npm install --logs-dir global npm", "npm install --global npm",
+  ],
+  hook: [
+    "eval '{ exec true; } | head'", "eval '{ cd docs; } | head'", "eval '{ exec >/dev/null; } | head'",
+    `eval "eval '{ exec true; } | head'"`, `eval "eval '{ exec >/dev/null; } | head'"`,
+    "{ eval 'exec true'; pm-changelog --stdout; } | head", "{ eval 'cd docs'; pm-changelog --stdout; } | head",
+    "{ eval 'exec >/dev/null'; pm-changelog --stdout; } | head", "{ eval 'exit 0'; pm-changelog --stdout; } | head",
+    `{ eval "eval 'cd docs'"; pm-changelog --stdout; } | head`,
+    "{ eval '{ exec true; } | head'; pm-changelog --stdout; } | head",
+    "{ eval '{ exec >/dev/null; } | head'; pm-changelog --stdout; } | head",
+    "{ eval '{ cd docs; } | head'; pm-changelog --stdout; } | head",
   ],
 };
 
-export function decisions(audit = auditPublishAttestation, guard = globalNpmInstalls) {
+/** Run the same fixture shapes against whichever checkout supplies the verifiers. */
+export function decisions(audit = auditPublishAttestation, guard = globalNpmInstalls, prepare = includeEmptyCustomHook) {
+  const refusesPublish = (command: string) => audit([{ file: "release.sh", text: "npm publish --provenance\n" + command }]).failures.length > 0;
   return {
-    audit: commands.audit.map(command => audit([{ file: "release.sh", text: "npm publish --provenance\n" + command }]).failures.length > 0),
+    foreign: commands.foreign.map(refusesPublish),
+    audit: commands.audit.map(refusesPublish),
     guard: commands.guard.map(command => guard(command).length > 0),
+    hook: commands.hook.map(body => {
+      const notes = body.includes("pm-changelog") ? body : body + "; pm-changelog --stdout";
+      try { prepare(notes + "; npm run --if-present missing", new Map(), true); }
+      catch { return true; }
+      return false;
+    }),
   };
 }
 
@@ -55,15 +81,27 @@ export function decisions(audit = auditPublishAttestation, guard = globalNpmInst
 // modules from c88f7d2a79ce64c3c078263f47b376c3a5378298 in a disposable directory.
 // Keep the recorded baseline independent of production option classification.
 const mainRefusal = {
-  audit: "1001111001111001111111000111000111101111",
-  guard: "100111000100111000100111000100111000100111000111111111111111111110000111111111111111111111111000011111111111111111111111111111111111111111111111111110000111111111111111111100011111111111111111100011111111100011111111111",
+  foreign: "11111100101001011111110111110111111111011111011111111101111101111111110111110111" +
+    "11111101111101111111110111110111111111011111011111111100101001011111110111110111" +
+    "11111101111101111111110111110111111111011111011111111101111101111111110111110111" +
+    "11111101111101111111110110100111111111011111011111111101111101111111110111110111" +
+    "1111110111110111111111011111011111111101111101111111110111110111",
+  audit: "000111000111101111",
+  guard: "0001001110000001001110000001001110000001001110000001001110000011101111111111" +
+    "1111111111110000111111111111111111111111000011111111111111111111111111111111" +
+    "1111111111111111111100001111111111111111111000111111111111111111000111111111" +
+    "000111111111111111",
+  hook: "1011110100110",
 };
 
 // Each main refusal that is allowed today must occur in this table with a reason.
 const allowedDifferences = {
+  foreign: [],
+  hook: [
+    [[commands.hook[0], commands.hook[2], ...commands.hook.slice(3, 5), ...commands.hook.slice(10, 12)],
+      "Exec replacement and persistent redirects belong to the pipeline opened inside the eval source."],
+  ],
   audit: [
-    [foreign.flatMap(program => ["view publish", "install publish", "help -- publish"].map(args => program + " " + args)),
-      "The first subcommand selects a read, install or help operation. Publish is its operand."],
     [["view", "config"].flatMap(verb => [`npm ${verb} -- publish`, `npm --logs-dir ${verb} view publish`, `npm ${verb} publish --missing-option`]),
       "The settled npm subcommand selects a non-publish operation even with later arguments or options."],
     [["npm --logs-dir publish view"], "Publish is the log directory and view is the verb."],
@@ -72,12 +110,15 @@ const allowedDifferences = {
     [["npm exec -- node npm publish", "npx -- node semantic-release"], "Node owns the remaining argv."],
   ],
   guard: [
-    [evaluators.flatMap(shell => payloads(shell, "npm run update -- --global")),
-      "Update names a script and the delimiter forwards the flag. In the unquoted POSIX form only npm is command text."],
-    [["bash -c npm update -g", "sh -c npm update -g"], "Only npm is command text. Update and -g are shell operands."],
+    [evaluators.flatMap((shell, index) => payloads(shell, "npm run update -- --global").slice(0, index < 3 ? 1 : 3)),
+      "The npm words are available from the shell scanner. Update names a script and the delimiter forwards its flag."],
     [setters.flatMap(setter => [setterCommands(setter, "--loc=global")[0], ...setterCommands(setter, "--loc=global").slice(3)]),
       "Pinned npm expands loc to local. The leftover global word interrupts the setter verb or action."],
     [setters.flatMap(setter => setterCommands(setter, "--logs-dir global")), "Global is an option value naming a log directory."],
+    [setters.flatMap(setter => scopes.slice(8, 12).flatMap(option => setterCommands(setter, option))),
+      "The parsed option explicitly leaves npm in local scope."],
+    [["npm config set --location=global foo=bar --location=project", "npm --global config set --no-global foo=bar"],
+      "The last setting for the option selects local scope."],
     [setters.map(setter => `npm ${setter} registry=global`), "Global is a registry value and the setting has local scope."],
     [["npm run set -- --global", "npm run update -- --global", "npm --logs-dir update view --global"],
       "The words set and update belong to a script name or a log directory. The selected verb does not mutate shared npm."],
@@ -87,33 +128,63 @@ const allowedDifferences = {
   ],
 } satisfies Record<keyof typeof commands, [string[], string][]>;
 
-for (const kind of ["audit", "guard"] as const) {
-  test(`#353 ${kind} differential accounts for each newly allowed command`, () => {
+const refusedDifferences = {
+  foreign: [],
+  audit: [
+    [["npm exec publish --missing-option"], "The unknown npm-owned flag leaves the exec target unproved."],
+    [["npm --logs-dir run publish"], "Run is the log directory and publish is the verb."],
+  ],
+  guard: [
+    [evaluators.flatMap((shell, index) => payloads(shell, "npm config set -g foo=bar").slice(0, index < 3 ? 1 : 3))
+      .concat(["config set", "set"].flatMap(setter => setterCommands(setter, "-g"))),
+      "The parsed -g shorthand selects a persistent global write."],
+    [evaluators.slice(3).flatMap(shell => payloads(shell, "npm update -g").slice(1)),
+      "The shell scanner has npm argv from the quoted payload and proves a global update."],
+  ],
+  hook: [
+    [[commands.hook[6], commands.hook[8], commands.hook[9]],
+      "Eval shares the outer stage, where a directory or termination effect could invalidate the later renderer."],
+  ],
+} satisfies typeof allowedDifferences;
+
+for (const kind of ["audit", "guard", "hook"] as const) {
+  test(`${kind === "hook" ? "#397" : "#353"} ${kind} differential accounts for each changed decision`, () => {
     const actual = decisions()[kind];
-    const allowed = new Map(allowedDifferences[kind].flatMap(([rows, reason]) => rows.map(row => [row, reason])));
     assert.equal(mainRefusal[kind].length, actual.length);
-    const differences = commands[kind].filter((_, index) => mainRefusal[kind][index] === "1" && !actual[index]);
-    assert.deepEqual(differences.sort(), [...allowed.keys()].sort());
+    for (const [refused, table] of [[false, allowedDifferences], [true, refusedDifferences]] as const) {
+      const differences = commands[kind].filter((_, index) => actual[index] === refused && (mainRefusal[kind][index] === "1") !== refused);
+      assert.deepEqual(differences.sort(), table[kind].flatMap(([rows]) => rows).sort());
+    }
   });
 }
 
-test("#353 foreign package managers use their subcommand", () => {
-  for (const command of commands.audit.filter(command => foreign.some(program => command.startsWith(program + " ")))) {
-    const text = `npm publish --provenance\n${command}`;
-    const expected = /^(?:yarn|pnpm|bun) publish$/.test(command) || / --(?:cwd|filter|mutex) /.test(command);
-    assert.equal(auditPublishAttestation([{ file: "release.sh", text }]).failures.length > 0, expected, command);
-  }
+test("#353 foreign publisher matrix matches main", () => {
+  assert.equal(decisions().foreign.map(Number).join(""), mainRefusal.foreign);
+});
+
+test("#397 eval state stays in the innermost pipeline stage", () => {
+  assert.deepEqual(decisions().hook, [false, false, false, false, false, true, true, true, true, true, false, false, false]);
+});
+
+test("#353 opaque evaluator text keeps main's fallback", () => {
+  assert.ok(globalNpmInstalls("cmd /c 'npm install' install -L project npm").length);
+  assert.deepEqual(globalNpmInstalls("cmd /c 'npm install' install -g some-tool"), []);
 });
 
 test("#353 evaluator payloads and persistent setters keep their option boundaries", () => {
   for (const shell of evaluators) {
     for (const [index, command] of payloads(shell, "npm update -g").entries()) {
-      assert.equal(globalNpmInstalls(command).length > 0, index !== 0 || !["bash -c", "sh -c"].includes(shell), command);
+      assert.equal(globalNpmInstalls(command).length > 0, index === 0 || ["bash -c", "sh -c"].includes(shell), command);
     }
   }
   for (const setter of setters) for (const option of scopes.slice(0, 7)) {
     for (const command of setterCommands(setter, option)) {
       assert.ok(globalNpmInstalls(command).some(([finding]) => finding === "npm configuration persisted by set"), command);
     }
+  }
+  assert.deepEqual(globalNpmInstalls('cmd /c npm --logs-dir "directory update" view --global'), []);
+  for (const option of scopes.slice(8, 12)) assert.deepEqual(globalNpmInstalls(`npm config set ${option} foo=bar`), []);
+  for (const option of ['--location "$SCOPE"', '--global "$SCOPE"']) {
+    assert.ok(globalNpmInstalls(`npm config set ${option} foo=bar`).length, option);
   }
 });
