@@ -206,6 +206,7 @@ export declare function npmShellInvocation(command: ShellCommand): {
     positional: NpmArgument[];
     options: import("./npm-argv.ts").NpmOption[];
     ambiguous: boolean;
+    leadingAmbiguous: boolean;
     yes?: boolean | null;
     packages: string[];
     call?: NpmArgument;

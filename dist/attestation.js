@@ -498,8 +498,11 @@ function classifyPublishCommands(source, commands) {
             const publisher = npm !== undefined || FOREIGN_PUBLISHERS.has(program);
             const spawned = spawnedAsCommand(command) || spawnedAsCommand(candidate);
             const forwarded = args.some(token => token.unresolved === true);
-            const unprovedNpm = npm && (npm.ambiguous || npm.verb?.maySplit || (npm.child && npm.call));
             const verb = npm?.name ?? args[0]?.value;
+            // Options after a proved subcommand cannot turn it into publish. A child
+            // command stays unproved until its whole npm-owned argv is known.
+            const settledVerb = npm !== undefined && !npm.child && NON_PUBLISH_VERBS.has(verb ?? "");
+            const unprovedNpm = npm && ((settledVerb ? npm.leadingAmbiguous : npm.ambiguous) || npm.verb?.maySplit || (npm.child && npm.call));
             const unresolvedVerb = npm ? npm.verb?.unresolved : args[0]?.unresolved;
             const unresolvedArguments = publisher && (spawned || unprovedNpm || (forwarded &&
                 (unresolvedVerb || !NON_PUBLISH_VERBS.has(verb ?? ""))));

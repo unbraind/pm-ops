@@ -18,6 +18,8 @@ export declare function parseNpmArgv(args: NpmArgument[]): {
     positional: NpmArgument[];
     options: NpmOption[];
     ambiguous: boolean;
+    /** Whether an option before the first positional leaves its identity unproved. */
+    leadingAmbiguous: boolean;
     yes?: boolean | null;
     packages: string[];
     call?: NpmArgument;
@@ -27,6 +29,8 @@ export declare function classifyNpmArgv(program: "npm" | "npx", words: NpmArgume
     positional: NpmArgument[];
     options: NpmOption[];
     ambiguous: boolean;
+    /** Whether an option before the first positional leaves its identity unproved. */
+    leadingAmbiguous: boolean;
     yes?: boolean | null;
     packages: string[];
     call?: NpmArgument;

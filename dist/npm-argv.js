@@ -114,14 +114,17 @@ export function parseNpmArgv(args) {
     let yes;
     const packages = [];
     let ambiguous = false;
+    let leadingAmbiguous;
     let call;
     for (let index = 0; index < words.length; index++) {
         const word = words[index];
         if (/^-{2,}$/.test(word.value)) {
+            leadingAmbiguous ??= ambiguous;
             positional.push(...words.slice(index + 1));
             break;
         }
         if (!word.value.startsWith("-") || word.value === "-") {
+            leadingAmbiguous ??= ambiguous;
             positional.push(word);
             continue;
         }
@@ -162,7 +165,7 @@ export function parseNpmArgv(args) {
         if (key === "call")
             call = { ...(read.consumes ? operand : word), value: String(read.value).trim() };
     }
-    return { positional, options, ambiguous, yes, packages, call };
+    return { positional, options, ambiguous, leadingAmbiguous: leadingAmbiguous ?? ambiguous, yes, packages, call };
 }
 /** Split npm's own configuration and verb from positional arguments and exec argv. */
 export function classifyNpmArgv(program, words) {
