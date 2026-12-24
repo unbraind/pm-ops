@@ -212,6 +212,7 @@ const TWO_WORD_PREFIXES = new Map([
 const PREFIX_OPTIONS_WITH_OPERAND = new Map([
   ["pnpm", new Set(["--package", "--filter", "-C", "--dir"])],
   ["yarn", new Set(["-p", "--package", "--cwd"])],
+  ["bun", new Set(["--cwd"])],
   ["bunx", new Set(["-p", "--package"])],
   ["env", new Set(["-u", "--unset", "-C", "--chdir"])],
   ["exec", new Set(["-a"])],
@@ -224,6 +225,20 @@ const PREFIX_OPTIONS_WITH_OPERAND = new Map([
   ["xargs", new Set(["-n", "--max-args", "-I", "--replace", "-a", "--arg-file", "-d", "--delimiter", "-E", "-L", "--max-lines", "-P", "--max-procs", "-s", "--max-chars"])],
   ["parallel", new Set(["-j", "--jobs", "-a", "--arg-file", "-N", "-L", "--max-lines", "-S", "--sshlogin"])],
 ]);
+
+/** Find the foreign subcommand and retain uncertainty about leading option operands. */
+export function foreignPackageCommand(program: string, args: ShellCommand): { verb?: ShellToken; ambiguous: boolean } {
+  const operands = PREFIX_OPTIONS_WITH_OPERAND.get(program);
+  let index = 0;
+  let ambiguous = false;
+  for (; args[index]?.value.startsWith("-"); index++) {
+    const option = args[index].value;
+    if (option === "--") { index++; break; }
+    if (operands?.has(option)) index++;
+    else if (!option.includes("=")) ambiguous = true;
+  }
+  return { verb: args[index], ambiguous };
+}
 
 const SPAWNING_WRAPPERS = new Set(["xargs", "parallel"]);
 

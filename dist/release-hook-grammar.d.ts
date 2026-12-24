@@ -4,10 +4,24 @@ import { ReleaseShellSubsetError, type ReleaseShellScope } from "./release-shell
 export declare function releaseOutputProducer(command: ShellCommand): ShellCommand;
 /** Return the separator for an AND-list, fallback, or pipeline stage. */
 export declare function followingReleaseOperator(command: ShellCommand): "and" | "or" | "pipe" | undefined;
+/** One compound pipeline process and the shell process containing it. */
+export interface ReleasePipelineStage {
+    first: ShellCommand;
+    last: ShellCommand;
+    input: boolean;
+    output: boolean;
+    parent?: ReleasePipelineStage;
+}
+/** Identify the compound pipeline process that owns these shell words. */
+export declare function releasePipelineStage(words: ShellCommand): ReleasePipelineStage | undefined;
+/** Inherit state from the nearest enclosing pipeline process with its own value. */
+export declare function releasePipelineValue<T>(states: ReadonlyMap<ReleasePipelineStage | undefined, T>, stage?: ReleasePipelineStage): T | undefined;
 /** Trace stdout redirects back through pipeline stages and enclosing shell lists. */
 export declare function releaseCommandsWithHiddenStdout(commands: readonly ShellCommand[], unconditional?: ReadonlySet<ShellCommand>): ReadonlySet<ShellCommand>;
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export declare function isIsolatedReleaseCommand(words: ShellCommand): boolean;
+/** Whether the command's edits are local even within its surrounding compound stage. */
+export declare function isReleaseCommandStateLocal(words: ShellCommand): boolean;
 /** Whether the command belongs to the condition list of a while or until loop. */
 export declare function isReleaseLoopCondition(words: ShellCommand): boolean;
 /** Whether these words supply loop values without invoking a command. */

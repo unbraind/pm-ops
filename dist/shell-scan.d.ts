@@ -77,6 +77,11 @@ export declare function shellRedirection(token: ShellToken): {
 } | undefined;
 /** A literal option name followed by an equals sign and a single-word expansion. */
 export declare function fixedOptionName(token: ShellToken): string | undefined;
+/** Find the foreign subcommand and retain uncertainty about leading option operands. */
+export declare function foreignPackageCommand(program: string, args: ShellCommand): {
+    verb?: ShellToken;
+    ambiguous: boolean;
+};
 /** Whether this program's shell text is scanned recursively. */
 export declare function isShellEvaluator(program: string): boolean;
 /** Whether a conditional marker is a complete, unquoted shell word at this boundary. */

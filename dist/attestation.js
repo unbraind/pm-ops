@@ -24,7 +24,7 @@ import { execFileSync } from "./subprocess.js";
 import { closeSync, constants, fstatSync, statSync, openSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 import { isNode, parse, parseDocument } from "yaml";
-import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, npmShellInvocation, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
+import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, foreignPackageCommand, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, npmShellInvocation, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
 import { tallyFlaggedInvocations } from "./invocation-audit.js";
 import { inspectReleaseCaller } from "./release-caller.js";
 /** The flag that attaches a build attestation to the published tarball. */
@@ -226,8 +226,9 @@ export function isPublishCommand(command) {
     if (!executable)
         return false;
     const npm = npmShellInvocation(executable);
+    const program = leafName(executable[0].value);
     return npm ? !!npm.name && npm.name.length >= 2 && "publish".startsWith(npm.name)
-        : FOREIGN_PUBLISHERS.has(leafName(executable[0].value)) && commandArguments(executable).some(token => token.value === "publish");
+        : FOREIGN_PUBLISHERS.has(program) && foreignPackageCommand(program, commandArguments(executable)).verb?.value === "publish";
 }
 /** Read the last effective provenance option among npm-owned arguments. */
 export function attestationEnabled(command) {
@@ -498,13 +499,15 @@ function classifyPublishCommands(source, commands) {
             const publisher = npm !== undefined || FOREIGN_PUBLISHERS.has(program);
             const spawned = spawnedAsCommand(command) || spawnedAsCommand(candidate);
             const forwarded = args.some(token => token.unresolved === true);
-            const verb = npm?.name ?? args[0]?.value;
+            const foreign = FOREIGN_PUBLISHERS.has(program) ? foreignPackageCommand(program, args) : undefined;
+            const verb = npm?.name ?? foreign?.verb?.value;
             // Options after a proved subcommand cannot turn it into publish. A child
             // command stays unproved until its whole npm-owned argv is known.
             const settledVerb = npm !== undefined && !npm.child && NON_PUBLISH_VERBS.has(verb ?? "");
             const unprovedNpm = npm && ((settledVerb ? npm.leadingAmbiguous : npm.ambiguous) || npm.verb?.maySplit || (npm.child && npm.call));
-            const unresolvedVerb = npm ? npm.verb?.unresolved : args[0]?.unresolved;
-            const unresolvedArguments = publisher && (spawned || unprovedNpm || (forwarded &&
+            const unprovedForeign = foreign?.ambiguous && args.some(token => token.value === "publish");
+            const unresolvedVerb = npm ? npm.verb?.unresolved : foreign?.verb?.unresolved;
+            const unresolvedArguments = publisher && (spawned || unprovedNpm || unprovedForeign || (forwarded &&
                 (unresolvedVerb || !NON_PUBLISH_VERBS.has(verb ?? ""))));
             const unresolved = unresolvedProgram || unresolvedArguments;
             if (!publisher && !unresolvedProgram)

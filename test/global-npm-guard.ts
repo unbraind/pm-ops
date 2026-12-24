@@ -6,7 +6,7 @@
  * shell aliases, and scripts outside the workflow YAML would not pass review.
  */
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
-import { commandCandidates, npmShellInvocation, tokenizeCommands } from '../shell-scan.ts';
+import { commandCandidates, npmShellInvocation, tokenizeCommands, type ShellCommand } from '../shell-scan.ts';
 import type { NpmArgument } from '../npm-argv.ts';
 
 /** Family words from npm 11.21.0 commands and aliases, without expanded abbreviations. */
@@ -58,12 +58,27 @@ function safeGlobalOperands(args: NpmArgument[]): boolean {
     !/npm/iu.test(value) && registrySpec.test(value) && !/\.(?:tgz|tar(?:\.gz)?)$/iu.test(value));
 }
 
+/** Locate the command-text operand of each supported workflow shell. */
+function evaluatorText([head, ...args]: ShellCommand): string | undefined {
+  const shell = head?.value.split(/[/\\]/u).at(-1)?.toLowerCase().replace(/\.exe$/u, '');
+  if (shell === 'bash' || shell === 'sh') {
+    const option = args.findIndex(word => /^-[a-z]*c[a-z]*$/u.test(word.value));
+    return option < 0 ? undefined : args[option + 1]?.value;
+  }
+  const option = shell === 'cmd' ? /^\/[ck]$/iu
+    : shell === 'powershell' || shell === 'pwsh' ? /^-(?:command|c)$/iu : undefined;
+  const start = option ? args.findIndex(word => option.test(word.value)) : -1;
+  return start < 0 ? undefined : args.slice(start + 1).map(word => word.value).join(' ');
+}
+
 /** Read npm commands in this line, also checking opaque displayed commands and comments. */
-function lineNpmInvocations(line: string) {
+function lineNpmInvocations(line: string, depth = 0): NonNullable<ReturnType<typeof npmShellInvocation>>[] {
   const commands = tokenizeCommands(line);
   const invocations = commands.flatMap(commandCandidates).flatMap(command => {
     const npm = npmShellInvocation(command);
-    return npm ? [npm] : [];
+    if (npm) return [npm];
+    const payload = depth < 8 ? evaluatorText(command) : undefined;
+    return payload ? lineNpmInvocations(payload, depth + 1) : [];
   });
   const verbatim = line.match(/"(?:[^"\\]|\\.)*"|'[^']*'|(^|\s)(#.*$)/gu) ?? [];
   const comments = verbatim.filter(piece => piece.trimStart().startsWith('#'));
@@ -105,10 +120,11 @@ function targetsNpmrc(line: string, paths: Set<string>): boolean {
 
 /** Persistent global/location setters affect later steps even without an install in this run. */
 function setsGlobalConfig(invocations: ReturnType<typeof lineNpmInvocations>): boolean {
-  return invocations.some(({ name, positional }) => {
-    const settings = name === 'set' ? positional : familyCommand(name, ['config']) && positional[0]?.value === 'set'
-      ? positional.slice(1) : [];
-    return settings.some(({ value }) => /^(?:global|location)(?:=|$)/iu.test(value));
+  return invocations.some(({ name, positional, options }) => {
+    const direct = name === 'set';
+    if (!direct && !(familyCommand(name, ['config']) && positional[0]?.value === 'set')) return false;
+    return options.some(({ key }) => key === 'global' || key === 'location') ||
+      positional.slice(direct ? 0 : 1).some(({ value }) => /^(?:global|location)(?:=|$)/iu.test(value));
   });
 }
 

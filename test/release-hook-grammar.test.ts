@@ -1425,6 +1425,7 @@ test("opaque wrappers can reach a writer through other opaque forwards", () => {
   const scripts = { hook: "nohup npm run first", first: "npm run second", second: "nohup npm run writer", writer: "pm-changelog " + standing };
   assert.throws(() => resolveChangelogHooks(scripts, ["hook"]), /"nohup".*Use a direct/);
   assert.throws(() => resolveChangelogHooks({ ...scripts, second: "cd docs && npm run nested-only" }, ["hook"]), /"nohup".*Use a direct/);
+  assert.throws(() => resolveChangelogHooks({ ...scripts, second: "{ cd docs; npm run nested-only; } | head" }, ["hook"]), /"nohup".*Use a direct/);
 });
 
 test("implicit empty lifecycle scripts are skipped at release roots and in forwards", () => {
@@ -5030,6 +5031,37 @@ test("#359 nested lifecycle documentation describes npm's project reload", () =>
 const visibleGenerator = "pm-changelog --stdout";
 const missingOptional = "npm run --if-present missing";
 
+for (const [body, problem] of [
+  ["{ cd docs; pm-changelog --stdout; } | head", /context change cd/],
+  ["{ { cd docs; }; pm-changelog --stdout; } | head", /context change cd/],
+  ["{ cd docs; { pm-changelog --stdout; } | head; } | head", /context change cd/],
+  ["if true; then cd docs; pm-changelog --stdout; fi | head", /context change cd/],
+  ["for x in fixture; do cd docs; pm-changelog --stdout; done | head", /context change cd/],
+  ["while true; do cd docs; pm-changelog --stdout; break; done | head", /context change cd/],
+  ["{ exit 0; pm-changelog --stdout; } | head", /exit terminates the shell/],
+  ["if true; then exit 0; pm-changelog --stdout; fi | head", /exit terminates the shell/],
+  ["for x in fixture; do exit 0; pm-changelog --stdout; done | head", /exit terminates the shell/],
+  ["while true; do exit 0; pm-changelog --stdout; done | head", /exit terminates the shell/],
+  ["{ eval 'exec true'; pm-changelog --stdout; } | head", /exec replaces the shell.*shell evaluator body/],
+  ["{ cd docs; :; } | head; pm-changelog --stdout", undefined],
+  ["{ exit 0; } | head; pm-changelog --stdout", undefined],
+  ["{ { cd docs; :; } | head; pm-changelog --stdout; } | head", undefined],
+  ["{ { exit 0; } | head; pm-changelog --stdout; } | head", undefined],
+] as const) {
+  test(`#397 state in compound pipeline: ${body}`, () => {
+    const source = body + "; " + missingOptional;
+    const prepare = () => includeEmptyCustomHook(source, new Map(), true);
+    if (problem) assert.throws(prepare, problem);
+    else assert.equal(prepare(), source);
+  });
+}
+
+test("#397 the release generator audit sees a directory change in its pipeline process", () => {
+  const hook = "release:notes";
+  const scripts = new Map([[hook, "{ cd docs; pm-changelog --stdout; } | head"]]);
+  assert.throws(() => includeEmptyForwardedGenerators(scripts, [hook], true), /context change cd/);
+});
+
 /** Run renderer decisions through the same subset contract as lexer decisions. */
 function assertOptionalNotes(prefix: string, accepted: boolean): void {
   const source = prefix + "; " + missingOptional;
@@ -5050,6 +5082,15 @@ test("#397 compound pipeline input is installed before inner redirects", () => {
   const reader = commands.find(words => commandName(words) === "cat")!;
   assert.ok(isIsolatedReleaseCommand(reader));
   assert.ok(releaseCommandsWithHiddenStdout(commands).has(reader));
+});
+
+test("#397 persistent descriptors stay inside their compound pipeline process", () => {
+  const { commands } = parseReleaseHook(
+    "{ exec >/dev/null; { pm-changelog --stdout; } | head; pm-changelog --stdout; } | head; pm-changelog --stdout",
+  );
+  const hidden = releaseCommandsWithHiddenStdout(commands);
+  const renderers = commands.filter(words => commandName(words) === "pm-changelog");
+  assert.deepEqual(renderers.map(words => hidden.has(words)), [true, true, false]);
 });
 
 for (const [source, effect] of [
