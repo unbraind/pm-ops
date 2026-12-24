@@ -6,6 +6,7 @@
 
 - Release-hook exec classification: builtin exec redirects and attached -a names ([ops-github-db3225403a4b-397](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-397.toon))
 - Classify npm operands in the publish and global npm guards ([ops-github-db3225403a4b-353](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-353.toon))
+- Tag continuation rejects its own release because publication-commit changes the config digest ([ops-tag-continuation-config-digest](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-tag-continuation-config-digest.toon))
 - Repair releases built from their tag or published without gitHead ([ops-github-db3225403a4b-341](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-341.toon))
 - Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-512](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-512.toon))
 - Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-349](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-349.toon))
