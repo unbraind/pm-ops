@@ -10,7 +10,7 @@ import { auditPublishAttestation, verify } from "../attestation.ts";
 
 /** One known executable and its default or explicit publish arguments. */
 const wrappers = [
-  ["semantic-release", ""], ["np", "patch"], ["release-it", "--ci"],
+  ["semantic-release", ""], ["np", "patch"], ["release-it", "patch"],
   ["lerna", "publish"], ["changeset", "publish"],
 ] as const;
 

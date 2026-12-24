@@ -1,22 +1,37 @@
 /** Token-preserving npm argument parsing shared by the shell and release contracts. */
-import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const fromConfig = createRequire(require.resolve("@npmcli/config"));
-const { definitions, shorthands } = require("@npmcli/config/lib/definitions");
-// Loading Config also installs npm's type validators into its bundled nopt.
-const { getTypesFromDefinitions } = require("@npmcli/config");
-const npmOptionTypes = getTypesFromDefinitions(definitions).types;
-const fromNopt = createRequire(fromConfig.resolve("nopt"));
-const abbreviate = fromNopt("abbrev");
-/** Use the same shorthand expansion and value cleaning as npm. */
-export const npmNopt = fromConfig("nopt");
-const configPrefixes = abbreviate(Object.keys(npmOptionTypes));
-const aliasPrefixes = abbreviate(Object.keys(shorthands));
-const optionTypes = new Map(Object.entries(npmOptionTypes).map(([name, type]) => [name, Array.isArray(type) ? type : [type]]));
+import { npmOptionKinds, npmShorthands } from "./npm-option-data.js";
+/** Include exact names and unique prefixes, giving exact names precedence. */
+function optionPrefixes(names) {
+    const prefixes = new Map();
+    for (const name of names) {
+        for (let length = 1; length < name.length; length++) {
+            const prefix = name.slice(0, length);
+            prefixes.set(prefix, prefixes.has(prefix) ? undefined : name);
+        }
+    }
+    for (const name of names)
+        prefixes.set(name, name);
+    return prefixes;
+}
+const configPrefixes = optionPrefixes(Object.keys(npmOptionKinds));
+const aliasPrefixes = optionPrefixes(Object.keys(npmShorthands));
+const singleAliases = new Set(Object.keys(npmShorthands).filter(name => name.length === 1));
+/** Resolve exact options, exact aliases, grouped aliases, then unique abbreviations. */
+function expandShorthand(name) {
+    if (Object.hasOwn(npmOptionKinds, name))
+        return undefined;
+    if (Object.hasOwn(npmShorthands, name))
+        return npmShorthands[name];
+    const letters = [...name];
+    if (letters.length && letters.every(letter => singleAliases.has(letter)))
+        return letters.flatMap(letter => npmShorthands[letter]);
+    const alias = aliasPrefixes.get(name);
+    return alias && !configPrefixes.get(name) ? npmShorthands[alias] : undefined;
+}
 const retiredSwitches = new Set(["always-spawn", "ignore-existing", "shell-auto-fallback"]);
 const retiredOptions = new Set(["npm", "node-arg", "n"]);
 const frontendSwitches = new Set([
-    ...retiredSwitches, ...[...optionTypes].filter(([, types]) => types.includes(Boolean)).map(([name]) => name),
+    ...retiredSwitches, ...Object.entries(npmOptionKinds).filter(([, types]) => types.includes("boolean")).map(([name]) => name),
     "no-install", "quiet", "q", "v", "help", "h",
 ]);
 const frontendOptions = new Set([...retiredOptions, "package", "p", "cache", "userconfig", "call", "c", "shell"]);
@@ -44,8 +59,8 @@ export function npxFrontend(args) {
             // accept an explicitly disabled opt-out as proof against acquisition.
             words[index] = { ...word, value: inline === "false" ? "--yes=true" : "--yes=false" };
         }
-        else if (!retired && Object.hasOwn(shorthands, key)) {
-            const expansion = shorthands[key];
+        else if (!retired && Object.hasOwn(npmShorthands, key)) {
+            const expansion = npmShorthands[key];
             words.splice(index, 1, ...[...expansion, ...(inline === undefined ? [] : [inline])]
                 .map(value => ({ ...word, value })));
             index--;
@@ -67,25 +82,25 @@ export function npxFrontend(args) {
 }
 /** One npm option's raw value before nopt type cleaning. */
 function readOperand(types, negated, next, attached) {
-    const boolean = negated !== undefined || types.includes(Boolean) ||
-        (types.length === 0 && !attached) || (next === "false" && types.includes(null));
+    const boolean = negated !== undefined || types.includes("boolean") ||
+        (types.length === 0 && !attached) || (next === "false" && types.includes("null"));
     if (boolean) {
         if (next === "true" || next === "false")
             return { value: (next === "true") !== !!negated, consumes: true };
         if (next && types.length > 1) {
-            if (types.includes(next))
+            if (types.includes(`=${next}`))
                 return { value: next, consumes: true };
-            if (types.includes(null) && next === "null")
+            if (types.includes("null") && next === "null")
                 return { value: null, consumes: true };
-            if (types.includes(Number) && !/^-{2,}[^-]/.test(next) && !isNaN(Number(next))) {
+            if (types.includes("number") && !/^-{2,}[^-]/.test(next) && !isNaN(Number(next))) {
                 return { value: Number(next), consumes: true };
             }
-            if (types.includes(String) && !/^-[^-]/.test(next))
+            if (types.includes("string") && !/^-[^-]/.test(next))
                 return { value: next, consumes: true };
         }
         return { value: !negated };
     }
-    if (types.length === 1 && types[0] === String && (next === undefined || /^-{1,2}[^-]+/.test(next)))
+    if (types.length === 1 && types[0] === "string" && (next === undefined || /^-{1,2}[^-]+/.test(next)))
         return { value: "" };
     if (next === undefined || /^-{2,}$/.test(next))
         return { value: true };
@@ -96,9 +111,10 @@ export function parseNpmArgv(args) {
     const words = [...args];
     const positional = [];
     const options = [];
-    const acquisition = Object.create(null);
+    let yes;
+    const packages = [];
     let ambiguous = false;
-    let callOrigin;
+    let call;
     for (let index = 0; index < words.length; index++) {
         const word = words[index];
         if (/^-{2,}$/.test(word.value)) {
@@ -113,7 +129,7 @@ export function parseNpmArgv(args) {
         const name = equals < 0 ? word.value : word.value.slice(0, equals);
         if (equals >= 0)
             words.splice(index + 1, 0, { ...word, value: word.value.slice(equals + 1) });
-        const expansion = npmNopt.lib.resolveShort(name, aliasPrefixes, configPrefixes, { shorthands });
+        const expansion = expandShorthand(name.replace(/^-+/, ""));
         if (expansion && expansion[0] !== name) {
             words.splice(index, 1, ...expansion.map(value => ({ ...word, value })));
             index--;
@@ -125,37 +141,28 @@ export function parseNpmArgv(args) {
             key = key.slice(3);
             negated = !negated;
         }
-        key = Object.hasOwn(configPrefixes, key) ? configPrefixes[key] : key;
+        key = configPrefixes.get(key) ?? key;
         const operand = words[index + 1];
-        const types = optionTypes.get(key) ?? [];
+        const types = Object.hasOwn(npmOptionKinds, key) ? npmOptionKinds[key] : [];
         const read = readOperand(types, negated, operand?.value, equals >= 0);
-        const switchLike = negated !== undefined || types.includes(Boolean);
+        const switchLike = negated !== undefined || types.includes("boolean");
         ambiguous ||= types.length === 0 || word.maySplit === true || (word.unresolved === true && equals < 0)
             || (read.consumes && operand?.maySplit === true)
             || ((!switchLike || equals >= 0) && !read.consumes)
-            || (types.length > 0 && types.every(type => typeof type === "string") && !types.some(type => type === read.value))
+            || (negated !== undefined && types.includes("host-value"))
+            || (types.length > 0 && types.every(type => type.startsWith("=")) && !types.includes(`=${read.value}`))
             || (operand?.unresolved === true && switchLike && !operand.value.startsWith("-"));
         options.push({ key, value: read.value, argumentIndex: word.argumentIndex });
         if (read.consumes)
             index++;
-        if (key === "yes")
-            acquisition.yes = read.value;
+        if (key === "yes" && (typeof read.value === "boolean" || read.value === null))
+            yes = read.value;
         if (key === "package")
-            (acquisition.package ??= []).push(read.value);
-        if (key === "call") {
-            acquisition.call = read.value;
-            callOrigin = read.consumes ? operand : word;
-        }
+            packages.push(String(read.value).trim());
+        if (key === "call")
+            call = { ...(read.consumes ? operand : word), value: String(read.value).trim() };
     }
-    npmNopt.clean(acquisition, npmOptionTypes);
-    return {
-        positional,
-        options,
-        ambiguous,
-        yes: acquisition.yes,
-        packages: (acquisition.package ?? []),
-        call: callOrigin && typeof acquisition.call === "string" ? { ...callOrigin, value: acquisition.call } : undefined,
-    };
+    return { positional, options, ambiguous, yes, packages, call };
 }
 /** Split npm's own configuration and verb from positional arguments and exec argv. */
 export function classifyNpmArgv(program, words) {

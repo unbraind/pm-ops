@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { npmCli } from "../scripts/release-runtime.ts";
-import type { npmNopt as sharedNopt } from "../npm-argv.ts";
+import type { NpmValueKind } from "../npm-option-data.ts";
 
 /** Accept only an npm-cli.js in a distribution with the exact package identity. */
 function npmRootForCli(candidate: string | undefined, packageManager: string): string | undefined {
@@ -58,5 +58,20 @@ const { getTypesFromDefinitions } = fromNpm("@npmcli/config") as {
 export const npmOptionTypes = getTypesFromDefinitions(definitions).types;
 export const npmShorthands = shorthands;
 /** The type validators and aliases bundled with the pinned CLI. */
-export const npmNopt = fromNpm("nopt") as typeof sharedNopt;
-export { npxFrontend, parseNpmArgv } from "../npm-argv.ts";
+export const npmNopt = fromNpm("nopt") as (
+  types: typeof npmOptionTypes, aliases: typeof npmShorthands, args: string[], slice: number,
+) => { argv: { remain: string[] }; yes?: boolean | null; package?: string[]; call?: string };
+
+/** Project npm validators onto the kinds that can change operand ownership. */
+export function pinnedNpmOptionKinds(): Record<string, NpmValueKind[]> {
+  const primitive = new Map<unknown, NpmValueKind>([[Boolean, "boolean"], [String, "string"], [Number, "number"], [null, "null"]]);
+  return Object.fromEntries(Object.entries(npmOptionTypes).map(([name, type]) => {
+    const kinds: unknown[] = Array.isArray(type) ? type : [type];
+    // npm builds this enum from the current host's network interfaces.
+    const stable = name === "local-address" ? kinds.filter(kind => typeof kind !== "string") : kinds;
+    const projected = stable.map((kind): NpmValueKind =>
+      typeof kind === "string" ? `=${kind}` : primitive.get(kind) ?? "value");
+    if (name === "local-address") projected.push("host-value");
+    return [name, projected];
+  }));
+}
