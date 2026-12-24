@@ -1,14 +1,14 @@
 id: ops-github-db3225403a4b-341
 title: Adopt moved-main release continuation in pinned callers and historical repair
-description: "GH issue #341: https://github.com/unbraind/pm-ops/issues/341 · author @unbraind · created 2026-11-30T16:03:24Z · updated 2026-12-20T11:23:08Z"
+description: "GH issue #341: https://github.com/unbraind/pm-ops/issues/341 · author @unbraind · state reason completed · created 2026-11-30T16:03:24Z · updated 2026-12-23T22:22:17Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#341","github_author:unbraind"
 created_at: "2026-11-30T16:03:24Z"
-updated_at: "2026-12-23T22:03:13.259Z"
-closed_at: "2026-12-23T21:52:31.625Z"
-completed_at: "2026-12-23T21:52:31.625Z"
+updated_at: "2026-12-24T07:51:17.242Z"
+closed_at: "2026-12-23T22:22:17Z"
+completed_at: "2026-12-23T22:22:17Z"
 author: pm-github
 repro_steps: "Publish a version from its release tag, remove its GitHub Release and run the release repair: it refuses the provenance because it accepts only main."
 resolution: evidenceFromAudit accepts the canonical tag of the audited version next to main and requires the signed commit to equal npm gitHead for tag builds.
@@ -28,15 +28,15 @@ comments[10]{created_at,author,text}:
 files[2]{path,scope}:
   release-repair.ts,project
   test/release-repair.test.ts,project
-close_reason: "Fixed release repair for releases continued from their tag: npm provenance signed for the exact release tag is accepted when it names the published commit."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-23T22:22:17Z; closing PR https://github.com/unbraind/pm-ops/pull/549 (\"Repair releases built from their tag or published without gitHead\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-23T22:22:17Z; closing PR https://github.com/unbraind/pm-ops/pull/549 (\"Repair releases built from their tag or published without gitHead\")"
+github_closed_at: "2026-12-23T22:22:17Z"
 github_created_at: "2026-11-30T16:03:24Z"
 github_link_only: false
 github_number: 341
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-20T11:23:08Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-23T22:22:17Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/341"
 body: "Daily Release issue #334 changes how the reusable workflow reaches the original merge when main advances. The pinned callers and independent historical auditor need verification once the shared fix is released.\n\n- Adopt the first released #342 revision in the 37 external callers through their normal review process. Resolve the exact release tag to its commit, for npm callers add the optional string `publication-commit` dispatch input, and keep repository and approval-variable checks in `release-enabled` while delegating ref checks to the reusable workflow. GitHub-only callers can keep their existing dispatch inputs and main guard. npm callers that keep an explicit ref comparison can use the main-or-release-tag guard from the guide. Preserve each caller's schedules, package-specific hooks and permissions. Record the old and new pin and evidence for the tag, npm provenance and GitHub Release at the same owned merge. Use the pinned recovery runbook for pre-adoption candidates and distinguish retired from active receipts.\n- The release inventory covers pm-ado, pm-beads, pm-brand, pm-brief, pm-case, pm-changelog, pm-cli, pm-context, pm-csv, pm-evidence, pm-gantt-chart, pm-github, pm-glossary, pm-graph, pm-http, pm-hypothesis, pm-jev, pm-jira, pm-linear, pm-lint, pm-memory, pm-presets, pm-reduce, pm-review, pm-rl, pm-rlm, pm-rust, pm-screen, pm-slack, pm-slack-standup, pm-starter, pm-swarm, pm-todos, pm-ts-starter, pm-unit, pm-vcs and pm-web. Verify each current pin before planning its adoption. Historical examples include [pm-changelog#387](https://github.com/unbraind/pm-changelog/pull/387), [pm-context#265](https://github.com/unbraind/pm-context/pull/265) and [pm-rl#227](https://github.com/unbraind/pm-rl/pull/227).\n- The independent `pm-ops/release-repair` historical completeness auditor currently permits only `refs/heads/main` in `evidenceFromAudit`. Its repair of a subsequently missing tag or Release will refuse provenance issued on the candidate release tag. Add a verified historical fixture binding the original dispatch, protected merge, exact source ref, signed tarball and target tag. Preserve refusals for other refs and mismatched bytes, and exercise both installed package runtimes.\n\nAcceptance requires evidence for each caller pin and a historical-repair fixture that fails with the former main-only assumption. Active-receipt recovery and the reusable workflow are covered by #334.\n\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-20T11:23:08Z)\n>\n> Incident 2026-12-20: a legacy caller stranded a merged release.\n> \n> **What happened.** pm-gantt-chart's release (#331, 653a037) merged at 06:40Z, and its gated issue sync (#332) merged 10 minutes later. Every reconciliation since then refused with \"Release caller cannot accept tag dispatch ... publication-commit must be declared ... release-enabled rejects operand github.ref == 'refs/heads/main'\". The publish nudge cannot help either, because main's latest commit is no longer the release commit.\n> \n> **Fix for that repository.** unbraind/pm-gantt-chart#334 adopts the released caller template on its existing pin (v2026.12.16): it adds the `publication-commit` input, and `release-enabled` becomes repository && (main || release tag). Checked with v2026.12.16's `scripts/release-caller.ts`: two capability notes before the change, none after.\n> \n> **Fleet inventory today** (callers of the shared Daily Release):\n> - New form (has `publication-commit`): pm-ado pm-github pm-review pm-rl pm-unit pm-vcs + pm-gantt-chart once #334 merges.\n> - Legacy form, 27 callers: pm-beads pm-brand pm-brief pm-case pm-changelog pm-context pm-csv pm-evidence pm-glossary pm-graph pm-http pm-hypothesis pm-jev pm-jira pm-linear pm-memory pm-presets pm-reduce pm-rlm pm-screen pm-slack pm-slack-standup pm-starter pm-swarm pm-todos pm-ts-starter pm-web \n> \n> None of the 27 has an unpublished version on main right now. Each is exposed whenever any commit lands between its release merge and publication; the gated sync is the usual one, since it runs right after the morning release."

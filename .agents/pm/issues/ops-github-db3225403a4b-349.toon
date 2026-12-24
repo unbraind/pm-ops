@@ -1,14 +1,14 @@
 id: ops-github-db3225403a4b-349
 title: Count comment-backed Daily Release candidates in the migration inventory
-description: "GH issue #349: https://github.com/unbraind/pm-ops/issues/349 · author @unbraind · created 2026-12-01T01:00:20Z · updated 2026-12-23T05:28:09Z"
+description: "GH issue #349: https://github.com/unbraind/pm-ops/issues/349 · author @unbraind · state reason completed · created 2026-12-01T01:00:20Z · updated 2026-12-23T10:57:50Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#349","github_author:unbraind"
 created_at: "2026-12-01T01:00:20Z"
-updated_at: "2026-12-23T07:28:41.482Z"
-closed_at: "2026-12-23T05:26:15.545Z"
-completed_at: "2026-12-23T05:26:15.545Z"
+updated_at: "2026-12-24T07:51:17.861Z"
+closed_at: "2026-12-23T10:57:50Z"
+completed_at: "2026-12-23T10:57:50Z"
 author: pm-github
 repro_steps: Store a pending candidate in a comment written by the release workflow and leave the PR description without a marker. Run the inventory command from docs/release-migration.md. It reports zero candidates.
 resolution: Added scripts/release-inventory.ts on top of the production discovery code
@@ -19,15 +19,15 @@ comments[2]{created_at,author,text}:
   "2026-12-23T05:16:43.283Z",pi-glm,"Closing evidence: node --test test/release-inventory.test.ts test/release-discovery-evidence.test.ts test/release-continuation.test.ts test/release-continuation-adapter.test.ts (603 pass with npm 11.21.0 on PATH); c8 on the new entry point reports 100% statements/branches/functions/lines. Build, typecheck, lint, duplication, docstring and changelog:check pass. Open point: none; the command needs GH_TOKEN and runs from a pm-ops checkout."
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-inventory.test.ts test/release-discovery-evidence.test.ts test/release-continuation.test.ts,project,pi-glm,"2026-12-23T05:11:29.333Z",local_mutation,fix/deep-ci-inventory-offline-callee
-close_reason: "Fixture test with a comment-backed candidate, a completed release and a forged comment; read-only runs against three real repositories"
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-23T10:57:50Z; closing PR https://github.com/unbraind/pm-ops/pull/545 (\"Protect CI Deep runs, list comment-backed release candidates and inspect callers offline\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-23T10:57:50Z; closing PR https://github.com/unbraind/pm-ops/pull/545 (\"Protect CI Deep runs, list comment-backed release candidates and inspect callers offline\")"
+github_closed_at: "2026-12-23T10:57:50Z"
 github_created_at: "2026-12-01T01:00:20Z"
 github_link_only: false
 github_number: 349
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-23T05:28:09Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-23T10:57:50Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/349"
 body: "The active-intent inventory in [the release migration guide](https://github.com/unbraind/pm-ops/blob/main/docs/release-migration.md) counts only the candidate marker in PR descriptions. The reusable Daily Release workflow can store a pending candidate in a workflow-authored PR comment. With a marker-free description and a valid comment receipt, the documented command reports zero candidates.\n\nUpdate the migration inventory to include authenticated comment-backed receipts, keep legacy description receipts readable, and apply the same exact-head terminal classification and complete pagination as the production discovery path. Verify the guide against a fixture with one comment-backed candidate and a completed release. The inventory path should be read-only.\n\nThis is the standalone migration-guide follow-up from #344."
