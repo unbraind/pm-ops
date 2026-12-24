@@ -14,8 +14,8 @@ import {
   type ReleaseContextChange, type ShellCommand, type ShellToken, type ShellTokenSpan,
 } from "./shell-scan.ts";
 import {
-  describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand, isReleaseCommandStateLocal, releasePipelineStage, releasePipelineValue, type ReleasePipelineStage,
-  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, rendererStatusName, unconditionalReleaseCommands,
+  describeReleaseContextChange, followingReleaseOperator, hookSyntaxProblem, inspectReleaseHookSubset, inheritedVariable, isContinuedDescriptor, isIsolatedReleaseCommand,
+  isReleaseIterationHeader, isReleaseLoopCondition, literalEvaluatorCommands, literalOptionName, mentionsGenerator, parseReleaseHook, refuseHook, releaseCommandsWithHiddenStdout, releaseEvaluatorLaunch, releaseHookUsesRipgrepConfig, releaseLoopScope, releaseOutputProducer, unconditionalReleaseCommands,
 } from "./release-hook-grammar.ts";
 
 /** The flag that makes an untagged heading version-derived. */
@@ -986,21 +986,10 @@ function commandContextChanges(words: ShellCommand): ReleaseContextChange[] {
   return context;
 }
 
-/** Carry shell context along each pipeline process and inherit it at nested entries. */
-class ReleaseShellContext {
-  private readonly changes = new Map<ReleasePipelineStage | undefined, ReleaseContextChange>();
-
-  /** Read the context for the current command. */
-  read(words: ShellCommand): ReleaseContextChange | undefined {
-    return releasePipelineValue(this.changes, releasePipelineStage(words));
-  }
-
-  /** Record persistent edits and prefer directory changes over variable changes. */
-  advance(words: ShellCommand, effective = words): void {
-    if (isReleaseCommandStateLocal(words)) return;
-    const change = shellContextChange(effective);
-    if (change && (change.directory || !this.read(words))) this.changes.set(releasePipelineStage(words), change);
-  }
+/** Carry persistent shell changes forward and prefer directory edits over variable edits. */
+function nextShellContext(words: ShellCommand, preceding?: ReleaseContextChange, effective = words): ReleaseContextChange | undefined {
+  const change = isIsolatedReleaseCommand(words) ? undefined : shellContextChange(effective);
+  return change?.directory ? change : preceding ?? change;
 }
 
 /** Apply one context rule to the shell path and the effective argv at each script depth. */
@@ -1009,7 +998,7 @@ function releaseContextProblem(
 ): string | undefined {
   if (hookPath) {
     if (words.some(isContinuedDescriptor)) return "Continued descriptor redirection" + SCRIPT_FILE_ADVICE;
-    const loopChange = isReleaseLoopCondition(words) && !isReleaseCommandStateLocal(words) ? shellContextChange(words) : undefined;
+    const loopChange = isReleaseLoopCondition(words) && !isIsolatedReleaseCommand(words) ? shellContextChange(words) : undefined;
     if (loopChange?.directory) return "Directory change " + loopChange.construct + " in a loop condition" + SCRIPT_FILE_ADVICE;
   }
   const changes = commandContextChanges(words);
@@ -1117,14 +1106,14 @@ class HookScriptNames extends Set<string> {
     const { text, commands, spans, heredocBodies } = this.scripts.get(name)!;
     const written = new Set<string>();
     const recipient = args.length ? commandReceivingArguments(text, commands, spans) : undefined;
-    const shellContext = new ReleaseShellContext();
+    let preceding: ReleaseContextChange | undefined;
     for (const command of commands) {
       const words = command === recipient ? [...command, ...args] : command;
       if (generatedWriterProblem(words, written, heredocBodies.get(command), this, ancestors) || canReachGenerator(words, this, ancestors, writing, lifecycle, configured)) return true;
       if (!this.allowUnresolvedProjects) continue;
-      if ((shellContext.read(command)?.directory || commandContextChanges(words).some(context => context.directory))
+      if ((preceding?.directory || commandContextChanges(words).some(context => context.directory))
         && maySelectUnresolvedScript(words, this)) return true;
-      shellContext.advance(command, words);
+      preceding = nextShellContext(command, preceding, words);
     }
     return false;
   }
@@ -1431,7 +1420,7 @@ export function visitChangelogScriptCommands(
       return;
     }
     resolved?.set(name, text);
-    const shellContext = new ReleaseShellContext();
+    let preceding: ReleaseContextChange | undefined;
     let mayHaveChanged = config.mayHaveChanged;
     const branches: HookWriteBranch[] = [];
     const loops = new Map<ShellToken, Set<string>>();
@@ -1460,8 +1449,8 @@ export function visitChangelogScriptCommands(
       const separators = effective.filter(token => forwardedSeparators.has(token));
       const contextProblem = implicitEnvProblem ?? (checkContext ? generatedHookProblem(effective, written, true, loopReads) : undefined)
         ?? forwardedBindingProblem(effective, bindings)
-        ?? (checkContext ? releaseContextProblem(effective, names, shellContext.read(words)) : undefined);
-      if (checkContext) shellContext.advance(words, effective);
+        ?? (checkContext ? releaseContextProblem(effective, names, preceding) : undefined);
+      if (checkContext) preceding = nextShellContext(words, preceding, effective);
       if (contextProblem) {
         if (hooks) refuseHook(contextProblem);
         inspect({ parents, name, names, text, words, effective, spans, forwardedSeparators: separators, contextProblem });
@@ -1567,17 +1556,17 @@ export function visitChangelogScriptCommands(
 /** Check standalone commands against the same context rule before reading their options. */
 function* standaloneHookCommands(commands: ShellCommand[], names?: ReadonlySet<string>): Generator<ShellCommand> {
   const hookPath = commands.some(words => needsReleaseProject(words, names));
-  const shellContext = new ReleaseShellContext();
+  let preceding: ReleaseContextChange | undefined;
   const written = new Set<string>();
   const branches: HookWriteBranch[] = [];
   const loops = new Map<ShellToken, Set<string>>();
   for (const words of commands) {
     const loopReads = repeatedHookReads(words, loops);
     if (!loopReads) advanceHookWriteBranches(words, written, branches);
-    const problem = generatedHookProblem(words, written, true, loopReads) ?? releaseContextProblem(words, names, shellContext.read(words), hookPath);
+    const problem = generatedHookProblem(words, written, true, loopReads) ?? releaseContextProblem(words, names, preceding, hookPath);
     if (problem) refuseHook(problem);
     yield words;
-    shellContext.advance(words);
+    preceding = nextShellContext(words, preceding);
   }
 }
 
@@ -1875,15 +1864,7 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
   let afterAnd = false;
   let statusOnlyList = true;
   let terminated: ShellTerminator;
-  let currentStage: ReleasePipelineStage | undefined;
-  const terminations = new Map<ReleasePipelineStage | undefined, ShellTerminator>();
   for (const words of commands) {
-    const stage = releasePipelineStage(words);
-    if (stage !== currentStage) {
-      terminations.set(currentStage, terminated);
-      terminated = releasePipelineValue(terminations, stage);
-      currentStage = stage;
-    }
     let completedBranch = false;
     const startsLoop = isReleaseIterationHeader(words)
       || words.some(word => word.releaseKeyword && /^(?:while|until)$/.test(word.value));
@@ -1926,7 +1907,7 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
         : terminated === "return" ? "return leaves the script" : "exit terminates the shell";
       refuseHook("Cannot select a later renderer after " + effect + ". Use a single script entry point");
     }
-    const terminator = isReleaseCommandStateLocal(words) ? undefined : releaseShellTerminator(words);
+    const terminator = isIsolatedReleaseCommand(words) ? undefined : releaseShellTerminator(words);
     terminated ??= terminator;
     if (terminator === "exit" && !afterAnd && overridesFailureWithSuccess(words)) {
       last = [...new Set([...last, ...skippedInPreviousList])];
@@ -1935,7 +1916,7 @@ function finalHookCommands(commands: ShellCommand[]): { last: ShellCommand[]; sk
     if (following === "pipe") continue;
     const producer = releaseOutputProducer(words);
     const status = rendererStatusName(producer);
-    if ((status === "break" || status === "continue") && !isReleaseCommandStateLocal(producer)) {
+    if ((status === "break" || status === "continue") && !isIsolatedReleaseCommand(producer)) {
       const level = Number(releaseShellBuiltin(producer)?.[1]?.value ?? 1);
       const scopes = Number.isInteger(level) && level > 0 ? loopEntries.slice(-level) : loopEntries;
       for (const loop of scopes) loop.maySkipRenderer = true;
@@ -2058,6 +2039,41 @@ function customRendererOptions(invocation: ShellCommand, hook: string): { termin
   return { options };
 }
 
+const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "false", ":"]);
+
+/** Read the actual status command name through its wrappers. */
+function rendererStatusName(words: ShellCommand): string | undefined {
+  const builtin = releaseShellBuiltin(words)?.[0].value;
+  if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isIsolatedReleaseCommand(words))) return builtin;
+  const command = releaseHookCommand(words);
+  const name = command && basename(command[0].value);
+  if (name === "echo" && stderrRendererLog(words)) return "stderr log";
+  return name && RENDERER_STATUS_COMMANDS.has(name) ? name : undefined;
+}
+
+/** Determine whether a literal logging command sends stdout to stderr. */
+function stderrRendererLog(words: ShellCommand): boolean {
+  // Duplicating a descriptor refers to its current destination, so walk left to right.
+  let stdout = false;
+  let stderr = true;
+  for (const [index, token] of words.entries()) {
+    const redirect = shellRedirection(token);
+    if (!redirect) continue;
+    const { operator, joined } = redirect;
+    const match = /^([12]?)(>|>>|>\||>&)$/.exec(operator);
+    if (operator === "&>" || operator === "&>>") {
+      stdout = false;
+      stderr = false;
+    }
+    if (!match) continue;
+    const target = joined ? token.value.slice(operator.length) : words[index + 1]?.value;
+    const toStderr: boolean = match[2] === ">&" ? target === "2" ? stderr : target === "1" && stdout : target === "/dev/stderr" && stderr;
+    if (match[1] === "2") stderr = toStderr;
+    else stdout = toStderr;
+  }
+  return stdout;
+}
+
 /** Identify bookkeeping or stderr logging after rendering. */
 function rendererStatusCommand(words: ShellCommand): boolean {
   return rendererStatusName(words) !== undefined;
@@ -2072,7 +2088,7 @@ function overridesFailureWithSuccess(words: ShellCommand): boolean {
 }
 
 /** Alternatives need no custom argument when all of their terminal generators receive the flag directly. */
-function selectFinalHookCommand(
+function finalHookCommand(
   commands: ShellCommand[], hasGenerator: boolean, scripts: ReadonlyMap<string, string>, allowStatusOnly: boolean, hook: string,
 ): ShellCommand | undefined {
   const { last, skippedByLoopControl } = finalHookCommands(commands);
@@ -2110,29 +2126,6 @@ function selectFinalHookCommand(
   if (renderers.length === 1) return renderers[0];
   if (allPreparedRenderers(renderers, scripts, new Set(scripts.keys()), hasGenerator, 0, hook)) return undefined;
   refuseHook("Cannot identify one renderer before the trailing status command. Use a single script entry point");
-}
-
-/** A selected custom renderer needs the project directory just like a declared generator. */
-function finalHookCommand(
-  commands: ShellCommand[], hasGenerator: boolean, scripts: ReadonlyMap<string, string>, allowStatusOnly: boolean, hook: string,
-): ShellCommand | undefined {
-  const terminal = selectFinalHookCommand(commands, hasGenerator, scripts, allowStatusOnly, hook);
-  if (!terminal) return;
-  const producer = releaseOutputProducer(terminal);
-  const invocation = releaseHookCommand(producer);
-  if (!invocation || generatorCommand(invocation) || rendererStatusCommand(producer)) return terminal;
-  const [program, ...args] = invocation;
-  if (DATA_CONSUMERS.has(basename(program.value)) || scriptForward(basename(program.value), args)) return terminal;
-  const context = new ReleaseShellContext();
-  for (const words of commands) {
-    if (words === producer) {
-      const change = context.read(words);
-      if (change?.directory) refuseHook(describeReleaseContextChange(change.construct));
-      break;
-    }
-    context.advance(words);
-  }
-  return terminal;
 }
 
 /** Count npm option boundaries between a configured custom hook and its final executable. */

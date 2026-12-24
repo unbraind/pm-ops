@@ -126,8 +126,9 @@ const npmLauncherWord = /(?:^|[/\\])n(?:pm|px)(?:\.cmd)?$/u;
 function lineNpmInvocations(line: string) {
   const commands = tokenizeCommands(line);
   let evaluator = false;
+  let knownPayload = false;
   const textPayloads = new Set<string>();
-  const invocations = commands.flatMap(commandCandidates).flatMap(command => {
+  const candidates = commands.flatMap(commandCandidates).flatMap(command => {
     const program = command[0]?.value.split(/[/\\]/u).at(-1)?.toLowerCase().replace(/\.exe$/u, '') ?? '';
     const windows = /^(?:cmd|powershell|pwsh)$/u.test(program);
     if (windows || isShellEvaluator(program)) {
@@ -136,19 +137,24 @@ function lineNpmInvocations(line: string) {
       const marker = command.findIndex(word => option.test(word.value));
       const start = program === 'eval' ? 1 : marker + 1;
       const payload = start > 0 ? command[start] : undefined;
-      if (payload && npmLauncherWord.test(payload.value)) command = command.slice(start);
+      let payloadWords: typeof command | undefined;
+      if (payload && npmLauncherWord.test(payload.value)) payloadWords = command.slice(start);
       else if (windows && payload?.startsQuoted &&
         command.slice(start + 1).every(word => word.quoted && word.value === '') && /\bnpm\b/iu.test(payload.value)) {
         const words = payload.value.trim().split(/[ \t]+/u);
         if (npmLauncherWord.test(words[0]) && words.every(word => /^[\w@./:=+,-]+$/u.test(word))) {
-          command = words.map(value => ({ value, quoted: false, startsQuoted: false }));
+          payloadWords = words.map(value => ({ value, quoted: false, startsQuoted: false }));
         } else textPayloads.add(payload.value);
       }
+      if (payloadWords) {
+        knownPayload = true;
+        return commandCandidates(payloadWords);
+      }
     }
-    const npm = npmShellInvocation(command);
-    return npm ? [npm] : [];
+    return [command];
   });
-  const hasLauncher = invocations.length > 0 || !evaluator &&
+  const invocations = candidates.map(npmShellInvocation).filter(npm => npm !== undefined);
+  const hasLauncher = knownPayload || invocations.length > 0 || !evaluator &&
     commands.some(command => command.some(word => npmLauncherWord.test(word.value)));
   const comments = (line.match(/"(?:[^"\\]|\\.)*"|'[^']*'|(^|\s)(#.*$)/gu) ?? []).filter(piece => piece.trimStart().startsWith('#'));
   for (const fragment of hasLauncher || evaluator ? comments : [line]) {

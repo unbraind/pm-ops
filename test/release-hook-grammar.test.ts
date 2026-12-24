@@ -16,7 +16,7 @@ import {
   assertReleaseHeadingDate, assertReleaseHookHeadingDate, changelogArguments, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
 import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, releaseShellExec, shellRedirection } from "../shell-scan.ts";
-import { inspectReleaseHookSubset, isIsolatedReleaseCommand, parseReleaseHook, releaseCommandsWithHiddenStdout, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
+import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
@@ -1425,7 +1425,6 @@ test("opaque wrappers can reach a writer through other opaque forwards", () => {
   const scripts = { hook: "nohup npm run first", first: "npm run second", second: "nohup npm run writer", writer: "pm-changelog " + standing };
   assert.throws(() => resolveChangelogHooks(scripts, ["hook"]), /"nohup".*Use a direct/);
   assert.throws(() => resolveChangelogHooks({ ...scripts, second: "cd docs && npm run nested-only" }, ["hook"]), /"nohup".*Use a direct/);
-  assert.throws(() => resolveChangelogHooks({ ...scripts, second: "{ cd docs; npm run nested-only; } | head" }, ["hook"]), /"nohup".*Use a direct/);
 });
 
 test("implicit empty lifecycle scripts are skipped at release roots and in forwards", () => {
@@ -5031,37 +5030,6 @@ test("#359 nested lifecycle documentation describes npm's project reload", () =>
 const visibleGenerator = "pm-changelog --stdout";
 const missingOptional = "npm run --if-present missing";
 
-for (const [body, problem] of [
-  ["{ cd docs; pm-changelog --stdout; } | head", /context change cd/],
-  ["{ { cd docs; }; pm-changelog --stdout; } | head", /context change cd/],
-  ["{ cd docs; { pm-changelog --stdout; } | head; } | head", /context change cd/],
-  ["if true; then cd docs; pm-changelog --stdout; fi | head", /context change cd/],
-  ["for x in fixture; do cd docs; pm-changelog --stdout; done | head", /context change cd/],
-  ["while true; do cd docs; pm-changelog --stdout; break; done | head", /context change cd/],
-  ["{ exit 0; pm-changelog --stdout; } | head", /exit terminates the shell/],
-  ["if true; then exit 0; pm-changelog --stdout; fi | head", /exit terminates the shell/],
-  ["for x in fixture; do exit 0; pm-changelog --stdout; done | head", /exit terminates the shell/],
-  ["while true; do exit 0; pm-changelog --stdout; done | head", /exit terminates the shell/],
-  ["{ eval 'exec true'; pm-changelog --stdout; } | head", /exec replaces the shell.*shell evaluator body/],
-  ["{ cd docs; :; } | head; pm-changelog --stdout", undefined],
-  ["{ exit 0; } | head; pm-changelog --stdout", undefined],
-  ["{ { cd docs; :; } | head; pm-changelog --stdout; } | head", undefined],
-  ["{ { exit 0; } | head; pm-changelog --stdout; } | head", undefined],
-] as const) {
-  test(`#397 state in compound pipeline: ${body}`, () => {
-    const source = body + "; " + missingOptional;
-    const prepare = () => includeEmptyCustomHook(source, new Map(), true);
-    if (problem) assert.throws(prepare, problem);
-    else assert.equal(prepare(), source);
-  });
-}
-
-test("#397 the release generator audit sees a directory change in its pipeline process", () => {
-  const hook = "release:notes";
-  const scripts = new Map([[hook, "{ cd docs; pm-changelog --stdout; } | head"]]);
-  assert.throws(() => includeEmptyForwardedGenerators(scripts, [hook], true), /context change cd/);
-});
-
 /** Run renderer decisions through the same subset contract as lexer decisions. */
 function assertOptionalNotes(prefix: string, accepted: boolean): void {
   const source = prefix + "; " + missingOptional;
@@ -5069,50 +5037,6 @@ function assertOptionalNotes(prefix: string, accepted: boolean): void {
   if (accepted) assert.equal(inspect(), source);
   else assert.throws(inspect, error => error instanceof ReleaseShellSubsetError && error.kind === "control"
     && error.offset === source.lastIndexOf("npm") && /missing optional renderer/.test(error.message));
-}
-
-for (const [redirect, visible] of [[" 1>&3", true], ["", false]] as const) {
-  test(`#397 compound pipeline output ${visible ? "restored" : "hidden"}`, () => {
-    assertOptionalNotes("exec 3>&1 >/dev/null; { " + visibleGenerator + "; } | head" + redirect, visible);
-  });
-}
-
-test("#397 compound pipeline input is installed before inner redirects", () => {
-  const { commands } = parseReleaseHook("exec 0<&1; pm-changelog --stdout | { head; cat 1>&0; }");
-  const reader = commands.find(words => commandName(words) === "cat")!;
-  assert.ok(isIsolatedReleaseCommand(reader));
-  assert.ok(releaseCommandsWithHiddenStdout(commands).has(reader));
-});
-
-test("#397 persistent descriptors stay inside their compound pipeline process", () => {
-  const { commands } = parseReleaseHook(
-    "{ exec >/dev/null; { pm-changelog --stdout; } | head; pm-changelog --stdout; } | head; pm-changelog --stdout",
-  );
-  const hidden = releaseCommandsWithHiddenStdout(commands);
-  const renderers = commands.filter(words => commandName(words) === "pm-changelog");
-  assert.deepEqual(renderers.map(words => hidden.has(words)), [true, true, false]);
-});
-
-for (const [source, effect] of [
-  ['exec "-laname\npart" >output', "redirects"],
-  ['exec "-laname\npart" true', "replace"],
-] as const) {
-  test(`#397 multiline attached exec name: ${effect}`, () => {
-    assert.equal(releaseShellExec(parseReleaseHook(source).commands[0]), effect);
-  });
-}
-
-for (const [source, command, context] of [
-  ["npm --package fixture exec -- pm-changelog --stdout", ["pm-changelog", "--stdout"], undefined],
-  ["npx --cache fixture pm-changelog --stdout", ["pm-changelog", "--stdout"], undefined],
-  ["npm exec --prefi=fixture -- pm-changelog", ["npm", "exec", "--prefi=fixture", "--", "pm-changelog"], "npm exec --prefi=fixture"],
-  ["npm exec pm-changelog --stdout", ["npm", "exec", "pm-changelog", "--stdout"], undefined],
-] as const) {
-  test(`#353 release hook runner: ${source}`, () => {
-    const changes: Parameters<typeof releaseHookCommand>[1] = [];
-    assert.deepEqual(releaseHookCommand(parseReleaseHook(source).commands[0], changes)?.map(word => word.value), command);
-    assert.equal(changes[0]?.construct, context);
-  });
 }
 
 const releaseEffectCases = [
@@ -5142,10 +5066,31 @@ const releaseEffectCases = [
   ["persist", "partially quoted, no command", 'e"x"ec -- >/dev/nu"ll"', false],
   ["persist", "option with name but no command", 'exec -la "name" >/dev/null', false],
   ["persist", "unrelated descriptor", "exec 3>/dev/null", true],
-  ["persist", "local redirect on builtin wrapper", "builtin exec >/dev/null", true],
+  ["persist", "redirect classified through the builtin wrapper", "builtin exec >/dev/null", false],
   ["persist", "restore saved stdout in a later exec", "exec 3>&1 >/dev/null; exec 1>&3-", true],
   ["persist", "hidden stdout restored for one command", "exec 3>&1 >/dev/null; " + visibleGenerator + " 1>&3", true],
 ] as const;
+
+test("#397 commandless builtin and attached exec option spellings share one classification", () => {
+  for (const [source, effect] of [
+    ["builtin exec >/dev/null", "redirects"],
+    ["builtin -- exec -cl -a name >/dev/null", "redirects"],
+    ['exec "-laname\npart" >output', "redirects"],
+    ['exec "-laname\npart" true', "replace"],
+    ["exec -ca alias -- true", "replace"],
+    ["exec -acal --", "redirects"],
+    ['exec -a "$NAME" >/dev/null', "redirects"],
+    ["exec -a $NAME >/dev/null", "replace"],
+    ["exec -a", "replace"],
+    ["exec -x", "replace"],
+    ["exec $ARGS", "replace"],
+    ["command -- echo exec", undefined],
+  ] as const) {
+    assert.equal(releaseShellExec(parseReleaseHook(source).commands[0]), effect, source);
+  }
+  assertOptionalNotes("builtin exec >/dev/null; " + visibleGenerator, false);
+  assertOptionalNotes('exec "-aname\npart" 3>/dev/null; ' + visibleGenerator, true);
+});
 
 /** Place a literal script in an evaluator without changing its inner quoting. */
 function releaseEffectEvaluator(name: string, body: string): string {

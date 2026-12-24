@@ -224,7 +224,7 @@ export const RELEASE_SHELL_SUBSET = {
   evaluator: { syntax: "Literal eval or shell -c bodies", policy: "Checked recursively using the executing shell. Eval inherits its enclosing shell. A participating eval body cannot replace the audited shell with exec or change its persistent descriptors. Unresolved or unsupported evaluator arguments are refused." },
   braceExpansion: { syntax: "Unquoted brace expansion, including nested groups or empty alternatives", policy: "Refused. Quote brace text when it is data." },
   arrayExpansion: { syntax: "Shell arrays and array parameter expansions, including quoted operands", policy: "Refused in changelog and notes hooks. The publish workflow audit can accept arrays only when its separate argument reader proves the effective flags." },
-  groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Literal commandless exec redirects can persist inside their stage. Other grouped redirects require a committed script." },
+  groupedPipelineRedirect: { syntax: "Redirects in or on a compound pipeline stage", policy: "Refused. Put the stage and its redirects into a committed script." },
   shellMode: { syntax: "Shell modes and builtin changes", policy: "Unmodeled changes are refused. Bash-only launch flags and named options such as pipefail require an explicit Bash evaluator. Top-level npm hook options still use the npm shell probe." },
   opaque: { syntax: "Background execution, malformed tokens, process substitution and other opaque syntax", policy: "Refused in hook rewriting when the shell reader cannot classify their effect. Workflow publication also uses its binding-aware verifier for Bash syntax it already models." },
 } as const;

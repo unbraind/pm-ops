@@ -5,7 +5,7 @@
  */
 import { basename } from "node:path";
 import { commandName, conditionalPatternDepth, logicalShellSource, isCombinedOutputRedirect, isRedirectionSuffix, isShellConditionalToken, isShellEvaluator, recordShellRedirection, releaseHookCommand, shellRedirection, hasBraceExpansion, joinShellDescriptors, recordBraceExpansion, redirectShellDescriptors, releaseHookConstructProblem, releaseShellBuiltin, releaseShellExec, releaseShellTerminator, shellExpansionSplits, shellStream, unsupportedShellSemantics, unwrapShellBuiltin, } from "./shell-scan.js";
-import { hasShellContinuation, isDoubleQuotedShellEscape, isShellAssignment, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
+import { hasShellContinuation, isDoubleQuotedShellEscape, recordReleaseShellWord, inShellCasePattern, isReleaseCompoundStart, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, unsupportedReleaseConstruct, UNSUPPORTED_RELEASE_HOOK, ReleaseShellSubsetError, unsupportedEvaluatorLaunchOption, unsupportedReleaseShellMode, } from "./release-shell-constructs.js";
 const shellArrays = new WeakMap();
 const parenthesisEdges = new WeakMap();
 const problems = new WeakMap();
@@ -15,7 +15,6 @@ const variableReferences = new WeakMap();
 const optionNames = new WeakMap();
 const ripgrepConfigs = new WeakSet();
 const pipelineStages = new WeakSet();
-const compoundPipeStages = new WeakMap();
 const subshellCommands = new WeakSet();
 const pipelineProducers = new WeakMap();
 const followingOperators = new WeakMap();
@@ -42,87 +41,28 @@ const compoundCloser = new Map([
     ["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"],
 ]);
 const compoundEndings = new Set(compoundCloser.values());
-/** Identify the compound pipeline process that owns these shell words. */
-export function releasePipelineStage(words) {
-    return compoundPipeStages.get(words[0]);
-}
-/** Inherit state from the nearest enclosing pipeline process with its own value. */
-export function releasePipelineValue(states, stage) {
-    while (stage && !states.has(stage))
-        stage = stage.parent;
-    return states.get(stage);
-}
-/** Match compound stage ranges and assign each command to the innermost process. */
-function recordCompoundPipes(commands) {
-    const groups = [];
-    const starts = new Map();
-    for (const [index, words] of commands.entries()) {
-        for (const word of words) {
-            if (!word.releaseKeyword && (word !== words[0] || !isReleaseIterationHeader(words)))
-                continue;
-            const closes = compoundCloser.get(word.value);
-            if (closes)
-                groups.push({ closes, start: index });
-            else if (groups.at(-1)?.closes === word.value) {
-                const { start } = groups.pop();
-                const input = start > 0 && followingReleaseOperator(commands[start - 1]) === "pipe";
-                const output = followingReleaseOperator(words) === "pipe";
-                if (input || output) {
-                    const stage = { first: commands[start], last: words, input, output };
-                    const ranges = starts.get(start);
-                    if (ranges)
-                        ranges.unshift(stage);
-                    else
-                        starts.set(start, [stage]);
-                }
-            }
-        }
-    }
-    let stage;
-    for (const [index, words] of commands.entries()) {
-        for (const opened of starts.get(index) ?? []) {
-            opened.parent = stage;
-            stage = opened;
-        }
-        if (stage)
-            compoundPipeStages.set(words[0], stage);
-        while (stage?.last === words)
-            stage = stage.parent;
-    }
-}
-/** Duplicate the enclosing descriptors and install a stage's pipes before redirects. */
-function stageDescriptors(before, input, output) {
-    if (!before || (!input && !output))
-        return before;
-    const stage = new Map(before);
-    if (input)
-        stage.set(0, "pipe-in");
-    if (output)
-        stage.set(1, "pipe-out");
-    return stage;
-}
 /** Apply local and persistent redirects in execution order before tracing pipeline output. */
 function releaseDescriptorStates(commands, unconditional) {
     const states = new Map();
-    const scopes = new Map([[undefined, new Map()]]);
-    /** Open a pipeline process with the current descriptors of its enclosing process. */
-    function descriptors(stage) {
-        if (stage && !scopes.has(stage))
-            scopes.set(stage, stageDescriptors(descriptors(stage.parent), stage.input, stage.output));
-        return scopes.get(stage);
-    }
+    let inherited = new Map();
     let incomingPipe = false;
     for (const words of commands) {
         const outgoingPipe = followingReleaseOperator(words) === "pipe";
-        const stage = releasePipelineStage(words);
-        const inherited = descriptors(stage);
-        const before = stageDescriptors(inherited, incomingPipe && stage?.first !== words, outgoingPipe && stage?.last !== words);
+        let before = inherited;
+        if (before && (incomingPipe || outgoingPipe)) {
+            const stage = new Map(before);
+            if (incomingPipe)
+                stage.set(0, "pipe-in");
+            if (outgoingPipe)
+                stage.set(1, "pipe-out");
+            before = stage;
+        }
         const hasRedirect = words.some(shellRedirection);
         const after = before && hasRedirect ? redirectShellDescriptors(words, before) : before;
         states.set(words, after);
-        if (inherited && hasRedirect && !isReleaseCommandStateLocal(words) && releaseShellExec(words) === "redirects") {
+        if (inherited && hasRedirect && !isIsolatedReleaseCommand(words) && releaseShellExec(words) === "redirects") {
             unconditional ??= unconditionalReleaseCommands(commands);
-            scopes.set(stage, !after || unconditional.has(words) ? after : joinShellDescriptors(inherited, after));
+            inherited = !after || unconditional.has(words) ? after : joinShellDescriptors(inherited, after);
         }
         incomingPipe = outgoingPipe;
     }
@@ -160,10 +100,6 @@ export function releaseCommandsWithHiddenStdout(commands, unconditional) {
 }
 /** Whether shell edits in this command are local to a pipeline stage or subshell. */
 export function isIsolatedReleaseCommand(words) {
-    return isReleaseCommandStateLocal(words) || releasePipelineStage(words) !== undefined;
-}
-/** Whether the command's edits are local even within its surrounding compound stage. */
-export function isReleaseCommandStateLocal(words) {
     return pipelineStages.has(words[0]) || subshellCommands.has(words[0]);
 }
 /** Whether the command belongs to the condition list of a while or until loop. */
@@ -558,13 +494,11 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
     if (conditional)
         problems.set(conditional.opener, "malformed shell conditional (missing ]])");
     finishCommand();
-    recordCompoundPipes(commands);
     // A pipe to an interpreter can turn printed generator text into a command.
     // Keep the ordinary output-filter pipeline used by release workflows.
     let upstream = [];
     for (const command of commands) {
-        const stage = releasePipelineStage(command);
-        if ((upstream.length && stage?.first !== command) || (piped.has(command) && stage?.last !== command))
+        if (upstream.length || piped.has(command))
             pipelineStages.add(command[0]);
         if (upstream.length) {
             const sink = releaseHookCommand(command)?.[0];
@@ -604,12 +538,8 @@ function groupedRedirectProblem(commands) {
     let previousPipe = false;
     for (const words of commands) {
         const pipe = followingReleaseOperator(words) === "pipe";
-        const targetRedirect = words.find(shellRedirection);
-        const execRedirect = targetRedirect && releaseShellExec(words) === "redirects";
-        // The stage descriptor walk already owns a provable persistent edit in its body.
-        const redirect = releasePipelineStage(words) && execRedirect && redirectShellDescriptors(words, new Map())
-            ? undefined : targetRedirect;
-        const persistent = redirect && !isIsolatedReleaseCommand(words) && execRedirect ? redirect : undefined;
+        const redirect = words.find(shellRedirection);
+        const persistent = redirect && !isIsolatedReleaseCommand(words) && releaseShellExec(words) === "redirects" ? redirect : undefined;
         if (groups.length && redirect)
             groups.at(-1).redirect ??= redirect;
         for (const word of words) {
@@ -759,60 +689,8 @@ function unclassifiedSyntax(problem, recursive) {
     return problem !== undefined && (/^(?:malformed shell|Incomplete shell|Shell background)/.test(problem)
         || recursive && (problem === OPAQUE_PIPELINE || /^(?:Shell command substitution|Shell grouping or substitution|Here-document with a possible generator)/.test(problem)));
 }
-const RENDERER_STATUS_COMMANDS = new Set(["git", "test", "[", "[[", "true", "false", ":"]);
-/** Read the actual status command name through its wrappers. */
-export function rendererStatusName(words) {
-    const builtin = releaseShellBuiltin(words)?.[0].value;
-    if (builtin === "break" || builtin === "continue" || (builtin === "exit" && !isReleaseCommandStateLocal(words)))
-        return builtin;
-    const command = releaseHookCommand(words);
-    const name = command && basename(command[0].value);
-    if (name === "echo" && stderrRendererLog(words))
-        return "stderr log";
-    return name && RENDERER_STATUS_COMMANDS.has(name) ? name : undefined;
-}
-/** Determine whether a literal logging command sends stdout to stderr. */
-function stderrRendererLog(words) {
-    // Duplicating a descriptor refers to its current destination, so walk left to right.
-    let stdout = false;
-    let stderr = true;
-    for (const [index, token] of words.entries()) {
-        const redirect = shellRedirection(token);
-        if (!redirect)
-            continue;
-        const { operator, joined } = redirect;
-        const match = /^([12]?)(>|>>|>\||>&)$/.exec(operator);
-        if (operator === "&>" || operator === "&>>") {
-            stdout = false;
-            stderr = false;
-        }
-        if (!match)
-            continue;
-        const target = joined ? token.value.slice(operator.length) : words[index + 1]?.value;
-        const toStderr = match[2] === ">&" ? target === "2" ? stderr : target === "1" && stdout : target === "/dev/stderr" && stderr;
-        if (match[1] === "2")
-            stderr = toStderr;
-        else
-            stdout = toStderr;
-    }
-    return stdout;
-}
-/** Recognize commands that only update state or produce literal diagnostic output. */
-function isStateOnlyCommand(words) {
-    const builtin = releaseShellBuiltin(words)?.[0].value;
-    if (builtin === "cd" || builtin === "pushd" || builtin === "popd" || builtin === "return")
-        return true;
-    if (builtin === "echo" || builtin === "printf")
-        return words.every(word => !word.unresolved && !shellRedirection(word));
-    return releaseShellExec(words) === "redirects" || rendererStatusName(words) !== undefined ||
-        isReleaseIterationHeader(words) || words.every(word => word.releaseKeyword || isShellAssignment(word));
-}
 /** The one decision point for the supported release-shell subset. */
-export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant = () => true, forward) {
-    return inspectReleaseShell(parsed, source, hook, audit, relevant, forward, 0, undefined, true, false).problem;
-}
-/** Walk backwards so each evaluator sees the later commands in its own process. */
-function inspectReleaseShell(parsed, source, hook, audit, relevant, forward, depth, evaluatorShell, sharesHookShell, observesCallerState) {
+export function inspectReleaseHookSubset(parsed, source, hook, audit, relevant = () => true, forward, depth = 0, evaluatorShell, sharesHookShell = true) {
     const { commands, spans } = parsed;
     const scope = audit === "publish" ? "workflow" : audit === "manifest" ? "hook" : audit;
     const effective = (words) => words === forward?.recipient ? [...words, ...forward.args] : words;
@@ -825,30 +703,13 @@ function inspectReleaseShell(parsed, source, hook, audit, relevant, forward, dep
     // The generic manifest audit does not impose release-entry-only policy on adjacent scripts.
     const existing = audit !== "manifest" && releaseHookConstructProblem(commands, source, spans, hook, scope, participates);
     if (existing)
-        return { problem: refuse(existing.kind, existing.construct, existing.words), observesState: true };
+        return refuse(existing.kind, existing.construct, existing.words);
     if (!commands.some(participates))
-        return { observesState: false };
+        return undefined;
     const grouped = groupedRedirectProblem(commands);
     if (grouped)
-        return { problem: refuse(grouped.kind, grouped.construct, grouped.words, grouped.target), observesState: true };
-    const observed = new Set();
-    if (observesCallerState)
-        observed.add(undefined);
-    let observesState = false;
-    let problem;
-    /** Record observers for their process and every process they inherit from. */
-    function observe(stage) {
-        observesState = true;
-        while (stage && !observed.has(stage)) {
-            observed.add(stage);
-            stage = stage.parent;
-        }
-        observed.add(stage);
-    }
-    /** Inspect one command after its successors have registered their observations. */
-    function inspect(words) {
-        const stage = releasePipelineStage(words);
-        const affectsSuccessor = observed.has(stage);
+        return refuse(grouped.kind, grouped.construct, grouped.words, grouped.target);
+    for (const words of commands) {
         for (const token of words) {
             if (hasBraceExpansion(token))
                 return refuse("braceExpansion", "unquoted brace expansion in shell options or operands", words, token);
@@ -863,16 +724,8 @@ function inspectReleaseShell(parsed, source, hook, audit, relevant, forward, dep
                 return refuse("opaque", syntax, words, token);
         }
         const command = effective(words);
-        const editsList = !isReleaseCommandStateLocal(words);
-        if (depth > 0 && editsList) {
-            if (affectsSuccessor) {
-                const builtin = releaseShellBuiltin(command)?.[0].value;
-                if (builtin === "cd" || builtin === "pushd" || builtin === "popd")
-                    return refuse("control", "directory change " + builtin, words);
-                if (builtin === "exit" || builtin === "return")
-                    return refuse("control", builtin + " leaves the shell list", words);
-            }
-            const exec = (affectsSuccessor || sharesHookShell && !stage) && releaseShellExec(command);
+        if (depth > 0 && sharesHookShell && !isIsolatedReleaseCommand(words)) {
+            const exec = releaseShellExec(command);
             if (exec === "replace")
                 return refuse("control", "exec replaces the shell", words);
             if (exec === "redirects" && command.some(shellRedirection))
@@ -882,33 +735,18 @@ function inspectReleaseShell(parsed, source, hook, audit, relevant, forward, dep
         if (mode)
             return refuse("shellMode", mode, words, unwrapShellBuiltin(command)?.[0]);
         const evaluator = literalEvaluator(command, evaluatorShell);
-        if (!evaluator) {
-            // The renderer walk unwraps executable argv with the same status
-            // classification. Unclassified commands may also render notes.
-            if (!isStateOnlyCommand(command))
-                observe(stage);
-            return;
-        }
+        if (!evaluator)
+            continue;
         if (evaluator.mode)
             return refuse("shellMode", "shell evaluator mode " + evaluator.mode, words, evaluator.anchor);
         const body = evaluator.body;
         if (body === undefined || depth >= MAX_EVALUATOR_DEPTH)
             return refuse("evaluator", "unclassified shell evaluator body", words, evaluator.anchor);
-        // An eval borrows the caller's process. Stages opened by the nested
-        // source get their own observer set and cannot edit the caller.
-        const inline = evaluator.inline === true && editsList;
-        const nested = inspectReleaseShell(parseReleaseHook(body, scope), body, hook, audit, () => true, undefined, depth + 1, evaluator.shell, inline && sharesHookShell && !stage, inline && affectsSuccessor);
-        if (nested.observesState)
-            observe(stage);
-        if (nested.problem) {
-            const refusal = nested.problem.refusal;
-            return refuse(refusal.kind, refusal.construct + " in shell evaluator body at offset " + refusal.offset, words, evaluator.anchor);
-        }
+        const nested = inspectReleaseHookSubset(parseReleaseHook(body, scope), body, hook, audit, undefined, undefined, depth + 1, evaluator.shell, sharesHookShell && evaluator.inline === true && !isIsolatedReleaseCommand(words));
+        if (nested)
+            return refuse(nested.refusal.kind, nested.refusal.construct + " in shell evaluator body at offset " + nested.refusal.offset, words, evaluator.anchor);
     }
-    for (let index = commands.length - 1; index >= 0; index--) {
-        problem = inspect(commands[index]) ?? problem;
-    }
-    return { problem, observesState };
+    return undefined;
 }
 /** Commands on the unconditional path through the list, excluding branches and loop bodies. */
 export function unconditionalReleaseCommands(commands) {

@@ -103,7 +103,7 @@ export declare const RELEASE_SHELL_SUBSET: {
     };
     readonly groupedPipelineRedirect: {
         readonly syntax: "Redirects in or on a compound pipeline stage";
-        readonly policy: "Literal commandless exec redirects can persist inside their stage. Other grouped redirects require a committed script.";
+        readonly policy: "Refused. Put the stage and its redirects into a committed script.";
     };
     readonly shellMode: {
         readonly syntax: "Shell modes and builtin changes";

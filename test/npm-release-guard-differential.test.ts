@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { auditPublishAttestation } from "../attestation.ts";
-import { includeEmptyCustomHook } from "../release-changelog-options.ts";
 import { globalNpmInstalls } from "./global-npm-guard.ts";
 
 const foreign = ["yarn", "pnpm", "bun"];
@@ -43,6 +42,10 @@ function balancedWindowsPayloads(command: string): string[] {
   return quotedWindowsPayloads(command).filter((_, index) => index % 4 === 0);
 }
 
+const nestedPublish = "bash -c 'cd packages/widget && npm publish --provenance'";
+const childPayloads = ["npm exec -- npm update --global", "npm exec -- node npm update --global"].flatMap(command =>
+  evaluators.slice(0, 3).flatMap(shell => payloads(shell, command)));
+
 export const commands = {
   foreign: foreign.flatMap(program => ["", "--cwd docs", "--store-dir cache", "--filter fixture", "--tag run", "--quiet", "--unknown", "--"].flatMap(option =>
     ["", "npm", "recursive", "run", "install", "view", "exec", "dlx"].flatMap(verb =>
@@ -52,7 +55,7 @@ export const commands = {
       `npm ${verb} -- publish`, `npm --logs-dir ${verb} view publish`, `npm ${verb} publish --missing-option`,
     ]),
     "npm --logs-dir publish view", "npm --logs-dir run publish", "npm exec -C semantic-release node --version",
-    "npx --logs-dir semantic-release node --version", "npm exec -- node npm publish", "npx -- node semantic-release",
+    "npx --logs-dir semantic-release node --version", "npm exec -- node npm publish", "npx -- node semantic-release", nestedPublish,
   ],
   guard: [
     ...evaluators.flatMap((shell, index) => ['npm --logs-dir "directory update" view --global', "npm update -g", "npm run update -- --global", "npm config set -g foo=bar"].flatMap(command =>
@@ -67,33 +70,17 @@ export const commands = {
     "npm config set --location=global foo=bar --location=project", "npm --global config set --no-global foo=bar",
     'npm config set --location "$SCOPE" foo=bar', 'npm config set --global "$SCOPE" foo=bar',
     "npm install -g --ignore-scripts some-tool", "npm link --loglevel warn some-tool", "npm install --logs-dir global npm", "npm install --global npm",
-    ...quotedUpdates, ...quotedPayloadMatrix, ...quotedScriptPayloads, ...quotedOpaqueUpdates,
-  ],
-  hook: [
-    "eval '{ exec true; } | head'", "eval '{ cd docs; } | head'", "eval '{ exec >/dev/null; } | head'",
-    `eval "eval '{ exec true; } | head'"`, `eval "eval '{ exec >/dev/null; } | head'"`,
-    "{ eval 'exec true'; pm-changelog --stdout; } | head", "{ eval 'cd docs'; pm-changelog --stdout; } | head",
-    "{ eval 'exec >/dev/null'; pm-changelog --stdout; } | head", "{ eval 'exit 0'; pm-changelog --stdout; } | head",
-    `{ eval "eval 'cd docs'"; pm-changelog --stdout; } | head`,
-    "{ eval '{ exec true; } | head'; pm-changelog --stdout; } | head",
-    "{ eval '{ exec >/dev/null; } | head'; pm-changelog --stdout; } | head",
-    "{ eval '{ cd docs; } | head'; pm-changelog --stdout; } | head",
+    ...quotedUpdates, ...quotedPayloadMatrix, ...quotedScriptPayloads, ...quotedOpaqueUpdates, ...childPayloads,
   ],
 };
 
 /** Run the same fixture shapes against whichever checkout supplies the verifiers. */
-export function decisions(audit = auditPublishAttestation, guard = globalNpmInstalls, prepare = includeEmptyCustomHook) {
+export function decisions(audit = auditPublishAttestation, guard = globalNpmInstalls) {
   const refusesPublish = (command: string) => audit([{ file: "release.sh", text: "npm publish --provenance\n" + command }]).failures.length > 0;
   return {
     foreign: commands.foreign.map(refusesPublish),
     audit: commands.audit.map(refusesPublish),
     guard: commands.guard.map(command => guard(command).length > 0),
-    hook: commands.hook.map(body => {
-      const notes = body.includes("pm-changelog") ? body : body + "; pm-changelog --stdout";
-      try { prepare(notes + "; npm run --if-present missing", new Map(), true); }
-      catch { return true; }
-      return false;
-    }),
   };
 }
 
@@ -106,7 +93,7 @@ const mainRefusal = {
     "11111101111101111111110111110111111111011111011111111101111101111111110111110111" +
     "11111101111101111111110110100111111111011111011111111101111101111111110111110111" +
     "1111110111110111111111011111011111111101111101111111110111110111",
-  audit: "000111000111101111",
+  audit: "0001110001111011110",
   guard: "0001111000000111100000011110000001001110000001001110000011101111111111111111" +
     "1111110000111111111111111111111111000011111111111111111111111111111111111111" +
     "1111111111111100001111111111111111111000111111111111111111000111111111000111" +
@@ -116,17 +103,13 @@ const mainRefusal = {
     "1111111111111111111111111111111111111111111111111111111111111111111111110000" +
     "0000000000000000000011111111111111111111111100000000000000000000000000000000" +
     "0000000000000000000100010001000100010001111111111111111111111111000000000000" +
-    "000000000000000000000000000000000000000100010001000100010001",
-  hook: "1011110100110",
+    "0000000000000000000000000000000000000001000100010001000100011111111111111111" +
+    "11",
 };
 
 // Each main refusal that is allowed today must occur in this table with a reason.
 const allowedDifferences = {
   foreign: [],
-  hook: [
-    [[commands.hook[0], commands.hook[2], ...commands.hook.slice(3, 5), ...commands.hook.slice(10, 12)],
-      "Exec replacement and persistent redirects belong to the pipeline opened inside the eval source."],
-  ],
   audit: [
     [["view", "config"].flatMap(verb => [`npm ${verb} -- publish`, `npm --logs-dir ${verb} view publish`, `npm ${verb} publish --missing-option`]),
       "The settled npm subcommand selects a non-publish operation even with later arguments or options."],
@@ -145,6 +128,8 @@ const allowedDifferences = {
           quotedWindowsPayloads(`npm run ${name} -- -g`).filter(command => command.endsWith("-g")))),
       "The decoded argv gives npm the run verb. The script name and forwarded flags cannot select a global npm operation.",
     ],
+    [childPayloads.slice(childPayloads.length / 2),
+      "The npm exec target is Node, so its forwarded npm and update words are child arguments."],
     [balancedWindowsPayloads("npm install -g typescript"), "The scoped install has a proved non-npm package operand."],
     [setters.flatMap(setter => [setterCommands(setter, "--loc=global")[0], ...setterCommands(setter, "--loc=global").slice(3)]),
       "Pinned npm expands loc to local. The leftover global word interrupts the setter verb or action."],
@@ -179,14 +164,10 @@ const refusedDifferences = {
     [quotedWindowsPayloads("npm install -g typescript").filter(command => command.endsWith("typescript")),
       "The payload has an unterminated quote, so the guard cannot prove the package operand."],
   ],
-  hook: [
-    [[commands.hook[6], commands.hook[8], commands.hook[9]],
-      "Eval shares the outer stage, where a directory or termination effect could invalidate the later renderer."],
-  ],
 } satisfies typeof allowedDifferences;
 
-for (const kind of ["audit", "guard", "hook"] as const) {
-  test(`${kind === "hook" ? "#397" : "#353"} ${kind} differential accounts for each changed decision`, () => {
+for (const kind of ["audit", "guard"] as const) {
+  test(`#353 ${kind} differential accounts for each changed decision`, () => {
     const actual = decisions()[kind];
     assert.equal(mainRefusal[kind].length, actual.length);
     for (const [refused, table] of [[false, allowedDifferences], [true, refusedDifferences]] as const) {
@@ -196,12 +177,20 @@ for (const kind of ["audit", "guard", "hook"] as const) {
   });
 }
 
-test("#353 foreign publisher matrix matches main", () => {
-  assert.equal(decisions().foreign.map(Number).join(""), mainRefusal.foreign);
+test("#353 attested publish after a directory change in a literal shell payload is allowed", () => {
+  const result = auditPublishAttestation([{ file: "release.sh", text: nestedPublish }]);
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.recognition.kind, "recognized");
 });
 
-test("#397 eval state stays in the innermost pipeline stage", () => {
-  assert.deepEqual(decisions().hook, [false, false, false, false, false, true, true, true, true, true, false, false, false]);
+test("#353 quoted and unquoted evaluator payloads follow the same npm child boundary", () => {
+  for (const [index, command] of childPayloads.entries()) {
+    assert.equal(globalNpmInstalls(command).length > 0, index < childPayloads.length / 2, command);
+  }
+});
+
+test("#353 foreign publisher matrix matches main", () => {
+  assert.equal(decisions().foreign.map(Number).join(""), mainRefusal.foreign);
 });
 
 test("#353 opaque evaluator text keeps main's fallback", () => {

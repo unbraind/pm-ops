@@ -210,6 +210,8 @@ const TWO_WORD_PREFIXES = new Map([
  * costs an outage rather than a missed publish.
  */
 const PREFIX_OPTIONS_WITH_OPERAND = new Map([
+  ["npx", new Set(["-p", "--package", "--cache", "--userconfig", "--registry"])],
+  ["npm", new Set(["-p", "--package", "--workspace", "-w", "--prefix", "--cache", "--userconfig", "--registry"])],
   ["pnpm", new Set(["--package", "--filter", "-C", "--dir"])],
   ["yarn", new Set(["-p", "--package", "--cwd"])],
   ["bunx", new Set(["-p", "--package"])],
@@ -431,48 +433,44 @@ export function unwrapShellBuiltin(words: ShellCommand): ShellCommand | undefine
   return command;
 }
 
-/** Identify the shell builtin and whether Bash's builtin wrapper owns its redirects. */
-function shellBuiltinInvocation(words: ShellCommand): { argv: ShellCommand; viaBuiltin: boolean } | undefined {
+/** Read literal shell builtins with their own arguments through shell-only wrappers. */
+export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
   const argv = withoutRedirections(words);
   let index = argv.findIndex(word => !word.releaseKeyword && !isShellAssignment(word));
-  let viaBuiltin = false;
   while (argv[index]?.value === "command" || argv[index]?.value === "builtin") {
     const command = argv[index].value === "command";
-    viaBuiltin ||= !command;
     index++;
     if (command && argv[index]?.value === "-p") index++;
     if (argv[index]?.value === "--") index++;
   }
-  return argv[index] && !argv[index].unresolved ? { argv: argv.slice(index), viaBuiltin } : undefined;
+  return argv[index] && !argv[index].unresolved ? argv.slice(index) : undefined;
 }
 
-/** Read literal shell builtins with their own arguments through shell-only wrappers. */
-export function releaseShellBuiltin(words: ShellCommand): ShellCommand | undefined {
-  return shellBuiltinInvocation(words)?.argv;
-}
+/** Bash exec short options and whether they consume a process name. */
+const EXEC_OPTION_TAKES_NAME = new Map([["a", true], ["c", false], ["l", false]]);
 
 /** Classify exec before peeling the wrapper or interpreting the program it would run. */
 export function releaseShellExec(words: ShellCommand): "replace" | "redirects" | undefined {
-  const invocation = shellBuiltinInvocation(words);
-  if (invocation?.argv[0].value !== "exec") return undefined;
-  const { argv, viaBuiltin } = invocation;
+  const argv = releaseShellBuiltin(words);
+  if (argv?.[0].value !== "exec") return undefined;
   let index = 1;
   for (; index < argv.length; index++) {
     const flag = argv[index];
     if (flag.unresolved) return "replace";
     if (flag.value === "--") { index++; break; }
     if (!/^-[^-]/.test(flag.value)) break;
-    const options = /^-[cl]*(a.*)?$/s.exec(flag.value);
-    // An invalid or ambiguous option cannot prove that the shell continues.
-    if (!options) return "replace";
-    if (options[1] === "a") {
-      const name = argv[++index];
-      if (!name || (name.unresolved && (!name.quoted || name.multipleWords))) return "replace";
+    for (let offset = 1; offset < flag.value.length; offset++) {
+      const takesName = EXEC_OPTION_TAKES_NAME.get(flag.value[offset]);
+      if (takesName === undefined) return "replace";
+      if (!takesName) continue;
+      if (offset === flag.value.length - 1) {
+        const name = argv[++index];
+        if (!name || (name.unresolved && (!name.quoted || name.multipleWords))) return "replace";
+      }
+      break;
     }
   }
-  if (index < argv.length) return "replace";
-  // The explicit builtin wrapper applies its redirects only to its own call.
-  return viaBuiltin ? undefined : "redirects";
+  return index < argv.length ? "replace" : "redirects";
 }
 
 /** Recognize commands that can stop the current shell or script. */
@@ -1439,10 +1437,10 @@ const RELEASE_WRAPPERS: Readonly<Record<string, RegExp>> = {
   exec: /^-[cl]+$/,
   stdbuf: /^-[ioe].+$/,
   time: /^-p$/,
+  npx: /^(?:-y|--yes|--no-install)$/,
   bunx: /^(?:--bun|--no-install)$/,
+  npm: /^(?:-y|--yes)$/,
 };
-
-const RELEASE_NPM_RUNNER_OPTIONS = new Set(["yes", "package", "parseable", "cache", "userconfig", "registry"]);
 
 /** Options that can select a project other than the release hook's own manifest. */
 export const RELEASE_PROJECT_OPTION = /^(?:-[Cw]|--(?:prefix|cwd|dir|chdir|filter|workspace|(?:no-)?workspaces|(?:no-)?include-workspace-root)(?:=|$))/;
@@ -1472,30 +1470,16 @@ export function releaseHookCommand(input: ShellCommand, context?: ReleaseContext
   while (i < words.length) {
     const token = words[i];
     const name = basename(token.value);
-    if (token.unresolved) break;
-    if (name === "npm" || name === "npx") {
-      const argv = words.slice(i);
-      const npm = npmShellInvocation(argv)!;
-      if (!npm.child) return argv;
-      const project = npm.options.find(({ key, argumentIndex }) =>
-        RELEASE_PROJECT_OPTION.test("--" + key) || RELEASE_PROJECT_OPTION.test(argv[argumentIndex + 1].value));
-      if (project) {
-        context?.push({ construct: (name === "npm" ? "npm exec" : name) + " " + argv[project.argumentIndex + 1].value, directory: true });
-        return argv;
-      }
-      if (npm.ambiguous || npm.call || npm.options.some(({ key }) => !RELEASE_NPM_RUNNER_OPTIONS.has(key))) return argv;
-      return releaseHookCommand(npmChildCommand(argv, npm.child), context, assignments);
-    }
-    const pair = name === "bun" && words[i + 1]?.value === "x";
-    const wrapper = pair ? "bunx" : name;
-    if (!Object.hasOwn(RELEASE_WRAPPERS, wrapper)) break;
+    const pair = (name === "npm" && words[i + 1]?.value === "exec") || (name === "bun" && words[i + 1]?.value === "x");
+    const wrapper = pair && name === "bun" ? "bunx" : name;
+    if (!Object.hasOwn(RELEASE_WRAPPERS, wrapper) || (name === "npm" && !pair) || token.unresolved) break;
     const start = i;
     i += pair ? 2 : 1;
     while (i < words.length && words[i].value.startsWith("-")) {
       const flag = words[i++].value;
       if (flag === "--") break;
-      if ((wrapper === "env" || wrapper === "bunx") && RELEASE_PROJECT_OPTION.test(flag)) {
-        context?.push({ construct: wrapper + " " + flag, directory: true });
+      if ((wrapper === "env" || wrapper === "npm" || wrapper === "npx" || wrapper === "bunx") && RELEASE_PROJECT_OPTION.test(flag)) {
+        context?.push({ construct: (wrapper === "npm" ? "npm exec" : wrapper) + " " + flag, directory: true });
         return words.slice(start);
       }
       if ((wrapper === "env" && /^(?:-$|-[iu]|--(?:ignore-environment|unset)(?:=|$))/.test(flag))
