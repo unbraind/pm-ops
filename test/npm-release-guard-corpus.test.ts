@@ -78,7 +78,7 @@ test("#353 quoting one literal word never changes a refusal", () => {
       // Every prefix option once, and one later word per line.
       for (const position of new Set([literal[1], literal[index % literal.length]])) {
         if (position === undefined) continue;
-        const variant = words.with(position, `"${words[position]}"`).join(" ");
+        const variant = words.map((word, current) => current === position ? `"${word}"` : word).join(" ");
         assert.equal(refusalBits(variant), expected, variant);
       }
     }
