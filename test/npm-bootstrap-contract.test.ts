@@ -1,35 +1,81 @@
 import { scratchRemovalOptions } from "./support/scratch.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileFunction } from "node:vm";
 import test from "node:test";
 import { parse } from "yaml";
 import { spawnSync } from "../subprocess.ts";
-import { npmNopt, npmOptionTypes, npmRoot, npmShorthands, npxFrontend, parseNpmArgv } from "./npm-argv.ts";
+import { npmCommands, npmNopt, npmOptionTypes, npmRoot, npmShorthands, pinnedNpmOptionKinds, upstreamNpx } from "./npm-argv.ts";
+import { classifyNpmArgv, npxFrontend, parseNpmArgv } from "../npm-argv.ts";
+import { npmCommands as generatedCommands, npmOptionKinds, npmShorthands as generatedShorthands } from "../npm-option-data.ts";
 import { assertNoNpmInstalls, assertPinnedNpmBootstrap, npmInstalls } from "./npm-bootstrap-contract.ts";
 
 const indexed = (words: string[]) => words.map((value, argumentIndex) => ({ value, argumentIndex }));
 
-/** Read the actual npx frontend without starting npm, touching config files or installing packages. */
-const npxFile = join(npmRoot, "bin/npx-cli.js");
-const runNpx = compileFunction(readFileSync(npxFile, "utf8"), ["require", "process", "console"]);
-const fromNpx = createRequire(npxFile);
-function upstreamNpx(args: string[]): string[] {
-  const proc = { argv: ["node", npxFile, ...args] };
-  const requireStub = (name: string) => {
-    if (name === "../lib/cli.js") return () => {};
-    assert.equal(name, "@npmcli/config/lib/definitions");
-    return fromNpx(name) as unknown;
-  };
-  runNpx(Object.assign(requireStub, { resolve: fromNpx.resolve }), proc, { error: () => {} });
-  return proc.argv.slice(2);
-}
-
 const npmArgvUrl = new URL("npm-argv.ts", import.meta.url).href;
 const npmCliFile = join(npmRoot, "bin/npm-cli.js");
+
+test("#353 option snapshot matches each pinned npm definition and shorthand", () => {
+  for (const [kind, actual, expected] of [
+    ["option", npmOptionKinds, pinnedNpmOptionKinds()],
+    ["shorthand", generatedShorthands, npmShorthands],
+    ["command", generatedCommands, Object.fromEntries([...npmCommands.commands, ...Object.keys(npmCommands.aliases)]
+      .map(name => [name, npmCommands.deref(name)]))],
+  ] as const) {
+    for (const name of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+      assert.ok(JSON.stringify(actual[name]) === JSON.stringify(expected[name]),
+        `npm ${kind} ${name} differs from the pinned CLI. Regenerate with node test/generate-npm-options.ts using the pinned CLI.`);
+    }
+  }
+});
+
+test("#353 resolves every npm command prefix like the pinned CLI", () => {
+  const prefixes = new Set(Object.keys(generatedCommands).flatMap(name => Array.from(name, (_, index) => name.slice(0, index + 1))));
+  for (const prefix of prefixes) {
+    assert.equal(classifyNpmArgv("npm", indexed([prefix])).canonical, npmCommands.deref(prefix), prefix);
+  }
+});
+
+test("#353 negated host-dependent npm options leave an ambiguous boundary", () => {
+  const parsed = parseNpmArgv(indexed(["--no-local-address", "fixture", "publish"]));
+  assert.equal(parsed.ambiguous, true);
+  assert.deepEqual(parseNpmArgv(indexed(["--local-address", "fixture", "view"])).positional.map(arg => arg.value), ["view"]);
+});
+
+test("#353 a negated npm depth option can consume a numeric operand", () => {
+  const args = ["--no-depth", "5", "view"];
+  const pinned = npmNopt(npmOptionTypes, npmShorthands, args, 0);
+  const parsed = parseNpmArgv(indexed(args));
+  assert.deepEqual(parsed.positional.map(arg => arg.value), pinned.argv.remain);
+  assert.deepEqual(parsed.options, [{ key: "depth", value: 5, argumentIndex: 0 }]);
+  assert.equal(parsed.options[0]?.value, "depth" in pinned ? pinned.depth : undefined);
+});
+
+test("#353 seeded mixed npm argv agrees with pinned nopt", context => {
+  const seed = 0x353c0de;
+  let state = seed;
+  function pick<T>(choices: readonly T[]): T {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return choices[Math.floor(state / 0x100000000 * choices.length)]!;
+  }
+  const forms = [
+    ["--prefi", "publish"], ["-C", "semantic-release"], ["-gL", "global"], ["--porce"],
+    ["--no-no-yes", "false"], ["--yes", "null"], ["--package= fixture "],
+    ["--package", " npm "], ["--call= echo fixture "], ["--call", "--yes"],
+    ["--logs-dir", "--global"], ["--loglevel", "verbose"], ["--missing-option"],
+    ["--glob", "false"], ["--", "--global", "update"], ["---", "--package", "fixture"],
+  ];
+  for (let index = 0; index < 2048; index++) {
+    const args = [...pick(forms), pick(["exec", "view", "publish", "run"]), ...pick(forms), "fixture", ...pick(forms)];
+    const upstream = npmNopt(npmOptionTypes, npmShorthands, args, 0);
+    const parsed = parseNpmArgv(indexed(args));
+    assert.deepEqual([parsed.positional.map(arg => arg.value), parsed.yes, parsed.packages, parsed.call?.value ?? ""],
+      [upstream.argv.remain, upstream.yes, upstream.package ?? [], upstream.call ?? ""],
+      `seed ${seed}, row ${index}, argv ${JSON.stringify(args)}`);
+  }
+  context.diagnostic(`checked 2048 mixed argv cases with seed ${seed}`);
+});
 
 /** Start a direct Node consumer without npm providing its lifecycle environment. */
 function directNpmImport(cwd: string, env: NodeJS.ProcessEnv, setup = "") {

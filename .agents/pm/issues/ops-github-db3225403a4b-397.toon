@@ -2,12 +2,37 @@ id: ops-github-db3225403a4b-397
 title: "Release-hook exec classification: builtin exec redirects and attached -a names"
 description: "GH issue #397: https://github.com/unbraind/pm-ops/issues/397 · author @unbraind · created 2026-12-07T17:06:47Z · updated 2026-12-07T17:53:59Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#397","github_author:unbraind"
 created_at: "2026-12-07T17:06:47Z"
-updated_at: "2026-12-12T03:25:41.474Z"
+updated_at: "2026-12-24T14:13:04.242Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T10:29:40.295Z"
+completed_at: "2026-12-24T10:29:40.295Z"
 author: pm-github
+estimated_minutes: 120
+repro_steps: "Compare bare and command-wrapped exec with builtin-wrapped exec before a stdout renderer. Check exec -a NAME and attached names, including grouped flags and a newline in the name."
+resolution: Preserved Bash descriptor behavior for builtin exec wrappers and fixed attached and separate exec -a classification. Broader shell-state work remains in ops-release-hook-shell-state.
+expected_result: Commandless builtin exec keeps its redirects local. Bare exec and command exec keep their redirects. A command following any exec spelling replaces the shell.
+actual_result: Bash 5.2 restores builtin-wrapper descriptors after a commandless call. The guard follows that behavior and uses one table for exec option operands.
+comments[7]{created_at,author,text}:
+  "2026-12-24T09:03:13.494Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
+  "2026-12-24T09:17:16.336Z",codex-agent,Scratch Bash confirmed builtin exec restores its own redirects and attached single-line names already replace the shell on the base. Existing tests cover both. Compound pipeline stdout restoration and a commandless multiline attached name reproduced on the base.
+  "2026-12-24T09:29:05.927Z",codex-agent,The grouped pipeline passes stdout and stdin to its body before per-command descriptor changes. The restored stdout case now passes and the hidden control still refuses. The exec table accepts newline characters in attached names. Bash and existing tests verify that commandless builtin exec redirects are local and that a single-line attached name preserves command replacement. The five linked tests passed. All three rule removals failed their regressions and scratch source restoration was byte-identical.
+  "2026-12-24T12:08:30.547Z",codex-agent,"Review 4 evidence for #397 and #353. Reproduced 5 false renderer proofs and 8 refusals of safe scripts in the previous branch on a seeded 3,200-script Bash corpus. The updated parser has zero such mismatches and leaves 3,086 scripts unproved versus 3,134 on main. The 100-script fast test also handles a missing Bash. The 144 quoted Windows evaluator inputs retain all 120 main refusals and flag 18 additional trailing -g cases. All six rule removals failed their test and were restored byte-for-byte. Targeted in-process tests covered 203 of 203 changed lines. Typecheck, build, build:test, lint, docstring and duplication passed. Both items stay closed."
+  "2026-12-24T12:57:43.309Z",codex-agent,"Review 5 evidence for #397 and #353. Both complete release fixture suites passed 124 tests after switching to entry-relative source copies. The Bash corpus checked 3,200 scripts with zero false proofs and zero losses of Bash-safe proofs made by main. Raw hook preparation refused 36 scripts main prepared. The Windows matrix checks 336 quoted script-name and forwarded-flag combinations and preserves the opaque fallback. All seven rule-removal controls failed the expected test and restored exact bytes. Typecheck, build, build:test, lint, docstring and duplication passed. Both items stay closed."
+  "2026-12-24T13:25:16.397Z",codex-agent,"Round 6 evidence for #397 and #353. The three release-hook modules match main. Across 3,200 generated hooks, all 133 changed decisions contain a requested exec spelling. Four main refusals become allowances for multiline attached names on commandless exec with a redirect. The builtin redirect classification is conservative: scratch Bash keeps builtin-wrapper redirects local. Both Windows payload forms reach the shared npm child lookup and refuse the nested global update. The attested Bash publish after cd is recognized. All three rule-removal controls failed and were restored byte-for-byte. The broader state questions and Bash acceptance criteria are recorded in ops-release-hook-shell-state. Both original items remain closed."
+  "2026-12-24T14:13:04.242Z",codex-agent,"Round 7 evidence for #397 and #353. Thirty-five Bash 5.2 probes checked descriptor scope and argv-zero selection for bare exec and through command and builtin wrappers. Commandless builtin exec, command builtin exec and nested builtin exec restore their redirects. Bare exec and command exec persist redirects. Calls with a command word replace the shell. The attached and separate name table remains. The CI c8 invocation with focused importing tests records hits for every reported missing path: npm.cmd publish, numeric operands of negated npm options, and quoted glob text. Six removal controls failed and restored exact bytes. Merged main and regenerated the changelog with isolated Git refs verified against the published release tag. The original items remain closed."
+files[3]{path,scope}:
+  release-hook-grammar.ts,project
+  shell-scan.ts,project
+  test/release-hook-grammar.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern=#397 test/release-hook-grammar.test.ts,project,codex-agent,"2026-12-24T09:21:31.806Z",local_mutation,fix/npm-operand-classification
+docs[1]{path,scope}:
+  docs/release-hook-shell-subset.md,project
+close_reason: Fixed exec option classification and retained Bash-compatible builtin redirects.
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-07T17:06:47Z"

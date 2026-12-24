@@ -15,7 +15,7 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 import {
   assertReleaseHeadingDate, assertReleaseHookHeadingDate, changelogArguments, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
-import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
+import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, releaseShellExec, shellRedirection } from "../shell-scan.ts";
 import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
@@ -4172,7 +4172,7 @@ test("Round GY publish attestation reads bindings after a joined here-document t
 
 test("Round GY publish joins continuations according to shell quoting", () => {
   const literal = "npm publish '--pro\\\nvenance'";
-  assert.match(auditPublishAttestation([workflow(literal)]).failures[0] ?? "", /does not enable --provenance/);
+  assert.match(auditPublishAttestation([workflow(literal)]).failures[0] ?? "", /refusing an unresolved publish path/);
   for (const option of ['"--pro\\\nvenance"', "--pro\\\nvenance"]) {
     assert.deepEqual(auditPublishAttestation([workflow("npm publish " + option)]).failures, []);
   }
@@ -5066,10 +5066,41 @@ const releaseEffectCases = [
   ["persist", "partially quoted, no command", 'e"x"ec -- >/dev/nu"ll"', false],
   ["persist", "option with name but no command", 'exec -la "name" >/dev/null', false],
   ["persist", "unrelated descriptor", "exec 3>/dev/null", true],
-  ["persist", "local redirect on builtin wrapper", "builtin exec >/dev/null", true],
+  ["persist", "local redirect through the builtin wrapper", "builtin exec >/dev/null", true],
+  ["persist", "local redirect through command builtin", "command builtin exec >/dev/null", true],
+  ["persist", "local redirect through nested builtins", "builtin builtin exec >/dev/null", true],
   ["persist", "restore saved stdout in a later exec", "exec 3>&1 >/dev/null; exec 1>&3-", true],
   ["persist", "hidden stdout restored for one command", "exec 3>&1 >/dev/null; " + visibleGenerator + " 1>&3", true],
 ] as const;
+
+test("#397 exec options preserve replacement and respect builtin-local redirects", () => {
+  for (const [source, effect] of [
+    ["builtin exec >/dev/null", undefined],
+    ["command builtin exec >/dev/null", undefined],
+    ["builtin builtin exec >/dev/null", undefined],
+    ["builtin -- exec -cl -a name >/dev/null", undefined],
+    ["exec >/dev/null", "redirects"],
+    ["command exec >/dev/null", "redirects"],
+    ["command exec -la alias true", "replace"],
+    ["builtin exec -laalias true", "replace"],
+    ["command builtin exec -aalias true", "replace"],
+    ["builtin builtin exec -a alias true", "replace"],
+    ['exec "-laname\npart" >output', "redirects"],
+    ['exec "-laname\npart" true', "replace"],
+    ["exec -ca alias -- true", "replace"],
+    ["exec -acal --", "redirects"],
+    ['exec -a "$NAME" >/dev/null', "redirects"],
+    ["exec -a $NAME >/dev/null", "replace"],
+    ["exec -a", "replace"],
+    ["exec -x", "replace"],
+    ["exec $ARGS", "replace"],
+    ["command -- echo exec", undefined],
+  ] as const) {
+    assert.equal(releaseShellExec(parseReleaseHook(source).commands[0]), effect, source);
+  }
+  assertOptionalNotes("builtin exec >/dev/null; " + visibleGenerator, true);
+  assertOptionalNotes('exec "-aname\npart" 3>/dev/null; ' + visibleGenerator, true);
+});
 
 /** Place a literal script in an evaluator without changing its inner quoting. */
 function releaseEffectEvaluator(name: string, body: string): string {

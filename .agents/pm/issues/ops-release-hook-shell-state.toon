@@ -1,0 +1,12 @@
+id: ops-release-hook-shell-state
+title: Compare release-hook shell state with Bash
+description: Follow-up to ops-github-db3225403a4b-397. Determine which shell effects should change release-hook renderer decisions.
+type: Issue
+status: open
+priority: 2
+tags[2]: "area:release",follow-up
+created_at: "2026-12-24T13:22:15.330Z"
+updated_at: "2026-12-24T13:22:15.330Z"
+author: codex-agent
+acceptance_criteria: "Run a seeded generator of at least 3,000 small scripts against real Bash in disposable directories and compare marker reachability, working directory, and stdout with the release-hook decisions. Keep a fast seeded sample with a Bash availability check."
+body: "Resolve directory and exec effects in literal eval bodies and nested pipelines, descriptor flow in compound pipeline stages, stderr logging, statically skipped commands such as `false && cd docs`, and the reachability of delegated and custom renderers. Establish which fallback decisions should remain conservative. Keep the two exec spelling cases tracked in the original item and distinguish the classifier policy from observed Bash behavior for commandless builtin exec redirects."

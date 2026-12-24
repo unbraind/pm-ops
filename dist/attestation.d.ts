@@ -44,53 +44,9 @@ export declare const FOREIGN_PUBLISHERS: Set<string>;
  * @returns One sanitized line per script body, newline joined.
  */
 export declare function manifestCommandLines(text: string): string;
-/**
- * Decide whether one command is a direct `npm publish`.
- *
- * `publish` does not have to follow `npm` immediately: npm accepts its
- * configuration flags anywhere on the line, so `npm --access public publish` is
- * a real publish that an adjacency test discards silently, leaving an attested
- * sibling elsewhere in the file to carry the audit to a pass.
- *
- * Reading the first non-flag word as the subcommand does not work either,
- * because npm has flags that take a separate value (`--access public`) and
- * flags that do not (`--ignore-scripts`), and telling them apart needs npm's
- * own option table. So the word is looked for anywhere in the arguments, and
- * only a preceding runner subcommand rules it out -- `npm run publish` runs a
- * package script whose body is scanned from the manifest, and requiring the
- * flag on the runner would report a defect that is not there.
- *
- * The residual imprecision is `npm --tag publish ...`, a dist-tag named after
- * the subcommand, which this reads as a publish. That direction is deliberate:
- * a false positive is a report line to argue with, a false negative is an
- * unattested artifact on the registry.
- *
- * The program is checked in command position by the caller, so `echo npm
- * publish` and `notnpm publish` never reach here.
- *
- * @param command - One simple command's tokens.
- * @returns True when the command publishes.
- */
+/** Decide whether a direct publisher invocation selects its publish command. */
 export declare function isPublishCommand(command: ShellCommand): boolean;
-/**
- * Decide whether one publish command actually enables the attestation.
- *
- * A substring test is not enough. `--provenance=false`, `--provenance false` and
- * `--no-provenance` all contain the flag's spelling and all turn the
- * attestation off, so a containment check accepts precisely the regression this
- * gate exists to catch -- while reporting the file as attested. `--provenance-file`
- * is a different flag entirely and must not be read as this one.
- *
- * Tokens are judged in order and the last one wins, which is how npm resolves a
- * flag given more than once: `--provenance --no-provenance` publishes without an
- * attestation, so this must answer false for it.
- *
- * Quoting is irrelevant to the shell and so is irrelevant here: `npm publish
- * "--provenance"` is attested, and the scan this replaces read it as bare.
- *
- * @param command - One simple command's tokens.
- * @returns True when the command publishes with an attestation.
- */
+/** Read the last effective provenance option among npm-owned arguments. */
 export declare function attestationEnabled(command: ShellCommand): boolean;
 /** Executable shell text and the physical source extent that contains it. */
 interface ExecutableShellBody {

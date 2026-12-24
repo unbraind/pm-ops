@@ -1,5 +1,6 @@
 /** Bootstrap exact source tools without relying on publication of their declared package version. */
 import { scratchRemovalOptions } from "./support/scratch.ts";
+import { copySourceEntry } from "./support/source-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs, { cpSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -164,14 +165,7 @@ test("runtime keeps the npm failure and cleans both owned paths after npm exits"
 test("an empty native probe works with no installed runtime dependencies and never invokes npm", () => {
   const root = mkdtempSync(join(tmpdir(), "release-empty-source-"));
   try {
-    mkdirSync(join(root, "scripts"));
-    for (const path of [
-      "release-continuation.ts", "release-changelog-options.ts", "release-hook-grammar.ts", "release-shell-constructs.ts",
-      "shell-scan.ts", "release-provenance.ts", "release-prepare-restart.ts", "subprocess.ts", "merge-driver.ts",
-      "scripts/release-continuation.ts", "scripts/release-prepare-restart.ts", "scripts/resume-merged-release.ts", "scripts/release-runtime.ts", "scripts/project-npm-lifecycle.ts", "scripts/main-invocation.ts",
-    ]) {
-      cpSync(new URL("../" + path, import.meta.url), join(root, path));
-    }
+    copySourceEntry(workflowToolsRoot, root, "scripts/release-continuation.ts");
     writeFileSync(join(root, "package.json"), '{"type":"module"}');
     writeFileSync(join(root, "read-only-fixture.mjs"), 'globalThis.fetch = async () => new Response("[]");\n');
     writeFileSync(join(root, "npm"), '#!/bin/sh\necho unexpected > "$PWD/npm-invoked"\nexit 7\n'); chmodSync(join(root, "npm"), 0o755);

@@ -1,9 +1,10 @@
 /** Behavioral provenance regressions through real shell, Git and pm fixtures. */
 import { scratchRemovalOptions, scratchTelemetryOff } from "./support/scratch.ts";
+import { copySourceEntry } from "./support/source-fixture.ts";
 import { runBashFixture } from "./bash-fixture.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../subprocess.ts";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -137,14 +138,8 @@ async function withReleaseFixture(use: (fixture: string) => Promise<void>): Prom
     const readBack = execFileSync(process.execPath, [cli, "get", created.id, "--json"], { cwd: fixture, env, encoding: "utf8" });
     assert.match(readBack, /Synthetic release evidence/u);
     mkdirSync(resolve(fixture, ".github/workflows"), { recursive: true });
-    mkdirSync(resolve(fixture, "scripts"));
     symlinkSync(resolve(root, "node_modules"), resolve(fixture, "node_modules"), "dir");
-    for (const name of ["verify-release-publish-attestation.ts", "main-invocation.ts"]) {
-      copyFileSync(resolve(root, "scripts", name), resolve(fixture, "scripts", name));
-    }
-    for (const name of ["attestation.ts", "shell-scan.ts", "invocation-audit.ts"]) {
-      symlinkSync(resolve(root, name), resolve(fixture, name));
-    }
+    copySourceEntry(root, fixture, "scripts/verify-release-publish-attestation.ts");
     await use(fixture);
   } finally {
     rmSync(fixture, scratchRemovalOptions);

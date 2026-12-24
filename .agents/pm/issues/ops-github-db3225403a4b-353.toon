@@ -2,12 +2,54 @@ id: ops-github-db3225403a4b-353
 title: Classify npm operands in the publish and global npm guards
 description: "GH issue #353: https://github.com/unbraind/pm-ops/issues/353 · author @unbraind · created 2026-12-01T06:25:17Z · updated 2026-12-01T06:25:17Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#353","github_author:unbraind"
 created_at: "2026-12-01T06:25:17Z"
-updated_at: "2026-12-01T06:26:09.869Z"
+updated_at: "2026-12-24T15:19:45.837Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T10:29:19.935Z"
+completed_at: "2026-12-24T10:29:19.935Z"
 author: pm-github
+estimated_minutes: 120
+repro_steps: "Audit a workflow step with: npx --logs-dir semantic-release node --version. It is reported as a third-party publisher."
+resolution: "One npm argument reader with a generated option table for npm 11.21.0 separates options, subcommands and child commands for both checks. Options after a proved subcommand no longer matter."
+expected_result: Option values and child arguments are never read as commands; ambiguous publishers stay refused
+actual_result: "40,000 seeded command lines: no difference to npm's own parser wherever the reader gives an answer. 1,384 workflow and script files in 42 fleet repositories: no new refusal except one real npm.cmd call with an expanded argument list in pm-cli."
+comments[8]{created_at,author,text}:
+  "2026-12-24T09:03:08.699Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
+  "2026-12-24T09:17:06.122Z",codex-agent,"Base reproduced both runner false positives and both global-guard false positives. It also missed a direct publish behind a value spelling run. The bootstrap operand reader now uses npm configuration definitions in a shared module, with the shipped npm CLI retained as the independent oracle."
+  "2026-12-24T09:29:04.366Z",codex-agent,"The shared parser recognizes npm option values, subcommands and exec argv from the npm definitions. The publish and global guards reject unknown or ambiguous options. The release-hook exec reader also uses these boundaries while retaining its project-change policy. The strict npm script-forwarding parser still owns literal separators and lifecycle policy. The linked suite passed 30 tests, the pinned npm oracle checked 46485 argv cases, and in-process reports covered all 556 changed TypeScript lines across both items. Each npm regression failed during its rule removal check and the scratch sources were restored byte-for-byte."
+  "2026-12-24T09:53:37.490Z",codex-agent,Review round one replaces the runtime npm internals with generated option data and verifies the installed tarball with the original dependency set.
+  "2026-12-24T10:05:22.939Z",codex-agent,"Review round one restores both npm manifests byte-for-byte to the base branch. The generated snapshot captures 181 canonical options and 40 shorthands in 7860 source bytes, with host-specific addresses represented only by their operand kind. Pinned npm data and 2048 seeded mixed argv cases match the oracle. The existing 46485 argv comparisons passed. All 428 changed executable TypeScript lines were covered in process. Nine mutation checks failed as expected and their scratch files were restored byte-for-byte. The installed tarball verifier passed with the original dependencies and the native TypeScript package it declares. The packed size was 481732 bytes before and 484875 bytes after. All linked commands passed, including the 65 bootstrap tests on retry after the first command timeout."
+  "2026-12-24T11:01:48.785Z",codex-agent,"Review round two evidence for this item and ops-github-db3225403a4b-397. Compared 259 generated commands against the actual origin/main modules. The 20 audit and 42 global guard allowances are all explained in test/npm-release-guard-differential.test.ts. Foreign publishers identify their subcommand, shell evaluators respect their payload boundary, and setters use canonical scope flags. Compound pipeline processes carry context, termination and descriptors internally and preserve the surrounding shell state. The packed audit resolves installed runtime dependencies with an empty offline npm cache. Targeted suites, both linked checks, the pinned npm oracle and the repository verifiers passed. In-process coverage exercised all 325 changed TypeScript lines. Eleven rule removals failed their regressions and scratch originals were restored byte-for-byte. The npm manifests match origin/main. Both items stay closed."
+  "2026-12-24T11:37:55.484Z",codex-agent,"Review 3 evidence for #353 and #397. The differential test matches origin/main on all 384 foreign publisher commands and explains every npm audit, global guard, and eval pipeline verdict change. The guard preserves npm option values and the opaque evaluator fallback. Parsed setters use the last effective scope option and keep explicit global/location assignments and unresolved inputs as findings. Nested eval fixtures cover exec, cd, exit, and redirects in the owning stage. Twelve scratch mutations were caught and restored byte-for-byte. The targeted npm 11.21.0 tests, offline packed verifier, typecheck, build, build:test, lint, docstring, duplication, and repository attestation/date/section checks passed. Both items stay closed."
+  "2026-12-24T15:19:45.837Z",codex-agent,"Round 8 checked 51,000 command lines from three seeds against origin/main, real Bash argv, and the pinned npm 11.21.0 parser, with zero forbidden differences. Main-only refusals proved harmless numbered 6,314 for the audit and 9,128 for the global guard. New proved findings numbered 1,647 and 177, with 5,439 and 7,531 unproved readings respectively. Sixteen rule removals failed their tests, and each scratch file was restored byte-for-byte. The shared reading now keeps separate wrapper operand candidates, argv produced by npm shorthands, Windows launchers, and the distinction between appended and substituted stdin arguments. The fleet audit found only the expected npm.cmd report in pm-cli, and 1,708 release-hook checks matched main. Both branches allow unrelated registry-package installs, recorded as a policy follow-up in ops-global-npm-guard-policy. Issue status remains closed."
+files[17]{path,scope}:
+  attestation.ts,project
+  npm-argv.ts,project
+  npm-option-data.ts,project
+  package-lock.json,project
+  package.json,project
+  shell-scan.ts,project
+  test/attestation-union.test.ts,project
+  test/generate-npm-options.ts,project
+  test/global-npm-guard.test.ts,project
+  test/global-npm-guard.ts,project
+  test/npm-argv.ts,project
+  test/npm-bootstrap-contract.test.ts,project
+  test/npm-bootstrap-contract.ts,project
+  test/packed-publish-attestation.test.ts,project
+  test/publish-indirection.test.ts,project
+  test/release-hook-grammar.test.ts,project
+  test/third-party-publish-wrappers.test.ts,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern=#353 test/publish-indirection.test.ts test/global-npm-guard.test.ts test/release-hook-grammar.test.ts,project,codex-agent,"2026-12-24T09:21:15.680Z",local_mutation,fix/npm-operand-classification
+  node --test test/packed-publish-attestation.test.ts,project,codex-agent,"2026-12-24T09:58:40.861Z",local_mutation,fix/npm-operand-classification
+  node --test test/npm-bootstrap-contract.test.ts,project,codex-agent,"2026-12-24T09:58:49.835Z",local_mutation,fix/npm-operand-classification
+docs[1]{path,scope}:
+  test/README.md,project
+close_reason: Fixed npm option values that the publish and global npm checks read as commands
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T06:25:17Z"

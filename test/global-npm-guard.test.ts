@@ -16,7 +16,6 @@ const rejected = [
   'npm install -g --ignore-scripts npm-11.21.0.tgz some-tool',
   'npm install -g --ignore-scripts https://registry.example.invalid/npm/-/npm-11.21.0.tgz some-tool',
   'npm --user-agent ci install -g',
-  'npm install -g --ignore-scripts some-tool',
   'npm install -g> install.log',
   'custom-writer .npmrc @{global=true}',
   'custom-writer .npmrc {location:global}',
@@ -40,7 +39,6 @@ const rejected = [
   "npm ln --loglevel warn",
   "npm --user-agent link link",
   "npm link --loglevel=warn",
-  "npm link --loglevel warn some-tool",
   "npm link --cache some-tool",
   // Round AW: independent joins, implicit links, --g and run-wide npmrc settings.
   "# Upgrade `npm`\nnpm update \\\n  -g",
@@ -198,9 +196,8 @@ const rejected = [
   'npm install -g https://registry.npmjs.org/npm/-/npm-11.21.0.tgz',
   'npm install --locatio=global npm@11.21.0',
   'npm install --glob npm',
+  'npm install --glob=yes some-tool@1',
   'npm install --gl npm',
-  'npm install --loc npm',
-  'npm install -L user npm',
   'if true; then npm install -g npm@11.19.0; fi',
   'command npm install -g npm@11.19.0',
   'npx -y npm@latest install -g npm@latest',
@@ -208,7 +205,6 @@ const rejected = [
   'npm install -g pnpm',
   'npm install -gpld pnpm',
   'npm install --global -- npm-helper',
-  'npm install --global=false npm',
   // An npm_config_global assignment contains the marker substring regardless
   // of its value; only a false/0/empty env scope (not a script line) stays safe.
   'export NPM_CONFIG_GLOBAL=false; npm install npm',
@@ -219,13 +215,19 @@ const rejected = [
   'printf "location=global\\n" | tee -a .npmrc >/dev/null',
 ];
 const accepted = [
+  // The pinned parser selects local scope for each spelling.
+  'npm install --loc npm',
+  'npm install -L user npm',
+  'npm install --global=false npm',
   'npm install -g --loglevel=warn some-tool@1',
   'npm install -g --loglevel warn some-tool@1',
+  'npm install -g --ignore-scripts some-tool',
   'npm --user-agent ci install -g some-tool@1',
   String.raw`Set-Item -Path Env:\UNRELATED -Value true` + '\nnpm install npm@11.21.0',
   `Set-Content -Path "$HOME/.npmrc" -Value 'registry=https://registry.example.invalid'`,
   // Inline option values cannot consume the following package operand.
   'npm link --loglevel=warn some-tool',
+  'npm link --loglevel warn some-tool',
   'npm ln --cache=cache-dir @scope/some-tool',
   // Round AW: independent joins, implicit links, --g and run-wide npmrc settings.
   "npm link some-tool",
@@ -241,7 +243,6 @@ const accepted = [
   'npm install -g some-tool@latest @scope/other-tool@1',
   'npm install -g=true some-tool@1',
   'npm install -gd=1 some-tool@1',
-  'npm install --glob=yes some-tool@1',
   'npm install "-g" some-tool@1',
   'npm install -g npm "--prefix" "$RUNNER_TEMP/npm-local"',
   'env NPM_CONFIG_PREFIX="$RUNNER_TEMP/npm-local" NPM_CONFIG_GLOBAL=true npm install npm',
@@ -271,11 +272,28 @@ for (const command of accepted) test(`allows ${JSON.stringify(command)}`, () => 
   assert.deepEqual(globalNpmInstalls(command), []);
   assert.deepEqual(workflowGlobalNpmInstalls(`jobs:\n  audit:\n    steps:\n      - run: ${JSON.stringify(command)}\n`), []);
 });
+for (const [command, refused] of [
+  ['npm run update -- --global', false],
+  ['npm --logs-dir update view --global', false],
+  ['npm --logs-dir view update --global', true],
+  ['npm --logs-dir --global update', false],
+  ['npm update -g --unknown some-tool', true],
+  ['npm update --cache', true],
+  ['npm exec -- node npm update --global', false],
+  ['npm --logs-dir update exec -- npm update --global', true],
+  ['npx -- npm@11.21.0 update --global', true],
+  ['npm conf set global=true', true],
+] as const) {
+  test(`#353 global npm operands: ${command}`, () => {
+    assert.equal(globalNpmInstalls(command).length > 0, refused);
+  });
+}
 test('shell punctuation and quoted text cannot hide a replacement', () => {
-  for (const separator of [';', '&', '&&', '||', '|', '(', ')', '{', '}', '\n']) {
+  for (const separator of [';', '&', '&&', '||', '|', '(', ')', '\n']) {
     assert.equal(globalNpmInstalls(`echo safe ${separator} npm install -g npm`).length, 1);
     if (separator !== '\n') assert.equal(globalNpmInstalls(`echo 'safe ${separator} npm install -g npm'`).length, 1);
   }
+  assert.equal(globalNpmInstalls('echo safe; { npm install -g npm; }').length, 1);
 });
 
 test('writing npm configuration to GITHUB_ENV rejects the writing step, not the reading one', () => {
@@ -486,9 +504,14 @@ test('only actual separators isolate a sibling prefix exemption', () => {
   }
 });
 
-test('attached shell punctuation never hides command words or global markers', () => {
+test('shell punctuation bounds global flags to their own command', () => {
+  for (const separator of [';', '&', '|', '(', ')']) {
+    assert.deepEqual(globalNpmInstalls(`npm install${separator}output -g npm`), []);
+  }
+  for (const redirect of ['<', '>']) {
+    assert.equal(globalNpmInstalls(`npm install${redirect}output -g npm`).length, 1);
+  }
   for (const punctuation of [';', '&', '|', '<', '>', '(', ')', '`']) {
-    assert.equal(globalNpmInstalls(`npm install${punctuation}output -g npm`).length, 1);
     assert.equal(globalNpmInstalls(`npm install npm -g${punctuation}output`).length, 1);
   }
 });

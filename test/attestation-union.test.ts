@@ -35,6 +35,7 @@ import {
 } from "../scripts/verify-release-publish-attestation.ts";
 import { commandArguments, commandCandidates, commandName, expandScalars, heredocBodyLines, shellScalars, tokenizeCommands, unsetNames } from "../scripts/shell-command-scan.ts";
 import { assertCleanReport, assertFailingReport } from "./command-test-helpers.ts";
+import { executableShellBodies } from "../attestation.ts";
 
 // The attestation verifier also calls Git in this test process.
 after(isolateFixtureGitEnv());
@@ -214,8 +215,15 @@ test("npm run publish is a script runner, not a publish", () => {
   assert.equal(isPublishCommand(onlyCommand("npm publish")), true);
   assert.equal(isPublishCommand(onlyCommand("npm ci")), false);
   assert.equal(isPublishCommand(onlyCommand("npm exec publish")), false, "exec runs a binary, it does not publish");
+  assert.equal(isPublishCommand(onlyCommand("npm exec -- node npm publish")), false, "the child's arguments do not select a publisher");
   assert.equal(isPublishCommand(onlyCommand("npm --access public publish")), true, "a flag value is not the subcommand");
   assert.equal(isPublishCommand(onlyCommand("npm --ignore-scripts publish")), true);
+});
+
+test("#353 Windows npm.cmd publish uses the same attestation policy as npm", () => {
+  const check = (text: string) => auditPublishAttestation([{ file: "release.sh", text }]);
+  assert.deepEqual(check("npm.cmd publish --provenance").failures, []);
+  assert.match(check("npm.cmd publish").failures[0]!, /does not enable --provenance/);
 });
 
 test("finding no publish at all fails, because an empty scan and a clean tree look identical", () => {
@@ -352,11 +360,11 @@ test("every reading of a wrapper-led command is offered, so an unknown option va
   // must not go unaudited.
   const values = (command: ReturnType<typeof onlyCommand>) =>
     commandCandidates(command).map((candidate) => commandName(candidate));
-  assert.deepEqual(values(onlyCommand("sudo -u root npm publish")), ["npm", "publish"], "a known option's operand is not a reading");
-  assert.deepEqual(values(onlyCommand("nice -n 10 npm publish")), ["npm", "publish"], "a known option's operand is not a reading");
+  assert.deepEqual(values(onlyCommand("sudo -u root npm publish")), ["npm"], "known options and npm argv bound the reading");
+  assert.deepEqual(values(onlyCommand("nice -n 10 npm publish")), ["npm"], "known options and npm argv bound the reading");
   // An option NOT enumerated for that prefix keeps the old guarantee: its value
   // is offered as a reading, so a program behind it is still audited.
-  assert.deepEqual(values(onlyCommand("sudo --zzz root npm publish")), ["root", "npm", "publish"], "an unknown option's value is still a reading");
+  assert.deepEqual(values(onlyCommand("sudo --zzz root npm publish")), ["root", "npm"], "an unknown option's value is still a reading");
   assert.deepEqual(
     publishInvocationsIn({ file: "release.yml", text: "          sudo --zzz npm publish\n" }).length,
     1,
@@ -368,11 +376,8 @@ test("every reading of a wrapper-led command is offered, so an unknown option va
   // A command that is nothing but a wrapper offers no reading at all.
   assert.deepEqual(commandCandidates(onlyCommand("sudo")), []);
   assert.deepEqual(commandCandidates([]), []);
-  // A reading that is only assignments names no program, and is skipped rather
-  // than audited as one.
-  // A trailing reading that is only assignments names no program, so it is
-  // skipped rather than audited as one.
-  assert.deepEqual(values(onlyCommand("sudo -u root npm publish A=1")), ["npm", "publish", undefined]);
+  // npm owns the trailing assignment-shaped argument.
+  assert.deepEqual(values(onlyCommand("sudo -u root npm publish A=1")), ["npm"]);
   assert.deepEqual(
     publishInvocationsIn({ file: "release.yml", text: "          sudo -u root npm publish --provenance A=1\n" }).length,
     1,
@@ -718,8 +723,9 @@ test("an option in first position names the command it is written on, not one of
   // A wrapper with nothing after it names no program rather than throwing.
   assert.equal(commandName(onlyCommand("npx")), undefined);
   assert.deepEqual(commandArguments(onlyCommand("npx")), []);
-  // A quoted option after a wrapper is a literal argument, not the wrapper's flag.
-  assert.equal(commandName(onlyCommand(`npx "--yes"`)), "--yes");
+  // npm receives the same option after Bash removes its quotes.
+  assert.equal(commandName(onlyCommand(`npx "--yes"`)), undefined);
+  assert.equal(commandName(onlyCommand(`npx -- "--yes"`)), "--yes");
 });
 
 test("a redirection and its target are not command words", () => {
@@ -855,16 +861,15 @@ test("one package script cannot continue into the next", () => {
   assert.equal(auditPublishAttestation([{ file: "package.json", text: manifest }]).failures.length, 1);
 });
 
-test("npm selects a workspace with a flag, so a word after it does not excuse a publish", () => {
-  // `workspace` was listed as a runner subcommand, which meant a `publish`
-  // written after it was never audited. npm has no such subcommand.
+test("npm selects a workspace with a flag before the publish verb", () => {
   assert.equal(
     auditPublishAttestation([{
       file: "release.yml",
-      text: "          npm publish --provenance\n          npm workspace pkg publish\n",
+      text: "          npm publish --provenance\n          npm --workspace pkg publish\n",
     }]).failures.length,
     1,
   );
+  assert.deepEqual(publishInvocationsIn({ file: "release.yml", text: "          npm workspace pkg publish\n" }), []);
   // A real runner subcommand still short-circuits: `npm run publish` runs a
   // script named publish and publishes nothing.
   assert.deepEqual(
@@ -1251,6 +1256,21 @@ test("a real manifest is still read as a manifest", () => {
   }]);
   assert.equal(result.failures.length, 0, "an attested manifest publish must still pass");
   assert.equal(result.recognition.kind, "recognized");
+});
+
+test("the audit retains opaque workflow defaults and refuses an invalid manifest script", () => {
+  const file = ".github/workflows/release.yml";
+  assert.deepEqual(executableShellBodies({ file, text: "null" }), []);
+  const text = 'defaults:\n  run: ${{ inputs.defaults }}\njobs:\n  release:\n    steps:\n      - run: npm publish --provenance';
+  assert.equal(executableShellBodies({ file, text })[0]?.workingDirectory, "${{ inputs.defaults }}");
+  const invalid = auditPublishAttestation([{ file: "package.json", text: '{"scripts":{"release":42}}' }]);
+  assert.match(invalid.failures[0] ?? "", /cannot be parsed/);
+});
+
+test("an expanded array in command position cannot establish publish provenance", () => {
+  const text = 'ARGS=(npm publish)\n"${ARGS[@]}"\nnpm publish --provenance';
+  const result = auditPublishAttestation([{ file: "release.sh", text }]);
+  assert.ok(result.failures.some(failure => failure.includes("array executable expansion")));
 });
 
 test("the publish scanner discovers the release workflow while launcher specimens stay data", () => {

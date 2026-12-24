@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Release-hook exec classification: builtin exec redirects and attached -a names ([ops-github-db3225403a4b-397](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-397.toon))
+- Classify npm operands in the publish and global npm guards ([ops-github-db3225403a4b-353](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-353.toon))
+
 ## 2026.12.24 - 2026-12-24
 
 ### Fixed
