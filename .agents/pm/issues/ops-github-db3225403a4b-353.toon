@@ -2,12 +2,35 @@ id: ops-github-db3225403a4b-353
 title: Classify npm operands in the publish and global npm guards
 description: "GH issue #353: https://github.com/unbraind/pm-ops/issues/353 · author @unbraind · created 2026-12-01T06:25:17Z · updated 2026-12-01T06:25:17Z"
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#353","github_author:unbraind"
 created_at: "2026-12-01T06:25:17Z"
-updated_at: "2026-12-01T06:26:09.869Z"
+updated_at: "2026-12-24T09:29:07.477Z"
+deadline: "2026-12-24T00:00:00.000Z"
 author: pm-github
+estimated_minutes: 120
+comments[3]{created_at,author,text}:
+  "2026-12-24T09:03:08.699Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
+  "2026-12-24T09:17:06.122Z",codex-agent,"Base reproduced both runner false positives and both global-guard false positives. It also missed a direct publish behind a value spelling run. The bootstrap operand reader now uses npm configuration definitions in a shared module, with the shipped npm CLI retained as the independent oracle."
+  "2026-12-24T09:29:04.366Z",codex-agent,"The shared parser recognizes npm option values, subcommands and exec argv from the npm definitions. The publish and global guards reject unknown or ambiguous options. The release-hook exec reader also uses these boundaries while retaining its project-change policy. The strict npm script-forwarding parser still owns literal separators and lifecycle policy. The linked suite passed 30 tests, the pinned npm oracle checked 46485 argv cases, and in-process reports covered all 556 changed TypeScript lines across both items. Each npm regression failed during its rule removal check and the scratch sources were restored byte-for-byte."
+files[12]{path,scope}:
+  attestation.ts,project
+  npm-argv.ts,project
+  package-lock.json,project
+  package.json,project
+  shell-scan.ts,project
+  test/attestation-union.test.ts,project
+  test/global-npm-guard.test.ts,project
+  test/global-npm-guard.ts,project
+  test/npm-argv.ts,project
+  test/npm-bootstrap-contract.ts,project
+  test/publish-indirection.test.ts,project
+  test/release-hook-grammar.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern=#353 test/publish-indirection.test.ts test/global-npm-guard.test.ts test/release-hook-grammar.test.ts,project,codex-agent,"2026-12-24T09:21:15.680Z",local_mutation,fix/npm-operand-classification
+docs[1]{path,scope}:
+  test/README.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T06:25:17Z"

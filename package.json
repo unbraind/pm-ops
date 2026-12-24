@@ -141,6 +141,7 @@
     "audit:release-tools": "npm --prefix .github/release-runtime audit --package-lock-only --omit=dev --ignore-scripts"
   },
   "dependencies": {
+    "@npmcli/config": "10.14.0",
     "@toon-format/toon": "^4.1.0",
     "semver": "7.8.6",
     "typescript": "7.1.2",

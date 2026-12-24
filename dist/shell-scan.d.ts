@@ -32,6 +32,7 @@
  * @packageDocumentation
  */
 import { type ReleaseShellClass, type ReleaseShellScope } from "./release-shell-constructs.ts";
+import { type NpmArgument } from "./npm-argv.ts";
 /** One word of a command, after quote resolution. */
 export interface ShellToken {
     /** The word's text with its quoting removed. */
@@ -195,6 +196,23 @@ export declare function isolateShellChildren(source: string, depth?: number, ari
  * @returns The command without its redirections.
  */
 export declare function withoutRedirections(command: ShellCommand): ShellCommand;
+/**
+ * Check for shell expansions that can change argv before npm sees it.
+ * The shared tokenizer leaves brace and pathname expansion to the caller.
+ */
+export declare function npmShellWordMaySplit(token: ShellToken, raw?: string): boolean;
+/** Read npm through its real argv boundary, retaining shell-word metadata by index. */
+export declare function npmShellInvocation(command: ShellCommand): {
+    positional: NpmArgument[];
+    options: import("./npm-argv.ts").NpmOption[];
+    ambiguous: boolean;
+    yes?: boolean | null;
+    packages: string[];
+    call?: NpmArgument;
+    verb: NpmArgument | undefined;
+    name: string | undefined;
+    child: NpmArgument[] | undefined;
+} | undefined;
 /**
  * Whether a command's program is reached through a spawning wrapper.
  *

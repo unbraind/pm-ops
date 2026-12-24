@@ -2,12 +2,26 @@ id: ops-github-db3225403a4b-397
 title: "Release-hook exec classification: builtin exec redirects and attached -a names"
 description: "GH issue #397: https://github.com/unbraind/pm-ops/issues/397 · author @unbraind · created 2026-12-07T17:06:47Z · updated 2026-12-07T17:53:59Z"
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#397","github_author:unbraind"
 created_at: "2026-12-07T17:06:47Z"
-updated_at: "2026-12-12T03:25:41.474Z"
+updated_at: "2026-12-24T09:29:08.984Z"
+deadline: "2026-12-24T00:00:00.000Z"
 author: pm-github
+estimated_minutes: 120
+comments[3]{created_at,author,text}:
+  "2026-12-24T09:03:13.494Z",codex-agent,Reproduce the reported cases against the prepared base and verify option handling against the installed tools before changing the classifiers.
+  "2026-12-24T09:17:16.336Z",codex-agent,Scratch Bash confirmed builtin exec restores its own redirects and attached single-line names already replace the shell on the base. Existing tests cover both. Compound pipeline stdout restoration and a commandless multiline attached name reproduced on the base.
+  "2026-12-24T09:29:05.927Z",codex-agent,The grouped pipeline passes stdout and stdin to its body before per-command descriptor changes. The restored stdout case now passes and the hidden control still refuses. The exec table accepts newline characters in attached names. Bash and existing tests verify that commandless builtin exec redirects are local and that a single-line attached name preserves command replacement. The five linked tests passed. All three rule removals failed their regressions and scratch source restoration was byte-identical.
+files[3]{path,scope}:
+  release-hook-grammar.ts,project
+  shell-scan.ts,project
+  test/release-hook-grammar.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern=#397 test/release-hook-grammar.test.ts,project,codex-agent,"2026-12-24T09:21:31.806Z",local_mutation,fix/npm-operand-classification
+docs[1]{path,scope}:
+  docs/release-hook-shell-subset.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-07T17:06:47Z"

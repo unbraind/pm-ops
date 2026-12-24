@@ -1,9 +1,9 @@
 /** Inspect every command in bootstrap steps rather than exempting the whole script. */
 import assert from "node:assert/strict";
-import { commandArguments, commandName, hasBraceExpansion, recordBraceExpansion, shellWordMayExpandToMultiple, tokenizeCommandsWithSpans, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
+import { commandArguments, commandName, npmShellWordMaySplit, tokenizeCommandsWithSpans, withoutRedirections, type ShellCommand, type ShellToken } from "../shell-scan.ts";
 import { releaseShellWordSource } from "../release-shell-constructs.ts";
 
-import { npxFrontend, parseNpmArgv, type NpmArgument } from "./npm-argv.ts";
+import { classifyNpmArgv, type NpmArgument } from "../npm-argv.ts";
 
 /** npm subcommands that install dependencies. */
 const INSTALL_SUBCOMMANDS = new Set([
@@ -18,11 +18,6 @@ const UPDATE_SUBCOMMANDS = new Set(["update", "up", "u", "upgrade", "udpate"]);
 /** Acquisition by this npm invocation or the arguments passed to its child. */
 type NpmInvocation = { installs: true } | { installs: false; child?: NpmArgument[]; call?: NpmArgument };
 
-/** Normalize npm's camel-case command aliases. */
-function normalizeSubcommand(word: string): string {
-  return word.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-}
-
 /** Directory package specs can populate the exec cache even with prompts disabled. */
 function isDirectorySpec(target: string): boolean {
   const named = /^(?:@[^/]+\/[^@/]+|[^/@\\:]+)@(.+)$/.exec(target);
@@ -35,48 +30,11 @@ function isDirectorySpec(target: string): boolean {
     !/^[^/\\]+\/[^/\\]+$/.test(spec);
 }
 
-/**
- * Mask quoted and escaped text, so only braces and globs the shell can expand remain.
- * `'echo {a,b}'` masks to `x`, whereas `{echo,npm}' ci'` keeps its brace group.
- */
-function expansionSkeleton(raw: string): string {
-  let skeleton = "";
-  for (let index = 0; index < raw.length; index++) {
-    const character = raw[index];
-    if (character === "\\") { skeleton += "x"; index++; }
-    else if (character === "'") {
-      const close = raw.indexOf("'", index + 1);
-      skeleton += "x"; index = close < 0 ? raw.length : close;
-    } else if (character === '"') {
-      let close = index + 1;
-      while (close < raw.length && raw[close] !== '"') close += raw[close] === "\\" ? 2 : 1;
-      skeleton += "x"; index = close;
-    } else skeleton += character;
-  }
-  return skeleton;
-}
-
-/**
- * Check for shell expansions that can change argv before npm sees it.
- * The shared tokenizer leaves brace and pathname expansion to the caller.
- */
-function mayExpandToMultipleWords(token: ShellToken, raw: string): boolean {
-  if (shellWordMayExpandToMultiple(token)) return true;
-  const skeleton = expansionSkeleton(raw);
-  if (/[*?]|[+@!]\(/.test(skeleton)) return true;
-  const bracket = skeleton.indexOf("[");
-  if (bracket !== -1 && skeleton.indexOf("]", bracket + 1) !== -1) return true;
-  const probe: ShellToken = { ...token };
-  recordBraceExpansion(probe, skeleton);
-  return hasBraceExpansion(probe);
-}
-
 /** Find the npm subcommand and exec target while consuming only npm-owned options. */
 function classifyNpm(program: "npm" | "npx", words: NpmArgument[]): NpmInvocation {
-  const { positional, yes, packages, call } = parseNpmArgv(program === "npx" ? npxFrontend(words) : words);
-  const subcommand = program === "npx" ? "exec" : normalizeSubcommand(positional.shift()?.value ?? "");
-  if (subcommand !== "exec" && subcommand !== "x") {
-    return { installs: INSTALL_SUBCOMMANDS.has(subcommand) || UPDATE_SUBCOMMANDS.has(subcommand) };
+  const { child: positional, name, yes, packages, call } = classifyNpmArgv(program, words);
+  if (!positional) {
+    return { installs: INSTALL_SUBCOMMANDS.has(name ?? "") || UPDATE_SUBCOMMANDS.has(name ?? "") };
   }
 
   // The parsed call is a usage conflict before acquisition or child execution.
@@ -137,7 +95,7 @@ function installingCommand(
     const words = rawArgs.map(word => word.value);
     // An expanding word cannot prove the argument boundary or a readable call.
     const classification = classifyNpm(program, rawArgs.map(({ source: token, value }, argumentIndex) => ({
-      value, argumentIndex, unresolved: token.unresolved || mayExpandToMultipleWords(token, source(token)) || undefined,
+      value, argumentIndex, unresolved: token.unresolved || npmShellWordMaySplit(token, source(token)) || undefined,
     })));
     if (classification.installs) return [[program, ...words]];
     if (classification.call !== undefined) {

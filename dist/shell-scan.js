@@ -32,6 +32,7 @@
  * @packageDocumentation
  */
 import { describeUnsupportedReleaseHook, hasShellContinuation, inShellCasePattern, isDoubleQuotedShellEscape, isReleaseCompoundStart, isReleaseGroupBrace, isShellAssignment, readShellCaseWord, readShellLogicalLine, shellCaseTerminator, recordReleaseShellWord, releaseCommandConstructs, releaseShellWordSource, unsupportedReleaseShellMode } from "./release-shell-constructs.js";
+import { classifyNpmArgv } from "./npm-argv.js";
 const fixedOptionNames = new WeakMap();
 const redirections = new WeakMap();
 const REDIRECTION = /^(?:[0-9]*(?:>>|>\||<>|<<<|<<-?|[<>])&?|&>>?)/;
@@ -101,7 +102,6 @@ const COMMAND_PREFIXES = new Set([
     "setsid",
     "xargs",
     "parallel",
-    "npx",
     "bunx",
     "pnpx",
     // Shell keywords introduce a command rather than being one. `if npm publish`
@@ -126,7 +126,6 @@ const COMMAND_PREFIXES = new Set([
  * first argument, so the pair is only consumed when the second word matches.
  */
 const TWO_WORD_PREFIXES = new Map([
-    ["npm", new Set(["exec", "x"])],
     ["pnpm", new Set(["dlx", "exec"])],
     ["yarn", new Set(["dlx", "exec"])],
     ["bun", new Set(["x", "run"])],
@@ -168,8 +167,6 @@ const TWO_WORD_PREFIXES = new Map([
  * costs an outage rather than a missed publish.
  */
 const PREFIX_OPTIONS_WITH_OPERAND = new Map([
-    ["npx", new Set(["-p", "--package", "--cache", "--userconfig", "--registry"])],
-    ["npm", new Set(["-p", "--package", "--workspace", "-w", "--prefix", "--cache", "--userconfig", "--registry"])],
     ["pnpm", new Set(["--package", "--filter", "-C", "--dir"])],
     ["yarn", new Set(["-p", "--package", "--cwd"])],
     ["bunx", new Set(["-p", "--package"])],
@@ -403,7 +400,7 @@ export function releaseShellExec(words) {
         }
         if (!/^-[^-]/.test(flag.value))
             break;
-        const options = /^-[cl]*(a.*)?$/.exec(flag.value);
+        const options = /^-[cl]*(a.*)?$/s.exec(flag.value);
         // An invalid or ambiguous option cannot prove that the shell continues.
         if (!options)
             return "replace";
@@ -1138,6 +1135,7 @@ function scanCommandPrefix(command, preserveBunRun = false) {
     let index = 0;
     let sawPrefix = false;
     let spawned = false;
+    let maybeOperand;
     // Which prefix introduced the options being walked, so an option's operand is
     // resolved against the command that actually defines it.
     let lastPrefix;
@@ -1193,6 +1191,9 @@ function scanCommandPrefix(command, preserveBunRun = false) {
             if (lastPrefix !== undefined && PREFIX_OPTIONS_WITH_OPERAND.get(lastPrefix)?.has(token.value) === true) {
                 index += 1;
             }
+            else if (lastPrefix && token.value !== "--" && !token.value.includes("=") && !RELEASE_WRAPPERS[lastPrefix]?.test(token.value)) {
+                maybeOperand = index;
+            }
             continue;
         }
         // timeout consumes one positional duration after its options, then the
@@ -1218,18 +1219,93 @@ function scanCommandPrefix(command, preserveBunRun = false) {
             index += 1;
             continue;
         }
-        return { index, spawned };
+        return { index, spawned, maybeOperand };
     }
     return { index, spawned };
 }
 /**
- * Walk past the words that precede the program a command runs.
- *
- * @param command - One simple command's tokens.
- * @returns The index of the program word, or the command's length when there is none.
+ * Mask quoted and escaped text, so only braces and globs the shell can expand remain.
+ * `'echo {a,b}'` masks to `x`, whereas `{echo,npm}' ci'` keeps its brace group.
  */
-function skipCommandPrefix(command) {
-    return scanCommandPrefix(command).index;
+function expansionSkeleton(raw) {
+    let skeleton = "";
+    for (let index = 0; index < raw.length; index++) {
+        const character = raw[index];
+        if (character === "\\") {
+            skeleton += "x";
+            index++;
+        }
+        else if (character === "'") {
+            const close = raw.indexOf("'", index + 1);
+            skeleton += "x";
+            index = close < 0 ? raw.length : close;
+        }
+        else if (character === '"') {
+            let close = index + 1;
+            while (close < raw.length && raw[close] !== '"')
+                close += raw[close] === "\\" ? 2 : 1;
+            skeleton += "x";
+            index = close;
+        }
+        else
+            skeleton += character;
+    }
+    return skeleton;
+}
+/**
+ * Check for shell expansions that can change argv before npm sees it.
+ * The shared tokenizer leaves brace and pathname expansion to the caller.
+ */
+export function npmShellWordMaySplit(token, raw = releaseShellWordSource(token) ?? "") {
+    if (shellWordMayExpandToMultiple(token) || (token.unresolved && !token.quoted))
+        return true;
+    if (!/[*?{[(]/.test(raw))
+        return false;
+    const skeleton = expansionSkeleton(raw);
+    if (/[*?]|[+@!]\(/.test(skeleton))
+        return true;
+    const bracket = skeleton.indexOf("[");
+    if (bracket !== -1 && skeleton.indexOf("]", bracket + 1) !== -1)
+        return true;
+    const probe = { ...token };
+    recordBraceExpansion(probe, skeleton);
+    return hasBraceExpansion(probe);
+}
+/** Read npm through its real argv boundary, retaining shell-word metadata by index. */
+export function npmShellInvocation(command) {
+    const name = basename(command[0]?.value ?? "").replace(/\.cmd$/, "");
+    if (name !== "npm" && name !== "npx")
+        return undefined;
+    const args = command.slice(1);
+    return classifyNpmArgv(name, args.map((word, argumentIndex) => ({
+        value: word.value,
+        argumentIndex,
+        unresolved: word.unresolved,
+        maySplit: npmShellWordMaySplit(word),
+    })));
+}
+/** Recover the original child tokens after separating the npm-owned argv. */
+function npmChildCommand(argv, operands) {
+    const child = operands.map(({ argumentIndex }) => argv[argumentIndex + 1]);
+    const executable = child[0];
+    if (executable && /^npm@[^/]+$/.test(basename(executable.value))) {
+        child[0] = { ...executable, value: "npm" };
+    }
+    return child;
+}
+/** Unwrap npm runners only when their executable boundary can be proved. */
+function scanExecutable(command, preserveBunRun = false) {
+    const scan = scanCommandPrefix(command, preserveBunRun);
+    const argv = command.slice(scan.index);
+    const npm = npmShellInvocation(argv);
+    if (!npm)
+        return { ...scan, argv };
+    if (scan.spawned || !npm.child || npm.ambiguous || npm.verb?.unresolved || npm.call) {
+        return { ...scan, argv, npmBoundary: true };
+    }
+    const child = npmChildCommand(argv, npm.child);
+    const next = scanExecutable(child, preserveBunRun);
+    return { ...scan, argv: next.argv, spawned: next.spawned, npmBoundary: true };
 }
 /**
  * Whether a command's program is reached through a spawning wrapper.
@@ -1245,7 +1321,7 @@ function skipCommandPrefix(command) {
  * @returns True when a spawning wrapper precedes the program word.
  */
 export function spawnedAsCommand(input) {
-    return scanCommandPrefix(withoutRedirections(input)).spawned;
+    return scanExecutable(withoutRedirections(input)).spawned;
 }
 /**
  * Name the program a command runs, or nothing when it runs none.
@@ -1260,8 +1336,7 @@ export function spawnedAsCommand(input) {
  * @returns The program's basename, or undefined for an empty or assignment-only command.
  */
 export function commandName(input) {
-    const command = withoutRedirections(input);
-    const token = command[skipCommandPrefix(command)];
+    const token = scanExecutable(withoutRedirections(input)).argv[0];
     return token === undefined ? undefined : basename(token.value);
 }
 /**
@@ -1295,25 +1370,36 @@ export function commandName(input) {
  */
 export function commandCandidates(input) {
     const command = withoutRedirections(input);
-    const { index: start, lookup } = scanCommandPrefix(command);
+    const { index: start, lookup, argv, npmBoundary, maybeOperand } = scanExecutable(command);
     const candidates = [];
-    if (start < command.length)
-        candidates.push(command.slice(start));
-    if (start === 0 || lookup)
+    if (argv.length)
+        candidates.push(argv);
+    if (npmBoundary && maybeOperand === start) {
+        // The outer wrapper might consume the npm word itself. Keep that
+        // alternative without treating npm-owned argv as independent programs.
+        candidates.push(...commandCandidates(command.slice(start + 1)));
+    }
+    if (start === 0 || lookup || npmBoundary)
         return candidates;
     for (let index = start + 1; index < command.length; index += 1) {
         const token = command[index];
         if (token.value.startsWith("-"))
             continue;
-        candidates.push(command.slice(index));
+        const remaining = command.slice(index);
+        const reading = scanExecutable(remaining);
+        if (reading.npmBoundary) {
+            if (reading.argv.length)
+                candidates.push(reading.argv);
+            break;
+        }
+        candidates.push(remaining);
     }
     return candidates;
 }
 /** Read the first executable command, retaining Bun's run subcommand so callers can resolve scripts. */
 export function packageScriptCommand(input) {
-    const command = withoutRedirections(input);
-    const { index } = scanCommandPrefix(command, true);
-    return index < command.length ? command.slice(index) : undefined;
+    const { argv } = scanExecutable(withoutRedirections(input), true);
+    return argv.length ? argv : undefined;
 }
 /** Canonical release wrappers and the option spellings that take no separate operand. */
 const RELEASE_WRAPPERS = {
@@ -1324,10 +1410,9 @@ const RELEASE_WRAPPERS = {
     exec: /^-[cl]+$/,
     stdbuf: /^-[ioe].+$/,
     time: /^-p$/,
-    npx: /^(?:-y|--yes|--no-install)$/,
     bunx: /^(?:--bun|--no-install)$/,
-    npm: /^(?:-y|--yes)$/,
 };
+const RELEASE_NPM_RUNNER_OPTIONS = new Set(["yes", "package", "parseable", "cache", "userconfig", "registry"]);
 /** Options that can select a project other than the release hook's own manifest. */
 export const RELEASE_PROJECT_OPTION = /^(?:-[Cw]|--(?:prefix|cwd|dir|chdir|filter|workspace|(?:no-)?workspaces|(?:no-)?include-workspace-root)(?:=|$))/;
 /** Environment names whose values can change npm or the generator's behavior. */
@@ -1348,9 +1433,25 @@ export function releaseHookCommand(input, context, assignments) {
     while (i < words.length) {
         const token = words[i];
         const name = basename(token.value);
-        const pair = (name === "npm" && words[i + 1]?.value === "exec") || (name === "bun" && words[i + 1]?.value === "x");
-        const wrapper = pair && name === "bun" ? "bunx" : name;
-        if (!Object.hasOwn(RELEASE_WRAPPERS, wrapper) || (name === "npm" && !pair) || token.unresolved)
+        if (token.unresolved)
+            break;
+        if (name === "npm" || name === "npx") {
+            const argv = words.slice(i);
+            const npm = npmShellInvocation(argv);
+            if (!npm.child)
+                return argv;
+            const project = npm.options.find(({ key, argumentIndex }) => RELEASE_PROJECT_OPTION.test("--" + key) || RELEASE_PROJECT_OPTION.test(argv[argumentIndex + 1].value));
+            if (project) {
+                context?.push({ construct: (name === "npm" ? "npm exec" : name) + " " + argv[project.argumentIndex + 1].value, directory: true });
+                return argv;
+            }
+            if (npm.ambiguous || npm.call || npm.options.some(({ key }) => !RELEASE_NPM_RUNNER_OPTIONS.has(key)))
+                return argv;
+            return releaseHookCommand(npmChildCommand(argv, npm.child), context, assignments);
+        }
+        const pair = name === "bun" && words[i + 1]?.value === "x";
+        const wrapper = pair ? "bunx" : name;
+        if (!Object.hasOwn(RELEASE_WRAPPERS, wrapper))
             break;
         const start = i;
         i += pair ? 2 : 1;
@@ -1358,8 +1459,8 @@ export function releaseHookCommand(input, context, assignments) {
             const flag = words[i++].value;
             if (flag === "--")
                 break;
-            if ((wrapper === "env" || wrapper === "npm" || wrapper === "npx" || wrapper === "bunx") && RELEASE_PROJECT_OPTION.test(flag)) {
-                context?.push({ construct: (wrapper === "npm" ? "npm exec" : wrapper) + " " + flag, directory: true });
+            if ((wrapper === "env" || wrapper === "bunx") && RELEASE_PROJECT_OPTION.test(flag)) {
+                context?.push({ construct: wrapper + " " + flag, directory: true });
                 return words.slice(start);
             }
             if ((wrapper === "env" && /^(?:-$|-[iu]|--(?:ignore-environment|unset)(?:=|$))/.test(flag))
@@ -1393,8 +1494,7 @@ export function releaseHookCommand(input, context, assignments) {
  * @returns The argument tokens, in order.
  */
 export function commandArguments(input) {
-    const command = withoutRedirections(input);
-    return command.slice(skipCommandPrefix(command) + 1);
+    return scanExecutable(withoutRedirections(input)).argv.slice(1);
 }
 /** Read source quoting before deciding whether a last backslash joins the next line. */
 function joinsShellSourceLine(line, state) {

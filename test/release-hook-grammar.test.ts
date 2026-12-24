@@ -15,8 +15,8 @@ import { gitFixtureEnv } from "./git-fixture.ts";
 import {
   assertReleaseHeadingDate, assertReleaseHookHeadingDate, changelogArguments, generatedWriterProblem, includeEmptyCustomHook, includeEmptyForwardedGenerators, includeEmptyReleaseSections, npmLifecycle, releaseHookUsingPipefail, resolveChangelogHooks, rewriteReleaseHeadingDate, rewriteReleaseHookDates, visitChangelogScriptCommands,
 } from "../release-changelog-options.ts";
-import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, shellRedirection } from "../shell-scan.ts";
-import { inspectReleaseHookSubset, parseReleaseHook, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
+import { fixedOptionName, tokenizeCommands, tokenizeCommandsWithSpans, commandName, packageScriptCommand, releaseHookCommand, releaseHookConstructProblem, releaseShellExec, shellRedirection } from "../shell-scan.ts";
+import { inspectReleaseHookSubset, isIsolatedReleaseCommand, parseReleaseHook, releaseCommandsWithHiddenStdout, releaseHookUsesRipgrepConfig } from "../release-hook-grammar.ts";
 import { RELEASE_SHELL_SUBSET, ReleaseShellSubsetError, renderReleaseShellSubset, type ReleaseShellClass } from "../release-shell-constructs.ts";
 import { auditInvocations } from "../scripts/verify-release-changelog-date.ts";
 import { deniedSearches } from "./changelog-search-fixtures.ts";
@@ -4172,7 +4172,7 @@ test("Round GY publish attestation reads bindings after a joined here-document t
 
 test("Round GY publish joins continuations according to shell quoting", () => {
   const literal = "npm publish '--pro\\\nvenance'";
-  assert.match(auditPublishAttestation([workflow(literal)]).failures[0] ?? "", /does not enable --provenance/);
+  assert.match(auditPublishAttestation([workflow(literal)]).failures[0] ?? "", /refusing an unresolved publish path/);
   for (const option of ['"--pro\\\nvenance"', "--pro\\\nvenance"]) {
     assert.deepEqual(auditPublishAttestation([workflow("npm publish " + option)]).failures, []);
   }
@@ -5037,6 +5037,41 @@ function assertOptionalNotes(prefix: string, accepted: boolean): void {
   if (accepted) assert.equal(inspect(), source);
   else assert.throws(inspect, error => error instanceof ReleaseShellSubsetError && error.kind === "control"
     && error.offset === source.lastIndexOf("npm") && /missing optional renderer/.test(error.message));
+}
+
+for (const [redirect, visible] of [[" 1>&3", true], ["", false]] as const) {
+  test(`#397 compound pipeline output ${visible ? "restored" : "hidden"}`, () => {
+    assertOptionalNotes("exec 3>&1 >/dev/null; { " + visibleGenerator + "; } | head" + redirect, visible);
+  });
+}
+
+test("#397 compound pipeline input is installed before inner redirects", () => {
+  const { commands } = parseReleaseHook("exec 0<&1; pm-changelog --stdout | { head; cat 1>&0; }");
+  const reader = commands.find(words => commandName(words) === "cat")!;
+  assert.ok(isIsolatedReleaseCommand(reader));
+  assert.ok(releaseCommandsWithHiddenStdout(commands).has(reader));
+});
+
+for (const [source, effect] of [
+  ['exec "-laname\npart" >output', "redirects"],
+  ['exec "-laname\npart" true', "replace"],
+] as const) {
+  test(`#397 multiline attached exec name: ${effect}`, () => {
+    assert.equal(releaseShellExec(parseReleaseHook(source).commands[0]), effect);
+  });
+}
+
+for (const [source, command, context] of [
+  ["npm --package fixture exec -- pm-changelog --stdout", ["pm-changelog", "--stdout"], undefined],
+  ["npx --cache fixture pm-changelog --stdout", ["pm-changelog", "--stdout"], undefined],
+  ["npm exec --prefi=fixture -- pm-changelog", ["npm", "exec", "--prefi=fixture", "--", "pm-changelog"], "npm exec --prefi=fixture"],
+  ["npm exec pm-changelog --stdout", ["npm", "exec", "pm-changelog", "--stdout"], undefined],
+] as const) {
+  test(`#353 release hook runner: ${source}`, () => {
+    const changes: Parameters<typeof releaseHookCommand>[1] = [];
+    assert.deepEqual(releaseHookCommand(parseReleaseHook(source).commands[0], changes)?.map(word => word.value), command);
+    assert.equal(changes[0]?.construct, context);
+  });
 }
 
 const releaseEffectCases = [

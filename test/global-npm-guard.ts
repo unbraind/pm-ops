@@ -6,6 +6,8 @@
  * shell aliases, and scripts outside the workflow YAML would not pass review.
  */
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
+import { commandCandidates, npmShellInvocation, tokenizeCommands } from '../shell-scan.ts';
+import type { NpmArgument } from '../npm-argv.ts';
 
 /** Family words from npm 11.21.0 commands and aliases, without expanded abbreviations. */
 const installFamily = ['install', 'install-test', 'install-ci-test', 'ci', 'clean-install', 'clean-install-test',
@@ -14,9 +16,8 @@ const installFamily = ['install', 'install-test', 'install-ci-test', 'ci', 'clea
 const updateFamily = ['update', 'upgrade', 'udpate', 'u'];
 
 /** Normalize quoted camelCase commands, then conservatively accept every nonempty family prefix. */
-function familyCommand(word: string, family: string[]): boolean {
-  const normalized = unquote(word).replace(/([a-z0-9])([A-Z])/gu, '$1-$2').toLowerCase();
-  return normalized.length > 0 && family.some(command => command.startsWith(normalized));
+function familyCommand(name: string | undefined, family: string[]): boolean {
+  return !!name && family.some(command => command.startsWith(name));
 }
 
 /** npm reads these environment keys case-insensitively. */
@@ -50,50 +51,34 @@ function lineTokens(line: string): string[] {
   return line.trim().split(/[\s;&|<>()`]+/u).filter(Boolean).map(unquote);
 }
 
-/** One of the tokens marks this line as installing globally. */
-function globalMarker(tokens: string[]): boolean {
-  return tokens.some((word, index) => {
-    const option = unquote(word).split('=', 1)[0];
-    if (/^-[a-z]*g[a-z]*$/iu.test(option)) return true; // -g, -fg, -gpld
-    if (word.toLowerCase().includes('global')) return true; // --global, --location=global, -L=global
-    if (/^-L$/iu.test(option)) return word.includes('=') || index + 1 < tokens.length; // -L=<value> or -L <value>
-    const name = /^--([a-z]+)$/iu.exec(option)?.[1]?.toLowerCase(); // --g, --gl, --glob, --loc, --location
-    return name !== undefined && ('global'.startsWith(name) ||
-      name.length >= 2 && 'location'.startsWith(name));
-  });
+/** Preserve the guard's conservative registry-package allowlist. */
+function safeGlobalOperands(args: NpmArgument[]): boolean {
+  const registrySpec = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(@[A-Za-z0-9.^~<>=*|+_ -]+)?$/u;
+  return args.length > 0 && args.every(({ value, unresolved, maySplit }) => !unresolved && !maySplit &&
+    !/npm/iu.test(value) && registrySpec.test(value) && !/\.(?:tgz|tar(?:\.gz)?)$/iu.test(value));
 }
 
-/** Only plain registry name-specs with known non-npm identities are safe. */
-function safeGlobalOperands(line: string, implicitGlobalLink: boolean): boolean {
-  // Keep quoted words together, but preserve punctuation, backticks and quote
-  // fragments for the allowlist to reject. This remains a line-based scan.
-  const rawWords = line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+|["']/gu) ?? [];
-  // Shell syntax can make a following word a redirect target, comment or
-  // separate command. It cannot provide evidence of a package operand.
-  if (rawWords.some(word => /[;&|<>()`#\\]/u.test(word.replace(/"[^"]*"|'[^']*'/gu, '')))) return false;
-  const words = rawWords.map(unquote);
-  // Link options can consume an apparent registry operand, leaving a bare
-  // global link. Require inline option values, apart from the -g shorthand.
-  if (implicitGlobalLink && words.some((word, index) => word.startsWith('-') &&
-    (word.endsWith('=') || (word === '-g' ? /^(?:true|false|0|1)$/iu.test(words[index + 1] ?? '') : !word.includes('='))))) return false;
-  const registrySpec = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(@[A-Za-z0-9.^~<>=*|+_ -]+)?$/u;
-  // A command word after a valueless option may be its value. Check every
-  // possible command, so an earlier option value cannot supply an operand to
-  // what is really a bare install.
-  const commands = words.flatMap((word, index) => familyCommand(word, installFamily) ? [index] : []);
-  return commands.length > 0 && commands.every(index => {
-    const args = words.slice(index + 1);
-    const optionEnd = args.indexOf('--');
-    const possibleOperands = args.flatMap((word, offset) => {
-      const afterOptions = optionEnd !== -1 && offset > optionEnd;
-      if (word.startsWith('-') && !afterOptions) return [];
-      return [{word, definite: afterOptions || !/^--[^=]+$/u.test(args[offset - 1] ?? '')}];
-    });
-    // Check npm identity even in ambiguous values. Only definite safe
-    // operands can rule out installing or linking the current directory.
-    return possibleOperands.every(({word}) => !/npm/iu.test(word) && registrySpec.test(word) &&
-      !/\.(?:tgz|tar(?:\.gz)?)$/iu.test(word)) && possibleOperands.some(({definite}) => definite);
+/** Read npm commands in this line, also checking opaque displayed commands and comments. */
+function lineNpmInvocations(line: string) {
+  const commands = tokenizeCommands(line);
+  const invocations = commands.flatMap(commandCandidates).flatMap(command => {
+    const npm = npmShellInvocation(command);
+    return npm ? [npm] : [];
   });
+  const verbatim = line.match(/"(?:[^"\\]|\\.)*"|'[^']*'|(^|\s)(#.*$)/gu) ?? [];
+  const comments = verbatim.filter(piece => piece.trimStart().startsWith('#'));
+  // Existing cross-shell policy treats displayed commands and comments as a possible command.
+  // A line already containing shell argv for an npm launcher needs no textual fallback.
+  const hasLauncher = invocations.length > 0 ||
+    commands.some(command => command.some(word => /(?:^|[/\\])n(?:pm|px)(?:\.cmd)?$/u.test(word.value)));
+  const opaque = hasLauncher ? comments : [line];
+  return invocations.concat(opaque.flatMap(fragment => {
+    const text = fragment.replace(/['"]/gu, '').replace(/^\s*#\s*/u, '');
+    const words = lineTokens(text);
+    const start = words.indexOf('npm');
+    const npm = start >= 0 ? npmShellInvocation(words.slice(start).map(value => ({ value, quoted: false, startsQuoted: false }))) : undefined;
+    return npm ? [npm] : [];
+  }));
 }
 
 /** Collect config paths from effective workflow env and assignments in this run. */
@@ -119,8 +104,12 @@ function targetsNpmrc(line: string, paths: Set<string>): boolean {
 }
 
 /** Persistent global/location setters affect later steps even without an install in this run. */
-function setsGlobalConfig(line: string): boolean {
-  return /\bnpm\b/iu.test(line) && lineTokens(line).includes('set') && /global|location/iu.test(line);
+function setsGlobalConfig(invocations: ReturnType<typeof lineNpmInvocations>): boolean {
+  return invocations.some(({ name, positional }) => {
+    const settings = name === 'set' ? positional : familyCommand(name, ['config']) && positional[0]?.value === 'set'
+      ? positional.slice(1) : [];
+    return settings.some(({ value }) => /^(?:global|location)(?:=|$)/iu.test(value));
+  });
 }
 
 /**
@@ -183,32 +172,24 @@ function scanNpmLines(run: string, env?: Record<string, string>): string[][] {
   const npmrcSettings = lines.filter(line => !line.startsWith('#')).join('\n').replace(/\\+[nr]/gu, '\n');
   const setsNpmrcKey = /(?:^|[^\w./\\-])(?:global|location)(?=$|[^\w./\\-])/imu.test(npmrcSettings);
   const configPaths = setsNpmrcKey ? npmConfigPaths(run, env ?? {}) : new Set<string>();
-  for (const line of lines) {
-    if (setsGlobalConfig(line)) findings.push(['npm configuration persisted by set', line]);
+  const parsedLines = lines.map(line => ({ line, invocations: /\bn(?:pm|px)\b/iu.test(line) ? lineNpmInvocations(line) : [] }));
+  for (const { line, invocations } of parsedLines) {
+    if (setsGlobalConfig(invocations)) findings.push(['npm configuration persisted by set', line]);
     if (setsNpmrcKey && targetsNpmrc(line, configPaths))
       findings.push(['npm configuration written to an npmrc file', line]);
   }
-  // Only a set token configures: the release workflow's read-only
-  // `npm config get globalconfig` must not force the run global.
-  const globalConfigured = envForcesGlobal(env ?? {}) || runForcesGlobal(run) || lines.some(setsGlobalConfig);
-  for (const line of lines) {
-    const tokens = lineTokens(line);
-    // A line is an npm install line when it mentions npm at a word boundary
-    // — /usr/bin/npm, npx npm@…, command npm and `then npm` included — and
-    // any token is an install-family word.
-    if (!/\bnpm\b/iu.test(line) || setsGlobalConfig(line)) continue;
-    const installIndex = tokens.findIndex(word => familyCommand(word, installFamily));
-    if (installIndex === -1) continue;
-    // Link/ln may write to the global prefix even without a global flag.
-    const implicitGlobalLink = tokens.some(word => familyCommand(word, ['link', 'ln']));
-    if (!globalConfigured && !globalMarker(tokens) && !implicitGlobalLink) continue;
-    // Every global update-family line is a violation, whatever its operands.
-    // Option values, redirect targets and comments can look like packages;
-    // rejecting updates of unrelated packages is an accepted false positive.
-    // Install, uninstall and link families retain operand classification.
-    if (!tokens.some(word => familyCommand(word, updateFamily)) && safeGlobalOperands(line, implicitGlobalLink)) continue;
-    if (approvedBootstrapShapes.some(shape => shape.test(line))) continue;
-    findings.push(tokens);
+  const globalConfigured = envForcesGlobal(env ?? {}) || runForcesGlobal(run) || parsedLines.some(({ invocations }) => setsGlobalConfig(invocations));
+  for (const { line, invocations } of parsedLines) {
+    const unsafe = invocations.some(({ name, verb, options, ambiguous, child, call, positional }) => {
+      if (ambiguous || verb?.unresolved || verb?.maySplit || (child && call)) return true;
+      if (name === 'c' || !familyCommand(name, installFamily)) return false;
+      // Explicit global/location settings and npm link keep the guard conservative.
+      if (!globalConfigured && !options.some(({ key }) => key === 'global' || key === 'location') &&
+        !familyCommand(name, ['link', 'ln']) && !/\bnpm_config_global\s*=/iu.test(line)) return false;
+      const unbalancedQuote = /["']/u.test(line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/gu, ''));
+      return unbalancedQuote || familyCommand(name, updateFamily) || !safeGlobalOperands(positional);
+    });
+    if (unsafe && !approvedBootstrapShapes.some(shape => shape.test(line))) findings.push(lineTokens(line));
   }
   return findings;
 }

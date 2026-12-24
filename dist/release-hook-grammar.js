@@ -15,6 +15,7 @@ const variableReferences = new WeakMap();
 const optionNames = new WeakMap();
 const ripgrepConfigs = new WeakSet();
 const pipelineStages = new WeakSet();
+const compoundPipeStreams = new WeakMap();
 const subshellCommands = new WeakSet();
 const pipelineProducers = new WeakMap();
 const followingOperators = new WeakMap();
@@ -41,6 +42,42 @@ const compoundCloser = new Map([
     ["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"],
 ]);
 const compoundEndings = new Set(compoundCloser.values());
+/** Assign a compound stage's pipe streams to all commands between its braces or keywords. */
+function recordCompoundPipes(commands) {
+    const groups = [];
+    const input = new Int32Array(commands.length + 1);
+    const output = new Int32Array(commands.length + 1);
+    for (const [index, words] of commands.entries()) {
+        for (const word of words) {
+            if (!word.releaseKeyword && (word !== words[0] || !isReleaseIterationHeader(words)))
+                continue;
+            const closes = compoundCloser.get(word.value);
+            if (closes)
+                groups.push({ closes, start: index });
+            else if (groups.at(-1)?.closes === word.value) {
+                const { start } = groups.pop();
+                if (start > 0 && followingReleaseOperator(commands[start - 1]) === "pipe") {
+                    input[start]++;
+                    input[index + 1]--;
+                }
+                if (followingReleaseOperator(words) === "pipe") {
+                    output[start]++;
+                    output[index + 1]--;
+                }
+            }
+        }
+    }
+    let inputs = 0;
+    let outputs = 0;
+    for (const [index, words] of commands.entries()) {
+        inputs += input[index];
+        outputs += output[index];
+        if (inputs || outputs) {
+            pipelineStages.add(words[0]);
+            compoundPipeStreams.set(words, { input: inputs > 0, output: outputs > 0 });
+        }
+    }
+}
 /** Apply local and persistent redirects in execution order before tracing pipeline output. */
 function releaseDescriptorStates(commands, unconditional) {
     const states = new Map();
@@ -48,12 +85,13 @@ function releaseDescriptorStates(commands, unconditional) {
     let incomingPipe = false;
     for (const words of commands) {
         const outgoingPipe = followingReleaseOperator(words) === "pipe";
+        const compound = compoundPipeStreams.get(words);
         let before = inherited;
-        if (before && (incomingPipe || outgoingPipe)) {
+        if (before && (incomingPipe || outgoingPipe || compound)) {
             const stage = new Map(before);
-            if (incomingPipe)
+            if (incomingPipe || compound?.input)
                 stage.set(0, "pipe-in");
-            if (outgoingPipe)
+            if (outgoingPipe || compound?.output)
                 stage.set(1, "pipe-out");
             before = stage;
         }
@@ -494,6 +532,7 @@ export function parseReleaseHook(source, scope = "hook", inheritedRipgrepConfig 
     if (conditional)
         problems.set(conditional.opener, "malformed shell conditional (missing ]])");
     finishCommand();
+    recordCompoundPipes(commands);
     // A pipe to an interpreter can turn printed generator text into a command.
     // Keep the ordinary output-filter pipeline used by release workflows.
     let upstream = [];

@@ -223,6 +223,32 @@ test("sanctioned literal bindings and non-publishing shell commands remain accep
   }
 });
 
+for (const [body, failure] of [
+  ["npx --logs-dir semantic-release node --version", undefined],
+  ["npm exec -C semantic-release node --version", undefined],
+  ["npm --logs-dir run publish", /unattested artifact/],
+  ["npx -- node semantic-release", undefined],
+  ["npm exec -- node npm publish", undefined],
+  ["sudo -u root npm view semantic-release", undefined],
+  ["sudo --semantic-unknown npm semantic-release", /third-party publish wrapper/],
+  ["npm exec --semantic-unknown node --version", /cannot prove/],
+  ["npx --semantic-unknown node --version", /cannot prove/],
+  ["npm view --cache", /cannot prove/],
+  ['npm --logs-dir "cache"* whoami', /cannot prove/],
+  ['npm --logs-dir "cache*" whoami', undefined],
+  ["npm exec -C fixture -- semantic-release", /third-party publish wrapper/],
+  ["npx npm@11.21.0 publish", /unattested artifact/],
+  ["npm exec --call 'npm publish'", /cannot prove/],
+  ["npm --logs-dir --provenance publish", /unattested artifact/],
+] as const) {
+  test(`#353 publish operands: ${body}`, () => {
+    const text = `jobs:\n  release:\n    steps:\n      - run: npm publish --provenance\n      - run: ${body}\n`;
+    const { failures } = auditPublishAttestation([{ file: ".github/workflows/release.yml", text }]);
+    if (failure) assert.match(failures[0] ?? "", failure);
+    else assert.deepEqual(failures, []);
+  });
+}
+
 test("read-only npm verbs follow only known options and their operands", () => {
   for (const body of [
     'npm --registry "$REGISTRY" whoami',

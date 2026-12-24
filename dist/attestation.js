@@ -24,7 +24,7 @@ import { execFileSync } from "./subprocess.js";
 import { closeSync, constants, fstatSync, statSync, openSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 import { isNode, parse, parseDocument } from "yaml";
-import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
+import { bashArrayDeclarations, blockDepthChange, caseDepthChange, commandArguments, commandCandidates, commandName, declarationPrefixLength, expandArrays, expandScalars, heredocBodyLines, heredocExpansionLines, isolateShellChildren, joinContinuations, npmShellInvocation, scalarAssignmentEvents, segmentShellLine, spawnedAsCommand, startsEnclosingCaseArm, tokenizeCommands, unsetNames, } from "./shell-scan.js";
 import { tallyFlaggedInvocations } from "./invocation-audit.js";
 import { inspectReleaseCaller } from "./release-caller.js";
 /** The flag that attaches a build attestation to the published tarball. */
@@ -220,121 +220,20 @@ export function manifestCommandLines(text) {
         .map((value) => value.replace(/\\+$/, ""))
         .join("\n");
 }
-/** Subcommands that run something else, so a later `publish` word is its argument. */
-// npm's runner subcommands, which take a script or package name rather than
-// publishing. `workspace` is deliberately absent: it is not a subcommand at all
-// -- npm selects a workspace with the `-w`/`--workspace` FLAG -- and listing it
-// here only meant that a `publish` written after the word was never audited.
-const RUNNER_SUBCOMMANDS = new Set(["run", "run-script", "exec", "explore", "x"]);
-/**
- * npm flags that consume the word after them.
- *
- * Their values sit where a subcommand would, so a value that happens to spell a
- * runner word (`npm --tag run publish`) otherwise reads as `npm run` and the
- * publish beside it is discarded. Joined forms (`--tag=run`) need no entry,
- * because they are one word.
- */
-const VALUE_TAKING_FLAGS = new Set([
-    "--tag", "--access", "--registry", "--otp", "--workspace", "-w",
-    "--userconfig", "--globalconfig", "--cache", "--prefix", "--loglevel",
-    "--provenance-file", "--auth-type", "--before", "--omit", "--include",
-]);
-/** Known npm boolean options whose literal true/false operands precede a verb. */
-const BOOLEAN_FLAGS = new Set([
-    "--global", "-g", "--ignore-scripts", "--json", "--audit", "--no-audit", "--fund", "--no-fund",
-]);
-/**
- * Decide whether one command is a direct `npm publish`.
- *
- * `publish` does not have to follow `npm` immediately: npm accepts its
- * configuration flags anywhere on the line, so `npm --access public publish` is
- * a real publish that an adjacency test discards silently, leaving an attested
- * sibling elsewhere in the file to carry the audit to a pass.
- *
- * Reading the first non-flag word as the subcommand does not work either,
- * because npm has flags that take a separate value (`--access public`) and
- * flags that do not (`--ignore-scripts`), and telling them apart needs npm's
- * own option table. So the word is looked for anywhere in the arguments, and
- * only a preceding runner subcommand rules it out -- `npm run publish` runs a
- * package script whose body is scanned from the manifest, and requiring the
- * flag on the runner would report a defect that is not there.
- *
- * The residual imprecision is `npm --tag publish ...`, a dist-tag named after
- * the subcommand, which this reads as a publish. That direction is deliberate:
- * a false positive is a report line to argue with, a false negative is an
- * unattested artifact on the registry.
- *
- * The program is checked in command position by the caller, so `echo npm
- * publish` and `notnpm publish` never reach here.
- *
- * @param command - One simple command's tokens.
- * @returns True when the command publishes.
- */
+/** Decide whether a direct publisher invocation selects its publish command. */
 export function isPublishCommand(command) {
-    const args = commandArguments(command);
-    for (let index = 0; index < args.length; index += 1) {
-        const token = args[index];
-        // A flag's separate value is not the subcommand. `npm --tag run publish`
-        // configures the tag as "run" and publishes; reading `run` as a runner
-        // subcommand discarded a real publish and let an attested sibling carry the
-        // audit. Only npm's own value-taking flags are skipped, so an unknown flag
-        // still leaves its value in subcommand position rather than being ignored.
-        if (VALUE_TAKING_FLAGS.has(token.value)) {
-            index += 1;
-            continue;
-        }
-        if (token.value.startsWith("-"))
-            continue;
-        if (RUNNER_SUBCOMMANDS.has(token.value))
-            return false;
-        if (token.value === "publish")
-            return true;
-    }
-    return false;
+    const executable = commandCandidates(command)[0];
+    if (!executable)
+        return false;
+    const npm = npmShellInvocation(executable);
+    return npm ? !!npm.name && npm.name.length >= 2 && "publish".startsWith(npm.name)
+        : FOREIGN_PUBLISHERS.has(leafName(executable[0].value)) && commandArguments(executable).some(token => token.value === "publish");
 }
-/**
- * Decide whether one publish command actually enables the attestation.
- *
- * A substring test is not enough. `--provenance=false`, `--provenance false` and
- * `--no-provenance` all contain the flag's spelling and all turn the
- * attestation off, so a containment check accepts precisely the regression this
- * gate exists to catch -- while reporting the file as attested. `--provenance-file`
- * is a different flag entirely and must not be read as this one.
- *
- * Tokens are judged in order and the last one wins, which is how npm resolves a
- * flag given more than once: `--provenance --no-provenance` publishes without an
- * attestation, so this must answer false for it.
- *
- * Quoting is irrelevant to the shell and so is irrelevant here: `npm publish
- * "--provenance"` is attested, and the scan this replaces read it as bare.
- *
- * @param command - One simple command's tokens.
- * @returns True when the command publishes with an attestation.
- */
+/** Read the last effective provenance option among npm-owned arguments. */
 export function attestationEnabled(command) {
-    const args = commandArguments(command);
-    let enabled = false;
-    for (let index = 0; index < args.length; index += 1) {
-        const token = args[index].value;
-        if (token === `--no-${ATTESTATION_FLAG.slice(2)}`) {
-            enabled = false;
-            continue;
-        }
-        if (token === ATTESTATION_FLAG) {
-            const next = args[index + 1]?.value;
-            if (next === "true" || next === "false") {
-                enabled = next === "true";
-                index += 1;
-                continue;
-            }
-            enabled = true;
-            continue;
-        }
-        if (token.startsWith(`${ATTESTATION_FLAG}=`)) {
-            enabled = token.slice(ATTESTATION_FLAG.length + 1) === "true";
-        }
-    }
-    return enabled;
+    const executable = commandCandidates(command)[0];
+    const npm = executable && npmShellInvocation(executable);
+    return npm?.ambiguous === false && npm.options.reverse().find(({ key }) => key === "provenance")?.value === true;
 }
 /** Decide whether a segment enters an `else` or `elif` sibling arm. */
 function startsIfSiblingArm(segment) {
@@ -595,53 +494,17 @@ function classifyPublishCommands(source, commands) {
                 continue;
             }
             const args = commandArguments(candidate);
-            const publisher = program === "npm" || FOREIGN_PUBLISHERS.has(program);
+            const npm = npmShellInvocation(candidate);
+            const publisher = npm !== undefined || FOREIGN_PUBLISHERS.has(program);
             const spawned = spawnedAsCommand(command) || spawnedAsCommand(candidate);
-            const forwarded = args.some((token) => token.unresolved === true);
-            let verb = args[0];
-            if (program === "npm" && forwarded) {
-                // Only known options have a provable operand boundary. An unquoted
-                // expansion can insert extra command words, so it cannot be skipped
-                // merely because one of those words might eventually say whoami.
-                for (let index = 0; index < args.length; index += 1) {
-                    const token = args[index];
-                    verb = undefined;
-                    if (token.unresolved === true && (!token.quoted || token.multipleWords === true))
-                        break;
-                    if (token.value === "--") {
-                        verb = args[index + 1];
-                        break;
-                    }
-                    const equals = token.value.indexOf("=");
-                    const flag = equals < 0 ? token.value : token.value.slice(0, equals);
-                    if (VALUE_TAKING_FLAGS.has(flag)) {
-                        if (equals < 0) {
-                            const operand = args[index + 1];
-                            if (operand === undefined || (operand.unresolved === true && (!operand.quoted || operand.multipleWords === true)))
-                                break;
-                            index += 1;
-                        }
-                        continue;
-                    }
-                    if (BOOLEAN_FLAGS.has(flag)) {
-                        if (equals >= 0) {
-                            const value = token.value.slice(equals + 1);
-                            if (value !== "true" && value !== "false")
-                                break;
-                        }
-                        else if (args[index + 1]?.value === "true" || args[index + 1]?.value === "false") {
-                            index += 1;
-                        }
-                        continue;
-                    }
-                    verb = token;
-                    break;
-                }
-            }
-            const unresolvedArguments = publisher && (spawned
-                || (forwarded && (verb?.unresolved === true || !NON_PUBLISH_VERBS.has(verb?.value ?? ""))));
+            const forwarded = args.some(token => token.unresolved === true);
+            const unprovedNpm = npm && (npm.ambiguous || npm.verb?.maySplit || (npm.child && npm.call));
+            const verb = npm?.name ?? args[0]?.value;
+            const unresolvedVerb = npm ? npm.verb?.unresolved : args[0]?.unresolved;
+            const unresolvedArguments = publisher && (spawned || unprovedNpm || (forwarded &&
+                (unresolvedVerb || !NON_PUBLISH_VERBS.has(verb ?? ""))));
             const unresolved = unresolvedProgram || unresolvedArguments;
-            if (program !== "npm" && !FOREIGN_PUBLISHERS.has(program) && !unresolvedProgram)
+            if (!publisher && !unresolvedProgram)
                 continue;
             // A fully literal program must name a publisher and carry the publish
             // subcommand. An unresolved command position cannot prove either fact:
@@ -657,7 +520,7 @@ function classifyPublishCommands(source, commands) {
             // collapsing them would report one of them as if the other did not exist.
             const unresolvedReason = unresolvedProgram ? "executable expansion"
                 : unresolvedArguments ? "publisher arguments from expansion or spawning input" : undefined;
-            found.push({ file: source.file, program, command: candidate, unresolved: unresolvedReason });
+            found.push({ file: source.file, program: npm && program === "npm.cmd" ? "npm" : program, command: candidate, unresolved: unresolvedReason });
         }
     }
     return found;
