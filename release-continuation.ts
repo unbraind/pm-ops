@@ -110,9 +110,12 @@ export function releaseDigest(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/** Inputs that choose what one run does; the release they act on stays the same. */
+const runControlInputs = new Set(["reconcile-only", "retire-unpublished", "publication-commit"]);
+
 /** Select receipt-bound inputs while preserving older receipts for defaulted optional inputs. */
 function releaseConfigEntries(inputs: Record<string, unknown>): [string, unknown][] {
-  return Object.entries(inputs).filter(([key, value]) => key !== "reconcile-only" && key !== "retire-unpublished"
+  return Object.entries(inputs).filter(([key, value]) => !runControlInputs.has(key)
     && !(key === "coverage-shards" && value === 0) && !(key === "npm-script-shell" && value === ""));
 }
 

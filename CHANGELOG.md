@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Tag continuation rejects its own release because publication-commit changes the config digest ([ops-tag-continuation-config-digest](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-tag-continuation-config-digest.toon))
+- Repair releases built from their tag or published without gitHead ([ops-github-db3225403a4b-341](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-341.toon))
+- Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-512](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-512.toon))
+- Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-349](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-349.toon))
+- Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-322](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-322.toon))
+
+### Closed
+
+- Closed: Adopt opaque Node and Bun entry checks in vendored changelog-date verifiers ([ops-github-db3225403a4b-487](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-487.toon))
+- Closed: Adopt the pm-changelog CRLF fix for direct engine consumers ([ops-github-db3225403a4b-346](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-346.toon))
+- Closed: Adopt the prepend changelog date fix in pm-starter and pm-todos ([ops-github-db3225403a4b-448](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-448.toon))
+- Closed: Migrate vendored changelog-date probes to exact-version and UTC-safe controls ([ops-github-db3225403a4b-484](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-484.toon))
+- Closed: Roll out separate npm OIDC 404 diagnostics to fleet release callers ([ops-github-db3225403a4b-345](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-345.toon))
+- Closed: Roll out the published empty-tracker verifier fix to shared launchers ([ops-github-db3225403a4b-504](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-504.toon))
+
 ## 2026.12.24 - 2026-12-24
 
 ### Fixed

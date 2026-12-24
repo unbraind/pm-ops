@@ -1,0 +1,25 @@
+id: ops-tag-continuation-config-digest
+title: Tag continuation rejects its own release because publication-commit changes the config digest
+description: "GitHub adds the caller's dispatch inputs to toJSON(inputs) of the reusable workflow. The tag dispatch carries publication-commit, so its config digest never matches the prepared receipt and reconcile refuses with 'Exact-commit dispatch no longer matches the active release'. Every such continuation of 2026-12-24 failed: pm-changelog, pm-evidence, pm-ops and pm-todos."
+type: Issue
+status: closed
+priority: 0
+tags[2]: continuation,release
+created_at: "2026-12-24T10:01:27.298Z"
+updated_at: "2026-12-24T10:05:20.797Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T10:05:17.121Z"
+completed_at: "2026-12-24T10:05:17.121Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: A tag dispatch with publication-commit in the config publishes the merged release; every other input change still blocks it; existing receipts keep their digest.
+repro_steps: Merge a daily release while main moves on. resume_merged dispatches the caller on the tag with publication-commit. The reconcile job stops with 'Exact-commit dispatch no longer matches the active release' (pm-changelog run 51547356917).
+resolution: publication-commit joins reconcile-only and retire-unpublished as a run control input that is not part of the receipt's config digest.
+expected_result: The tag dispatch publishes the merged release
+actual_result: The end-to-end adapter test now passes the config GitHub really sends; it fails with the production error without the fix. The digest recomputed from the failed pm-changelog run equals the receipt once publication-commit is left out.
+files[3]{path,scope}:
+  release-continuation.ts,project
+  test/release-continuation-adapter.test.ts,project
+  test/release-continuation.test.ts,project
+close_reason: Fixed releases that refused to continue from their tag
+body: ""

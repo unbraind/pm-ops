@@ -29,9 +29,11 @@ export function sameReleaseTagCoordinate(coordinate, observed) {
 export function releaseDigest(value) {
     return createHash("sha256").update(value).digest("hex");
 }
+/** Inputs that choose what one run does; the release they act on stays the same. */
+const runControlInputs = new Set(["reconcile-only", "retire-unpublished", "publication-commit"]);
 /** Select receipt-bound inputs while preserving older receipts for defaulted optional inputs. */
 function releaseConfigEntries(inputs) {
-    return Object.entries(inputs).filter(([key, value]) => key !== "reconcile-only" && key !== "retire-unpublished"
+    return Object.entries(inputs).filter(([key, value]) => !runControlInputs.has(key)
         && !(key === "coverage-shards" && value === 0) && !(key === "npm-script-shell" && value === ""));
 }
 /** Bind the caller configuration without depending on input key order. */
