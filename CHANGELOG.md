@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.24 - 2026-12-24
 
 ### Fixed
 
@@ -11,25 +11,16 @@
 - Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-512](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-512.toon))
 - Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-349](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-349.toon))
 - Protect CI Deep runs, list comment-backed release candidates and inspect callers offline ([ops-github-db3225403a4b-322](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-322.toon))
+- Daily preparation that crosses midnight UTC strands its candidate with the previous day's heading ([ops-github-db3225403a4b-509](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-509.toon))
 
 ### Closed
 
 - Closed: Adopt opaque Node and Bun entry checks in vendored changelog-date verifiers ([ops-github-db3225403a4b-487](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-487.toon))
+- Closed: Migrate vendored changelog-date probes to exact-version and UTC-safe controls ([ops-github-db3225403a4b-484](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-484.toon))
+- Closed: Roll out the published empty-tracker verifier fix to shared launchers ([ops-github-db3225403a4b-504](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-504.toon))
 - Closed: Adopt the pm-changelog CRLF fix for direct engine consumers ([ops-github-db3225403a4b-346](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-346.toon))
 - Closed: Adopt the prepend changelog date fix in pm-starter and pm-todos ([ops-github-db3225403a4b-448](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-448.toon))
-- Closed: Migrate vendored changelog-date probes to exact-version and UTC-safe controls ([ops-github-db3225403a4b-484](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-484.toon))
 - Closed: Roll out separate npm OIDC 404 diagnostics to fleet release callers ([ops-github-db3225403a4b-345](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-345.toon))
-- Closed: Roll out the published empty-tracker verifier fix to shared launchers ([ops-github-db3225403a4b-504](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-504.toon))
-
-## 2026.12.24 - 2026-12-24
-
-### Fixed
-
-- Adopt moved-main release continuation in pinned callers and historical repair ([ops-github-db3225403a4b-341](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-341.toon))
-- Allow offline release caller inspection from a preloaded callee blob ([ops-github-db3225403a4b-512](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-512.toon))
-- Count comment-backed Daily Release candidates in the migration inventory ([ops-github-db3225403a4b-349](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-349.toon))
-- Keep a scheduled CI Deep run from replacing an incomplete matrix at the same SHA ([ops-github-db3225403a4b-322](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-322.toon))
-- Daily preparation that crosses midnight UTC strands its candidate with the previous day's heading ([ops-github-db3225403a4b-509](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-509.toon))
 
 ### Dependencies
 
