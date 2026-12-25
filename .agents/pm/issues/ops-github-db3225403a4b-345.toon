@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#345","github_author:unbraind"
 created_at: "2026-11-30T19:58:35Z"
-updated_at: "2026-12-24T07:51:17.421Z"
+updated_at: "2026-12-25T07:55:11.959Z"
 closed_at: "2026-12-23T21:54:07Z"
 completed_at: "2026-12-23T21:54:07Z"
 author: pm-github
+release: v2026.12.24
 repro_steps: "Read the affected default-branch workflow and its pinned reusable workflow, then replay an exchange 404."
 resolution: Adopt the released canonical preflight in affected callers and migrate or align the remaining inline workflow.
 expected_result: Each caller reports the exchange refusal separately from credential-free public package visibility and keeps the preflight failed.
@@ -19,7 +20,7 @@ github_closed_at: "2026-12-23T21:54:07Z"
 github_created_at: "2026-11-30T19:58:35Z"
 github_link_only: false
 github_number: 345
-github_release: ""
+github_release: v2026.12.24
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-23T21:54:07Z"
