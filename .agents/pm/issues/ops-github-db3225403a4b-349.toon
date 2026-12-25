@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#349","github_author:unbraind"
 created_at: "2026-12-01T01:00:20Z"
-updated_at: "2026-12-24T07:51:17.861Z"
+updated_at: "2026-12-25T07:55:12.398Z"
 closed_at: "2026-12-23T10:57:50Z"
 completed_at: "2026-12-23T10:57:50Z"
 author: pm-github
+release: v2026.12.24
 repro_steps: Store a pending candidate in a comment written by the release workflow and leave the PR description without a marker. Run the inventory command from docs/release-migration.md. It reports zero candidates.
 resolution: Added scripts/release-inventory.ts on top of the production discovery code
 expected_result: The inventory counts authenticated comment receipts and legacy description receipts
@@ -25,7 +26,7 @@ github_closed_at: "2026-12-23T10:57:50Z"
 github_created_at: "2026-12-01T01:00:20Z"
 github_link_only: false
 github_number: 349
-github_release: ""
+github_release: v2026.12.24
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-23T10:57:50Z"

@@ -6,17 +6,18 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#448","github_author:unbraind"
 created_at: "2026-12-12T21:59:32Z"
-updated_at: "2026-12-24T07:51:18.049Z"
+updated_at: "2026-12-25T07:55:13.156Z"
 closed_at: "2026-12-23T21:54:09Z"
 completed_at: "2026-12-23T21:54:09Z"
 author: pm-github
+release: v2026.12.24
 close_reason: "Closed on GitHub as completed on 2026-12-23T21:54:09Z"
 github_close_reason: "Closed on GitHub as completed on 2026-12-23T21:54:09Z"
 github_closed_at: "2026-12-23T21:54:09Z"
 github_created_at: "2026-12-12T21:59:32Z"
 github_link_only: false
 github_number: 448
-github_release: ""
+github_release: v2026.12.24
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-23T21:54:09Z"
