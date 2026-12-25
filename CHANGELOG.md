@@ -4,8 +4,9 @@
 
 ### Fixed
 
-- Release-hook exec classification: builtin exec redirects and attached -a names ([ops-github-db3225403a4b-397](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-397.toon))
+- Explain why a changelog check reports stale notes ([ops-explain-stale-changelog](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-explain-stale-changelog.toon))
 - Classify npm operands in the publish and global npm guards ([ops-github-db3225403a4b-353](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-353.toon))
+- Release-hook exec classification: builtin exec redirects and attached -a names ([ops-github-db3225403a4b-397](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-397.toon))
 
 ## 2026.12.24 - 2026-12-24
 

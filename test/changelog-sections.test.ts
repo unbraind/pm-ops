@@ -447,7 +447,7 @@ test("each explicit adapter mode must be valid before the last valid mode wins",
 });
 
 for (const [mode, command] of [["replace", "changelog:check"], ["prepend", "changelog"]] as const) {
-  test(`${mode} check accepts a CRLF-only checkout and rejects a release edit without writing`, () => {
+  test(`${mode} check accepts a CRLF-only checkout and rejects a release edit without writing`, t => {
     const { root, env } = tracker();
     try {
       releaseTags(root, env);
@@ -480,7 +480,15 @@ for (const [mode, command] of [["replace", "changelog:check"], ["prepend", "chan
       writeFileSync(output, edited);
       utimesSync(output, 0, 0);
       const editedMtime = statSync(output).mtimeMs;
+      const errors = t.mock.method(console, "error", () => {});
       assert.equal(check(), 1);
+      // The adapter explains the difference itself. The native check runs in its own process.
+      if (mode === "prepend") {
+        const [verdict, drift] = errors.mock.calls.map(call => String(call.arguments[0]));
+        assert.match(verdict!, /^Changelog is out of date: /);
+        assert.match(drift!, /^Drift: .*sections changed: 1,.*\nSections: 2026\.10\.22\b/);
+      }
+      errors.mock.restore();
       assert.deepEqual(readFileSync(output), edited);
       assert.equal(statSync(output).mtimeMs, editedMtime);
 

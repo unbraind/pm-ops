@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, resolve, sep } from "node:path";
 import { parseBootstrapGlobalOptions, resolveImplicitPmRoot, resolvePmRoot } from "@unbrained/pm-cli/sdk";
-import { buildPmListArgs, checkItemLinks, mergeChangelog } from "pm-changelog";
+import { buildPmListArgs, checkItemLinks, formatChangelogDrift, mergeChangelog } from "pm-changelog";
 import { changelogOutputTarget } from "../release-changelog-options.ts";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { isMainInvocation } from "./main-invocation.ts";
@@ -153,7 +153,11 @@ export function runChangelog(args: readonly string[], cwd = process.cwd(), env =
     if (summaryPath && !outputPath) writeFileWithReceipts(summaryPath, summaryMarkdown, "append");
     else writeReceipts(appendReleaseReceipts);
     if (stdout) process.stdout.write(result);
-    else console.error(`Changelog is ${changed ? "out of date" : "up to date"}: ${output}`);
+    else {
+      console.error(`Changelog is ${changed ? "out of date" : "up to date"}: ${output}`);
+      // This check compares pending notes too, so the explanation has to include them.
+      if (changed && !separateReport) console.error(formatChangelogDrift(existing, result, { checkPending: true }));
+    }
   }
   if (generation && json) {
     const { markdown: _markdown, ...generated } = generation;

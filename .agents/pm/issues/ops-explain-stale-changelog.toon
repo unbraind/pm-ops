@@ -1,0 +1,29 @@
+id: ops-explain-stale-changelog
+title: Explain why a changelog check reports stale notes
+description: "The pm-ops changelog check only says that the file is out of date. It should name the releases that differ and count added, removed and moved notes, as the generator's own check does."
+type: Issue
+status: closed
+priority: 2
+tags[1]: changelog
+created_at: "2026-12-25T03:09:45.949Z"
+updated_at: "2026-12-25T03:18:44.195Z"
+deadline: "2026-12-26T00:00:00.000Z"
+closed_at: "2026-12-25T03:09:53.963Z"
+completed_at: "2026-12-25T03:09:53.963Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: A stale file prints the drift counts and the affected releases after the existing message. Exit codes stay the same.
+severity: low
+repro_steps: Edit a note in CHANGELOG.md and run the changelog check.
+resolution: The check prints formatChangelogDrift of the generator after its existing message
+expected_result: The output names the release that differs
+actual_result: The prepend checkout test sees the drift line and the affected release
+component: changelog
+comments[1]{created_at,author,text}:
+  "2026-12-25T03:17:35.750Z",claude-orchestrator,"Correction: npm run changelog:check already explains the difference, because it calls the generator directly. The change covers the adapter, that is npm run changelog and changelog:full with --check. The linked test is the prepend checkout test, which fails without the change."
+files[1]{path,scope}:
+  scripts/pm-changelog.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern='CRLF-only checkout' test/changelog-sections.test.ts,project,claude-orchestrator,"2026-12-25T03:17:33.678Z",local_mutation,feat/explain-stale-changelog
+close_reason: "Added the explanation: with a stale file, npm run changelog and changelog:full with --check now print the counts of added, removed and moved notes and the releases that differ, also for pending notes. The prepend checkout test fails without the change."
+body: Follow-up of unbraind/pm-changelog#401. The other three packages in that issue already pass the check to the generator.
