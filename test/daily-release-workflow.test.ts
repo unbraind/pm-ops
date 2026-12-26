@@ -506,7 +506,8 @@ test("a window in which only tracker records changed prepares no release", t => 
   assert.ok(block, "the decision must compare the latest tag with HEAD");
   const root = mkdtempSync(join(tmpdir(), "release-window-"));
   t.after(() => rmSync(root, scratchRemovalOptions));
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8" });
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null",
+    "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
   const commit = (files: Record<string, string>) => {
     for (const [name, text] of Object.entries(files)) { mkdirSync(join(root, name, ".."), { recursive: true }); writeFileSync(join(root, name), text); }
     git("add", "-A"); git("commit", "-qm", "change");
