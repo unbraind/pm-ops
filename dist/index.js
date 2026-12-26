@@ -2084,7 +2084,8 @@ function collectDocstringsAll(repos, progress) {
         repos: repoResults,
         summary: {
             total: repoResults.length,
-            with_violations: repoResults.filter((repo) => repo.violation_count > 0 || repo.error).length,
+            with_violations: repoResults.filter((repo) => repo.violation_count > 0).length,
+            not_scanned: repoResults.filter((repo) => repo.error).length,
             total_violations: totalViolations,
         },
     };
@@ -2094,7 +2095,7 @@ function renderDocstringsMarkdown(result) {
     const lines = [
         "# pm-ops docstrings",
         "",
-        `Scanned **${result.summary.total}** repo(s): **${result.summary.with_violations}** with violations, **${result.summary.total_violations}** total violation(s).`,
+        `Scanned **${result.summary.total}** repo(s): **${result.summary.with_violations}** with violations, **${result.summary.total_violations}** total violation(s), **${result.summary.not_scanned}** not scanned.`,
         "",
         renderMarkdownRow(["repo", "files", "declarations", "violations", "sample"]),
         renderMarkdownRow(["---", "---", "---", "---", "---"]),
@@ -2646,7 +2647,7 @@ export default defineExtension({
                 "Every exported declaration, every public member of an exported class, and every " +
                 "non-exported function with a long body must carry a real JSDoc block comment that " +
                 "adds information the identifier does not. JSDoc inside strings, templates, or " +
-                "commented-out lines cannot satisfy it. Exits non-zero when any repo has violations.",
+                "commented-out lines cannot satisfy it. Exits non-zero when any repo has violations or cannot be scanned.",
             intent: "enforce docstring coverage across many pm repositories",
             arguments: additionalRepoArguments(),
             examples: opsExamples("docstrings", [
@@ -2663,15 +2664,19 @@ export default defineExtension({
                 console.error(`pm-ops docstrings: ${repos.length} repo(s)`);
                 const result = collectDocstringsAll(repos, (m) => console.error(`  ${m}`));
                 console.error(`docstrings: ${result.summary.total_violations} violation(s) across ${result.summary.with_violations}/${result.summary.total} repo(s)`);
-                const failed = result.summary.with_violations;
-                if (failed > 0) {
+                const unscanned = result.repos.filter((repo) => repo.error);
+                if (result.summary.with_violations > 0 || unscanned.length > 0) {
                     if (outputPath) {
                         emitResult(result, format, outputPath, () => renderDocstringsMarkdown(result));
                     }
                     else {
                         process.stdout.write(serializeResult(result, format, () => renderDocstringsMarkdown(result)));
                     }
-                    throw new CommandError(`docstrings: ${failed} repo(s) with violations (${result.summary.total_violations} total)`, EXIT_CODE.GENERIC_FAILURE);
+                    // A repo that could not be scanned is no violation; its own reason says what to do about it.
+                    throw new CommandError([
+                        ...(result.summary.with_violations > 0 ? [`docstrings: ${result.summary.with_violations} repo(s) with violations (${result.summary.total_violations} total)`] : []),
+                        ...(unscanned.length > 0 ? [`docstrings: ${unscanned.length} repo(s) not scanned: ${unscanned.map((repo) => `${repo.name}: ${repo.error}`).join("; ")}`] : []),
+                    ].join(". "), EXIT_CODE.GENERIC_FAILURE);
                 }
                 return emitResult(result, format, outputPath, () => renderDocstringsMarkdown(result));
             },
