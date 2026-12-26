@@ -1,0 +1,23 @@
+id: ops-typescript-only-gate
+title: The lint gate refuses authored JavaScript and HTML
+description: "The fleet writes TypeScript only, but the canonical lint gate read .ts files alone. A new .js, .mjs, .cjs or .html file passed without a word."
+type: Feature
+status: closed
+priority: 2
+tags[2]: lint,quality
+created_at: "2026-12-26T23:25:52.599Z"
+updated_at: "2026-12-26T23:25:58.175Z"
+closed_at: "2026-12-26T23:25:58.156Z"
+completed_at: "2026-12-26T23:25:58.156Z"
+author: claude-orchestrator
+acceptance_criteria: "A .js, .mjs, .cjs, .jsx or .html file fails the gate with its path; Generated output, fixtures and files in ignores are exempt; The gate needs no Git"
+resolution: A second section of the flat configuration reports each such file through a rule of its own
+expected_result: Only TypeScript passes
+actual_result: "The policy ran over the sources of 35 packages: only pm-web has files to exempt (five HTML pages); pm-github has two and does not use the gate"
+files[2]{path,scope}:
+  eslint.ts,project
+  test/lint-and-duplication-gates.test.ts,project
+docs[1]{path,scope}:
+  README.md,project
+close_reason: Authored JavaScript and HTML fail the lint gate
+body: ""

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The lint gate refuses authored JavaScript and HTML ([ops-typescript-only-gate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/features/ops-typescript-only-gate.toon))
+
 ### Fixed
 
 - pm ops docstrings names a repository it could not scan instead of reporting violations ([ops-docstrings-not-scanned](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-docstrings-not-scanned.toon))

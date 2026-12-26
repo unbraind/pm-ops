@@ -9,7 +9,7 @@
 import babelParser from "@babel/eslint-parser";
 import { ESLint } from "eslint";
 import { defineConfig } from "eslint/config";
-import type { Linter } from "eslint";
+import type { Linter, Rule } from "eslint";
 
 /** Inputs for constructing a reusable flat policy in a consumer package. */
 export interface FleetEslintConfigOptions {
@@ -35,6 +35,25 @@ const defaultIgnores = [
   "dist-test/**",
   "node_modules/**",
 ] as const;
+
+/** Authored sources are TypeScript. Samples of foreign code live below a `fixtures` folder. */
+const otherSources = ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.html"];
+
+/** Reports every file that it sees. */
+const typescriptOnly: Rule.RuleModule = {
+  meta: { type: "problem", schema: [], messages: {
+    typescriptOnly: "Write this file in TypeScript. Generated output belongs in `ignores`, a sample of foreign code below a `fixtures` folder.",
+  } },
+  create: context => ({ Program: node => context.report({ node, messageId: "typescriptOnly" }) }),
+};
+
+/** Yields an empty program for any text, so HTML and broken samples need no parser and a comment in the file cannot switch
+ * the rule off. ESLint needs the name to serialize the configuration for its cache. */
+const emptyProgramParser: Linter.Parser = {
+  meta: { name: "fleet-empty-program", version: "1" },
+  parse: text => ({ type: "Program", sourceType: "module", body: [], tokens: [], comments: [], range: [0, text.length],
+    loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } } }),
+};
 
 const rules: Linter.RulesRecord = {
   "constructor-super": "error",
@@ -79,6 +98,9 @@ const rules: Linter.RulesRecord = {
 /**
  * Build the fleet's strict, TypeScript-aware ESLint flat configuration.
  *
+ * Tracked JavaScript and HTML fail as well, because authored fleet sources are
+ * TypeScript. `ignores` exempts generated files.
+ *
  * The returned array is intentionally a fresh flat-config value, so a
  * consumer can append its own project-specific config without mutating the
  * canonical policy or another ESLint invocation.
@@ -114,6 +136,14 @@ export function fleetEslintConfig(
         reportUnusedDisableDirectives: "error",
       },
       rules,
+    },
+    // Without a parser of its own, ESLint would read a .js sample below `fixtures` and fail on its syntax.
+    { files: otherSources, languageOptions: { parser: emptyProgramParser } },
+    {
+      files: otherSources,
+      ignores: ["**/fixtures/**"],
+      plugins: { fleet: { meta: { name: "fleet", version: "1" }, rules: { "typescript-only": typescriptOnly } } },
+      rules: { "fleet/typescript-only": "error" },
     },
   ]);
 }
