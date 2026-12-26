@@ -952,7 +952,7 @@ interface DocstringsRepoResult {
 
 interface DocstringsCommandResult {
   repos: readonly DocstringsRepoResult[];
-  summary: { total: number; with_violations: number; total_violations: number };
+  summary: { total: number; with_violations: number; not_scanned: number; total_violations: number };
 }
 
 async function assertDocstringFailure(repo: string, options: Record<string, unknown> = {}): Promise<void> {
@@ -998,8 +998,25 @@ test("pm ops docstrings writes format-correct structured reports before failing"
 });
 
 test("pm ops docstrings reports a repo with no source as an error and fails", async () => {
-  await assertDocstringFailure(emptyRepo);
-  await assertDocstringFailure(emptyRepo, { format: "markdown" });
+  const ext = await createExtensionTestHarness(extension, { name: "pm-ops", capabilities: ["commands", "renderers", "schema", "parser", "services"] });
+  const reason = /repo\(s\) not scanned: [^:]+: docstring coverage: no TypeScript source files found/;
+  const out = join(tmpRoot, "empty-report.json");
+  await assert.rejects(() => runCmd(ext, "ops docstrings", { repos: emptyRepo, format: "json", output: out }), (error: Error) => {
+    assert.match(error.message, reason);
+    assert.doesNotMatch(error.message, /violations/, "a repo that could not be scanned has no violations");
+    return true;
+  });
+  const { summary } = JSON.parse(readFileSync(out, "utf8")) as DocstringsCommandResult;
+  assert.deepEqual(summary, { total: 1, with_violations: 0, not_scanned: 1, total_violations: 0 });
+  const markdown = join(tmpRoot, "empty-report.md");
+  await assert.rejects(() => runCmd(ext, "ops docstrings", { repos: emptyRepo, format: "markdown", output: markdown }), reason);
+  assert.match(readFileSync(markdown, "utf8"), /Scanned \*\*0\*\* of \*\*1\*\* repo\(s\): \*\*0\*\* with violations, \*\*0\*\* total violation\(s\)\./);
+
+  await assert.rejects(() => runCmd(ext, "ops docstrings", { repos: [dirtyRepo, cleanRepo, emptyRepo].join(","), format: "json", output: out }), (error: Error) => {
+    assert.match(error.message, /^docstrings: 1 repo\(s\) with violations \(1 total\)\. docstrings: 1 repo\(s\) not scanned: /);
+    return true;
+  });
+  assert.deepEqual((JSON.parse(readFileSync(out, "utf8")) as DocstringsCommandResult).summary, { total: 3, with_violations: 1, not_scanned: 1, total_violations: 1 });
 });
 
 test("pm ops docstrings renders a clean repo as markdown and as a written file", async () => {

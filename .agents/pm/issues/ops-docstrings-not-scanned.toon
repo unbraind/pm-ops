@@ -1,0 +1,22 @@
+id: ops-docstrings-not-scanned
+title: pm ops docstrings names a repository it could not scan instead of reporting violations
+description: "A repository without TypeScript source counted as one with violations. The command printed '0 violation(s)' and failed with '1 repo(s) with violations (0 total)', and the real reason stood only in the JSON report."
+type: Issue
+status: closed
+priority: 2
+tags[2]: docstrings,ux
+created_at: "2026-12-26T20:45:27.672Z"
+updated_at: "2026-12-26T20:45:34.585Z"
+closed_at: "2026-12-26T20:45:34.558Z"
+completed_at: "2026-12-26T20:45:34.558Z"
+author: claude-orchestrator
+acceptance_criteria: The error names each repository that could not be scanned and its reason; with_violations counts only repositories with violations
+repro_steps: Run pm ops docstrings in a folder without TypeScript files
+resolution: "The summary has its own count not_scanned, and the error lists repositories and reasons"
+expected_result: No violations are reported where nothing was scanned
+actual_result: "Tests cover an empty repository and a run with a dirty, a clean and an empty one"
+files[2]{path,scope}:
+  index.ts,project
+  test/docstrings.test.ts,project
+close_reason: The error gives the reason
+body: ""
