@@ -10,6 +10,8 @@ import type { Linter } from "eslint";
 export interface FleetEslintConfigOptions {
     /** Additional repository-relative ignore globs appended to the fleet defaults. */
     readonly ignores?: readonly string[];
+    /** Globs of generated files, which need not be TypeScript. `runLintGate` reads them from `.gitignore`. */
+    readonly generated?: readonly string[];
 }
 /**
  * Build the fleet's strict, TypeScript-aware ESLint flat configuration.

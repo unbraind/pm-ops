@@ -1,0 +1,22 @@
+id: ops-lint-generated-files
+title: The lint gate leaves files alone that .gitignore names
+description: "The new rule for authored JavaScript and HTML also reported files that a build writes next to the sources, for example 58 browser modules of pm-web. The first check of the packages used committed files only and missed them."
+type: Issue
+status: closed
+priority: 1
+tags[1]: lint
+created_at: "2026-12-26T23:57:09.964Z"
+updated_at: "2026-12-26T23:57:14.074Z"
+closed_at: "2026-12-26T23:57:14.051Z"
+completed_at: "2026-12-26T23:57:14.051Z"
+author: claude-orchestrator
+acceptance_criteria: "Files that .gitignore names pass, files that it takes back do not; The rules for TypeScript do not change"
+repro_steps: Build pm-web and run its lint with the rule of pull request 564
+resolution: The gate reads .gitignore through ESLint's includeIgnoreFile and exempts these files from the rule for authored JavaScript and HTML
+expected_result: Lint passes after a build
+actual_result: "A built pm-web with 58 generated modules passes; tests cover files, folders, a pattern that takes a file back, and TypeScript in an ignored folder"
+files[2]{path,scope}:
+  eslint.ts,project
+  test/lint-and-duplication-gates.test.ts,project
+close_reason: Generated files are no authored sources
+body: ""

@@ -5,9 +5,11 @@
  * TypeScript 7 compiler peer range used by part of the fleet. TypeScript stays
  * the authoritative compiler; Babel only supplies ESLint's ESTree syntax tree.
  */
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import babelParser from "@babel/eslint-parser";
 import { ESLint } from "eslint";
-import { defineConfig } from "eslint/config";
+import { defineConfig, includeIgnoreFile } from "eslint/config";
 const forbiddenSyntax = [
     { selector: "TSAnyKeyword", message: "Use a precise type instead of explicit any." },
     { selector: "ImportExpression", message: "Dynamic imports are forbidden; use a top-level import." },
@@ -124,11 +126,17 @@ export function fleetEslintConfig(options = {}) {
         { files: otherSources, languageOptions: { parser: emptyProgramParser } },
         {
             files: otherSources,
-            ignores: ["**/fixtures/**"],
+            ignores: ["**/fixtures/**", ...(options.generated ?? [])],
             plugins: { fleet: { meta: { name: "fleet", version: "1" }, rules: { "typescript-only": typescriptOnly } } },
             rules: { "fleet/typescript-only": "error" },
         },
     ]);
+}
+/** Globs of the files that a `.gitignore` names. An entry can be a folder, and here ESLint matches files only. */
+function generatedFiles(ignoreFile) {
+    if (!existsSync(ignoreFile))
+        return [];
+    return (includeIgnoreFile(ignoreFile).ignores ?? []).flatMap(glob => glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`]);
 }
 /**
  * Run the canonical lint policy, print stylish diagnostics, and return a status.
@@ -140,7 +148,10 @@ export async function runLintGate(options = {}) {
     const eslint = new ESLint({
         cwd: options.cwd,
         overrideConfigFile: true,
-        overrideConfig: fleetEslintConfig({ ignores: options.ignores }),
+        overrideConfig: fleetEslintConfig({
+            ignores: options.ignores,
+            generated: generatedFiles(resolve(options.cwd ?? ".", ".gitignore")),
+        }),
     });
     const results = await eslint.lintFiles([...(options.files ?? ["."])]);
     const formatter = await eslint.loadFormatter("stylish");

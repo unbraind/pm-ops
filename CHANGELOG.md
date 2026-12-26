@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- The lint gate leaves files alone that .gitignore names ([ops-lint-generated-files](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-lint-generated-files.toon))
 - pm ops docstrings names a repository it could not scan instead of reporting violations ([ops-docstrings-not-scanned](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-docstrings-not-scanned.toon))
 - A day on which only tracker records changed no longer publishes a release ([ops-tracker-only-window](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-tracker-only-window.toon))
 

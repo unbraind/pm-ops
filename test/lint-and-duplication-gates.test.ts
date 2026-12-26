@@ -143,6 +143,18 @@ test("lint gate refuses authored JavaScript and HTML, without Git and whatever t
   write("src/clean.ts", "export const value = 1;\n");
   for (const name of ["dist/index.js", "coverage/index.html", "node_modules/a/index.cjs", ".agents/pm/extensions/x/index.js", "test/fixtures/consumer.mjs", "packages/a/fixtures/page.html"]) write(name, "const broken = ;\n");
   assert.equal(await runLintGate({ cwd: directory }), 0, "generated output and samples of foreign code, even broken ones");
+  write(".gitignore", "# Built files\n/public/*.js\n!/public/kept.js\nbuild/\nout\n*.generated.html\n");
+  for (const name of ["public/app.js", "build/deep/index.html", "packages/a/out/index.mjs", "docs/report.generated.html"]) write(name, "const broken = ;\n");
+  assert.equal(await runLintGate({ cwd: directory }), 0, "files that .gitignore names are generated");
+  write("public/kept.js", "export default 1;\n");
+  assert.equal(await runLintGate({ cwd: directory }), 1, "a file that .gitignore takes back is authored");
+  rmSync(join(directory, "public"), { recursive: true });
+  write("build/typed.ts", "export const value: any = 1;\n");
+  assert.equal(await runLintGate({ cwd: directory }), 1, "the rules for TypeScript do not change");
+  rmSync(join(directory, "build"), { recursive: true });
+  rmSync(join(directory, ".gitignore"));
+  rmSync(join(directory, "packages/a/out"), { recursive: true });
+  rmSync(join(directory, "docs"), { recursive: true });
   const cached = new ESLint({ cwd: directory, cache: true, cacheLocation: join(directory, ".eslintcache"), overrideConfigFile: true, overrideConfig: fleetEslintConfig() });
   await cached.lintFiles(["."]);
   assert.ok(readFileSync(join(directory, ".eslintcache"), "utf8").length > 2, "the cache needs a configuration that ESLint can serialize");
