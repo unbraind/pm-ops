@@ -678,7 +678,9 @@ jobs:
           if [[ -n "$latest_tag" ]]; then
             RELEASE_LAST_SHA="$(git rev-list -n 1 "$latest_tag")"
           export RELEASE_LAST_SHA
-            if git diff --quiet "$latest_tag" HEAD -- .; then
+            # Tracker records are no part of a package. A day on which only they changed, for example through the
+            # issue sync, would publish a version without content.
+            if git diff --quiet "$latest_tag" HEAD -- . ':(top,exclude).agents/pm'; then
               export RELEASE_HAS_CHANGES=false
             else
               diff_status=$?

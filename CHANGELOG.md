@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A day on which only tracker records changed no longer publishes a release ([ops-tracker-only-window](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-tracker-only-window.toon))
+
+### Closed
+
+- Closed: Node 22 frozen install blocks gated closeout on the current lockfile ([ops-github-db3225403a4b-277](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-277.toon))
+- Closed: Roll out UTC heading rollover recovery to pinned Daily Release callers ([ops-github-db3225403a4b-510](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-510.toon))
+
 ## 2026.12.26 - 2026-12-26
 
 ### Fixed

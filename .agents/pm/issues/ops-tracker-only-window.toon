@@ -1,0 +1,26 @@
+id: ops-tracker-only-window
+title: A day on which only tracker records changed no longer publishes a release
+description: "The daily release started whenever any file differed from the last tag. The daily issue sync commits tracker records, so it alone published a version. In December 2026, 55 of 659 releases of the pm packages had the notes 'No changes.', and 18 of them contained nothing but tracker records."
+type: Issue
+status: closed
+priority: 2
+tags[3]: daily-release,release,tracker
+created_at: "2026-12-26T19:22:44.464Z"
+updated_at: "2026-12-26T19:24:15.869Z"
+closed_at: "2026-12-26T19:24:15.854Z"
+completed_at: "2026-12-26T19:24:15.854Z"
+author: claude-orchestrator
+acceptance_criteria: "A window with changes below .agents/pm only prepares no release; Any other change, including the changelog, a workflow or a tracker in a subfolder, still prepares one"
+repro_steps: "Merge only the daily issue sync after a release and wait for the next daily release: pm-ops v2026.12.26 followed v2026.12.25 with the sync commit alone"
+resolution: The comparison with the last tag leaves out .agents/pm at the repository root
+expected_result: No empty versions on npm
+actual_result: "The decision block of the workflow runs in a test for an unchanged tree, tracker records from two folders and five other changes; 72 workflow tests pass"
+files[2]{path,scope}:
+  .github/workflows/daily-release.yml,project
+  test/daily-release-workflow.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern='only tracker records' test/daily-release-workflow.test.ts,project,claude-orchestrator,"2026-12-26T19:22:51.550Z",local_mutation,fix/no-tracker-only-release
+docs[1]{path,scope}:
+  docs/reusable-release.md,project
+close_reason: Tracker records alone no longer start a release
+body: ""
