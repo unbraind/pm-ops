@@ -141,8 +141,12 @@ test("lint gate refuses authored JavaScript and HTML, without Git and whatever t
   const directory = mkdtempSync(join(root, "typescript-only-"));
   const write = (name: string, text: string) => { mkdirSync(join(directory, name, ".."), { recursive: true }); writeFileSync(join(directory, name), text); };
   write("src/clean.ts", "export const value = 1;\n");
-  for (const name of ["dist/index.js", "coverage/index.html", "node_modules/a/index.cjs", ".agents/pm/extensions/x/index.js", "test/fixtures/consumer.mjs", "packages/a/fixtures/page.html"]) write(name, "export const value = 1;\n");
-  assert.equal(await runLintGate({ cwd: directory }), 0, "generated output and samples of foreign code");
+  for (const name of ["dist/index.js", "coverage/index.html", "node_modules/a/index.cjs", ".agents/pm/extensions/x/index.js", "test/fixtures/consumer.mjs", "packages/a/fixtures/page.html"]) write(name, "const broken = ;\n");
+  assert.equal(await runLintGate({ cwd: directory }), 0, "generated output and samples of foreign code, even broken ones");
+  const cached = new ESLint({ cwd: directory, cache: true, cacheLocation: join(directory, ".eslintcache"), overrideConfigFile: true, overrideConfig: fleetEslintConfig() });
+  await cached.lintFiles(["."]);
+  assert.ok(readFileSync(join(directory, ".eslintcache"), "utf8").length > 2, "the cache needs a configuration that ESLint can serialize");
+  for (const name of ["a.js", "test/fixtures/a.mjs", "a.html", "a.ts"]) assert.ok(JSON.stringify(await cached.calculateConfigForFile(join(directory, name))), name);
   const authored = { "eslint.config.js": "/* eslint-disable */\nexport default [];\n", "scripts/run.mjs": "// @ts-nocheck\n", "scripts/old.cjs": "", "src/view.jsx": "export const a = <b/>;\n", "public/index.html": "<!doctype html>\n<p>Hi</p>\n" };
   for (const [name, text] of Object.entries(authored)) {
     write(name, text);

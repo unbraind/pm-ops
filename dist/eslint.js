@@ -34,8 +34,10 @@ const typescriptOnly = {
         } },
     create: context => ({ Program: node => context.report({ node, messageId: "typescriptOnly" }) }),
 };
-/** Yields an empty program for any text, so HTML needs no parser and a comment in the file cannot switch the rule off. */
+/** Yields an empty program for any text, so HTML and broken samples need no parser and a comment in the file cannot switch
+ * the rule off. ESLint needs the name to serialize the configuration for its cache. */
 const emptyProgramParser = {
+    meta: { name: "fleet-empty-program", version: "1" },
     parse: text => ({ type: "Program", sourceType: "module", body: [], tokens: [], comments: [], range: [0, text.length],
         loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } } }),
 };
@@ -118,11 +120,12 @@ export function fleetEslintConfig(options = {}) {
             },
             rules,
         },
+        // Without a parser of its own, ESLint would read a .js sample below `fixtures` and fail on its syntax.
+        { files: otherSources, languageOptions: { parser: emptyProgramParser } },
         {
             files: otherSources,
             ignores: ["**/fixtures/**"],
-            languageOptions: { parser: emptyProgramParser },
-            plugins: { fleet: { rules: { "typescript-only": typescriptOnly } } },
+            plugins: { fleet: { meta: { name: "fleet", version: "1" }, rules: { "typescript-only": typescriptOnly } } },
             rules: { "fleet/typescript-only": "error" },
         },
     ]);
