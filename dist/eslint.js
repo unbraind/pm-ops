@@ -25,6 +25,20 @@ const defaultIgnores = [
     "dist-test/**",
     "node_modules/**",
 ];
+/** Authored sources are TypeScript. Samples of foreign code live below a `fixtures` folder. */
+const otherSources = ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.html"];
+/** Reports every file that it sees. */
+const typescriptOnly = {
+    meta: { type: "problem", schema: [], messages: {
+            typescriptOnly: "Write this file in TypeScript. Generated output belongs in `ignores`, a sample of foreign code below a `fixtures` folder.",
+        } },
+    create: context => ({ Program: node => context.report({ node, messageId: "typescriptOnly" }) }),
+};
+/** Yields an empty program for any text, so HTML needs no parser and a comment in the file cannot switch the rule off. */
+const emptyProgramParser = {
+    parse: text => ({ type: "Program", sourceType: "module", body: [], tokens: [], comments: [], range: [0, text.length],
+        loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } } }),
+};
 const rules = {
     "constructor-super": "error",
     "eqeqeq": ["error", "always"],
@@ -67,6 +81,9 @@ const rules = {
 /**
  * Build the fleet's strict, TypeScript-aware ESLint flat configuration.
  *
+ * Tracked JavaScript and HTML fail as well, because authored fleet sources are
+ * TypeScript. `ignores` exempts generated files.
+ *
  * The returned array is intentionally a fresh flat-config value, so a
  * consumer can append its own project-specific config without mutating the
  * canonical policy or another ESLint invocation.
@@ -100,6 +117,13 @@ export function fleetEslintConfig(options = {}) {
                 reportUnusedDisableDirectives: "error",
             },
             rules,
+        },
+        {
+            files: otherSources,
+            ignores: ["**/fixtures/**"],
+            languageOptions: { parser: emptyProgramParser },
+            plugins: { fleet: { rules: { "typescript-only": typescriptOnly } } },
+            rules: { "fleet/typescript-only": "error" },
         },
     ]);
 }

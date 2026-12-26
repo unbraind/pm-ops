@@ -414,6 +414,13 @@ process.exitCode = await runLintGate();
 `runLintGate` uses the canonical policy, prints stylish diagnostics to stderr, and
 returns `0` or `1` for use as the process exit code.
 
+Authored sources are TypeScript, so the policy also fails on every `.js`, `.mjs`,
+`.cjs`, `.jsx` and `.html` file and names it. Generated output (`dist/`, `coverage/`
+and the other default ignores) and samples of foreign code below a `fixtures`
+folder are exempt. A file that must stay, for example the HTML page of a web app,
+needs an entry in `ignores`: `runLintGate({ ignores: ["public/**/*.html"] })`. The
+rule reads the file system, needs no Git, and no comment in a file can switch it off.
+
 The duplication export reads `package.json`, scans `**/*.{ts,tsx,mts,cts}` by
 default (including root sources, `scripts/`, UI components, and tests, while
 skipping `.d.ts` / `.d.mts` / `.d.cts` ambient declarations), reports every

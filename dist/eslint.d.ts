@@ -14,6 +14,9 @@ export interface FleetEslintConfigOptions {
 /**
  * Build the fleet's strict, TypeScript-aware ESLint flat configuration.
  *
+ * Tracked JavaScript and HTML fail as well, because authored fleet sources are
+ * TypeScript. `ignores` exempts generated files.
+ *
  * The returned array is intentionally a fresh flat-config value, so a
  * consumer can append its own project-specific config without mutating the
  * canonical policy or another ESLint invocation.

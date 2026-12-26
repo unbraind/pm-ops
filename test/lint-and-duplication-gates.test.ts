@@ -31,6 +31,18 @@ function packageFixture(
   return duplicationPackageFixture(root, name, duplicationGate);
 }
 
+/** Run the lint gate and keep what it prints. */
+async function capturedLint(options: Parameters<typeof runLintGate>[0]): Promise<{ value: number; output: string }> {
+  const lines: string[] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => { lines.push(values.join(" ")); };
+  try {
+    return { value: await runLintGate(options), output: lines.join("\n") };
+  } finally {
+    console.error = original;
+  }
+}
+
 /** Write a token-rich source block that jscpd can recognize with its real detector. */
 function duplicateSources(directory: string, secondDirectory = "src"): void {
   const source = [
@@ -123,6 +135,23 @@ test("fleet ESLint config accepts clean TypeScript and appends consumer ignores"
   const results = await eslint.lintFiles(["."]);
   assert.deepEqual(results.flatMap((result) => result.messages), []);
   assert.equal(await runLintGate({ cwd: directory, files: ["."], ignores: ["generated/**"] }), 0);
+});
+
+test("lint gate refuses authored JavaScript and HTML, without Git and whatever the file says", async () => {
+  const directory = mkdtempSync(join(root, "typescript-only-"));
+  const write = (name: string, text: string) => { mkdirSync(join(directory, name, ".."), { recursive: true }); writeFileSync(join(directory, name), text); };
+  write("src/clean.ts", "export const value = 1;\n");
+  for (const name of ["dist/index.js", "coverage/index.html", "node_modules/a/index.cjs", ".agents/pm/extensions/x/index.js", "test/fixtures/consumer.mjs", "packages/a/fixtures/page.html"]) write(name, "export const value = 1;\n");
+  assert.equal(await runLintGate({ cwd: directory }), 0, "generated output and samples of foreign code");
+  const authored = { "eslint.config.js": "/* eslint-disable */\nexport default [];\n", "scripts/run.mjs": "// @ts-nocheck\n", "scripts/old.cjs": "", "src/view.jsx": "export const a = <b/>;\n", "public/index.html": "<!doctype html>\n<p>Hi</p>\n" };
+  for (const [name, text] of Object.entries(authored)) {
+    write(name, text);
+    const { value, output } = await capturedLint({ cwd: directory });
+    assert.equal(value, 1, name);
+    assert.ok(output.includes(name.split("/").at(-1)!) && output.includes("Write this file in TypeScript"), output);
+    assert.equal(await runLintGate({ cwd: directory, ignores: [name] }), 0, `${name} with an exemption`);
+    rmSync(join(directory, name));
+  }
 });
 
 test("duplication analyzer finds clone ranges and honors multiple source globs", async () => {
