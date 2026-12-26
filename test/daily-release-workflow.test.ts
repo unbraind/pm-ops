@@ -501,6 +501,36 @@ test("planning calls the measured TypeScript module and keeps PR payloads in fil
   assert.ok(merge.indexOf('release_commit="$(git rev-parse HEAD)"') < merge.indexOf('remote_branch_sha='));
 });
 
+test("a window in which only tracker records changed prepares no release", t => {
+  const block = /^if \[\[ -n "\$latest_tag" \]\]; then\n[\s\S]*?^fi$/m.exec(step("Decide release").run)?.[0];
+  assert.ok(block, "the decision must compare the latest tag with HEAD");
+  const root = mkdtempSync(join(tmpdir(), "release-window-"));
+  t.after(() => rmSync(root, scratchRemovalOptions));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8" });
+  const commit = (files: Record<string, string>) => {
+    for (const [name, text] of Object.entries(files)) { mkdirSync(join(root, name, ".."), { recursive: true }); writeFileSync(join(root, name), text); }
+    git("add", "-A"); git("commit", "-qm", "change");
+  };
+  git("init", "-q", "-b", "main");
+  commit({ "index.ts": "1", ".agents/pm/issues/a.toon": "1", "site/index.ts": "1" });
+  git("tag", "v2026.12.25");
+  const hasChanges = (directory = ".") => {
+    const script = `set -euo pipefail\nlatest_tag=v2026.12.25\nexport RELEASE_HAS_CHANGES=true\n${block}\nprintf %s "$RELEASE_HAS_CHANGES"`;
+    const result = spawnSync("bash", ["-c", script], { cwd: join(root, directory), encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.equal(hasChanges(), "false", "an unchanged tree");
+  commit({ ".agents/pm/issues/a.toon": "2", ".agents/pm/history/a.jsonl": "{}" });
+  assert.equal(hasChanges(), "false", "the daily issue sync");
+  assert.equal(hasChanges("site"), "false", "the same from a project folder");
+  for (const file of ["index.ts", "CHANGELOG.md", ".github/workflows/ci.yml", ".agents/skills/a.md", "examples/.agents/pm/issues/a.toon"]) {
+    commit({ [file]: `changed ${file}` });
+    assert.equal(hasChanges(), "true", file);
+    git("reset", "-q", "--hard", "HEAD~1");
+  }
+});
+
 test("the workflow binds superseded targets to the exact planning snapshot", () => {
   const plan = step("Decide release").run;
   assert.match(plan, /--json [^\n]*headRefOid/);
