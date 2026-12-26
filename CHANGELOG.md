@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.26 - 2026-12-26
+
+### Fixed
+
+- Read npm arguments the way npm does in the publish and global npm checks ([ops-github-db3225403a4b-353](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-353.toon))
+- Read npm arguments the way npm does in the publish and global npm checks ([ops-github-db3225403a4b-397](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-397.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 ### Fixed
