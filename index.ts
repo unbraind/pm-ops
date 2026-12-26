@@ -2579,7 +2579,7 @@ function renderDocstringsMarkdown(result: DocstringsResult): string {
   const lines: string[] = [
     "# pm-ops docstrings",
     "",
-    `Scanned **${result.summary.total}** repo(s): **${result.summary.with_violations}** with violations, **${result.summary.total_violations}** total violation(s), **${result.summary.not_scanned}** not scanned.`,
+    `Scanned **${result.summary.total - result.summary.not_scanned}** of **${result.summary.total}** repo(s): **${result.summary.with_violations}** with violations, **${result.summary.total_violations}** total violation(s).`,
     "",
     renderMarkdownRow(["repo", "files", "declarations", "violations", "sample"]),
     renderMarkdownRow(["---", "---", "---", "---", "---"]),

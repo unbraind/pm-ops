@@ -1008,7 +1008,9 @@ test("pm ops docstrings reports a repo with no source as an error and fails", as
   });
   const { summary } = JSON.parse(readFileSync(out, "utf8")) as DocstringsCommandResult;
   assert.deepEqual(summary, { total: 1, with_violations: 0, not_scanned: 1, total_violations: 0 });
-  await assert.rejects(() => runCmd(ext, "ops docstrings", { repos: emptyRepo, format: "markdown" }), reason);
+  const markdown = join(tmpRoot, "empty-report.md");
+  await assert.rejects(() => runCmd(ext, "ops docstrings", { repos: emptyRepo, format: "markdown", output: markdown }), reason);
+  assert.match(readFileSync(markdown, "utf8"), /Scanned \*\*0\*\* of \*\*1\*\* repo\(s\): \*\*0\*\* with violations, \*\*0\*\* total violation\(s\)\./);
 
   await assert.rejects(() => runCmd(ext, "ops docstrings", { repos: [dirtyRepo, cleanRepo, emptyRepo].join(","), format: "json", output: out }), (error: Error) => {
     assert.match(error.message, /^docstrings: 1 repo\(s\) with violations \(1 total\)\. docstrings: 1 repo\(s\) not scanned: /);
