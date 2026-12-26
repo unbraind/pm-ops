@@ -1,21 +1,24 @@
 id: ops-github-db3225403a4b-510
 title: Roll out UTC heading rollover recovery to pinned Daily Release callers
-description: "GH issue #510: https://github.com/unbraind/pm-ops/issues/510 · author @unbraind · created 2026-12-16T03:59:48Z · updated 2026-12-23T21:56:58Z"
+description: "GH issue #510: https://github.com/unbraind/pm-ops/issues/510 · author @unbraind · state reason completed · created 2026-12-16T03:59:48Z · updated 2026-12-25T16:56:22Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#510","github_author:unbraind"
 created_at: "2026-12-16T03:59:48Z"
-updated_at: "2026-12-24T07:51:18.901Z"
+updated_at: "2026-12-26T07:35:56.626Z"
+closed_at: "2026-12-25T16:56:22Z"
+completed_at: "2026-12-25T16:56:22Z"
 author: pm-github
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-25T16:56:22Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-25T16:56:22Z"
+github_closed_at: "2026-12-25T16:56:22Z"
 github_created_at: "2026-12-16T03:59:48Z"
 github_link_only: false
 github_number: 510
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-23T21:56:58Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-25T16:56:22Z"
 github_url: "https://github.com/unbraind/pm-ops/issues/510"
-body: "The reusable Daily Release bug is tracked in #509. Existing caller workflow pins and candidates prepared without heading-day receipts need a separate rollout after the fix is published. Verify the supported workflow pin and the state of each existing candidate before any change.\n\nObserved on 2026-12-16 in unbraind/pm-ado#203, unbraind/pm-todos#268, unbraind/pm-context#309, unbraind/pm-http#98 and unbraind/pm-beads#293. The pm-ado request started at 00:53 UTC after a 23:28 UTC scheduled run. The pm-http and pm-beads protected merges completed after midnight UTC.\n\nThe companion recovery helper also has a minimum pin for retirement. Check the caller's pin before relying on that helper. Preserve exact receipts and require the existing provenance and publication-absence checks for any legacy recovery.\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-23T21:56:58Z)\n>\n> Status on 2026-12-23: the fix (#511) first shipped in v2026.12.17. 33 of the 35 npm callers pin v2026.12.22 or newer. pm-gantt-chart (v2026.12.16) and pm-vcs (v2026.12.14) still need the bump. None of the five packages from the report has an open candidate, and each has published since."
+body: "The reusable Daily Release bug is tracked in #509. Existing caller workflow pins and candidates prepared without heading-day receipts need a separate rollout after the fix is published. Verify the supported workflow pin and the state of each existing candidate before any change.\n\nObserved on 2026-12-16 in unbraind/pm-ado#203, unbraind/pm-todos#268, unbraind/pm-context#309, unbraind/pm-http#98 and unbraind/pm-beads#293. The pm-ado request started at 00:53 UTC after a 23:28 UTC scheduled run. The pm-http and pm-beads protected merges completed after midnight UTC.\n\nThe companion recovery helper also has a minimum pin for retirement. Check the caller's pin before relying on that helper. Preserve exact receipts and require the existing provenance and publication-absence checks for any legacy recovery.\n\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-23T21:56:58Z)\n>\n> Status on 2026-12-23: the fix (#511) first shipped in v2026.12.17. 33 of the 35 npm callers pin v2026.12.22 or newer. pm-gantt-chart (v2026.12.16) and pm-vcs (v2026.12.14) still need the bump. None of the five packages from the report has an open candidate, and each has published since.\n\n> **@unbraind** (2026-12-25T16:56:21Z)\n>\n> The rollout is complete. unbraind/pm-gantt-chart#348 moved the last caller that was older than v2026.12.17. All 35 callers now pin v2026.12.21 or newer: 29 pin v2026.12.23, 5 pin v2026.12.22 and pm-vcs pins v2026.12.21. The five packages from the report have no open release PR, and each has released v2026.12.25."
