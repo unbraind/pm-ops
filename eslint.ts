@@ -6,15 +6,20 @@
  * the authoritative compiler; Babel only supplies ESLint's ESTree syntax tree.
  */
 
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
 import babelParser from "@babel/eslint-parser";
 import { ESLint } from "eslint";
-import { defineConfig } from "eslint/config";
+import { defineConfig, includeIgnoreFile } from "eslint/config";
 import type { Linter, Rule } from "eslint";
 
 /** Inputs for constructing a reusable flat policy in a consumer package. */
 export interface FleetEslintConfigOptions {
   /** Additional repository-relative ignore globs appended to the fleet defaults. */
   readonly ignores?: readonly string[];
+  /** Globs of generated files, which need not be TypeScript. `runLintGate` reads them from `.gitignore`. */
+  readonly generated?: readonly string[];
 }
 
 const forbiddenSyntax = [
@@ -141,11 +146,17 @@ export function fleetEslintConfig(
     { files: otherSources, languageOptions: { parser: emptyProgramParser } },
     {
       files: otherSources,
-      ignores: ["**/fixtures/**"],
+      ignores: ["**/fixtures/**", ...(options.generated ?? [])],
       plugins: { fleet: { meta: { name: "fleet", version: "1" }, rules: { "typescript-only": typescriptOnly } } },
       rules: { "fleet/typescript-only": "error" },
     },
   ]);
+}
+
+/** Globs of the files that a `.gitignore` names. An entry can be a folder, and here ESLint matches files only. */
+function generatedFiles(ignoreFile: string): string[] {
+  if (!existsSync(ignoreFile)) return [];
+  return includeIgnoreFile(ignoreFile).ignores!.flatMap(glob => glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`]);
 }
 
 /** Inputs for the canonical lint launcher. */
@@ -168,7 +179,10 @@ export async function runLintGate(options: RunLintGateOptions = {}): Promise<num
   const eslint = new ESLint({
     cwd: options.cwd,
     overrideConfigFile: true,
-    overrideConfig: fleetEslintConfig({ ignores: options.ignores }),
+    overrideConfig: fleetEslintConfig({
+      ignores: options.ignores,
+      generated: generatedFiles(resolve(options.cwd ?? ".", ".gitignore")),
+    }),
   });
   const results = await eslint.lintFiles([...(options.files ?? ["."])]);
   const formatter = await eslint.loadFormatter("stylish");
