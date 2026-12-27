@@ -8,7 +8,9 @@
  * replacement those packages import as `pm-ops/merge-driver`.
  *
  * Absence of `pm` is a supported production-install state and skips with a
- * one-line notice. A present but broken CLI fails loudly so an install cannot
+ * one-line notice. So are a folder outside any Git checkout and a machine
+ * without Git: no Git merge can happen there, and pm packages work without
+ * Git. A present but broken CLI fails loudly so an install cannot
  * pretend it configured merge safety when it did not. Windows PATH quoting,
  * PATHEXT shims, and the `execFile` `.cmd` limitation are honoured through an
  * injectable process boundary so the POSIX path is never faked.
@@ -37,21 +39,14 @@ export type MergeInstaller = (executable: string, arguments_: string[], options:
  * into a failure.
  */
 export declare function isExecutableFile(path: string, platform: NodeJS.Platform): boolean;
-/**
- * Resolve the exact `pm` launcher on the supplied PATH, or `null` if none.
- *
- * Inspection never executes a candidate, so a present-but-broken CLI is not
- * mistaken for absence. Empty POSIX components mean the current directory;
- * Windows ignores them, may quote directories that contain spaces, and appends
- * each PATHEXT suffix (defaulting to `.COM;.EXE;.BAT;.CMD` when unset).
- */
+/** Resolve the exact `pm` launcher on the supplied PATH, or `null` if none. */
 export declare function pmOnPath(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null;
 /**
- * Install clone-local merge drivers when `pm` is available.
+ * Install clone-local merge drivers when `pm`, Git and a checkout are available.
  *
- * @returns `0` when installation ran or `pm` was absent (a one-line notice is
- * printed on skip). A present CLI whose `pm merge install` fails returns that
+ * @returns `0` when installation ran or one of them was absent (a one-line
+ * notice is printed on skip). A present CLI whose `pm merge install` fails returns that
  * command's numeric status, or `1` when the failure has no status.
  */
-export declare function runPrepareMergeDriver(environment?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, install?: MergeInstaller): number;
+export declare function runPrepareMergeDriver(environment?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, install?: MergeInstaller, directory?: string): number;
 //# sourceMappingURL=merge-driver.d.ts.map

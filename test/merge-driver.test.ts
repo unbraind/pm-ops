@@ -29,6 +29,8 @@ let root: string;
 
 before(() => {
   root = mkdtempSync(join(tmpdir(), "pm-ops-merge-"));
+  // Marks every fixture below as part of a checkout.
+  mkdirSync(join(root, ".git"));
 });
 
 after(() => {
@@ -165,6 +167,7 @@ test("Windows hands cmd.exe only the constant command, never the resolved shim p
   const windows = join(root, "Program Files & calc ^ %PATH%");
   mkdirSync(windows, { recursive: true });
   writeFileSync(join(windows, "pm.CMD"), "@echo off\r\n");
+  writeFileSync(join(windows, "git.EXE"), "");
   const environment = {
     PATH: `"${windows}"`,
     PATHEXT: ".CMD;.EXE",
@@ -209,6 +212,7 @@ test("POSIX success uses execFile without a shell at the resolved path", () => {
   const bin = join(root, "success-bin");
   mkdirSync(bin, { recursive: true });
   executable(join(bin, "pm"));
+  executable(join(bin, "git"));
   const environment = { PATH: bin };
   let observedShell: boolean | undefined;
   const install: MergeInstaller = (executable, arguments_, options) => {
@@ -222,11 +226,63 @@ test("POSIX success uses execFile without a shell at the resolved path", () => {
   assert.equal(observedShell, false);
 });
 
+test("a folder outside a checkout and a machine without Git skip with a notice", (context) => {
+  const notices: unknown[] = [];
+  context.mock.method(console, "error", (message: unknown) => {
+    notices.push(message);
+  });
+  const outside = mkdtempSync(join(tmpdir(), "pm-ops-no-git-"));
+  try {
+    const bin = join(outside, "bin");
+    const nested = join(outside, "package", "nested");
+    mkdirSync(bin);
+    mkdirSync(nested, { recursive: true });
+    executable(join(bin, "pm"));
+    executable(join(bin, "git"));
+    let runs = 0;
+    const prepare = (environment: NodeJS.ProcessEnv = {}) =>
+      runPrepareMergeDriver({ PATH: bin, ...environment }, "linux", () => runs++, nested);
+
+    assert.equal(prepare(), 0);
+    assert.equal(runs, 0, "no .git entry up to the root of the file system");
+    assert.equal(prepare({ GIT_DIR: "/elsewhere" }), 0);
+    assert.equal(runs, 1, "GIT_DIR names the repository");
+    // A linked worktree and a submodule hold a file, not a directory.
+    writeFileSync(join(outside, "package", ".git"), "gitdir: /gone\n");
+    assert.equal(prepare(), 0);
+    assert.equal(runs, 2, "a parent holds the entry");
+    rmSync(join(bin, "git"));
+    assert.equal(prepare(), 0);
+    assert.equal(runs, 2, "no git program");
+    assert.deepEqual(notices, [
+      "this is not a Git checkout; skipping merge-driver install",
+      "git is not on PATH; skipping merge-driver install",
+    ]);
+  } finally {
+    rmSync(outside, scratchRemovalOptions);
+  }
+});
+
+test("an entry that cannot be inspected does not count as a missing checkout", (context) => {
+  context.mock.method(console, "error", () => undefined);
+  const bin = join(root, "uninspectable-bin");
+  mkdirSync(bin);
+  executable(join(bin, "pm"));
+  executable(join(bin, "git"));
+  // A file in place of the directory makes lstat fail with ENOTDIR.
+  const file = join(root, "a-file");
+  writeFileSync(file, "");
+  assert.equal(runPrepareMergeDriver({ PATH: bin }, "linux", () => {
+    throw { status: 9 };
+  }, file), 9);
+});
+
 test("install failures preserve numeric status and normalize other throws", (context) => {
   context.mock.method(console, "error", () => undefined);
   const bin = join(root, "failure-bin");
   mkdirSync(bin, { recursive: true });
   executable(join(bin, "pm"));
+  executable(join(bin, "git"));
   const environment = { PATH: bin };
   const withStatus: MergeInstaller = () => {
     throw { status: 7 };
@@ -261,9 +317,11 @@ test("install failures preserve numeric status and normalize other throws", (con
  */
 function brokenPm(directory: string, message: string, code: number): void {
   if (process.platform === "win32") {
+    writeFileSync(join(directory, "git.EXE"), "");
     writeFileSync(join(directory, "pm.CMD"), `@echo ${message} 1>&2\r\n@exit /b ${code}\r\n`);
     return;
   }
+  executable(join(directory, "git"));
   executable(join(directory, "pm"), `echo ${message} >&2\nexit ${code}`);
 }
 

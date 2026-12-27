@@ -8,7 +8,9 @@
  * replacement those packages import as `pm-ops/merge-driver`.
  *
  * Absence of `pm` is a supported production-install state and skips with a
- * one-line notice. A present but broken CLI fails loudly so an install cannot
+ * one-line notice. So are a folder outside any Git checkout and a machine
+ * without Git: no Git merge can happen there, and pm packages work without
+ * Git. A present but broken CLI fails loudly so an install cannot
  * pretend it configured merge safety when it did not. Windows PATH quoting,
  * PATHEXT shims, and the `execFile` `.cmd` limitation are honoured through an
  * injectable process boundary so the POSIX path is never faked.
@@ -17,8 +19,8 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * Process boundary that runs `pm merge install` at a resolved launcher path.
@@ -54,14 +56,14 @@ export function isExecutableFile(path: string, platform: NodeJS.Platform): boole
 }
 
 /**
- * Resolve the exact `pm` launcher on the supplied PATH, or `null` if none.
+ * Resolve the exact launcher of `command` on the supplied PATH, or `null` if none.
  *
  * Inspection never executes a candidate, so a present-but-broken CLI is not
  * mistaken for absence. Empty POSIX components mean the current directory;
  * Windows ignores them, may quote directories that contain spaces, and appends
  * each PATHEXT suffix (defaulting to `.COM;.EXE;.BAT;.CMD` when unset).
  */
-export function pmOnPath(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
+function commandOnPath(command: string, environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
   const directories = (environment.PATH ?? "")
     .split(platform === "win32" ? ";" : ":")
     .map((entry) =>
@@ -79,28 +81,61 @@ export function pmOnPath(environment: NodeJS.ProcessEnv, platform: NodeJS.Platfo
     : [""];
   for (const directory of directories) {
     for (const extension of extensions) {
-      const candidate = join(directory, `pm${extension}`);
+      const candidate = join(directory, `${command}${extension}`);
       if (isExecutableFile(candidate, platform)) return candidate;
     }
   }
   return null;
 }
 
+/** Resolve the exact `pm` launcher on the supplied PATH, or `null` if none. */
+export function pmOnPath(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
+  return commandOnPath("pm", environment, platform);
+}
+
 /**
- * Install clone-local merge drivers when `pm` is available.
+ * Return whether the absolute path `directory` or one of its parents holds a `.git` entry, or
+ * `GIT_DIR` names a repository. An entry that cannot be inspected counts as
+ * present, so a damaged checkout still fails instead of being skipped.
+ */
+function insideGitCheckout(directory: string, environment: NodeJS.ProcessEnv): boolean {
+  if (environment.GIT_DIR) return true;
+  try {
+    if (lstatSync(join(directory, ".git"), { throwIfNoEntry: false }) !== undefined) return true;
+  } catch {
+    return true;
+  }
+  const parent = dirname(directory);
+  return parent !== directory && insideGitCheckout(parent, environment);
+}
+
+/** Name what makes merge drivers impossible or pointless here, or return `null`. */
+function skipReason(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform, directory: string): string | null {
+  if (!insideGitCheckout(resolve(directory), environment)) return "this is not a Git checkout";
+  return commandOnPath("git", environment, platform) === null ? "git is not on PATH" : null;
+}
+
+/**
+ * Install clone-local merge drivers when `pm`, Git and a checkout are available.
  *
- * @returns `0` when installation ran or `pm` was absent (a one-line notice is
- * printed on skip). A present CLI whose `pm merge install` fails returns that
+ * @returns `0` when installation ran or one of them was absent (a one-line
+ * notice is printed on skip). A present CLI whose `pm merge install` fails returns that
  * command's numeric status, or `1` when the failure has no status.
  */
 export function runPrepareMergeDriver(
   environment: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   install: MergeInstaller = execFileSync,
+  directory: string = process.cwd(),
 ): number {
   const executable = pmOnPath(environment, platform);
   if (executable === null) {
     console.error("pm is not on PATH; skipping merge-driver install");
+    return 0;
+  }
+  const reason = skipReason(environment, platform, directory);
+  if (reason !== null) {
+    console.error(`${reason}; skipping merge-driver install`);
     return 0;
   }
   try {

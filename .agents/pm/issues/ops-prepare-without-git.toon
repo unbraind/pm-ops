@@ -1,0 +1,26 @@
+id: ops-prepare-without-git
+title: npm install succeeds in a checkout without Git
+description: The prepare hook that registers the merge drivers failed with exit code 2 or 4 when a package folder was no Git checkout or the machine had no Git. npm install then failed for a contributor or an agent that works without Git.
+type: Issue
+status: closed
+priority: 1
+tags[2]: git,merge
+created_at: "2026-12-27T03:02:09.870Z"
+updated_at: "2026-12-27T03:02:14.223Z"
+closed_at: "2026-12-27T03:02:13.370Z"
+completed_at: "2026-12-27T03:02:13.370Z"
+author: claude-orchestrator
+acceptance_criteria: "Without a .git entry, or without a git program, the hook prints one notice and exits 0; a checkout whose .git entry cannot be read, and a failing pm merge install, still fail"
+repro_steps: Unpack the source of a package without .git and run npm install
+resolution: "The installer skips with a notice outside a Git checkout and without a git program, because no Git merge can happen there"
+expected_result: npm install succeeds and says why no drivers were registered
+actual_result: "The source of pm-case without .git, and with .git but no git program, prints one notice and exits 0; merge-driver.ts is covered in every line and branch"
+files[4]{path,scope}:
+  merge-driver.ts,project
+  README.md,project
+  test/merge-driver-launcher.test.ts,project
+  test/merge-driver.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/merge-driver.test.ts test/merge-driver-launcher.test.ts,project,claude-orchestrator,"2026-12-27T03:02:12.514Z",local_mutation,fix/prepare-without-git
+close_reason: npm install no longer needs Git
+body: ""
