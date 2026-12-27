@@ -9,7 +9,7 @@ import extension from "../index.ts";
 import { checkReleaseCaller, fetchCanonicalReleaseTags, inspectReleaseCaller } from "../release-caller.ts";
 import { parse, parseDocument } from "yaml";
 import { runReleaseCaller, releaseCallerMain } from "../scripts/release-caller.ts";
-import { deriveWorkflowCapabilities, workflowCapabilities } from "../canonical-workflow.ts";
+import { readGitHubApi, deriveWorkflowCapabilities, workflowCapabilities } from "../canonical-workflow.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { CAPTURE_LIMIT, CaptureRefusal, spawnSync } from "../subprocess.ts";
@@ -317,6 +317,9 @@ test("the lookup without gh asks curl to try again, and a failed lookup says why
     assert.equal(result.status, "unverified-offline");
     assert.match(result.errors[0], /retry online to verify SHA provenance \(curl: \(6\) Could not resolve host: api\.github\.com\)$/);
     assert.match(readFileSync(api.refs + ".arguments", "utf8"), /--retry 2 --retry-delay 3 --retry-connrefused/);
+    rmSync(api.refs + ".arguments");
+    for (const path of ["https://example.org/x", "//example.org/x", "http://api.github.com/x"]) assert.throws(() => readGitHubApi(path), /Only paths of api\.github\.com/);
+    assert.equal(existsSync(api.refs + ".arguments"), false, "curl never starts for another host");
     assert.match(inspectReleaseCaller(unknown, () => { throw new Error("first line\nsecond line"); }).errors[0], /provenance \(first line\)$/);
     assert.match(inspectReleaseCaller(unknown, () => { throw new Error(""); }).errors[0], /provenance$/);
   } finally {
