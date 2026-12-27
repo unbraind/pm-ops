@@ -5,6 +5,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { after, before } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const template = join(packageRoot, "templates", "prepare-merge-driver.ts");
@@ -141,7 +142,7 @@ mock.method(fs, "lstatSync", (...args: Parameters<typeof fs.lstatSync>) => {
 });
 syncBuiltinESMExports();
 `);
-    const result = run(directory, template, bin, {}, ["--import", preload]);
+    const result = run(directory, template, bin, {}, ["--import", pathToFileURL(preload).href]);
     assert.equal(readFileSync(probeRecord, "utf8"), code);
     assertResolutionFailure(result, record);
     assert.doesNotMatch(result.stderr, /controlled presence probe failure/);
