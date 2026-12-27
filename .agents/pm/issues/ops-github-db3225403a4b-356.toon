@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#356","github_author:unbraind"
 created_at: "2026-12-01T21:14:37Z"
-updated_at: "2026-12-12T03:25:38.534Z"
+updated_at: "2026-12-27T07:25:18.988Z"
 closed_at: "2026-12-05T11:56:19Z"
 completed_at: "2026-12-05T11:56:19Z"
 author: pm-github
-release: v2026.12.05
+release: v2026.12.12
 repro_steps: Inspect root package-lock.json and run npm ls glob minimatch --all and npm audit --include=dev.
 resolution: "Patched both root development glob paths and minimatch, removed the discovered dev tar exposure with its upstream CLI update, and added a root audit gate with time-limited exceptions."
 expected_result: Root dev graph has no glob/minimatch findings and CI fails on unexcepted high or critical root-graph advisories.
@@ -44,7 +44,7 @@ github_closed_at: "2026-12-05T11:56:19Z"
 github_created_at: "2026-12-01T21:14:37Z"
 github_link_only: false
 github_number: 356
-github_release: v2026.12.05
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-05T11:56:19Z"

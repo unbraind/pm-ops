@@ -6,12 +6,12 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#334","github_author:unbraind"
 created_at: "2026-11-28T00:21:24Z"
-updated_at: "2026-12-12T03:25:35.406Z"
+updated_at: "2026-12-27T07:25:17.602Z"
 closed_at: "2026-12-06T17:24:46Z"
 completed_at: "2026-12-06T17:24:46Z"
 author: pm-github
 acceptance_criteria: "A real Git fixture binds the npm bytes, tag and GitHub Release to the protected squash after main advances. A failed dispatch and an interrupted post-npm run can retry. Forced unpublishable evidence fails and existing continuation and recovery cases pass."
-release: v2026.12.07
+release: v2026.12.12
 repro_steps: "Merge a protected release candidate, land an unrelated main commit, then probe the receipt from the scheduled main SHA."
 resolution: "Daily Release verifies protected ancestry and resumes publication at the merged commit through its release tag with GITHUB_TOKEN and npm OIDC. Caller approval and annotated tag checks run before dispatch, and unpublishable merged intent reaches the existing failure alert."
 expected_result: Publish the verified package and tag the original merge. Retry reconciles the same receipt. A merged candidate that cannot be published fails visibly with a remedy.
@@ -152,7 +152,7 @@ github_closed_at: "2026-12-06T17:24:46Z"
 github_created_at: "2026-11-28T00:21:24Z"
 github_link_only: false
 github_number: 334
-github_release: v2026.12.07
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-06T17:24:46Z"

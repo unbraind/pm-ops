@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#400","github_author:unbraind"
 created_at: "2026-12-07T20:32:47Z"
-updated_at: "2026-12-12T03:25:41.782Z"
+updated_at: "2026-12-27T07:25:20.664Z"
 closed_at: "2026-12-08T08:06:16Z"
 completed_at: "2026-12-08T08:06:16Z"
 author: pm-github
-release: v2026.12.09
+release: v2026.12.10
 repro_steps: "Create the lightweight handoff tag at the protected merge, then change the release workflow on main before the first tag read-back or a later publication succeeds. Reconcile and try explicit retirement on current main."
 resolution: Implemented and merged in #401 (1b74084).
 expected_result: "The tag read-back retries only a confirmed 404 after the tag POST. Explicit retirement on current main deletes the handoff tag and retires the receipt only when the dispatch is settled and the tag is lightweight, unused, unreferenced and at the protected merge, so reconcile and retire-unpublished no longer refuse each other."
@@ -58,7 +58,7 @@ github_closed_at: "2026-12-08T08:06:16Z"
 github_created_at: "2026-12-07T20:32:47Z"
 github_link_only: false
 github_number: 400
-github_release: v2026.12.09
+github_release: v2026.12.10
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-08T08:06:16Z"

@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#444","github_author:unbraind"
 created_at: "2026-12-12T19:24:15Z"
-updated_at: "2026-12-14T11:44:46.677Z"
+updated_at: "2026-12-27T07:25:22.395Z"
 closed_at: "2026-12-12T22:16:23Z"
 completed_at: "2026-12-12T22:16:23Z"
 author: pm-github
-release: v2026.12.13
+release: v2026.12.15
 comments[4]{created_at,author,text}:
   "2026-12-12T20:10:59.641Z",codex-agent,"Reproduced on main using the pinned native PM Changelog and a disposable Git tracker. The direct hook, the delegated npm hook and prepublishOnly all exited 0 with pending_only for a stale prepared section. Daily Release now forwards --check-pending to the selected hook at runtime, and prepublishOnly runs the same stricter check after the existing release gate. The planner and issue-sync check retain their standing policies."
   "2026-12-12T20:20:48.571Z",codex-agent,Independent behavioral reverts in a disposable copy. Reverting only the workflow argv causes the direct and delegating tests to fail because stale notes exit 0. Both lifecycle tests still pass. Reverting only prepublishOnly causes the npm and Bun lifecycle tests to fail because stale notes exit 0. Both workflow tests still pass. The ordinary check reports pending_only and preserves the stale bytes in each run. Default preparation preserves the exact check script from pm-github and pm-brand. An explicit heading override retains the existing pm-brand date rewrite. Package-owned lifecycles in other repositories are tracked in #445 and ops-github-db3225403a4b-445.
@@ -32,7 +32,7 @@ github_closed_at: "2026-12-12T22:16:23Z"
 github_created_at: "2026-12-12T19:24:15Z"
 github_link_only: false
 github_number: 444
-github_release: v2026.12.13
+github_release: v2026.12.15
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-12T22:16:23Z"

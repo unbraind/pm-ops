@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#425","github_author:unbraind"
 created_at: "2026-12-10T12:18:40Z"
-updated_at: "2026-12-12T03:25:49.626Z"
+updated_at: "2026-12-27T07:25:21.825Z"
 closed_at: "2026-12-10T18:23:15Z"
 completed_at: "2026-12-10T18:23:15Z"
 author: pm-github
-release: v2026.12.11
+release: v2026.12.12
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   ops-changelog-date-probe-425,related,"2026-12-12T03:25:49.589Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-12-10T18:23:15Z; closing PR https://github.com/unbraind/pm-ops/pull/428 (\"Changelog date verifier export: probe the same-day follow-up version and bound the control heading (#425)\")"
@@ -19,7 +19,7 @@ github_closed_at: "2026-12-10T18:23:15Z"
 github_created_at: "2026-12-10T12:18:40Z"
 github_link_only: false
 github_number: 425
-github_release: v2026.12.11
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-10T18:23:15Z"

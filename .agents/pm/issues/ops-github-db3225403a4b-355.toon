@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#355","github_author:unbraind"
 created_at: "2026-12-01T06:43:42Z"
-updated_at: "2026-12-14T11:44:45.524Z"
+updated_at: "2026-12-27T07:25:18.841Z"
 closed_at: "2026-12-13T02:28:05Z"
 completed_at: "2026-12-13T02:28:05Z"
 author: pm-github
-release: v2026.12.13
+release: v2026.12.15
 comments[7]{created_at,author,text}:
   "2026-12-13T01:27:46.608Z",codex-agent,Starting from main at 2d0a764 with the three recent changelog-hook fixes. The linked pm-vcs failure was a separate CI lane. Reproducing the shared scratch lifetime by executing the preparation step with a synthetic npm and Bun script and preserving unrelated runner and checkout files.
   "2026-12-13T01:30:54.881Z",codex-agent,"Reproduced on main with the real preparation Bash step, real npm and Bun, and a synthetic verify script. Bun observed the npm marker in the inherited TMPDIR. Both invocations retained scratch on success, npm exit 7 left scratch and prevented Bun, and Bun failure also left scratch. All six new workflow cases failed on baseline, including both diagnostic cases. The fix scopes temp and package-manager caches to each invocation and keeps dist, release notes, and the pack handoff outside that ownership."
@@ -37,7 +37,7 @@ github_closed_at: "2026-12-13T02:28:05Z"
 github_created_at: "2026-12-01T06:43:42Z"
 github_link_only: false
 github_number: 355
-github_release: v2026.12.13
+github_release: v2026.12.15
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-13T02:28:05Z"

@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#329","github_author:unbraind"
 created_at: "2026-11-26T10:27:06Z"
-updated_at: "2026-12-12T03:25:35.053Z"
+updated_at: "2026-12-27T07:25:17.420Z"
 closed_at: "2026-11-26T21:19:20Z"
 completed_at: "2026-11-26T21:19:20Z"
 author: pm-github
-release: v2026.11.27
+release: v2026.12.12
 comments[7]{created_at,author,text}:
   "2026-11-26T20:24:45.761Z",codex-agent,"Baseline origin/main 525b958, pm CLI 2026.11.24 and scheduled pm-github 2026.11.25. The gated dry run verified 28 issues (27 new, one matched). Apply exited 1: Workflow policy refused import: completeness-issue (require_fields), fleet-closed-resolution (require_fields). Missing: repro_steps, expected_result, resolution. The SDK recorded a refusal in workspace history and reported normal compensation. Testing the pinned policy operation selector against the import and direct lifecycle writes."
   "2026-11-26T20:29:09.783Z",codex-agent,"Selected operation-scoped enforcement. GitHub atomic finalization uses the SDK import operation; native creation, editing, closure, restore and normalization continue to enforce the two rules. Descriptive content and GitHub closing reasons do not substitute for the three pm evidence fields. The published fleet defaults stay intact. Scratch gated dry run planned 27 creates and one update; apply committed those 28 writes with zero privacy findings across 56 files; repeat wrote zero."
@@ -35,7 +35,7 @@ github_closed_at: "2026-11-26T21:19:20Z"
 github_created_at: "2026-11-26T10:27:06Z"
 github_link_only: false
 github_number: 329
-github_release: v2026.11.27
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-26T21:19:20Z"

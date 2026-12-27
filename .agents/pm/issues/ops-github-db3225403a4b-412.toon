@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#412","github_author:unbraind"
 created_at: "2026-12-09T11:53:41Z"
-updated_at: "2026-12-12T03:25:49.085Z"
+updated_at: "2026-12-27T07:25:21.219Z"
 closed_at: "2026-12-09T13:42:06Z"
 completed_at: "2026-12-09T13:42:06Z"
 author: pm-github
-release: v2026.12.10
+release: v2026.12.12
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   ops-renderer-dependency-updates-412,related,"2026-12-12T03:25:49.048Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-12-09T13:42:06Z; closing PR https://github.com/unbraind/pm-ops/pull/413 (\"Accept pm-changelog's --dependency-updates switch in custom release renderers (fixes #412)\")"
@@ -19,7 +19,7 @@ github_closed_at: "2026-12-09T13:42:06Z"
 github_created_at: "2026-12-09T11:53:41Z"
 github_link_only: false
 github_number: 412
-github_release: v2026.12.10
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-09T13:42:06Z"

@@ -6,18 +6,18 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#170","github_author:unbraind"
 created_at: "2026-10-15T09:17:05Z"
-updated_at: "2026-12-12T03:25:27.575Z"
+updated_at: "2026-12-27T07:25:14.720Z"
 closed_at: "2026-10-15T19:34:29Z"
 completed_at: "2026-10-15T19:34:29Z"
 author: pm-github
-release: v2026.10.16
+release: v2026.12.12
 close_reason: "Closed on GitHub as completed on 2026-10-15T19:34:29Z; closing PR https://github.com/unbraind/pm-ops/pull/171 (\"Preserve multiline shell quotes and scan Compose executable fields\")"
 github_close_reason: "Closed on GitHub as completed on 2026-10-15T19:34:29Z; closing PR https://github.com/unbraind/pm-ops/pull/171 (\"Preserve multiline shell quotes and scan Compose executable fields\")"
 github_closed_at: "2026-10-15T19:34:29Z"
 github_created_at: "2026-10-15T09:17:05Z"
 github_link_only: false
 github_number: 170
-github_release: v2026.10.16
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-10-15T19:34:29Z"
