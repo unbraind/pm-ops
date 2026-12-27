@@ -709,7 +709,7 @@ class SourceAnalyzer {
       return;
     }
     if (this.at(SyntaxKind.InterfaceKeyword)) {
-      if (this.peekKind(1) === SyntaxKind.Identifier) this.judge(exportToken, this.tokens[this.i + 1]!.text);
+      this.judge(exportToken, this.peekKind(1) === SyntaxKind.Identifier ? this.tokens[this.i + 1]!.text : "(anonymous)");
       this.skipInterface();
       return;
     }
@@ -899,7 +899,9 @@ class SourceAnalyzer {
         if (depth <= 0) return;
         continue;
       }
-      if (k === SyntaxKind.OpenBraceToken || k === SyntaxKind.OpenParenToken || k === SyntaxKind.OpenBracketToken || k === SyntaxKind.SemicolonToken) return;
+      if (k === SyntaxKind.SemicolonToken) return;
+      // A default or a constraint can be an object, a function or a tuple type.
+      if (this.skipGroupIfOpen()) continue;
       this.i++;
     }
   }
