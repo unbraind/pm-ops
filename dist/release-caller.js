@@ -57,7 +57,7 @@ export function isPmOpsOffline() {
     return process.env.PM_OPS_OFFLINE === "1" || process.env.PM_OPS_OFFLINE === "true";
 }
 /** Returns why a lookup failed, in parentheses: the last line the program wrote, or the message of the error. */
-function failureReason(error) {
+export function failureReason(error) {
     const { stderr, message } = error;
     const reason = String(stderr ?? "").trim().split("\n").at(-1) || (message ?? "").split("\n")[0];
     return reason === "" ? "" : ` (${reason.slice(0, 200)})`;

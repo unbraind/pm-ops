@@ -134,7 +134,7 @@ test("caller diagnostics and documentation require the exact canonical tag spell
   assert.doesNotMatch(guide, /# vYYYY\.M\.D/);
 });
 
-test("online CLI checks and metadata refresh use canonical API results and fall back only when unavailable", () => {
+test("online CLI checks and metadata refresh use canonical API results and fall back only when unavailable", (t) => {
   const root = mkdtempSync(join(tmpdir(), "release-tags-api-"));
   const beforePath = process.env.PATH;
   try {
@@ -150,9 +150,17 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
     assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.21": releasedSha }, workflows: { [releasedSha]: noTagDispatch } });
     const renewed = readFileSync(output, "utf8");
     writeFileSync(gh, "#!/bin/sh\nexit 7\n");
-    releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", output], moduleUrl);
+    const renew = (target: string) => releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", target], moduleUrl);
+    const warning = t.mock.method(console, "error", () => {});
+    renew(output);
     assert.equal(readFileSync(output, "utf8"), renewed, "an outage keeps the list, so the release goes on");
-    assert.throws(() => releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", join(root, "new.json")], moduleUrl), /Command failed/);
+    assert.match(String(warning.mock.calls[0].arguments[0]), /kept the list in .*, because the releases could not be read \(.+\)$/);
+    assert.throws(() => renew(join(root, "new.json")), /Command failed/);
+    writeFileSync(gh, `#!/bin/sh\nprintf '%s\\n' 'refs/tags/v2026.10.21\ttree\t${releasedSha}'\n`);
+    assert.throws(() => renew(output), /Cannot verify canonical release tag/, "an answer that is not valid is no outage");
+    writeFileSync(gh, `#!/bin/sh\ncase "$*" in\n  *contents/*) printf '%s\\n' '${Buffer.from(baseCallee).toString("base64")}' ;;\n  *) printf '%s\\n' 'refs/tags/v2026.10.21\tcommit\t${releasedSha}' ;;\nesac\n`);
+    assert.throws(() => renew(root), /EISDIR/, "a list that cannot be written is no outage");
+    writeFileSync(gh, "#!/bin/sh\nexit 7\n");
     assert.equal(runReleaseCaller(path, () => {}), true);
   } finally {
     process.env.PATH = beforePath;
