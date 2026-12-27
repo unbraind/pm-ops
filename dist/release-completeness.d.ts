@@ -145,13 +145,15 @@ export interface CompletenessFetcher {
  *
  * @param command - The program to run.
  * @param args - Arguments to pass.
- * @param options - Options such as `cwd`.
+ * @param options - Options such as `cwd`, and `timeout` in milliseconds.
  * @returns The process stdout, decoded as UTF-8.
+ * @throws When the command fails or takes longer than the limit. It is killed then, because a hanging npm ignores other signals.
  */
 export declare function defaultExec(command: string, args: string[], options?: {
     cwd?: string;
     encoding?: "utf-8" | "base64";
     stdoutFd?: number;
+    timeout?: number;
 }): string;
 /**
  * Fetch all GitHub Release tag names for a slug, paginating through the API.
