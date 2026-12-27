@@ -1,0 +1,23 @@
+id: ops-launcher-windows-tests
+title: Run the merge-driver launcher tests on Windows
+description: "Every package copies templates/prepare-merge-driver.ts unchanged, but all but two of its tests were skipped on Windows. They now run there with a pm.cmd stand-in, the form in which npm installs pm."
+type: Chore
+status: closed
+priority: 2
+tags[2]: tests,windows
+created_at: "2026-12-27T01:57:13.473Z"
+updated_at: "2026-12-27T02:16:20.986Z"
+closed_at: "2026-12-27T02:16:19.743Z"
+completed_at: "2026-12-27T02:16:19.743Z"
+author: claude-orchestrator
+acceptance_criteria: The Windows job runs the launcher tests with Node 22 and 26; a leftover pm-ops folder without package.json fails there; an absent pm-ops skips with one notice
+resolution: "The tests use a pm.cmd stand-in, junctions and a file URL on Windows, and the Windows job runs them"
+expected_result: The launcher behaves on Windows as on Linux
+actual_result: "14 of 21 cases pass on Windows with Node 22 and 26, among them the leftover pm-ops folder without package.json; 7 cases need POSIX error codes or signals and stay out"
+files[2]{path,scope}:
+  .github/workflows/ci.yml,project
+  test/merge-driver-launcher.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/merge-driver-launcher.test.ts,project,claude-orchestrator,"2026-12-27T01:57:23.142Z",local_mutation,test/launcher-on-windows
+close_reason: The Windows job runs the launcher tests
+body: ""

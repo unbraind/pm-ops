@@ -267,6 +267,10 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: node --test --test-concurrency=2 test/release-runtime.test.ts test/release-runtime-windows.test.ts
 
+      - name: Merge-driver launcher that consumers copy
+        if: ${{ steps.changes.outputs.code == 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        run: node --test test/merge-driver-launcher.test.ts
+
       - name: Missing historical proof diagnostic
         if: steps.changes.outputs.code == 'true'
         run: node --test test/windows-proof-history.test.ts

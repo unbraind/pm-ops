@@ -5,10 +5,13 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { after, before } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const template = join(packageRoot, "templates", "prepare-merge-driver.ts");
 const prepareEntry = join(packageRoot, "merge-driver-prepare.ts");
+
+const windows = process.platform === "win32";
 
 let root: string;
 
@@ -34,7 +37,7 @@ function consumer(name: string, pmOps: "absent" | "current" | "stale", parent = 
   mkdirSync(directory);
   writeFileSync(join(directory, "package.json"), JSON.stringify({ name, type: "module" }));
   if (pmOps !== "absent") mkdirSync(join(directory, "node_modules"));
-  if (pmOps === "current") symlinkSync(packageRoot, join(directory, "node_modules", "pm-ops"), "dir");
+  if (pmOps === "current") symlinkSync(packageRoot, join(directory, "node_modules", "pm-ops"), "junction");
   if (pmOps === "stale") {
     mkdirSync(join(directory, "node_modules", "pm-ops"));
     writeFileSync(
@@ -47,15 +50,22 @@ function consumer(name: string, pmOps: "absent" | "current" | "stale", parent = 
 
 /**
  * Put a stub `pm` on a fresh PATH directory that records its arguments and
- * exits with `status`, and return that directory plus the record file.
+ * exits with `status`, and return that directory plus the record file. On
+ * Windows the stub is a `pm.cmd`, the form in which npm installs pm there.
  */
 function stubPm(name: string, status: number, body = ""): { bin: string; record: string } {
   const bin = join(root, `${name}-bin`);
   const record = join(root, `${name}-args.txt`);
   mkdirSync(bin);
-  writeFileSync(join(bin, "pm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${record}'\n${body}\nexit ${status}\n`);
-  chmodSync(join(bin, "pm"), 0o755);
+  if (windows) writeFileSync(join(bin, "pm.cmd"), `@echo off\r\n>>"${record}" echo %*\r\nexit /b ${status}\r\n`);
+  else writeFileSync(join(bin, "pm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${record}'\n${body}\nexit ${status}\n`);
+  if (!windows) chmodSync(join(bin, "pm"), 0o755);
   return { bin, record };
+}
+
+/** Read the recorded pm calls, one line each, without the line ends of Windows. */
+function calls(record: string): string {
+  return readFileSync(record, "utf8").replaceAll("\r\n", "\n");
 }
 
 /** Run a script with only `bin` on PATH, as npm's prepare hook would from `cwd`. */
@@ -68,7 +78,7 @@ function run(cwd: string, script: string, bin: string, env: NodeJS.ProcessEnv = 
   return { status: result.status, stderr: result.stderr };
 }
 
-test("an omit-dev checkout without pm-ops skips with exactly one notice and succeeds", { skip: process.platform === "win32" }, () => {
+test("an omit-dev checkout without pm-ops skips with exactly one notice and succeeds", () => {
   const directory = consumer("omit-dev", "absent");
   const { bin, record } = stubPm("omit-dev", 0);
   const result = run(directory, template, bin);
@@ -88,7 +98,7 @@ function assertResolutionFailure(result: { status: number | null; stderr: string
 
 for (const location of ["local", "hoisted", "global"]) {
   for (const code of ["ENOTDIR", "ELOOP"]) {
-    test(`a ${location} ${code} presence probe preserves the original resolution error`, { skip: process.platform === "win32" }, () => {
+    test(`a ${location} ${code} presence probe preserves the original resolution error`, { skip: windows && "Windows reports both as ENOENT" }, () => {
       const name = `${location}-${code}`;
       const parent = join(root, `${name}-parent`);
       mkdirSync(parent);
@@ -110,7 +120,7 @@ for (const location of ["local", "hoisted", "global"]) {
 }
 
 for (const code of ["EACCES", "EPERM"]) {
-  test(`a ${code} presence probe preserves the original resolution error`, { skip: process.platform === "win32" }, () => {
+  test(`a ${code} presence probe preserves the original resolution error`, () => {
     const directory = consumer(code, "absent");
     const { bin, record } = stubPm(code, 0);
     const preload = join(root, `${code}-preload.ts`);
@@ -132,14 +142,14 @@ mock.method(fs, "lstatSync", (...args: Parameters<typeof fs.lstatSync>) => {
 });
 syncBuiltinESMExports();
 `);
-    const result = run(directory, template, bin, {}, ["--import", preload]);
+    const result = run(directory, template, bin, {}, ["--import", pathToFileURL(preload).href]);
     assert.equal(readFileSync(probeRecord, "utf8"), code);
     assertResolutionFailure(result, record);
     assert.doesNotMatch(result.stderr, /controlled presence probe failure/);
   });
 }
 
-test("global Node lookup paths retain absent, broken, and working package behavior", { skip: process.platform === "win32" }, () => {
+test("global Node lookup paths retain absent, broken, and working package behavior", () => {
   const directory = consumer("global", "absent");
   const globalModules = join(root, "global-modules");
   mkdirSync(globalModules);
@@ -152,44 +162,44 @@ test("global Node lookup paths retain absent, broken, and working package behavi
   mkdirSync(entry);
   assertResolutionFailure(run(directory, template, bin, env), record);
   rmSync(entry, { recursive: true });
-  symlinkSync(packageRoot, entry, "dir");
+  symlinkSync(packageRoot, entry, "junction");
   const current = run(directory, template, bin, env);
   assert.equal(current.status, 0, current.stderr);
-  assert.equal(readFileSync(record, "utf8"), "merge install\n");
+  assert.equal(calls(record), "merge install\n");
 });
 
-test("local and hoisted full installs run pm merge install through the pm-ops entry", { skip: process.platform === "win32" }, () => {
+test("local and hoisted full installs run pm merge install through the pm-ops entry", () => {
   const directory = consumer("full", "current");
   const { bin, record } = stubPm("full", 0);
   const result = run(directory, template, bin);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(record, "utf8"), "merge install\n");
+  assert.equal(calls(record), "merge install\n");
   const parent = join(root, "hoisted-full-parent");
   mkdirSync(join(parent, "node_modules"), { recursive: true });
-  symlinkSync(packageRoot, join(parent, "node_modules", "pm-ops"), "dir");
+  symlinkSync(packageRoot, join(parent, "node_modules", "pm-ops"), "junction");
   const hoisted = run(consumer("hoisted-full-consumer", "absent", parent), template, bin);
   assert.equal(hoisted.status, 0, hoisted.stderr);
-  assert.equal(readFileSync(record, "utf8"), "merge install\nmerge install\n");
+  assert.equal(calls(record), "merge install\nmerge install\n");
 });
 
-test("a failing pm merge install fails the launcher with the same status", { skip: process.platform === "win32" }, () => {
+test("a failing pm merge install fails the launcher with the same status", () => {
   const directory = consumer("broken-pm", "current");
   const { bin, record } = stubPm("broken-pm", 7);
   const result = run(directory, template, bin);
   assert.equal(result.status, 7, result.stderr);
-  assert.equal(readFileSync(record, "utf8"), "merge install\n");
+  assert.equal(calls(record), "merge install\n");
 });
 
-test("an installer killed by a signal fails the install instead of reporting success", { skip: process.platform === "win32" }, () => {
+test("an installer killed by a signal fails the install instead of reporting success", { skip: windows && "Windows has no signals" }, () => {
   const directory = consumer("killed", "current");
   // The stub's parent is the pm-ops installer process the launcher spawned.
   const { bin, record } = stubPm("killed", 0, "kill -9 $PPID");
   const result = run(directory, template, bin);
   assert.equal(result.status, 1, result.stderr);
-  assert.equal(readFileSync(record, "utf8"), "merge install\n");
+  assert.equal(calls(record), "merge install\n");
 });
 
-test("a pm-ops too old to export the entry fails loudly instead of skipping", { skip: process.platform === "win32" }, () => {
+test("a pm-ops too old to export the entry fails loudly instead of skipping", () => {
   const directory = consumer("stale", "stale");
   const { bin, record } = stubPm("stale", 0);
   const result = run(directory, template, bin);
@@ -198,7 +208,7 @@ test("a pm-ops too old to export the entry fails loudly instead of skipping", { 
   assert.throws(() => readFileSync(record, "utf8"), /ENOENT/);
 });
 
-test("a pm-ops whose entry file is missing fails loudly instead of skipping", { skip: process.platform === "win32" }, () => {
+test("a pm-ops whose entry file is missing fails loudly instead of skipping", () => {
   const directory = consumer("no-entry", "stale");
   writeFileSync(
     join(directory, "node_modules", "pm-ops", "package.json"),
@@ -211,7 +221,7 @@ test("a pm-ops whose entry file is missing fails loudly instead of skipping", { 
   assert.throws(() => readFileSync(record, "utf8"), /ENOENT/);
 });
 
-test("local and hoisted pm-ops directories without package.json fail loudly", { skip: process.platform === "win32" }, () => {
+test("local and hoisted pm-ops directories without package.json fail loudly", () => {
   // A broken install (an interrupted extraction, a manual rm) can leave the
   // package directory behind with no package.json. Resolution then fails with
   // MODULE_NOT_FOUND exactly as for an omit-dev install, so the launcher must
@@ -232,10 +242,10 @@ test("local and hoisted pm-ops directories without package.json fail loudly", { 
   assert.throws(() => readFileSync(record, "utf8"), /ENOENT/);
 });
 
-test("a dangling pm-ops link fails loudly instead of skipping", { skip: process.platform === "win32" }, () => {
+test("a dangling pm-ops link fails loudly instead of skipping", () => {
   const directory = consumer("dangling", "absent");
   mkdirSync(join(directory, "node_modules"));
-  symlinkSync(join(directory, "gone"), join(directory, "node_modules", "pm-ops"), "dir");
+  symlinkSync(join(directory, "gone"), join(directory, "node_modules", "pm-ops"), "junction");
   const { bin, record } = stubPm("dangling", 0);
   const result = run(directory, template, bin);
   assert.notEqual(result.status, 0);
@@ -243,7 +253,7 @@ test("a dangling pm-ops link fails loudly instead of skipping", { skip: process.
   assert.throws(() => readFileSync(record, "utf8"), /ENOENT/);
 });
 
-test("an installed pm-ops without an exports map fails loudly instead of skipping", { skip: process.platform === "win32" }, () => {
+test("an installed pm-ops without an exports map fails loudly instead of skipping", () => {
   const directory = consumer("no-exports", "stale");
   writeFileSync(join(directory, "node_modules", "pm-ops", "package.json"), JSON.stringify({ name: "pm-ops" }));
   const { bin, record } = stubPm("no-exports", 0);
@@ -253,7 +263,7 @@ test("an installed pm-ops without an exports map fails loudly instead of skippin
   assert.throws(() => readFileSync(record, "utf8"), /ENOENT/);
 });
 
-test("the prepare entry itself skips with a notice when pm is not on PATH", { skip: process.platform === "win32" }, () => {
+test("the prepare entry itself skips with a notice when pm is not on PATH", () => {
   const empty = join(root, "empty-bin");
   mkdirSync(empty);
   const result = run(root, prepareEntry, empty);
