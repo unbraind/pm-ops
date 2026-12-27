@@ -1,10 +1,10 @@
 /** Command-line entry for checking a consumer release.yml without running it. */
 import { readRegularText } from "../regular-input.ts";
 import { deriveWorkflowCapabilities } from "../canonical-workflow.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import metadata from "../release-metadata.json" with { type: "json" };
-import { inspectReleaseCaller, fetchCanonicalReleaseTags } from "../release-caller.ts";
+import { failureReason, inspectReleaseCaller, fetchCanonicalReleaseTags } from "../release-caller.ts";
 import { isMainInvocation } from "./main-invocation.ts";
 
 /** Report structural drift; file errors propagate and make the command fail closed.
@@ -23,8 +23,19 @@ export function runReleaseCaller(path: string, write: (message: string) => void)
 export function releaseCallerMain(argv: string[], moduleUrl: string): void {
   if (!isMainInvocation(argv, moduleUrl)) return;
   if (argv[2] === "--write-metadata") {
-    const tags = fetchCanonicalReleaseTags();
-    writeFileSync(resolve(argv[3]), JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags) }, null, 2) + "\n");
+    const target = resolve(argv[3]);
+    let content: string;
+    try {
+      const tags = fetchCanonicalReleaseTags();
+      content = JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags, undefined, metadata.workflows) }, null, 2) + "\n";
+    } catch (error) {
+      // Only a program that failed or never answered is an outage; it carries an exit status. An older list then just means
+      // that newer pins need the network, so the release goes on. An answer that is not valid stays an error.
+      if (!(error instanceof Error && "status" in error) || !existsSync(target)) throw error;
+      console.error(`release-caller: kept the list in ${argv[3]}, because the releases could not be read${failureReason(error)}`);
+      return;
+    }
+    writeFileSync(target, content);
     return;
   }
   const path = resolve(argv[2] ?? ".github/workflows/release.yml");

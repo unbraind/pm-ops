@@ -7,9 +7,9 @@ import test from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension from "../index.ts";
 import { checkReleaseCaller, fetchCanonicalReleaseTags, inspectReleaseCaller } from "../release-caller.ts";
-import { parseDocument } from "yaml";
+import { parse, parseDocument } from "yaml";
 import { runReleaseCaller, releaseCallerMain } from "../scripts/release-caller.ts";
-import { deriveWorkflowCapabilities, workflowCapabilities } from "../canonical-workflow.ts";
+import { readGitHubApi, deriveWorkflowCapabilities, workflowCapabilities } from "../canonical-workflow.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { CAPTURE_LIMIT, CaptureRefusal, spawnSync } from "../subprocess.ts";
@@ -134,7 +134,7 @@ test("caller diagnostics and documentation require the exact canonical tag spell
   assert.doesNotMatch(guide, /# vYYYY\.M\.D/);
 });
 
-test("online CLI checks and metadata refresh use canonical API results and fall back only when unavailable", () => {
+test("online CLI checks and metadata refresh use canonical API results and fall back only when unavailable", (t) => {
   const root = mkdtempSync(join(tmpdir(), "release-tags-api-"));
   const beforePath = process.env.PATH;
   try {
@@ -148,6 +148,18 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, path], moduleUrl);
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", output], moduleUrl);
     assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.21": releasedSha }, workflows: { [releasedSha]: noTagDispatch } });
+    const renewed = readFileSync(output, "utf8");
+    writeFileSync(gh, "#!/bin/sh\nexit 7\n");
+    const renew = (target: string) => releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", target], moduleUrl);
+    const warning = t.mock.method(console, "error", () => {});
+    renew(output);
+    assert.equal(readFileSync(output, "utf8"), renewed, "an outage keeps the list, so the release goes on");
+    assert.match(String(warning.mock.calls[0].arguments[0]), /kept the list in .*, because the releases could not be read \(.+\)$/);
+    assert.throws(() => renew(join(root, "new.json")), /Command failed/);
+    writeFileSync(gh, `#!/bin/sh\nprintf '%s\\n' 'refs/tags/v2026.10.21\ttree\t${releasedSha}'\n`);
+    assert.throws(() => renew(output), /Cannot verify canonical release tag/, "an answer that is not valid is no outage");
+    writeFileSync(gh, `#!/bin/sh\ncase "$*" in\n  *contents/*) printf '%s\\n' '${Buffer.from(baseCallee).toString("base64")}' ;;\n  *) printf '%s\\n' 'refs/tags/v2026.10.21\tcommit\t${releasedSha}' ;;\nesac\n`);
+    assert.throws(() => renew(root), /EISDIR/, "a list that cannot be written is no outage");
     writeFileSync(gh, "#!/bin/sh\nexit 7\n");
     assert.equal(runReleaseCaller(path, () => {}), true);
   } finally {
@@ -308,6 +320,37 @@ esac
 });
 
 
+test("a failed lookup says why, and the token goes to api.github.com only", () => {
+  api.setTags(null);
+  try {
+    writeFileSync(api.curl, `#!/bin/sh\nprintf '%s\\n' "$*" > "$CANONICAL_TAG_FIXTURE.arguments"\necho 'curl: (6) Could not resolve host: api.github.com' >&2\nexit 6\n`);
+    const unknown = caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.21", "v2099.12.25");
+    const result = inspectReleaseCaller(unknown);
+    assert.equal(result.status, "unverified-offline");
+    assert.match(result.errors[0], /retry online to verify SHA provenance \(curl: \(6\) Could not resolve host: api\.github\.com\)$/);
+    rmSync(api.refs + ".arguments");
+    for (const path of ["https://example.org/x", "//example.org/x", "http://api.github.com/x"]) assert.throws(() => readGitHubApi(path), /Only paths of api\.github\.com/);
+    assert.equal(existsSync(api.refs + ".arguments"), false, "curl never starts for another host");
+    assert.match(inspectReleaseCaller(unknown, () => { throw new Error("first line\nsecond line"); }).errors[0], /provenance \(first line\)$/);
+    assert.match(inspectReleaseCaller(unknown, () => { throw new Error(""); }).errors[0], /provenance$/);
+    for (const thrown of ["a text", null, undefined, { code: 1 }]) {
+      assert.ok(inspectReleaseCaller(unknown, () => { throw thrown; }).errors[0].endsWith(`provenance (${String(thrown)})`), "a supplied lookup can throw anything");
+    }
+  } finally {
+    writeFileSync(api.curl, "#!/bin/sh\nexit 7\n");
+    api.setTags(canonical);
+  }
+});
+
+test("each release renews the bundled list of releases", () => {
+  const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8")) as { jobs: { release: { with: Record<string, string> } } };
+  const { scripts, files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string>; files: string[] };
+  const inputs = release.jobs.release.with;
+  assert.match(scripts[inputs["prepare-script"]], /release-caller\.ts --write-metadata release-metadata\.json$/);
+  assert.equal(inputs["release-files"], "release-metadata.json");
+  assert.ok(files.includes("release-metadata.json"));
+});
+
 /** Install a gh stub whose response exceeds the subprocess capture ceiling. */
 function writeOverflowingGh(root: string): void {
   const gh = join(root, "gh");
@@ -454,6 +497,11 @@ test("metadata records the actual deployed workflow capabilities, not textual me
     assert.deepEqual(deployed, { [sha]: expected }, name);
     assert.equal(reads, 1, name);
   }
+  const known = "a".repeat(40), missing = "b".repeat(40), fresh = "c".repeat(40), read: string[] = [];
+  assert.deepEqual(deriveWorkflowCapabilities({ "v2026.12.01": known, "v2026.12.02": missing, "v2026.12.03": fresh },
+    sha => { read.push(sha); return baseCallee; }, { [known]: { ...noTagDispatch, nativeNode: true }, [missing]: null }),
+  { [known]: { ...noTagDispatch, nativeNode: true }, [missing]: null, [fresh]: noTagDispatch });
+  assert.deepEqual(read, [fresh], "a commit read before never changes");
   assert.throws(() => workflowCapabilities("jobs: ["), /invalid YAML/);
   assert.throws(() => workflowCapabilities("on: push"), /not a reusable workflow/);
 });

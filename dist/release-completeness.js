@@ -238,6 +238,8 @@ export function auditReleaseCompleteness(tags, npmVersions, githubReleases) {
     }
     return { failures, notes };
 }
+/** Longest run of one npm, gh or git command. npm can hang on exit after its work is done, and a release would wait for hours. */
+const COMMAND_LIMIT_MS = 10 * 60 * 1000;
 /**
  * Run a child process and return its stdout as a string.
  *
@@ -247,12 +249,13 @@ export function auditReleaseCompleteness(tags, npmVersions, githubReleases) {
  *
  * @param command - The program to run.
  * @param args - Arguments to pass.
- * @param options - Options such as `cwd`.
+ * @param options - Options such as `cwd`, and `timeout` in milliseconds.
  * @returns The process stdout, decoded as UTF-8.
+ * @throws When the command fails or takes longer than the limit. It is killed then, because a hanging npm ignores other signals.
  */
 export function defaultExec(command, args, options = {}) {
     const { stdoutFd, ...capture } = options;
-    return execFileSync(command, args, { encoding: "utf-8", stdio: stdoutFd === undefined ? "pipe" : ["ignore", stdoutFd, "pipe"], ...capture }) ?? "";
+    return execFileSync(command, args, { encoding: "utf-8", timeout: COMMAND_LIMIT_MS, killSignal: "SIGKILL", stdio: stdoutFd === undefined ? "pipe" : ["ignore", stdoutFd, "pipe"], ...capture }) ?? "";
 }
 /** Page size for GitHub Release API pagination. The API caps at 100. */
 const GITHUB_RELEASES_PER_PAGE = 100;

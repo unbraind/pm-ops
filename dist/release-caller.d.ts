@@ -15,6 +15,8 @@ export interface ReleaseCallerResult {
  * documented offline mode behaves identically in policy runs, attestation audits and the CLI.
  */
 export declare function isPmOpsOffline(): boolean;
+/** Returns why a lookup failed, in parentheses: the last line the program wrote, or the message of the error. */
+export declare function failureReason(error: unknown): string;
 /** Default resolver: never contacts the canonical API while PM_OPS_OFFLINE is set. */
 export declare function defaultCanonicalTagResolver(tag?: string): Readonly<Record<string, string>>;
 /** Read the callee a canonical release commit deploys, or null when it deploys none. */

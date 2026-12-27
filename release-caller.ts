@@ -1,7 +1,7 @@
 /** Structural and canonical tag provenance checks for shared release workflow callers. */
 import { isScalar, parseDocument } from "yaml";
 import { auditPublicationDispatch } from "./release-continuation.ts";
-import { readCanonicalWorkflow, workflowCapabilities, type WorkflowCapabilities } from "./canonical-workflow.ts";
+import { readCanonicalWorkflow, readGitHubApi, workflowCapabilities, type WorkflowCapabilities } from "./canonical-workflow.ts";
 import { assertContinuationSelection } from "./continuation-runtime.ts";
 import { CaptureRefusal, execFileSync } from "./subprocess.ts";
 import metadata from "./release-metadata.json" with { type: "json" };
@@ -34,11 +34,7 @@ function runCanonicalTagApi(args: string[]): string {
   } catch (error) {
     if (error instanceof CaptureRefusal) throw error;
     const endpoint = args.find(arg => arg.startsWith("repos/"))!.replace("/git/refs/tags", "/git/matching-refs/tags/");
-    const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-    const response = execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20", "--header", "Accept: application/vnd.github+json", "--header", "@-", `https://api.github.com/${endpoint}`], {
-      encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"],
-      input: token ? `Authorization: Bearer ${token}\n` : "",
-    });
+    const response = readGitHubApi(endpoint);
     const data = JSON.parse(response) as { ref: string; object: { type: string; sha: string } }[] | { object: { type: string; sha: string } };
     return Array.isArray(data)
       ? data.map(ref => [ref.ref, ref.object.type, ref.object.sha].join("\t")).join("\n")
@@ -68,6 +64,13 @@ function mapping(value: unknown): Record<string, unknown> {
  */
 export function isPmOpsOffline(): boolean {
   return process.env.PM_OPS_OFFLINE === "1" || process.env.PM_OPS_OFFLINE === "true";
+}
+
+/** Returns why a lookup failed, in parentheses: the last line the program wrote, or the message of the error. */
+export function failureReason(error: unknown): string {
+  const written = String((error as { stderr?: unknown } | null | undefined)?.stderr ?? "").trim();
+  const reason = written === "" ? (error instanceof Error ? error.message : String(error)).split("\n")[0] : written.slice(written.lastIndexOf("\n") + 1);
+  return reason === "" ? "" : ` (${reason.slice(0, 200)})`;
 }
 
 /** Default resolver: never contacts the canonical API while PM_OPS_OFFLINE is set. */
@@ -152,7 +155,7 @@ export function inspectReleaseCaller(source: string, resolveTags: ((tag: string)
   } catch (error) {
     if (error instanceof CaptureRefusal) return { status: "refused", errors: [error.message] };
     tags = metadata.tags;
-    if (!(pin.tag in tags)) return { status: "unverified-offline", errors: ["unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance"], ...observed };
+    if (!(pin.tag in tags)) return { status: "unverified-offline", errors: [`unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance${failureReason(error)}`], ...observed };
   }
   if (tags[pin.tag] !== pin.sha) {
     return { status: "refused", errors: ["release SHA must match the exact canonical pm-ops release tag named in its comment (including v prefix, zero padding and any -N suffix)"] };
@@ -170,7 +173,7 @@ export function inspectReleaseCaller(source: string, resolveTags: ((tag: string)
       if (error instanceof CaptureRefusal) return { status: "refused", errors: [error.message] };
       // A preloaded callee that cannot be read or parsed is a local defect, not an offline deferral.
       return readCallee === undefined
-        ? { status: "unverified-offline", errors: [calleeRead], ...observed }
+        ? { status: "unverified-offline", errors: [calleeRead + failureReason(error)], ...observed }
         : { status: "refused", errors: [(error as Error).message] };
     }
     if (callee === null) return { status: "refused", errors: ["the canonical release commit has no reusable daily-release.yml"] };

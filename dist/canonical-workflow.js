@@ -1,17 +1,26 @@
 /** Read and classify the reusable workflow deployed at an immutable canonical release SHA. */
 import { parseDocument } from "yaml";
 import { CaptureRefusal, execFileSync } from "./subprocess.js";
+/**
+ * Read a public GitHub API path with curl, for machines where gh is missing or not signed in.
+ *
+ * @throws When the path leads to another host, because the request carries the token.
+ */
+export function readGitHubApi(path) {
+    const url = new URL(path, "https://api.github.com/");
+    if (url.origin !== "https://api.github.com")
+        throw new Error("Only paths of api.github.com can be read");
+    const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+    return execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20",
+        "--header", "Accept: application/vnd.github+json", "--header", "@-", url.href], { encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
+}
 /** Read one deployed workflow file through a single canonical transport. */
 function fetchCanonicalWorkflowContent(sha, transport) {
     if (transport === "gh") {
         return execFileSync("gh", ["api", "--hostname", "github.com",
             `repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`, "--jq", ".content"], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] });
     }
-    const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-    const body = execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20",
-        "--header", "Accept: application/vnd.github+json", "--header", "@-",
-        `https://api.github.com/repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`], { encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
-    const content = JSON.parse(body).content;
+    const content = JSON.parse(readGitHubApi(`repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`)).content;
     if (typeof content !== "string")
         throw new Error("canonical workflow content is unavailable");
     return content;
@@ -69,10 +78,21 @@ export function workflowCapabilities(source) {
         nativeNode: deployedJobs.some(job => Array.isArray(job.steps) && job.steps.some(step => /^\s*node\s+"?(?:[^\n]*\/)?continuation-runtime\.js"?(?:[ \t]|$)/m.test(String(mapping(step).run)))),
     };
 }
-/** Snapshot each distinct release SHA, retaining missing callees as explicit negative evidence. */
-export function deriveWorkflowCapabilities(tags, readWorkflow = readCanonicalWorkflow) {
+/**
+ * Snapshot each distinct release SHA, retaining missing callees as explicit negative evidence.
+ *
+ * @param tags - Release tags and their commits.
+ * @param readWorkflow - Reads the workflow of a commit.
+ * @param known - Results for commits read before, which cannot change. Leave it out after a change to {@link workflowCapabilities}.
+ */
+export function deriveWorkflowCapabilities(tags, readWorkflow = readCanonicalWorkflow, known = {}) {
     const deployed = {};
     for (const sha of [...new Set(Object.values(tags))].sort()) {
+        const before = known[sha];
+        if (before !== undefined) {
+            deployed[sha] = before;
+            continue;
+        }
         const source = readWorkflow(sha);
         deployed[sha] = source === null ? null : workflowCapabilities(source);
     }

@@ -116,6 +116,13 @@ test("real exec and spawn captures refuse oversized stdout and stderr with typed
   assert.throws(() => defaultExec(process.execPath, ["-e", `process.stderr.write('x'.repeat(${CAPTURE_LIMIT + 1024 * 1024}))`]), refused);
 });
 
+test("a command that hangs and ignores the usual signal ends at the time limit", () => {
+  const started = Date.now();
+  assert.throws(() => defaultExec(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { timeout: 1500 }),
+    error => (error as NodeJS.ErrnoException).code === "ETIMEDOUT" && (error as { signal?: string }).signal === "SIGKILL");
+  assert.ok(Date.now() - started < 30_000);
+});
+
 test("bounded adapters retain ordinary failures and successful text or binary output", () => {
   assert.equal(execFileSync(process.execPath, ["-e", "process.stdout.write('ok')"], { encoding: "utf8" }), "ok");
   assert.equal(execFileSync(process.execPath, ["-e", "process.stdout.write('ok')"]).toString(), "ok");
