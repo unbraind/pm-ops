@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.27 - 2026-12-27
 
 ### Added
 
@@ -15,12 +15,18 @@
 
 ### Other
 
+- End the tests of an outdated commit at once ([ops-cancel-outdated-tests](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/chores/ops-cancel-outdated-tests.toon))
 - Run the merge-driver launcher tests on Windows ([ops-launcher-windows-tests](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/chores/ops-launcher-windows-tests.toon))
 
 ### Closed
 
 - Closed: Node 22 frozen install blocks gated closeout on the current lockfile ([ops-github-db3225403a4b-277](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-277.toon))
 - Closed: Roll out UTC heading rollover recovery to pinned Daily Release callers ([ops-github-db3225403a4b-510](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-510.toon))
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates ([#569](https://github.com/unbraind/pm-ops/pull/569))
+- Bump taiki-e/install-action from 2.91.3 to 2.91.7 ([#570](https://github.com/unbraind/pm-ops/pull/570))
 
 ## 2026.12.26 - 2026-12-26
 
