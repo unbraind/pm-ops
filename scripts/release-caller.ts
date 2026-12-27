@@ -31,7 +31,7 @@ export function releaseCallerMain(argv: string[], moduleUrl: string): void {
     } catch (error) {
       // Only a program that failed or never answered is an outage; it carries an exit status. An older list then just means
       // that newer pins need the network, so the release goes on. An answer that is not valid stays an error.
-      if (!Object.hasOwn(error as object, "status") || !existsSync(target)) throw error;
+      if (!(error instanceof Error && "status" in error) || !existsSync(target)) throw error;
       console.error(`release-caller: kept the list in ${argv[3]}, because the releases could not be read${failureReason(error)}`);
       return;
     }

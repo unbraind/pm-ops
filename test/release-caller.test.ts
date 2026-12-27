@@ -333,6 +333,9 @@ test("a failed lookup says why, and the token goes to api.github.com only", () =
     assert.equal(existsSync(api.refs + ".arguments"), false, "curl never starts for another host");
     assert.match(inspectReleaseCaller(unknown, () => { throw new Error("first line\nsecond line"); }).errors[0], /provenance \(first line\)$/);
     assert.match(inspectReleaseCaller(unknown, () => { throw new Error(""); }).errors[0], /provenance$/);
+    for (const thrown of ["a text", null, undefined, { code: 1 }]) {
+      assert.match(inspectReleaseCaller(unknown, () => { throw thrown; }).errors[0], new RegExp(`provenance \\(${String(thrown).replace(/[[\]]/g, "\\$&")}\\)$`), "a supplied lookup can throw anything");
+    }
   } finally {
     writeFileSync(api.curl, "#!/bin/sh\nexit 7\n");
     api.setTags(canonical);

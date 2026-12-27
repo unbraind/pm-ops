@@ -68,8 +68,8 @@ export function isPmOpsOffline(): boolean {
 
 /** Returns why a lookup failed, in parentheses: the last line the program wrote, or the message of the error. */
 export function failureReason(error: unknown): string {
-  const { stderr, message } = error as Error & { stderr?: unknown };
-  const reason = String(stderr ?? "").trim().split("\n").at(-1) || message.split("\n")[0];
+  const written = String((error as { stderr?: unknown } | null | undefined)?.stderr ?? "").trim();
+  const reason = written === "" ? (error instanceof Error ? error.message : String(error)).split("\n")[0] : written.slice(written.lastIndexOf("\n") + 1);
   return reason === "" ? "" : ` (${reason.slice(0, 200)})`;
 }
 
