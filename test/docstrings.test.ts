@@ -1028,3 +1028,16 @@ test("pm ops docstrings renders a clean repo as markdown and as a written file",
   assert.equal(written.written_to, out);
   assert.ok(readFileSyncSafe(out).includes("pm-ops docstrings"));
 });
+
+test("the declarations after an exported interface are checked", () => {
+  const { declarations, violations } = analyzeSource([
+    "/** Options that a caller passes to the reader. */",
+    "export interface Options<T extends object = { a: string }> extends Base<{ b: number }> { value: T; read(): { c: string } }",
+    "export function first(): void { const local = 1; }",
+    "interface Hidden { d: string }",
+    "export function second(): void {}",
+    "export interface Bare {}",
+    "export const last = 1;",
+  ].join("\n"), "sample.ts");
+  assert.deepEqual([declarations, violations.map(({ symbol }) => symbol)], [5, ["first", "second", "Bare", "last"]]);
+});
