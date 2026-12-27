@@ -79,6 +79,7 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
   assert.equal(ci.on.push, undefined);
   assert.deepEqual(ci.jobs.test.strategy.matrix["node-version"], [22, 26]);
   assert.equal(ci.jobs.test["runs-on"], "ubuntu-latest");
+  assert.equal(ci.jobs.test.if, "${{ !cancelled() }}", "reports a failed release-lock, but ends with an outdated run");
   const coverage = parse(readFileSync(".github/workflows/release-coverage.yml", "utf8"));
   for (const [name, job] of Object.entries(ci.jobs) as [string, { uses?: string; with?: Record<string, unknown>; "timeout-minutes"?: number }][]) {
     const timeout = job.uses === "./.github/workflows/release-coverage.yml" ? job.with?.["timeout-minutes"] : job["timeout-minutes"];

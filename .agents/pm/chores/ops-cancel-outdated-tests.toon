@@ -1,0 +1,17 @@
+id: ops-cancel-outdated-tests
+title: End the tests of an outdated commit at once
+description: "A new push to a pull request cancels the run of the previous commit, but the test jobs carried if: always() and ran to their end. The new run waited for them, 14 minutes on 2026-12-27."
+type: Chore
+status: in_progress
+priority: 2
+tags[1]: ci
+created_at: "2026-12-27T03:20:10.474Z"
+updated_at: "2026-12-27T03:20:12.571Z"
+assignee: claude-orchestrator
+claim_principal: claude-orchestrator
+author: claude-orchestrator
+acceptance_criteria: A second push ends the running test jobs within a minute; a failed release-lock still fails the test jobs
+files[2]{path,scope}:
+  .github/workflows/ci.yml,project
+  test/ci-tiers.test.ts,project
+body: ""
