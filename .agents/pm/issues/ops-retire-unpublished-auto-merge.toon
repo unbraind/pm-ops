@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: "area:release","gh:unbraind/pm-ops#373"
 created_at: "2026-12-06T07:12:26.014Z"
-updated_at: "2026-12-12T03:25:39.629Z"
+updated_at: "2026-12-27T07:25:19.515Z"
 closed_at: "2026-12-06T08:23:52Z"
 completed_at: "2026-12-06T08:23:52Z"
 author: codex-sol
@@ -40,7 +40,7 @@ github_closed_at: "2026-12-06T08:23:52Z"
 github_created_at: "2026-12-06T05:25:13Z"
 github_link_only: false
 github_number: 373
-github_release: v2026.12.06
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-06T08:23:52Z"

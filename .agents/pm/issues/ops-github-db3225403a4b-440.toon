@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#440","github_author:unbraind"
 created_at: "2026-12-12T10:01:33Z"
-updated_at: "2026-12-14T11:44:46.490Z"
+updated_at: "2026-12-27T07:25:22.249Z"
 closed_at: "2026-12-12T23:23:24Z"
 completed_at: "2026-12-12T23:23:24Z"
 author: pm-github
-release: v2026.12.13
+release: v2026.12.15
 comments[8]{created_at,author,text}:
   "2026-12-12T21:56:23.847Z",codex-agent,"Reproduced with the planner on copies of the pm-starter and pm-todos release manifests for version 2026.12.11. The prepend hook kept --date-from-version while the full, check and notes hooks used --date-fallback 2026-12-12. I will add the prepend entry point to date preparation and exercise its heading with npm and Bun."
   "2026-12-12T22:00:27.775Z",codex-agent,"Planner reuse keeps date edits in the release-hook argument graph. The prepend root receives the same pin and same-day restore. Empty-section handling keeps the configured roots: the check caller loses only its redundant --include-empty. The date verifier already inspects the prepend script's generator policy. No changes were needed to workflow hooks or output formats."
@@ -33,7 +33,7 @@ github_closed_at: "2026-12-12T23:23:24Z"
 github_created_at: "2026-12-12T10:01:33Z"
 github_link_only: false
 github_number: 440
-github_release: v2026.12.13
+github_release: v2026.12.15
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-12T23:23:24Z"

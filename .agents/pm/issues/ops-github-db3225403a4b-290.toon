@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#290","github_author:unbraind"
 created_at: "2026-11-16T19:11:20Z"
-updated_at: "2026-12-12T03:25:48.156Z"
+updated_at: "2026-12-27T07:25:16.389Z"
 closed_at: "2026-11-17T02:54:12Z"
 completed_at: "2026-11-17T02:54:12Z"
 author: pm-github
-release: v2026.11.17
+release: v2026.12.12
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   ops-pending-version-registry,related,"2026-12-12T03:25:48.116Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-11-17T02:54:12Z; closing PR https://github.com/unbraind/pm-ops/pull/291 (\"fix: skip registry-held pending versions and retire stale candidates\")"
@@ -19,7 +19,7 @@ github_closed_at: "2026-11-17T02:54:12Z"
 github_created_at: "2026-11-16T19:11:20Z"
 github_link_only: false
 github_number: 290
-github_release: v2026.11.17
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-17T02:54:12Z"

@@ -7,11 +7,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#320","github_author:unbraind"
 created_at: "2026-11-24T21:57:31Z"
-updated_at: "2026-12-12T03:25:33.838Z"
+updated_at: "2026-12-27T07:25:16.987Z"
 closed_at: "2026-12-06T17:24:48Z"
 completed_at: "2026-12-06T17:24:48Z"
 author: pm-github
-release: v2026.12.07
+release: v2026.12.12
 repro_steps: Interrupt an open release PR refresh immediately after its leased push and before persisting the replacement receipt. Run the ordinary probe and the explicit retirement probe.
 resolution: "Journal the old and prepared head on the owned PR before pushing, confirm the bot record on recovery and verify the recorded handoff before resuming protected merge."
 expected_result: "Recover only the journaled head transition, allow verified retirement and keep protected auto-merge bound to the confirmed receipt."
@@ -261,7 +261,7 @@ github_closed_at: "2026-12-06T17:24:48Z"
 github_created_at: "2026-11-24T21:57:31Z"
 github_link_only: false
 github_number: 320
-github_release: v2026.12.07
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-06T17:24:48Z"

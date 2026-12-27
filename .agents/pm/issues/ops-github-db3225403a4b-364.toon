@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#364","github_author:unbraind"
 created_at: "2026-12-03T18:52:46Z"
-updated_at: "2026-12-12T03:25:39.247Z"
+updated_at: "2026-12-27T07:25:19.372Z"
 closed_at: "2026-12-06T12:53:12Z"
 completed_at: "2026-12-06T12:53:12Z"
 author: pm-github
-release: v2026.12.07
+release: v2026.12.12
 comments[5]{created_at,author,text}:
   "2026-12-06T10:38:12.556Z",codex-sol,"Reused the exact URL-matched item and history from the pending gated import. Add isolated regressions for malformed review pages, the last retirement close decision, and the two exact fixture coordinates."
   "2026-12-06T10:41:54.039Z",codex-sol,"Four red controls: the prior page selector silently accepted a null thread; the prior close decision sent a PATCH before detecting the replaced retirement body on readback; the old cleanup fixture accepted a REST read for PR 43; the old merge fixture applied squash from a foreign repository. Each regressed its named targeted fixture with exit 1."
@@ -37,7 +37,7 @@ github_closed_at: "2026-12-06T12:53:12Z"
 github_created_at: "2026-12-03T18:52:46Z"
 github_link_only: false
 github_number: 364
-github_release: v2026.12.07
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-06T12:53:12Z"

@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#336","github_author:unbraind"
 created_at: "2026-11-29T10:48:06Z"
-updated_at: "2026-12-12T03:25:35.716Z"
+updated_at: "2026-12-27T07:25:17.823Z"
 closed_at: "2026-11-30T21:59:00Z"
 completed_at: "2026-11-30T21:59:00Z"
 author: pm-github
-release: v2026.12.03
+release: v2026.12.12
 repro_steps: Replay both workflow steps with an exchange 404 carrying the recorded npm error and a public registry hit.
 resolution: "Apply matching inline preflights in both jobs with separate guidance for public hits, misses and inconclusive reads."
 expected_result: "Both preflights label the authenticated exchange refusal, distinguish the credential-free public lookup result, and exit 1."
@@ -39,7 +39,7 @@ github_closed_at: "2026-11-30T21:59:00Z"
 github_created_at: "2026-11-29T10:48:06Z"
 github_link_only: false
 github_number: 336
-github_release: v2026.12.03
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-30T21:59:00Z"

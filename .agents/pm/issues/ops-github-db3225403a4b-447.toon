@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ops#447","github_author:unbraind"
 created_at: "2026-12-12T21:05:57Z"
-updated_at: "2026-12-14T11:44:47.062Z"
+updated_at: "2026-12-27T07:25:22.686Z"
 closed_at: "2026-12-13T00:38:36Z"
 completed_at: "2026-12-13T00:38:36Z"
 author: pm-github
-release: v2026.12.13
+release: v2026.12.15
 comments[5]{created_at,author,text}:
   "2026-12-12T23:51:39.150Z",codex-agent,"Reproduced on main at 2e7e860 with an isolated real tracker and pinned pm-changelog. Preparation accepted both scripts. npm appended --check-pending to true, which exited 0 while the generator reported pending_only for stale notes. With fresh notes and a trailing file test, npm appended the flag to test and exited 2 with an unexpected operator. The fix will reuse the planner argv visitor and validate the selected check before preparation edits."
   "2026-12-12T23:58:46.984Z",codex-agent,"Behavioral revert in a disposable copy restored only the original command visitor. The refusal selection failed 25 of 28 cases, including both reported compound hooks, delegated compounds, pipelines and subshells. The three pre-existing refusals remained green. Removing the workflow guard failed its wiring test. Restoring either guide from main independently failed the documentation test. The fixed tree passed all 41 linked tests via the pinned CLI."
@@ -33,7 +33,7 @@ github_closed_at: "2026-12-13T00:38:36Z"
 github_created_at: "2026-12-12T21:05:57Z"
 github_link_only: false
 github_number: 447
-github_release: v2026.12.13
+github_release: v2026.12.15
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-13T00:38:36Z"
