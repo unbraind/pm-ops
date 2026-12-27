@@ -602,7 +602,7 @@ jobs:
           components: llvm-tools-preview
       - name: Install Rust gate tools
         if: inputs.rust
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
         with:
           tool: just,cargo-llvm-cov,cargo-audit
       - name: Install dependencies
