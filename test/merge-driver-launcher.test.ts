@@ -17,6 +17,8 @@ let root: string;
 
 before(() => {
   root = mkdtempSync(join(tmpdir(), "pm-ops-launcher-"));
+  // Marks every consumer below as part of a checkout.
+  mkdirSync(join(root, ".git"));
 });
 
 after(() => {
@@ -60,6 +62,8 @@ function stubPm(name: string, status: number, body = ""): { bin: string; record:
   if (windows) writeFileSync(join(bin, "pm.cmd"), `@echo off\r\n>>"${record}" echo %*\r\nexit /b ${status}\r\n`);
   else writeFileSync(join(bin, "pm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${record}'\n${body}\nexit ${status}\n`);
   if (!windows) chmodSync(join(bin, "pm"), 0o755);
+  // The installer looks for Git but leaves running it to pm.
+  writeFileSync(join(bin, windows ? "git.exe" : "git"), "", { mode: 0o755 });
   return { bin, record };
 }
 

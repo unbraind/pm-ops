@@ -386,6 +386,7 @@ npm install/ci, omit-dev, broken installs and actual Git driver registration in 
 `runPrepareMergeDriver` (also exported from `pm-ops/merge-driver`) resolves the real `pm` launcher on the supplied PATH/platform, then:
 
 - **missing `pm`**: exits `0` and prints one notice line
+- **no Git checkout, or no `git` on PATH**: exits `0` and prints one notice line, because no Git merge can happen there and pm packages work without Git; a `.git` entry that cannot be read does not count as missing
 - **present `pm` whose `pm merge install` fails**: non-zero exit with that command's output
 - **Windows**: honours quoted PATH entries and PATHEXT shims, and sets `shell: true` only on `win32` so `.cmd` launchers run; the POSIX path is never faked
 
