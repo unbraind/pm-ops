@@ -12,6 +12,18 @@ export interface WorkflowCapabilities {
   nativeNode: boolean;
 }
 
+/**
+ * Read a public GitHub API path with curl, for machines where gh is missing or not signed in.
+ *
+ * Failures that usually pass, such as a timeout, a lost connection or HTTP 503, are tried twice more.
+ */
+export function readGitHubApi(path: string): string {
+  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  return execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20", "--retry", "2", "--retry-delay", "3", "--retry-connrefused",
+    "--header", "Accept: application/vnd.github+json", "--header", "@-", `https://api.github.com/${path}`],
+  { encoding: "utf8", timeout: 75_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
+}
+
 /** Read one deployed workflow file through a single canonical transport. */
 function fetchCanonicalWorkflowContent(sha: string, transport: "gh" | "curl"): string {
   if (transport === "gh") {
@@ -19,12 +31,7 @@ function fetchCanonicalWorkflowContent(sha: string, transport: "gh" | "curl"): s
       `repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`, "--jq", ".content"],
     { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] });
   }
-  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-  const body = execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20",
-    "--header", "Accept: application/vnd.github+json", "--header", "@-",
-    `https://api.github.com/repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`],
-  { encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
-  const content = (JSON.parse(body) as { content?: unknown }).content;
+  const content = (JSON.parse(readGitHubApi(`repos/unbraind/pm-ops/contents/.github/workflows/daily-release.yml?ref=${sha}`)) as { content?: unknown }).content;
   if (typeof content !== "string") throw new Error("canonical workflow content is unavailable");
   return content;
 }
@@ -80,10 +87,21 @@ export function workflowCapabilities(source: string): WorkflowCapabilities {
   };
 }
 
-/** Snapshot each distinct release SHA, retaining missing callees as explicit negative evidence. */
-export function deriveWorkflowCapabilities(tags: Readonly<Record<string, string>>, readWorkflow = readCanonicalWorkflow): Record<string, WorkflowCapabilities | null> {
+/**
+ * Snapshot each distinct release SHA, retaining missing callees as explicit negative evidence.
+ *
+ * @param tags - Release tags and their commits.
+ * @param readWorkflow - Reads the workflow of a commit.
+ * @param known - Results for commits read before, which cannot change. Leave it out after a change to {@link workflowCapabilities}.
+ */
+export function deriveWorkflowCapabilities(tags: Readonly<Record<string, string>>, readWorkflow = readCanonicalWorkflow, known: Readonly<Partial<Record<string, WorkflowCapabilities | null>>> = {}): Record<string, WorkflowCapabilities | null> {
   const deployed: Record<string, WorkflowCapabilities | null> = {};
   for (const sha of [...new Set(Object.values(tags))].sort()) {
+    const before = known[sha];
+    if (before !== undefined) {
+      deployed[sha] = before;
+      continue;
+    }
     const source = readWorkflow(sha);
     deployed[sha] = source === null ? null : workflowCapabilities(source);
   }

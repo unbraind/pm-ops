@@ -137,6 +137,7 @@
     "verify:lifecycle-policy": "node scripts/verify-lifecycle-policy.ts",
     "accept:packed": "node test/packed-consumer.acceptance.ts",
     "release-caller": "node scripts/release-caller.ts",
+    "release:metadata": "node scripts/release-caller.ts --write-metadata release-metadata.json",
     "release:audit": "npm run verify:release-completeness -- --repair",
     "audit:release-tools": "npm --prefix .github/release-runtime audit --package-lock-only --omit=dev --ignore-scripts"
   },

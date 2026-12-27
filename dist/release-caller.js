@@ -1,7 +1,7 @@
 /** Structural and canonical tag provenance checks for shared release workflow callers. */
 import { isScalar, parseDocument } from "yaml";
 import { auditPublicationDispatch } from "./release-continuation.js";
-import { readCanonicalWorkflow, workflowCapabilities } from "./canonical-workflow.js";
+import { readCanonicalWorkflow, readGitHubApi, workflowCapabilities } from "./canonical-workflow.js";
 import { assertContinuationSelection } from "./continuation-runtime.js";
 import { CaptureRefusal, execFileSync } from "./subprocess.js";
 import metadata from "./release-metadata.json" with { type: "json" };
@@ -37,11 +37,7 @@ function runCanonicalTagApi(args) {
         if (error instanceof CaptureRefusal)
             throw error;
         const endpoint = args.find(arg => arg.startsWith("repos/")).replace("/git/refs/tags", "/git/matching-refs/tags/");
-        const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-        const response = execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20", "--header", "Accept: application/vnd.github+json", "--header", "@-", `https://api.github.com/${endpoint}`], {
-            encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"],
-            input: token ? `Authorization: Bearer ${token}\n` : "",
-        });
+        const response = readGitHubApi(endpoint);
         const data = JSON.parse(response);
         return Array.isArray(data)
             ? data.map(ref => [ref.ref, ref.object.type, ref.object.sha].join("\t")).join("\n")
@@ -59,6 +55,12 @@ function mapping(value) {
  */
 export function isPmOpsOffline() {
     return process.env.PM_OPS_OFFLINE === "1" || process.env.PM_OPS_OFFLINE === "true";
+}
+/** Returns why a lookup failed, in parentheses: the last line the program wrote, or the message of the error. */
+function failureReason(error) {
+    const { stderr, message } = error;
+    const reason = String(stderr ?? "").trim().split("\n").at(-1) || (message ?? "").split("\n")[0];
+    return reason === "" ? "" : ` (${reason.slice(0, 200)})`;
 }
 /** Default resolver: never contacts the canonical API while PM_OPS_OFFLINE is set. */
 export function defaultCanonicalTagResolver(tag) {
@@ -155,7 +157,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
             return { status: "refused", errors: [error.message] };
         tags = metadata.tags;
         if (!(pin.tag in tags))
-            return { status: "unverified-offline", errors: ["unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance"], ...observed };
+            return { status: "unverified-offline", errors: [`unverified-offline: canonical release tag is absent from the bundled snapshot; retry online to verify SHA provenance${failureReason(error)}`], ...observed };
     }
     if (tags[pin.tag] !== pin.sha) {
         return { status: "refused", errors: ["release SHA must match the exact canonical pm-ops release tag named in its comment (including v prefix, zero padding and any -N suffix)"] };
@@ -177,7 +179,7 @@ export function inspectReleaseCaller(source, resolveTags = defaultCanonicalTagRe
                 return { status: "refused", errors: [error.message] };
             // A preloaded callee that cannot be read or parsed is a local defect, not an offline deferral.
             return readCallee === undefined
-                ? { status: "unverified-offline", errors: [calleeRead], ...observed }
+                ? { status: "unverified-offline", errors: [calleeRead + failureReason(error)], ...observed }
                 : { status: "refused", errors: [error.message] };
         }
         if (callee === null)

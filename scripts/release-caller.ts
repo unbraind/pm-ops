@@ -24,7 +24,7 @@ export function releaseCallerMain(argv: string[], moduleUrl: string): void {
   if (!isMainInvocation(argv, moduleUrl)) return;
   if (argv[2] === "--write-metadata") {
     const tags = fetchCanonicalReleaseTags();
-    writeFileSync(resolve(argv[3]), JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags) }, null, 2) + "\n");
+    writeFileSync(resolve(argv[3]), JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags, undefined, metadata.workflows) }, null, 2) + "\n");
     return;
   }
   const path = resolve(argv[2] ?? ".github/workflows/release.yml");

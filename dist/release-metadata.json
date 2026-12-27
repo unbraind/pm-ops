@@ -83,9 +83,34 @@
         "v2026.12.03": "300dbd7fc4b2d6867174a57c24f84651ff57d21e",
         "v2026.12.04": "dc317700e79eaf4865b98588a6004a6dd8395544",
         "v2026.12.05": "022e2c20d502a2029cb27479b52726901c1ddee1",
-        "v2026.12.06": "4243e953c03094b9ee2a50005901e3408caf0891"
+        "v2026.12.06": "4243e953c03094b9ee2a50005901e3408caf0891",
+        "v2026.12.07": "9d0be8d622209aa8416cddfa8cf2dac319da5f01",
+        "v2026.12.09": "4d00ce7c087bb9b118c5f3fd4e106a5579f0a717",
+        "v2026.12.10": "49de65b3abb663a53ba6c3520c6042185d58912d",
+        "v2026.12.11": "63e5c7e57227ab3db7de5e28998857aa0db3a173",
+        "v2026.12.12": "864aa24bd8abf4b4804cfd5c598eec276a961cf5",
+        "v2026.12.13": "78b4859cdc15f309fad0ecc093800137cda1e83a",
+        "v2026.12.14": "caed4cef747c5605482cab797ed12ead25bb85fe",
+        "v2026.12.15": "d26731225c7abbde50bb6648ba62f2873e44ebfc",
+        "v2026.12.16": "e00285f7ca576019951d74a5e683851df057ecce",
+        "v2026.12.17": "6f462081fa79c43d5dd74b88142dbf3b5c6a3b3e",
+        "v2026.12.18": "0e763de06fa4c1094575df2115580ec190a723e2",
+        "v2026.12.19": "559b37472a47ac9afca727be4900b67dc89cd482",
+        "v2026.12.20": "eb5fe2c7c1516512ccf79b46a4ef5f310f5db2cb",
+        "v2026.12.21": "b9475cbee1aef3e4dd0ce3446efd6805e2948fe2",
+        "v2026.12.22": "76ca641441131f37604518c7081f4f2c64775942",
+        "v2026.12.23": "01c2ecdf845839fb28e5e51ea6d573e0f41f51d1",
+        "v2026.12.24": "fe649c49de86974f0dff244101de6753193832a8",
+        "v2026.12.25": "47867f8f1db9ed1df290ac4bb7f785c352eb0f22",
+        "v2026.12.26": "e0469b0bbd7cc84383d2028567126a322ac6ad4f",
+        "v2026.12.27": "ddab4a0332df86cc9f0fa788efa7f1605ff8c73b"
     },
     "workflows": {
+        "01c2ecdf845839fb28e5e51ea6d573e0f41f51d1": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "022e2c20d502a2029cb27479b52726901c1ddee1": {
             "tagDispatch": true,
             "checksRead": true,
@@ -93,6 +118,11 @@
         },
         "06be050d0ae8a90ef4a8e2000832de7f7d346bd2": null,
         "0bdeede083890d6fc49c9c195730120f93d815dc": null,
+        "0e763de06fa4c1094575df2115580ec190a723e2": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "1aba131695c5ef7ac047768543eabcbce47d593f": null,
         "1b3808846862c990632e7d7b44a393512351b26d": null,
         "1d9f9daba721f2cb8bec4aef69ca54402b08350e": {
@@ -147,8 +177,28 @@
             "checksRead": true,
             "nativeNode": true
         },
+        "47867f8f1db9ed1df290ac4bb7f785c352eb0f22": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
+        "49de65b3abb663a53ba6c3520c6042185d58912d": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "4bcf3d49866deb99dd29a4e03720d197b917fbf4": null,
+        "4d00ce7c087bb9b118c5f3fd4e106a5579f0a717": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "5194c35477b5084c687e666dc3b4914260516f5b": null,
+        "559b37472a47ac9afca727be4900b67dc89cd482": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "57bd2f25d431338c70d9a06e34ae9cdd6e7b7182": null,
         "5b6fbe73b7072d49c41d5cb3cad4d44142f3fe4a": null,
         "5d363758fb598c3c9a78984e41cc6c46acd88d44": null,
@@ -158,12 +208,22 @@
             "checksRead": true,
             "nativeNode": true
         },
+        "63e5c7e57227ab3db7de5e28998857aa0db3a173": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "6adfd0f15a86b04736b0a401c91160345618a8c3": {
             "tagDispatch": false,
             "checksRead": false,
             "nativeNode": false
         },
         "6b15bf28779cbe13e5fd99f6c0e75c1a109a0f1c": null,
+        "6f462081fa79c43d5dd74b88142dbf3b5c6a3b3e": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "6fa60e56331d0fd831421f2221d46d038d4a2360": {
             "tagDispatch": false,
             "checksRead": true,
@@ -178,7 +238,22 @@
             "checksRead": true,
             "nativeNode": true
         },
+        "76ca641441131f37604518c7081f4f2c64775942": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
+        "78b4859cdc15f309fad0ecc093800137cda1e83a": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "8371306818c5bc292d707e556938779fcfbc510f": null,
+        "864aa24bd8abf4b4804cfd5c598eec276a961cf5": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "93983c0a8eb3c59204b9fe7c68d29161e9364c2d": null,
         "941a131915bbab3528470cf27f8e77ba31b81172": null,
         "9477fe9f053d5530be86bb541f1db32cbedb3d4f": null,
@@ -191,6 +266,11 @@
             "nativeNode": false
         },
         "99c999987d7e8a9c3c166bab5a66eef490954f08": null,
+        "9d0be8d622209aa8416cddfa8cf2dac319da5f01": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "a36f49f27c89e713eb11d2346052486c4bc143bf": null,
         "a8c55eeb897e80373cddd42296a25d97cad4ebdd": null,
         "a8fe1555e6c06c814d59c936488b3389f7f8d2c9": null,
@@ -202,6 +282,11 @@
             "tagDispatch": false,
             "checksRead": false,
             "nativeNode": false
+        },
+        "b9475cbee1aef3e4dd0ce3446efd6805e2948fe2": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
         },
         "bc7f88421038cefed71cffa2440a06772664a8d9": null,
         "c282fa9d8297d431dc6366081bad59efb668b2be": {
@@ -231,6 +316,16 @@
             "nativeNode": false
         },
         "ca604a7e9d8134cca35b71c7b980e90008e56ce2": null,
+        "caed4cef747c5605482cab797ed12ead25bb85fe": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
+        "d26731225c7abbde50bb6648ba62f2873e44ebfc": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "d2b408f99a476c96f65d354e573bccfeccf6c7a7": null,
         "d48eb7c96fd4342f5b181c71772e992f38821bf4": null,
         "d7a7fa58b6d4f2b2a4a82e4f104c92a39add0fe4": {
@@ -250,7 +345,22 @@
             "checksRead": true,
             "nativeNode": true
         },
+        "ddab4a0332df86cc9f0fa788efa7f1605ff8c73b": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "de9c4749c83b3e0a00462aae5003f90296872762": null,
+        "e00285f7ca576019951d74a5e683851df057ecce": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
+        "e0469b0bbd7cc84383d2028567126a322ac6ad4f": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "e4f4142e85a68cdd18d44704c119d0055734f0d1": {
             "tagDispatch": false,
             "checksRead": false,
@@ -259,6 +369,11 @@
         "e56c8007691dcf2d817bc887ddfcb7d2642c7c0a": null,
         "e5c9fd92c1877e70a66f8c61eee467f825cce475": {
             "tagDispatch": false,
+            "checksRead": true,
+            "nativeNode": true
+        },
+        "eb5fe2c7c1516512ccf79b46a4ef5f310f5db2cb": {
+            "tagDispatch": true,
             "checksRead": true,
             "nativeNode": true
         },
@@ -279,6 +394,11 @@
         "fab2f8183fe214a5ae83c8ee13f55cee0ded205a": null,
         "fac7d5ed64beda97d998a86188cb3b9288673d14": null,
         "fccad1e5b5aae636b59e64013c5565df536078fb": null,
+        "fe649c49de86974f0dff244101de6753193832a8": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
         "fedeb7bf19241fa2e9ce3ae9d263bc1e091729a4": null,
         "ff5b2e9d7bdc9a9535538cf5c6d24ed2b60d09d7": null
     }

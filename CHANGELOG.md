@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Release checks depend on the network for every pm-ops release after 6 December ([ops-current-release-list](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-current-release-list.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Added

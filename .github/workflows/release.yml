@@ -30,3 +30,6 @@ jobs:
       reconcile-only: ${{ (github.event_name == 'schedule' && github.event.schedule == '41 * * * *') || inputs.retire-unpublished == true }}
       retire-unpublished: ${{ github.event_name == 'workflow_dispatch' && inputs.retire-unpublished == true }}
       audit-script: release:audit
+      # Packages can check a pin on any release up to this one without network access.
+      prepare-script: release:metadata
+      release-files: release-metadata.json

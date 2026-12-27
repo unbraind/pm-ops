@@ -7,7 +7,7 @@ import test from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension from "../index.ts";
 import { checkReleaseCaller, fetchCanonicalReleaseTags, inspectReleaseCaller } from "../release-caller.ts";
-import { parseDocument } from "yaml";
+import { parse, parseDocument } from "yaml";
 import { runReleaseCaller, releaseCallerMain } from "../scripts/release-caller.ts";
 import { deriveWorkflowCapabilities, workflowCapabilities } from "../canonical-workflow.ts";
 import { releaseCallerFixture } from "./canonical-tags-fixture.ts";
@@ -308,6 +308,32 @@ esac
 });
 
 
+test("the lookup without gh asks curl to try again, and a failed lookup says why", () => {
+  api.setTags(null);
+  try {
+    writeFileSync(api.curl, `#!/bin/sh\nprintf '%s\\n' "$*" > "$CANONICAL_TAG_FIXTURE.arguments"\necho 'curl: (6) Could not resolve host: api.github.com' >&2\nexit 6\n`);
+    const unknown = caller.replace(releasedSha, "e".repeat(40)).replace("v2026.10.21", "v2099.12.25");
+    const result = inspectReleaseCaller(unknown);
+    assert.equal(result.status, "unverified-offline");
+    assert.match(result.errors[0], /retry online to verify SHA provenance \(curl: \(6\) Could not resolve host: api\.github\.com\)$/);
+    assert.match(readFileSync(api.refs + ".arguments", "utf8"), /--retry 2 --retry-delay 3 --retry-connrefused/);
+    assert.match(inspectReleaseCaller(unknown, () => { throw new Error("first line\nsecond line"); }).errors[0], /provenance \(first line\)$/);
+    assert.match(inspectReleaseCaller(unknown, () => { throw new Error(""); }).errors[0], /provenance$/);
+  } finally {
+    writeFileSync(api.curl, "#!/bin/sh\nexit 7\n");
+    api.setTags(canonical);
+  }
+});
+
+test("each release renews the bundled list of releases", () => {
+  const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8")) as { jobs: { release: { with: Record<string, string> } } };
+  const { scripts, files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string>; files: string[] };
+  const inputs = release.jobs.release.with;
+  assert.match(scripts[inputs["prepare-script"]], /release-caller\.ts --write-metadata release-metadata\.json$/);
+  assert.equal(inputs["release-files"], "release-metadata.json");
+  assert.ok(files.includes("release-metadata.json"));
+});
+
 /** Install a gh stub whose response exceeds the subprocess capture ceiling. */
 function writeOverflowingGh(root: string): void {
   const gh = join(root, "gh");
@@ -454,6 +480,11 @@ test("metadata records the actual deployed workflow capabilities, not textual me
     assert.deepEqual(deployed, { [sha]: expected }, name);
     assert.equal(reads, 1, name);
   }
+  const known = "a".repeat(40), missing = "b".repeat(40), fresh = "c".repeat(40), read: string[] = [];
+  assert.deepEqual(deriveWorkflowCapabilities({ "v2026.12.01": known, "v2026.12.02": missing, "v2026.12.03": fresh },
+    sha => { read.push(sha); return baseCallee; }, { [known]: { ...noTagDispatch, nativeNode: true }, [missing]: null }),
+  { [known]: { ...noTagDispatch, nativeNode: true }, [missing]: null, [fresh]: noTagDispatch });
+  assert.deepEqual(read, [fresh], "a commit read before never changes");
   assert.throws(() => workflowCapabilities("jobs: ["), /invalid YAML/);
   assert.throws(() => workflowCapabilities("on: push"), /not a reusable workflow/);
 });

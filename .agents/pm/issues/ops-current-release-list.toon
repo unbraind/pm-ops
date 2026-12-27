@@ -1,0 +1,21 @@
+id: ops-current-release-list
+title: Release checks depend on the network for every pm-ops release after 6 December
+description: "The bundled list of releases ended at 2026.12.06, because nothing renewed it. A package that pins a later release could only be checked over the network, without a second attempt, and a failure did not say why. CI Deep of pm-reduce failed for that reason on 2026-12-27."
+type: Issue
+status: closed
+priority: 1
+tags[1]: release
+created_at: "2026-12-27T11:27:21.940Z"
+updated_at: "2026-12-27T11:27:25.405Z"
+closed_at: "2026-12-27T11:27:24.608Z"
+completed_at: "2026-12-27T11:27:24.608Z"
+author: claude-orchestrator
+acceptance_criteria: Each release of pm-ops contains the list of all releases before it; a lookup that fails for a moment is tried again; the message names the reason
+repro_steps: Check a release.yml that pins a pm-ops release after 2026.12.06 while api.github.com cannot be reached
+resolution: "The release runs release:metadata before the build and commits release-metadata.json; curl tries twice more; the message ends with the reason"
+expected_result: Checks work without network for all earlier releases
+actual_result: "The list has all 103 releases up to 2026.12.27; renewing takes 17 s because known commits are reused, with the same result as reading all of them"
+files[1]{path,scope}:
+  release-metadata.json,project
+close_reason: Each release renews the list
+body: ""
