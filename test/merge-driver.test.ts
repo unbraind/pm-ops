@@ -181,7 +181,7 @@ test("Windows hands cmd.exe only the constant command, never the resolved shim p
   const install: MergeInstaller = (executable, arguments_, options) => {
     observed = { executable, arguments_, options };
   };
-  assert.equal(runPrepareMergeDriver(environment, "win32", install), 0);
+  assert.equal(runPrepareMergeDriver(environment, "win32", install, root), 0);
   assert.deepEqual(observed, {
     executable: "pm",
     arguments_: ["merge", "install"],
@@ -222,7 +222,7 @@ test("POSIX success uses execFile without a shell at the resolved path", () => {
     assert.equal(options.env, environment);
     observedShell = options.shell;
   };
-  assert.equal(runPrepareMergeDriver(environment, "linux", install), 0);
+  assert.equal(runPrepareMergeDriver(environment, "linux", install, root), 0);
   assert.equal(observedShell, false);
 });
 
@@ -302,12 +302,12 @@ test("install failures preserve numeric status and normalize other throws", (con
   const nullThrow: MergeInstaller = () => {
     throw null;
   };
-  assert.equal(runPrepareMergeDriver(environment, "linux", withStatus), 7);
-  assert.equal(runPrepareMergeDriver(environment, "linux", errorWithoutStatus), 1);
-  assert.equal(runPrepareMergeDriver(environment, "linux", nonObject), 1);
-  assert.equal(runPrepareMergeDriver(environment, "linux", emptyObject), 1);
-  assert.equal(runPrepareMergeDriver(environment, "linux", nonNumericStatus), 1);
-  assert.equal(runPrepareMergeDriver(environment, "linux", nullThrow), 1);
+  assert.equal(runPrepareMergeDriver(environment, "linux", withStatus, root), 7);
+  assert.equal(runPrepareMergeDriver(environment, "linux", errorWithoutStatus, root), 1);
+  assert.equal(runPrepareMergeDriver(environment, "linux", nonObject, root), 1);
+  assert.equal(runPrepareMergeDriver(environment, "linux", emptyObject, root), 1);
+  assert.equal(runPrepareMergeDriver(environment, "linux", nonNumericStatus, root), 1);
+  assert.equal(runPrepareMergeDriver(environment, "linux", nullThrow, root), 1);
 });
 
 /**
@@ -329,7 +329,7 @@ test("a real broken pm script exits non-zero with its output", () => {
   const bin = join(root, "broken-bin");
   mkdirSync(bin, { recursive: true });
   brokenPm(bin, "broken-pm", 1);
-  const code = runPrepareMergeDriver({ PATH: bin }, process.platform);
+  const code = runPrepareMergeDriver({ PATH: bin }, process.platform, undefined, root);
   assert.equal(code, 1);
 });
 
