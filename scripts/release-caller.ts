@@ -1,7 +1,7 @@
 /** Command-line entry for checking a consumer release.yml without running it. */
 import { readRegularText } from "../regular-input.ts";
 import { deriveWorkflowCapabilities } from "../canonical-workflow.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import metadata from "../release-metadata.json" with { type: "json" };
 import { inspectReleaseCaller, fetchCanonicalReleaseTags } from "../release-caller.ts";
@@ -23,8 +23,15 @@ export function runReleaseCaller(path: string, write: (message: string) => void)
 export function releaseCallerMain(argv: string[], moduleUrl: string): void {
   if (!isMainInvocation(argv, moduleUrl)) return;
   if (argv[2] === "--write-metadata") {
-    const tags = fetchCanonicalReleaseTags();
-    writeFileSync(resolve(argv[3]), JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags, undefined, metadata.workflows) }, null, 2) + "\n");
+    const target = resolve(argv[3]);
+    try {
+      const tags = fetchCanonicalReleaseTags();
+      writeFileSync(target, JSON.stringify({ repository: "unbraind/pm-ops", tags, workflows: deriveWorkflowCapabilities(tags, undefined, metadata.workflows) }, null, 2) + "\n");
+    } catch (error) {
+      // An older list only means that newer pins need the network, so an outage must not stop a release.
+      if (!existsSync(target)) throw error;
+      console.error(`release-caller: kept the list in ${argv[3]}, because the releases could not be read: ${(error as Error).message.split("\n")[0]}`);
+    }
     return;
   }
   const path = resolve(argv[2] ?? ".github/workflows/release.yml");

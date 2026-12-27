@@ -148,7 +148,11 @@ test("online CLI checks and metadata refresh use canonical API results and fall 
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, path], moduleUrl);
     releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", output], moduleUrl);
     assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), { repository: "unbraind/pm-ops", tags: { "v2026.10.21": releasedSha }, workflows: { [releasedSha]: noTagDispatch } });
+    const renewed = readFileSync(output, "utf8");
     writeFileSync(gh, "#!/bin/sh\nexit 7\n");
+    releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", output], moduleUrl);
+    assert.equal(readFileSync(output, "utf8"), renewed, "an outage keeps the list, so the release goes on");
+    assert.throws(() => releaseCallerMain([process.execPath, new URL(moduleUrl).pathname, "--write-metadata", join(root, "new.json")], moduleUrl), /Command failed/);
     assert.equal(runReleaseCaller(path, () => {}), true);
   } finally {
     process.env.PATH = beforePath;
@@ -308,7 +312,7 @@ esac
 });
 
 
-test("the lookup without gh asks curl to try again, and a failed lookup says why", () => {
+test("a failed lookup says why, and the token goes to api.github.com only", () => {
   api.setTags(null);
   try {
     writeFileSync(api.curl, `#!/bin/sh\nprintf '%s\\n' "$*" > "$CANONICAL_TAG_FIXTURE.arguments"\necho 'curl: (6) Could not resolve host: api.github.com' >&2\nexit 6\n`);
@@ -316,7 +320,6 @@ test("the lookup without gh asks curl to try again, and a failed lookup says why
     const result = inspectReleaseCaller(unknown);
     assert.equal(result.status, "unverified-offline");
     assert.match(result.errors[0], /retry online to verify SHA provenance \(curl: \(6\) Could not resolve host: api\.github\.com\)$/);
-    assert.match(readFileSync(api.refs + ".arguments", "utf8"), /--retry 2 --retry-delay 3 --retry-connrefused/);
     rmSync(api.refs + ".arguments");
     for (const path of ["https://example.org/x", "//example.org/x", "http://api.github.com/x"]) assert.throws(() => readGitHubApi(path), /Only paths of api\.github\.com/);
     assert.equal(existsSync(api.refs + ".arguments"), false, "curl never starts for another host");

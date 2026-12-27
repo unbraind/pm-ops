@@ -4,8 +4,6 @@ import { CaptureRefusal, execFileSync } from "./subprocess.js";
 /**
  * Read a public GitHub API path with curl, for machines where gh is missing or not signed in.
  *
- * Failures that usually pass, such as a timeout, a lost connection or HTTP 503, are tried twice more.
- *
  * @throws When the path leads to another host, because the request carries the token.
  */
 export function readGitHubApi(path) {
@@ -13,8 +11,8 @@ export function readGitHubApi(path) {
     if (url.origin !== "https://api.github.com")
         throw new Error("Only paths of api.github.com can be read");
     const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-    return execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20", "--retry", "2", "--retry-delay", "3", "--retry-connrefused",
-        "--header", "Accept: application/vnd.github+json", "--header", "@-", url.href], { encoding: "utf8", timeout: 75_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
+    return execFileSync("curl", ["--fail", "--silent", "--show-error", "--max-time", "20",
+        "--header", "Accept: application/vnd.github+json", "--header", "@-", url.href], { encoding: "utf8", timeout: 25_000, stdio: ["pipe", "pipe", "pipe"], input: token ? `Authorization: Bearer ${token}\n` : "" });
 }
 /** Read one deployed workflow file through a single canonical transport. */
 function fetchCanonicalWorkflowContent(sha, transport) {

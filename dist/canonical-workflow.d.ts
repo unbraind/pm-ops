@@ -10,8 +10,6 @@ export interface WorkflowCapabilities {
 /**
  * Read a public GitHub API path with curl, for machines where gh is missing or not signed in.
  *
- * Failures that usually pass, such as a timeout, a lost connection or HTTP 503, are tried twice more.
- *
  * @throws When the path leads to another host, because the request carries the token.
  */
 export declare function readGitHubApi(path: string): string;
