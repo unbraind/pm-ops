@@ -136,7 +136,7 @@ export function fleetEslintConfig(options = {}) {
 function generatedFiles(ignoreFile) {
     if (!existsSync(ignoreFile))
         return [];
-    return (includeIgnoreFile(ignoreFile).ignores ?? []).flatMap(glob => glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`]);
+    return includeIgnoreFile(ignoreFile).ignores.flatMap(glob => glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`]);
 }
 /**
  * Run the canonical lint policy, print stylish diagnostics, and return a status.

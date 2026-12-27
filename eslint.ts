@@ -156,7 +156,7 @@ export function fleetEslintConfig(
 /** Globs of the files that a `.gitignore` names. An entry can be a folder, and here ESLint matches files only. */
 function generatedFiles(ignoreFile: string): string[] {
   if (!existsSync(ignoreFile)) return [];
-  return (includeIgnoreFile(ignoreFile).ignores ?? []).flatMap(glob => glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`]);
+  return includeIgnoreFile(ignoreFile).ignores!.flatMap(glob => glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`]);
 }
 
 /** Inputs for the canonical lint launcher. */
