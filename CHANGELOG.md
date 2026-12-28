@@ -4,11 +4,20 @@
 
 ### Fixed
 
+- Audit changelog generators written into a script and executed later ([ops-release-generated-hook-paths](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-generated-hook-paths.toon)) (recorded late, declared release v2026.12.03)
+- Check release dates for generators selected through npm script environment bindings ([ops-release-indirect-generator](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-release-indirect-generator.toon)) (recorded late, declared release v2026.12.03)
+- Retry release runtime fixture cleanup when Windows still locks Node ([ops-windows-runtime-cleanup](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-windows-runtime-cleanup.toon)) (recorded late, declared release v2026.11.20)
+- Separate artifact-reader startup time from the bounded input-refusal deadline ([ops-input-startup-timeout](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-input-startup-timeout.toon)) (recorded late, declared release v2026.11.20)
 - A command that ends early fails with its own message ([ops-subprocess-early-exit](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-subprocess-early-exit.toon))
 
 ### Other
 
+- Use the unbrained commit identity ([ops-pm-ops-identity-unbrained](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/chores/ops-pm-ops-identity-unbrained.toon)) (recorded late, declared release v2026.11.20)
 - Tell pm which options a command needs ([ops-needed-options](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-needed-options.toon))
+
+### Closed
+
+- Closed: Reconciliation proves an artifact is attested but never that it came from the commit about to be tagged ([ops-uizs](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-uizs.toon)) (recorded late, declared release v2026.12.03)
 
 ## 2026.12.28 - 2026-12-28
 

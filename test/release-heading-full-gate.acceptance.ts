@@ -93,6 +93,8 @@ try {
   // only the last commit. Generated output is rebuilt by the gate.
   mirrorTrackedSnapshot(source, candidate, env);
   await runGateCommand("npm", ["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"], candidate, env);
+  // The install runs no scripts, and the gate begins with a health check that wants the merge drivers.
+  await runGateCommand("npm", ["run", "prepare"], candidate, env);
   await runGateCommand("npm", ["run", "changelog:check"], candidate, env);
   const manifest = JSON.parse(readFileSync(join(candidate, "package.json"), "utf8")) as { scripts: Record<string, string> };
   assert.match(manifest.scripts["release:check"]!, /npm run coverage/);
