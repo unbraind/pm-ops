@@ -176,7 +176,8 @@ test("CLI uses current SDK expiry instead of caller freshness, formats agree and
     assert.equal(expected.cost, 6); assert.equal(expected.ok, false); assert.equal(expected.rows[2]!.code, "no_supporting_check");
     for (const json of [true, false]) assert.deepEqual((await harness.runCommand({ command: "ops reverify", options, global: { json }, pmRoot: tracker })).result, { pmOpsRendered: true, output: json ? JSON.stringify(expected) : encode(expected) });
     assert.deepEqual((await harness.runCommand({ command: "ops reverify", options: { input, policy: policyFile, versions: versionsFile }, global: { json: true }, pmRoot: tracker })).result, { pmOpsRendered: true, output: JSON.stringify(expected) });
-    for (const omitted of ["input", "policy", "versions"]) { const incomplete: Record<string, unknown> = { ...options }; delete incomplete[omitted]; await assert.rejects(harness.runCommand({ command: "ops reverify", options: incomplete, pmRoot: tracker }), ReverificationRefusal); }
+    for (const omitted of ["input", "policy", "versions"]) { const incomplete: Record<string, unknown> = { ...options }; delete incomplete[omitted]; await assert.rejects(harness.runCommand({ command: "ops reverify", options: incomplete, pmRoot: tracker }), { code: "missing_required_option" }); }
+    for (const empty of ["input", "policy", "versions"]) await assert.rejects(harness.runCommand({ command: "ops reverify", options: { ...options, [empty]: " " }, pmRoot: tracker }), ReverificationRefusal);
     await assert.rejects(harness.runCommand({ command: "ops reverify", options: { ...options, now: " " }, pmRoot: tracker }), ReverificationRefusal);
     const fresh = await auditReverificationFiles(tracker, policyFile, versionsFile, input, { now: captured });
     assert.equal(fresh.cost, 0); assert.ok(fresh.rows.every((row) => row.code === "fresh"));

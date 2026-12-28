@@ -2649,9 +2649,9 @@ export default defineExtension({
       description: "Compile the exact cheapest approved rerun set using current evidence expiry and explicit dependency/cost contracts. Read-only; no Git, execution, scheduling or assurance writes. ok means complete repair coverage, never fresh evidence.",
       examples: ["pm ops reverify --policy evidence-policy.json --versions evidence-versions.json --input checks.json --json"],
       flags: [
-        { long: "--input", value_name: "file", description: "Strict version 1 JSON check contract, at most 64 KiB (required)" },
-        { long: "--policy", value_name: "file", description: "Existing evidence-expiry claim policy (required)" },
-        { long: "--versions", value_name: "file", description: "Current exact version map (required)" },
+        { long: "--input", value_name: "file", required: true, description: "Strict version 1 JSON check contract, at most 64 KiB" },
+        { long: "--policy", value_name: "file", required: true, description: "Existing evidence-expiry claim policy" },
+        { long: "--versions", value_name: "file", required: true, description: "Current exact version map" },
         { long: "--now", value_name: "iso", description: "Canonical UTC evaluation instant (default: current time)" },
       ],
       async run(ctx: CommandHandlerContext) {
@@ -2671,7 +2671,7 @@ export default defineExtension({
       name: "ops compatibility",
       description: "Explain joint declared version/capability constraints with minimum conflict witnesses. Read-only preview; unknown metadata stays unknown and core decides extension admission. No Git required.",
       examples: ["pm ops compatibility --input compatibility.json", "pm ops compatibility --input compatibility.json --json"],
-      flags: [{ long: "--input", value_name: "file", description: "Strict version 1 JSON metadata, at most 64 KiB (required)" }],
+      flags: [{ long: "--input", value_name: "file", required: true, description: "Strict version 1 JSON metadata, at most 64 KiB" }],
       async run(ctx: CommandHandlerContext) {
         const input = readString(ctx.options, "input");
         if (!input) throw new CompatibilityRefusal("invalid_compatibility_input", "Supply --input with explicit components and directed requirements.");
@@ -2684,7 +2684,7 @@ export default defineExtension({
       name: "ops witnesses",
       description: "Reduce declared sufficient diagnostic input facts to an exact minimum shared packet. Read-only; no Git or probe execution. ok means reduction succeeded, never proven root cause.",
       examples: ["pm ops witnesses --input diagnostic-failures.json", "pm ops witnesses --input diagnostic-failures.json --json"],
-      flags: [{ long: "--input", value_name: "file", description: "Strict version 1 JSON fact/check selection, at most 64 KiB (required)" }],
+      flags: [{ long: "--input", value_name: "file", required: true, description: "Strict version 1 JSON fact/check selection, at most 64 KiB" }],
       async run(ctx: CommandHandlerContext) {
         const input = readString(ctx.options, "input");
         if (!input) throw new WitnessRefusal("invalid_witness_input", "Supply --input with explicit facts and sufficient clauses for each failing check.");
@@ -2744,8 +2744,8 @@ export default defineExtension({
       description: "Check retained health, coverage and recovery receipts for scope, freshness and relevant version changes. Read-only, without Git; counts include omitted rows. Diagnostic ok is authoritative.",
       examples: ["pm ops evidence-expiry --policy evidence-policy.json --versions evidence-versions.json --json"],
       flags: [
-        { long: "--policy", value_name: "file", description: "Version 1 claim attachment policy (required)" },
-        { long: "--versions", value_name: "file", description: "Current package/backend identity map (required)" },
+        { long: "--policy", value_name: "file", required: true, description: "Version 1 claim attachment policy" },
+        { long: "--versions", value_name: "file", required: true, description: "Current package/backend identity map" },
         { long: "--now", value_name: "iso", description: "Canonical UTC evaluation instant (default: current time)" },
         { long: "--limit", value_name: "n", description: "Diagnostic rows, 1-1000 (default: 20)" },
       ],
