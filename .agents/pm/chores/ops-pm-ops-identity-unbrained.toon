@@ -3,12 +3,18 @@ title: Use the unbrained commit identity
 description: "Apply the owner's 2026-11-19 commit identity decision to tracked text and PM history. Verify tracker integrity, canonical attribution, and package gates."
 type: Chore
 pm_format_version: 2
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-11-19T13:57:37.901Z"
-updated_at: "2026-11-19T14:13:45.185Z"
+updated_at: "2026-12-28T16:11:07.292Z"
+closed_at: "2026-12-28T16:11:07.234Z"
+completed_at: "2026-11-19T16:57:28.000Z"
 author: codex-sol
+release: v2026.11.20
+resolution: Maintainers got canonical attribution and tracked identity cleanup with verified tracker history seals.
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: test/identity-audit.test.ts:150; test/identity-audit.test.ts:179"
 comments[3]{created_at,author,text}:
   "2026-11-19T13:58:20.229Z",codex-sol,"Round DT applies the owner-approved name and retains the approved noreply address. The public Git history remains intact. I will verify the tracker redactions, author mapping, and package gates."
   "2026-11-19T14:00:59.330Z",codex-sol,The email-only mailmap remaps 38 legacy commits using the approved address. A name-specific exception preserves three historical attributions. Seventeen legacy author records use a different address and retain their historical attribution under the public privacy boundary.
@@ -20,4 +26,5 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test test/identity-audit.test.ts test/changelog-sections.test.ts test/verify-release-changelog-date.test.ts test/verify-release-changelog-sections.test.ts,project,1200,codex-sol,"2026-11-19T14:01:05.832Z",local_mutation,chore/commit-identity-unbrained,codex-sol,"2026-11-19T14:07:01.723Z"
 docs[1]{path,scope}:
   CHANGELOG.md,project
+close_reason: Maintainers got canonical attribution and tracked identity cleanup with verified tracker history seals.
 body: ""

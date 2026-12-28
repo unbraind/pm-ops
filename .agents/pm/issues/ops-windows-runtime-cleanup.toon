@@ -2,13 +2,20 @@ id: ops-windows-runtime-cleanup
 title: Retry release runtime fixture cleanup when Windows still locks Node
 description: "The Windows Node 22 job in pm-ops PR #295 run 44711477992 attempt 1 failed removing the test fixture Node executable with EBUSY after the runtime assertions. The job passed on attempt 2. Job: https://github.com/unbraind/pm-ops/actions/runs/44711477992/job/136203980978."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags: []
 created_at: "2026-11-20T12:47:39.868Z"
-updated_at: "2026-11-20T13:16:05.780Z"
+updated_at: "2026-12-28T16:11:45.321Z"
+closed_at: "2026-12-28T16:11:45.220Z"
+completed_at: "2026-11-20T14:56:53.000Z"
 author: codex-sol
 acceptance_criteria: Back off for transient EBUSY and EPERM while removing only test-owned fixture directories. Report persistent errors after a bounded retry window.
+release: v2026.11.20
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: Test-owned fixture cleanup retried transient Windows locks and reported persistent errors after a bounded wait.
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: test/release-runtime.test.ts:25; test/release-runtime.test.ts:30"
 comments[4]{created_at,author,text}:
   "2026-11-20T12:48:01.779Z",codex-sol,The failed job identified the release-source-tools fixture root in test/release-runtime.test.ts. Reuse Node recursive rmSync linear backoff for fixture roots that create a replacement Node executable. Fourteen retries at a 100 ms increment allow up to 10.5 seconds of retry delay and still propagate a persistent error.
   "2026-11-20T12:52:11.967Z",codex-sol,"The focused Node 22 Linux run passed all 14 reader and runtime tests, including the native Windows-runtime fixture executed on Linux and the simulated Windows launcher cases. Native Windows verification is covered by the PR Windows matrix."
@@ -20,4 +27,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/release-runtime.test.ts test/release-runtime-windows.test.ts,project,codex-sol,"2026-11-20T12:49:51.747Z",local_mutation,fix/test-startup-and-windows-cleanup
 docs[1]{path,scope,note}:
   docs/dependency-contract.md,project,Native Windows proof and dependency fixture context.
+close_reason: Test-owned fixture cleanup retried transient Windows locks and reported persistent errors after a bounded wait.
 body: ""
