@@ -184,7 +184,7 @@ test("a command that ends before it has read its input fails with its own words"
     catch (error) { return error as Error & { code?: string; status?: number }; }
   };
   const refused = failure("echo 'curl: (6) Could not resolve host' >&2; exit 6") as Error & { code?: string; status?: number };
-  assert.deepEqual([refused.message, refused.code, refused.status], ["Command failed: sh\ncurl: (6) Could not resolve host", undefined, 6]);
-  assert.equal((failure("exit 7", "ignore") as Error).message, "Command failed: sh");
+  assert.deepEqual([refused.message, refused.code, refused.status], ["Command failed: sh (exit status 6)\ncurl: (6) Could not resolve host", undefined, 6]);
+  assert.equal((failure("exit 7", "ignore") as Error).message, "Command failed: sh (exit status 7)");
   assert.equal((failure("exit 0") as { code?: string }).code, "EPIPE", "a command that succeeded keeps Node's error");
 });

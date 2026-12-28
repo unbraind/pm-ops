@@ -44,7 +44,7 @@ function nameEarlyExit(error, command) {
     if (failure.code !== "EPIPE" || !failure.status)
         return;
     delete failure.code;
-    failure.message = `Command failed: ${command}\n${String(failure.stderr ?? "")}`.trimEnd();
+    failure.message = `Command failed: ${command} (exit status ${failure.status})\n${String(failure.stderr ?? "")}`.trimEnd();
 }
 /** Capture with a finite ceiling, preserving Node's overloads and ordinary command failures. */
 export const execFileSync = ((command, argsOrOptions = [], supplied = {}) => {

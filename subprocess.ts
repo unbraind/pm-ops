@@ -45,7 +45,7 @@ function nameEarlyExit(error: unknown, command: string): void {
   const failure = error as NodeJS.ErrnoException & { status?: number | null; stderr?: string | Buffer | null };
   if (failure.code !== "EPIPE" || !failure.status) return;
   delete failure.code;
-  failure.message = `Command failed: ${command}\n${String(failure.stderr ?? "")}`.trimEnd();
+  failure.message = `Command failed: ${command} (exit status ${failure.status})\n${String(failure.stderr ?? "")}`.trimEnd();
 }
 
 /** Capture with a finite ceiling, preserving Node's overloads and ordinary command failures. */
