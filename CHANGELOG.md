@@ -11,6 +11,10 @@
 
 - Closed: A release waits for hours when npm hangs on exit ([ops-npm-hang-limit](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-npm-hang-limit.toon))
 
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates
+
 ## 2026.12.27 - 2026-12-27
 
 ### Added
