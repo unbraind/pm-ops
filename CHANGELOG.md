@@ -1,10 +1,19 @@
 # Changelog
 
-## 2026.12.28 - 2026-12-28
+## Unreleased
 
 ### Fixed
 
 - A command that ends early fails with its own message ([ops-subprocess-early-exit](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-subprocess-early-exit.toon))
+
+### Other
+
+- Tell pm which options a command needs ([ops-needed-options](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-needed-options.toon))
+
+## 2026.12.28 - 2026-12-28
+
+### Fixed
+
 - The docstring check sees declarations that follow an exported interface ([ops-docstrings-after-interfaces](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-docstrings-after-interfaces.toon))
 - Release checks depend on the network for every pm-ops release after 6 December ([ops-current-release-list](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-current-release-list.toon))
 

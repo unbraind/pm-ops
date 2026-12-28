@@ -170,7 +170,8 @@ test("read-only SDK and CLI dispatch work in a real non-git tracker without git 
     assert.deepEqual(result.result, expected);
     const defaulted = await harness.runCommand({ command: "ops evidence-expiry", pmRoot: tracker, options: { policy: policyFile, versions: versionsFile } });
     assert.equal((defaulted.result as { total: number }).total, 1);
-    await assert.rejects(harness.runCommand({ command: "ops evidence-expiry", pmRoot: tracker }), /invalid_policy/);
+    await assert.rejects(harness.runCommand({ command: "ops evidence-expiry", pmRoot: tracker }), { code: "missing_required_option" });
+    await assert.rejects(harness.runCommand({ command: "ops evidence-expiry", pmRoot: tracker, options: { policy: " ", versions: " " } }), /invalid_policy/);
   } finally { await harness.deactivate(); }
   const noGitBin = join(root, "no-git-bin"); mkdirSync(noGitBin);
   if (process.platform === "win32") writeFileSync(join(noGitBin, "placeholder"), "no git");

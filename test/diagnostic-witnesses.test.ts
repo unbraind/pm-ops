@@ -172,7 +172,8 @@ test("CLI and SDK agree in a non-git tracker with no git executable, including t
   try {
     const input = join(root, "failures.json"); writeFileSync(input, JSON.stringify(selection()));
     assert.deepEqual((await harness.runCommand({ command: "ops witnesses", options: { input }, pmRoot: root })).result, reduceDiagnosticWitnesses(selection()));
-    await assert.rejects(harness.runCommand({ command: "ops witnesses", options: {}, pmRoot: root }), /Supply --input/);
+    await assert.rejects(harness.runCommand({ command: "ops witnesses", options: {}, pmRoot: root }), { code: "missing_required_option" });
+    await assert.rejects(harness.runCommand({ command: "ops witnesses", options: { input: " " }, pmRoot: root }), /Supply --input/);
     const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
     const tracker = join(root, ".agents", "pm");
     const env = { ...process.env, ...scratchTelemetryOff, PM_PATH: tracker, GIT_CEILING_DIRECTORIES: dirname(root) };
