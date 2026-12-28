@@ -176,3 +176,15 @@ test("package and test capture inventory uses bounded adapters or inherited stdi
     }
   }
 });
+
+test("a command that ends before it has read its input fails with its own words", { skip: process.platform === "win32" }, () => {
+  /** Run a shell line that never reads its large input, and return what is thrown. */
+  const failure = (line: string, stdio?: "ignore") => {
+    try { return execFileSync("sh", ["-c", `exec 0<&-; ${line}`], { input: "x".repeat(4_000_000), encoding: "utf8", ...(stdio ? { stdio: ["pipe", "pipe", stdio] } : {}) }); }
+    catch (error) { return error as Error & { code?: string; status?: number }; }
+  };
+  const refused = failure("echo 'curl: (6) Could not resolve host' >&2; exit 6") as Error & { code?: string; status?: number };
+  assert.deepEqual([refused.message, refused.code, refused.status], ["Command failed: sh (exit status 6)\ncurl: (6) Could not resolve host", undefined, 6]);
+  assert.equal((failure("exit 7", "ignore") as Error).message, "Command failed: sh (exit status 7)");
+  assert.equal((failure("exit 0") as { code?: string }).code, "EPIPE", "a command that succeeded keeps Node's error");
+});
