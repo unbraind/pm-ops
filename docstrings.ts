@@ -572,7 +572,7 @@ class SourceAnalyzer {
         this.skipInterface();
         return;
       case SyntaxKind.TypeKeyword:
-        this.skipNonExportedTypeAlias();
+        this.skipTypeAlias();
         return;
       case SyntaxKind.ConstKeyword:
       case SyntaxKind.LetKeyword:
@@ -686,8 +686,8 @@ class SourceAnalyzer {
       return;
     }
     if (this.at(SyntaxKind.TypeKeyword)) {
-      this.i++;
-      this.parseTypeLike({ exported: true, head: exportToken });
+      this.judgeType(exportToken);
+      this.skipTypeAlias();
       return;
     }
     if (this.at(SyntaxKind.AsyncKeyword) && this.peekKind(1) === SyntaxKind.FunctionKeyword) {
@@ -709,7 +709,7 @@ class SourceAnalyzer {
       return;
     }
     if (this.at(SyntaxKind.InterfaceKeyword)) {
-      this.judge(exportToken, this.peekKind(1) === SyntaxKind.Identifier ? this.tokens[this.i + 1]!.text : "(anonymous)");
+      this.judgeType(exportToken);
       this.skipInterface();
       return;
     }
@@ -970,26 +970,17 @@ class SourceAnalyzer {
     if (this.at(SyntaxKind.SemicolonToken)) this.i++;
   }
 
-  /** Skip a non-exported `type` alias to its terminating `;`. */
-  private skipNonExportedTypeAlias(): void {
+  /** Skip a `type` alias to its terminating `;`. */
+  private skipTypeAlias(): void {
     this.i++; // type
     if (this.at(SyntaxKind.Identifier)) this.i++;
     if (this.at(SyntaxKind.LessThanToken)) this.skipTypeParams();
     this.skipUntilSemicolon();
   }
 
-  /** Judge an exported `interface` or `type` alias, then skip its body. */
-  private parseTypeLike(opts: { exported: boolean; head: Token }): void {
-    if (opts.exported) {
-      if (this.at(SyntaxKind.Identifier)) {
-        this.judge(opts.head, this.cur().text);
-      } else {
-        this.judge(opts.head, "(anonymous)");
-      }
-    }
-    if (this.at(SyntaxKind.Identifier)) this.i++;
-    if (this.at(SyntaxKind.LessThanToken)) this.skipTypeParams();
-    this.skipUntilSemicolon();
+  /** Judge the exported `interface` or `type` whose keyword is the current token. Broken code can lack the name. */
+  private judgeType(head: Token): void {
+    this.judge(head, this.peekKind(1) === SyntaxKind.Identifier ? this.tokens[this.i + 1]!.text : "(anonymous)");
   }
 
   /** Judge every binding in an exported `const` / `let` / `var` declaration. */
