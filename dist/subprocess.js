@@ -38,6 +38,14 @@ export function refuseCaptureOverflow(error, limit) {
     if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
         throw new CaptureRefusal(limit);
 }
+/** Name the failure of a command that ended before it had read its input. Node reports only the broken pipe then, but has its exit status and its message. */
+function nameEarlyExit(error, command) {
+    const failure = error;
+    if (failure.code !== "EPIPE" || !failure.status)
+        return;
+    delete failure.code;
+    failure.message = `Command failed: ${command}\n${String(failure.stderr ?? "")}`.trimEnd();
+}
 /** Capture with a finite ceiling, preserving Node's overloads and ordinary command failures. */
 export const execFileSync = ((command, argsOrOptions = [], supplied = {}) => {
     const args = Array.isArray(argsOrOptions) ? argsOrOptions : [];
@@ -52,6 +60,7 @@ export const execFileSync = ((command, argsOrOptions = [], supplied = {}) => {
     }
     catch (error) {
         refuseCaptureOverflow(error, maxBuffer);
+        nameEarlyExit(error, command);
         throw error;
     }
 });

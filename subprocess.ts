@@ -40,6 +40,14 @@ export function refuseCaptureOverflow(error: unknown, limit: number): void {
   if (code === "ENOBUFS" || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new CaptureRefusal(limit);
 }
 
+/** Name the failure of a command that ended before it had read its input. Node reports only the broken pipe then, but has its exit status and its message. */
+function nameEarlyExit(error: unknown, command: string): void {
+  const failure = error as NodeJS.ErrnoException & { status?: number | null; stderr?: string | Buffer | null };
+  if (failure.code !== "EPIPE" || !failure.status) return;
+  delete failure.code;
+  failure.message = `Command failed: ${command}\n${String(failure.stderr ?? "")}`.trimEnd();
+}
+
 /** Capture with a finite ceiling, preserving Node's overloads and ordinary command failures. */
 export const execFileSync = ((command: string, argsOrOptions: readonly string[] | ExecFileSyncOptions = [], supplied: ExecFileSyncOptions = {}) => {
   const args = Array.isArray(argsOrOptions) ? argsOrOptions : [];
@@ -48,7 +56,7 @@ export const execFileSync = ((command: string, argsOrOptions: readonly string[] 
   const maxBuffer = options.maxBuffer ?? CAPTURE_LIMIT;
   if (!Number.isSafeInteger(maxBuffer) || maxBuffer <= 0) throw new CaptureRefusal(CAPTURE_LIMIT);
   try { return nodeExecFileSync(command, args, { stdio: "pipe", ...options, maxBuffer, shell: false }); }
-  catch (error) { refuseCaptureOverflow(error, maxBuffer); throw error; }
+  catch (error) { refuseCaptureOverflow(error, maxBuffer); nameEarlyExit(error, command); throw error; }
 }) as typeof nodeExecFileSync;
 
 /** Spawn with bounded capture and refuse overflow before a caller can consume truncated stdout. */
