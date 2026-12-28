@@ -41,7 +41,7 @@ export interface EvidenceExpiryPolicy {
 export class EvidenceExpiryRefusal extends Error {
   /** Stable machine-readable classification. */
   readonly code: "invalid_policy" | "invalid_versions" | "invalid_options" | "evidence_unavailable";
-  /** Safe next action. */
+  /** What the caller can do next, without paths, receipt content or backend errors. */
   readonly remedy: string;
   /** CLI usage failures are distinct from unavailable evidence. */
   readonly exitCode: number;

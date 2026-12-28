@@ -8,7 +8,7 @@ function evidenceSdk() { return requireSdk("@unbrained/pm-cli/sdk"); }
 export class EvidenceExpiryRefusal extends Error {
     /** Stable machine-readable classification. */
     code;
-    /** Safe next action. */
+    /** What the caller can do next, without paths, receipt content or backend errors. */
     remedy;
     /** CLI usage failures are distinct from unavailable evidence. */
     exitCode;

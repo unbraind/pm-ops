@@ -47,9 +47,9 @@ export interface DiagnosticPlan {
 }
 /** Safe machine-readable refusal with a fixed recovery instruction. */
 export class DiagnosticRefusal extends Error {
-  /** Stable error category. */
+  /** Tells a caller which part of the request was refused, so that it need not read the message. */
   readonly code: "invalid_plan" | "invalid_options" | "scope_unavailable" | "scope_mismatch" | "selection_required";
-  /** Safe next action. */
+  /** The fixed instruction that repairs the request; it never quotes the input. */
   readonly remedy: string;
   /** Invalid or unselected input is a usage refusal. */
   readonly exitCode = 2;

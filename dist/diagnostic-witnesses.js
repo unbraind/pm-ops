@@ -3,9 +3,9 @@ import { readRegularInput } from "./regular-input.js";
 import { DIAGNOSTIC_COMMANDS } from "./diagnostic-plans.js";
 /** Data-free refusal with an actionable remedy. */
 export class WitnessRefusal extends Error {
-    /** Stable classification. */
+    /** Says whether the input, reading it or the output was at fault. */
     code;
-    /** Recovery instruction. */
+    /** What the caller can do next, without the input, its path or the parser's message. */
     remedy;
     /** Input refusals are usage failures. */
     exitCode = 2;

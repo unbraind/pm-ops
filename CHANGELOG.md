@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The docstring check sees declarations that follow an exported interface ([ops-docstrings-after-interfaces](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-docstrings-after-interfaces.toon))
 - Release checks depend on the network for every pm-ops release after 6 December ([ops-current-release-list](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-current-release-list.toon))
 
 ### Closed

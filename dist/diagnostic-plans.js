@@ -11,9 +11,9 @@ import { realpath } from "node:fs/promises";
 export const DIAGNOSTIC_FAILURES = ["schema_unreadable", "items_unreadable", "history_invalid", "registry_unavailable"];
 /** Safe machine-readable refusal with a fixed recovery instruction. */
 export class DiagnosticRefusal extends Error {
-    /** Stable error category. */
+    /** Tells a caller which part of the request was refused, so that it need not read the message. */
     code;
-    /** Safe next action. */
+    /** The fixed instruction that repairs the request; it never quotes the input. */
     remedy;
     /** Invalid or unselected input is a usage refusal. */
     exitCode = 2;
