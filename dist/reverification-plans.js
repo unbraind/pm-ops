@@ -4,7 +4,7 @@ import { auditEvidenceExpiryFiles } from "./evidence-expiry.js";
 import { readRegularText } from "./regular-input.js";
 /** Recoverable usage failures; no untrusted content or filesystem paths are echoed. */
 export class ReverificationRefusal extends Error {
-    /** Stable refusal classification. */
+    /** Says whether the input or the computed plan broke the contract. */
     code;
     /** Public safe recovery instruction. */
     remedy;

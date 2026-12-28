@@ -67,9 +67,9 @@ export interface DiagnosticWitnessReport {
 }
 /** Data-free refusal with an actionable remedy. */
 export class WitnessRefusal extends Error {
-  /** Stable classification. */
+  /** Says whether the input, reading it or the output was at fault. */
   readonly code: "invalid_witness_input" | "witness_input_unreadable" | "invalid_witness_output";
-  /** Recovery instruction. */
+  /** What the caller can do next, without the input, its path or the parser's message. */
   readonly remedy: string;
   /** Input refusals are usage failures. */
   readonly exitCode = 2;

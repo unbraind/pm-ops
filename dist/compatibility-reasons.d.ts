@@ -39,7 +39,7 @@ export interface CompatibilityInput {
 export declare class CompatibilityRefusal extends Error {
     /** Stable machine-readable classification. */
     readonly code: "invalid_compatibility_input" | "compatibility_input_unreadable" | "invalid_compatibility_output" | "compatibility_sdk_unavailable";
-    /** Safe recovery guidance. */
+    /** What the caller can do next, without the supplied paths or the parser's message. */
     readonly remedy: string;
     /** Invalid input is a usage error. */
     readonly exitCode = 2;

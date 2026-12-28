@@ -19,7 +19,7 @@ function checkNativeBounds(manifest, target) {
 export class CompatibilityRefusal extends Error {
     /** Stable machine-readable classification. */
     code;
-    /** Safe recovery guidance. */
+    /** What the caller can do next, without the supplied paths or the parser's message. */
     remedy;
     /** Invalid input is a usage error. */
     exitCode = 2;

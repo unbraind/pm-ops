@@ -520,7 +520,7 @@ class SourceAnalyzer {
                 this.skipUntilSemicolon();
                 return;
             case SyntaxKind.InterfaceKeyword:
-                this.skipNonExportedInterface();
+                this.skipInterface();
                 return;
             case SyntaxKind.TypeKeyword:
                 this.skipNonExportedTypeAlias();
@@ -661,8 +661,8 @@ class SourceAnalyzer {
             return;
         }
         if (this.at(SyntaxKind.InterfaceKeyword)) {
-            this.i++;
-            this.parseTypeLike({ exported: true, head: exportToken });
+            this.judge(exportToken, this.peekKind(1) === SyntaxKind.Identifier ? this.tokens[this.i + 1].text : "(anonymous)");
+            this.skipInterface();
             return;
         }
         if (this.at(SyntaxKind.ConstKeyword) || this.at(SyntaxKind.LetKeyword) || this.at(SyntaxKind.VarKeyword)) {
@@ -859,8 +859,11 @@ class SourceAnalyzer {
                     return;
                 continue;
             }
-            if (k === SyntaxKind.OpenBraceToken || k === SyntaxKind.OpenParenToken || k === SyntaxKind.OpenBracketToken || k === SyntaxKind.SemicolonToken)
+            if (k === SyntaxKind.SemicolonToken)
                 return;
+            // A default or a constraint can be an object, a function or a tuple type.
+            if (this.skipGroupIfOpen())
+                continue;
             this.i++;
         }
     }
@@ -923,8 +926,8 @@ class SourceAnalyzer {
         }
         return -1;
     }
-    /** Skip a non-exported `interface` (its body declares nothing in scope). */
-    skipNonExportedInterface() {
+    /** Skip an `interface` with its body, which declares nothing in scope. It ends with a brace, not with a semicolon. */
+    skipInterface() {
         this.i++; // interface
         if (this.at(SyntaxKind.Identifier))
             this.i++;

@@ -36,7 +36,7 @@ export interface ReverificationInput {
 }
 /** Recoverable usage failures; no untrusted content or filesystem paths are echoed. */
 export class ReverificationRefusal extends Error {
-  /** Stable refusal classification. */
+  /** Says whether the input or the computed plan broke the contract. */
   readonly code: "invalid_reverification_input" | "invalid_reverification_plan";
   /** Public safe recovery instruction. */
   readonly remedy: string;

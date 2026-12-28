@@ -1,0 +1,18 @@
+id: ops-docstrings-after-interfaces
+title: The docstring check sees declarations that follow an exported interface
+description: "After an exported interface the parser skipped to the next semicolon outside of braces. Every declaration in between was neither counted nor checked: about 4,300 declarations in the fleet, 291 of them without a docstring."
+type: Issue
+status: in_progress
+priority: 1
+tags[2]: docstrings,gates
+created_at: "2026-12-28T01:43:27.387Z"
+updated_at: "2026-12-28T01:43:35.642Z"
+author: claude-orchestrator
+estimated_minutes: 120
+acceptance_criteria: Declarations after an interface are counted; interfaces with nested braces and generic parameters end where they end; no gated package turns red by the new version
+files[2]{path,scope,note}:
+  docstrings.ts,project,skipInterface and skipTypeParams
+  test/docstrings.test.ts,project,declarations after interfaces
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/docstrings.test.ts,project,claude-orchestrator,"2026-12-28T01:43:32.787Z",local_mutation,fix/interface-skips
+body: ""
