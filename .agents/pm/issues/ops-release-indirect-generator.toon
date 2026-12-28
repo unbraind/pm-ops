@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[3]: "area:release",follow-up,"gh:unbraind/pm-ops#295"
 created_at: "2026-11-20T00:46:48.767Z"
-updated_at: "2026-12-28T16:11:24.276Z"
+updated_at: "2026-12-28T16:33:50.328Z"
 closed_at: "2026-12-28T16:11:24.202Z"
 completed_at: "2026-12-03T01:25:32.000Z"
 author: codex-sol
@@ -15,7 +15,7 @@ release: v2026.12.03
 severity: high
 repro_steps: Review a synthetic npm script forward whose child command obtains its Node entry point from an environment assignment on the parent invocation. Compare preparation and heading verification with the invoked child command.
 resolution: Release checks detected generator bindings passed through npm scripts while accepted forwarding scripts kept working.
-expected_result: The acceptance criteria of this item are met on main.
+expected_result: "Pin and check the generator used by the child, or refuse an unresolved generator before preparing the release."
 actual_result: "Checked on main on 2026-12-23: test/release-hook-grammar.test.ts:1086; test/release-hook-grammar.test.ts:1103; test/release-hook-grammar.test.ts:1143"
 comments[6]{created_at,author,text}:
   "2026-11-20T00:50:39.173Z",codex-sol,Round EK is tracing inherited npm script assignments against forwarded release option usage for Greptile thread PRRT_kwDOTOTl1M65wN_0.
