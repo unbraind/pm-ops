@@ -1,0 +1,25 @@
+id: ops-subprocess-early-exit
+title: A command that ends early fails with its own message
+description: "When curl failed before it had read the header from its input, Node reported spawnSync curl EPIPE and the callers lost the exit status and the message of curl. Under load this also failed the release of 2026-12-28 in a test that expects Command failed."
+type: Issue
+status: closed
+priority: 1
+tags[2]: flaky,release
+created_at: "2026-12-28T08:36:25.793Z"
+updated_at: "2026-12-28T08:36:35.832Z"
+closed_at: "2026-12-28T08:36:34.330Z"
+completed_at: "2026-12-28T08:36:34.330Z"
+author: claude-orchestrator
+estimated_minutes: 30
+acceptance_criteria: "The error names the command, its status and its message; a command that succeeded keeps the error of Node"
+repro_steps: "Run a command that closes its input and exits with 6, with a large input, through execFileSync of subprocess.ts"
+resolution: On a broken pipe with a non-zero exit status the wrapper replaces Node's message by the one of an ordinary failure
+expected_result: "curl: (6) Could not resolve host instead of EPIPE"
+actual_result: The new test passes in three runs; 38 release caller tests pass
+files[2]{path,scope,note}:
+  subprocess.ts,project,nameEarlyExit
+  test/subprocess.test.ts,project,one test
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/subprocess.test.ts,project,claude-orchestrator,"2026-12-28T08:36:32.820Z",local_mutation,fix/curl-stub-reads-stdin
+close_reason: The wrapper names the failure of the command
+body: ""
