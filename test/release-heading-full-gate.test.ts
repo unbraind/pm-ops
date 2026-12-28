@@ -68,9 +68,9 @@ test("Round HA the Windows acceptance runner starts npm.cmd", t => {
   const launcher = join(bin, "npm.cmd");
   const args: string[] = [];
   if (process.platform === "win32") {
-    writeFileSync(launcher, "@echo off\r\necho npm cmd fixture %*\r\nif %1==ci exit /b 0\r\nexit /b 79\r\n");
+    writeFileSync(launcher, "@echo off\r\necho npm cmd fixture %*\r\nif %1==ci exit /b 0\r\nif %2==prepare exit /b 0\r\nexit /b 79\r\n");
   } else {
-    writeFileSync(launcher, '#!/bin/sh\necho "npm cmd fixture $*"\nif [ "$1" = ci ]; then exit 0; fi\nexit 79\n', { mode: 0o755 });
+    writeFileSync(launcher, '#!/bin/sh\necho "npm cmd fixture $*"\nif [ "$1" = ci ] || [ "$2" = prepare ]; then exit 0; fi\nexit 79\n', { mode: 0o755 });
     const bootstrap = join(bin, "windows-launch.mjs");
     // On POSIX exercise the same dispatch and translate only the batch launch
     // into its executable fixture. Windows executes the batch file natively.
@@ -95,6 +95,7 @@ test("Round HA the Windows acceptance runner starts npm.cmd", t => {
   });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /npm cmd fixture ci/, result.stderr);
+  assert.match(result.stdout, /npm cmd fixture run prepare/, result.stderr);
   assert.match(result.stdout, /npm cmd fixture run changelog:check/, result.stderr);
   assert.deepEqual(readdirSync(scratch), []);
 });
