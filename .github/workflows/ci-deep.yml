@@ -36,7 +36,9 @@ jobs:
         node-version: [22, 26]
         package-manager: [npm, bun]
     env:
-      PM_TEST_DEPTH: full
+      # The npm gate runs the same tests on the same Node at full depth, so the long random
+      # series need no second run.
+      PM_TEST_DEPTH: ${{ matrix.package-manager == 'bun' && 'quick' || 'full' }}
       # Acceptance watchdogs allow slower local installs without becoming unbounded.
       PM_TEST_TIME_SCALE: 3
     steps:

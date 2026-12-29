@@ -99,7 +99,8 @@ test("required jobs remain hosted and exhaustive jobs use a four-leg local matri
     ["npm run release:check", "matrix.package-manager == 'npm'"],
     ["bun run release:check", "matrix.package-manager == 'bun'"],
   ]);
-  assert.equal(deep.jobs.deep.env.PM_TEST_DEPTH, "full");
+  // Bun starts the same Node as npm, so only the npm legs run the long random series.
+  assert.equal(deep.jobs.deep.env.PM_TEST_DEPTH, "${{ matrix.package-manager == 'bun' && 'quick' || 'full' }}");
   assert.equal(deep.jobs.deep.env.PM_TEST_TIME_SCALE, 3);
   assert.ok(Number.isInteger(testTime(1.1)));
 });
