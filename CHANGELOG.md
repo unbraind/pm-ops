@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Run the Bun gate of CI Deep at quick depth ([ops-pm-ops-quick-bun-gate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-pm-ops-quick-bun-gate.toon))
+
+### Closed
+
+- Closed: Daily gated issue sync is failing ([ops-github-db3225403a4b-328](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-328.toon)) (recorded late, declared release v2026.12.15)
+
 ## 2026.12.29 - 2026-12-29
 
 ### Fixed
