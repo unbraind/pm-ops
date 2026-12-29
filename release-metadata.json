@@ -103,7 +103,8 @@
     "v2026.12.24": "fe649c49de86974f0dff244101de6753193832a8",
     "v2026.12.25": "47867f8f1db9ed1df290ac4bb7f785c352eb0f22",
     "v2026.12.26": "e0469b0bbd7cc84383d2028567126a322ac6ad4f",
-    "v2026.12.27": "ddab4a0332df86cc9f0fa788efa7f1605ff8c73b"
+    "v2026.12.27": "ddab4a0332df86cc9f0fa788efa7f1605ff8c73b",
+    "v2026.12.28": "aa2c789db17d7e29fe1e7c0649da57069cb1b9c9"
   },
   "workflows": {
     "01c2ecdf845839fb28e5e51ea6d573e0f41f51d1": {
@@ -274,6 +275,11 @@
     "a36f49f27c89e713eb11d2346052486c4bc143bf": null,
     "a8c55eeb897e80373cddd42296a25d97cad4ebdd": null,
     "a8fe1555e6c06c814d59c936488b3389f7f8d2c9": null,
+    "aa2c789db17d7e29fe1e7c0649da57069cb1b9c9": {
+      "tagDispatch": true,
+      "checksRead": true,
+      "nativeNode": true
+    },
     "add87781aca0c17f8701e49236e51720b79b752d": null,
     "b07534c3fa4255dfc7f12655dab869efb80a2c33": null,
     "b097a3f76d8457e182bb47674d9bde1c1fd8bd36": null,
