@@ -4,11 +4,16 @@ import { githubApi, readPauses } from "../scripts/release-continuation.ts";
 
 readPauses.fill(0);
 
-/** Answer the calls in turn and return how many arrived. An error stands for a lost connection, "cut" for a download that breaks off. */
-function answers(t: TestContext, ...list: (number | "cut" | Error)[]): () => number {
+/** Give the calls a token that is no secret, and put the old state back afterwards. */
+function syntheticToken(t: TestContext): void {
   const saved = process.env.GH_TOKEN;
   process.env.GH_TOKEN = "synthetic-token";
   t.after(() => { if (saved === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = saved; });
+}
+
+/** Answer the calls in turn and return how many arrived. An error stands for a lost connection, "cut" for a download that breaks off. */
+function answers(t: TestContext, ...list: (number | "cut" | Error)[]): () => number {
+  syntheticToken(t);
   let calls = 0;
   t.mock.method(globalThis, "fetch", async () => {
     const answer = list[Math.min(calls++, list.length - 1)]!;
@@ -48,14 +53,13 @@ for (const [name, answer, message] of [["outage", 503, /refused GET repos\/a\/b:
 }
 
 test("the status counts when the rest of the answer is lost", async (t) => {
-  const calls = answers(t, 200);
-  /** Answer with a body that has already failed. */
-  const broken = (status: number) => async () => new Response(new ReadableStream({ start(stream) { stream.error(new TypeError("terminated")); } }), { status });
-  t.mock.method(globalThis, "fetch", broken(404));
+  let status = 404;
+  syntheticToken(t);
+  // One replacement for both answers: Node 22 restores several of them in the wrong order.
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({ start(stream) { stream.error(new TypeError("terminated")); } }), { status }));
   assert.equal(await githubApi("repos/a/b/git/ref/tags/v1"), null);
-  t.mock.method(globalThis, "fetch", broken(403));
+  status = 403;
   await assert.rejects(githubApi("repos/a/b"), /refused GET repos\/a\/b: 403/);
-  assert.equal(calls(), 0);
 });
 
 test("a refusal is no outage", async (t) => {
