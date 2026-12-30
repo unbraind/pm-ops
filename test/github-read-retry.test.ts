@@ -4,8 +4,8 @@ import { githubApi, readPauses } from "../scripts/release-continuation.ts";
 
 readPauses.fill(0);
 
-/** Answer the calls in turn and return how many arrived. A thrown answer stands for a lost connection. */
-function answers(t: TestContext, ...list: (number | Error)[]): () => number {
+/** Answer the calls in turn and return how many arrived. An error stands for a lost connection, "cut" for a download that breaks off. */
+function answers(t: TestContext, ...list: (number | "cut" | Error)[]): () => number {
   const saved = process.env.GH_TOKEN;
   process.env.GH_TOKEN = "synthetic-token";
   t.after(() => { if (saved === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = saved; });
@@ -13,15 +13,30 @@ function answers(t: TestContext, ...list: (number | Error)[]): () => number {
   t.mock.method(globalThis, "fetch", async () => {
     const answer = list[Math.min(calls++, list.length - 1)]!;
     if (answer instanceof Error) throw answer;
-    return new Response(JSON.stringify({ ok: true }), { status: answer });
+    if (answer === "cut") return new Response(new ReadableStream({ start(stream) { stream.enqueue(new TextEncoder().encode('{"ok":')); stream.error(new TypeError("terminated")); } }));
+    return new Response(answer === 504 ? null : JSON.stringify({ ok: true }), { status: answer });
   });
   return () => calls;
 }
 
 test("a read survives short outages and lost connections", async (t) => {
-  const calls = answers(t, 503, new TypeError("fetch failed"), 502, 200);
+  const calls = answers(t, 503, new TypeError("fetch failed"), 504, 200);
   assert.deepEqual(await githubApi("repos/a/b/issues"), { ok: true });
   assert.equal(calls(), 4);
+});
+
+test("a download that breaks off is read again", async (t) => {
+  const calls = answers(t, "cut", 200);
+  assert.deepEqual(await githubApi("repos/a/b/issues"), { ok: true });
+  assert.equal(calls(), 2);
+});
+
+test("a GraphQL query is a read and a mutation is a write", async (t) => {
+  const calls = answers(t, 503, 200, 503);
+  assert.deepEqual(await githubApi("graphql", "POST", { query: "query($o: String!) { viewer { login } }" }), { ok: true });
+  assert.equal(calls(), 2);
+  await assert.rejects(githubApi("graphql", "POST", { query: "mutation { closeIssue { clientMutationId } }" }), /refused POST graphql: 503/);
+  assert.equal(calls(), 3);
 });
 
 for (const [name, answer, message] of [["outage", 503, /refused GET repos\/a\/b: 503/], ["lost connection", new TypeError("fetch failed"), /fetch failed/]] as const) {

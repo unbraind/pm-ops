@@ -63,26 +63,41 @@ function releasePrNumber(value: string | number): number {
 /** Pauses in milliseconds before a failed read is asked again. The hourly run turned red whenever GitHub answered 503 once. */
 export const readPauses: number[] = [2_000, 5_000, 10_000];
 
+/** An answer of GitHub that is no success. An outage has a status of 500 or higher. */
+class GithubRefusal extends Error {
+  readonly status: number;
+  /** Keep the status beside the message that the run shows. */
+  constructor(method: string, path: string, status: number) {
+    super(`GitHub API refused ${method} ${path}: ${status}`);
+    this.status = status;
+  }
+}
+
+/** Send one request and read its whole answer, so an interrupted download fails here as well. */
+async function askGithub(token: string, path: string, method: string, body: unknown): Promise<unknown> {
+  const response = await fetch(`https://api.github.com/${path}`, {
+    method, headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000),
+  });
+  if (response.ok) return response.status === 204 ? {} : await response.json();
+  // Free the connection; nobody reads this answer.
+  await response.body?.cancel();
+  if (response.status === 404 && method === "GET") return null;
+  throw new GithubRefusal(method, path, response.status);
+}
+
 /** Read GET absence explicitly and refuse every failed authenticated GitHub mutation. Only reads are repeated; a write may have arrived. */
 export async function githubApi(path: string, method = "GET", body?: unknown): Promise<unknown> {
   const token = required("GH_TOKEN");
+  const read = method === "GET" || (path === "graphql" && /^\s*query\b/.test((body as { query: string }).query));
   for (let attempt = 0; ; attempt++) {
-    const pause = method === "GET" ? readPauses[attempt] : undefined;
-    let response: Response;
     try {
-      response = await fetch(`https://api.github.com/${path}`, {
-        method, headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000),
-      });
+      return await askGithub(token, path, method, body);
     } catch (error) {
-      if (pause === undefined) throw error;
+      const pause = read ? readPauses[attempt] : undefined;
+      if (pause === undefined || (error instanceof GithubRefusal && error.status < 500)) throw error;
       await delay(pause);
-      continue;
     }
-    if (response.status === 404 && method === "GET") return null;
-    if (response.ok) return response.status === 204 ? {} : response.json();
-    if (response.status < 500 || pause === undefined) throw new Error(`GitHub API refused ${method} ${path}: ${response.status}`);
-    await delay(pause);
   }
 }
 
