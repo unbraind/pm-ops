@@ -18,7 +18,10 @@ import { npmCli } from "../scripts/release-runtime.ts";
 import { publicationSettleMs, releaseConfigDigest, releaseDigest } from "../release-continuation.ts";
 import { decideDailyRelease } from "../daily-release.ts";
 import { assertReleaseHookHeadingDate, rewriteReleaseHookDates } from "../release-changelog-options.ts";
-import { candidateBody, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, decideReceiptTransition, type ReceiptTransitionFacts, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi, type CandidateReceipt } from "../scripts/release-continuation.ts";
+import { candidateBody, readPauses, publishingSignerWorkflow, releaseWaitReason, retiredCandidateBody, discoverCandidatePrs, parseCandidateReceipt, inspectCandidate as inspectProductionCandidate, closeSuperseded, requiredProtection, approveRequiredWorkflowRuns, decideReceiptTransition, type ReceiptTransitionFacts, githubApi, registryJson, runReleaseContinuation as runProductionContinuation, normalizeWorkflowPath, type ReleaseApi, type CandidateReceipt } from "../scripts/release-continuation.ts";
+
+// The replays below fail reads on purpose. They need the repetition, not the pauses.
+readPauses.fill(0);
 
 /** Isolate the cryptographic network boundary in transport fixtures; real signed bundles have separate tests. */
 async function syntheticSignature(): Promise<void> {}

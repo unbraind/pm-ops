@@ -1,4 +1,5 @@
 /** Trusted workflow adapter. An empty probe uses only Node built-ins and performs no installation. */
+import { setTimeout as delay } from "node:timers/promises";
 import { execFileSync, spawnSync } from "../subprocess.ts";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -59,15 +60,30 @@ function releasePrNumber(value: string | number): number {
   return number;
 }
 
-/** Read GET absence explicitly and refuse every failed authenticated GitHub mutation. */
+/** Pauses in milliseconds before a failed read is asked again. The hourly run turned red whenever GitHub answered 503 once. */
+export const readPauses: number[] = [2_000, 5_000, 10_000];
+
+/** Read GET absence explicitly and refuse every failed authenticated GitHub mutation. Only reads are repeated; a write may have arrived. */
 export async function githubApi(path: string, method = "GET", body?: unknown): Promise<unknown> {
-  const response = await fetch(`https://api.github.com/${path}`, {
-    method, headers: { Authorization: `Bearer ${required("GH_TOKEN")}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status === 404 && method === "GET") return null;
-  if (!response.ok) throw new Error(`GitHub API refused ${method} ${path}: ${response.status}`);
-  return response.status === 204 ? {} : response.json();
+  const token = required("GH_TOKEN");
+  for (let attempt = 0; ; attempt++) {
+    const pause = method === "GET" ? readPauses[attempt] : undefined;
+    let response: Response;
+    try {
+      response = await fetch(`https://api.github.com/${path}`, {
+        method, headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      if (pause === undefined) throw error;
+      await delay(pause);
+      continue;
+    }
+    if (response.status === 404 && method === "GET") return null;
+    if (response.ok) return response.status === 204 ? {} : response.json();
+    if (response.status < 500 || pause === undefined) throw new Error(`GitHub API refused ${method} ${path}: ${response.status}`);
+    await delay(pause);
+  }
 }
 
 /** Exhaust all pages with an explicit refusal bound; truncated evidence never authorizes writes. */
