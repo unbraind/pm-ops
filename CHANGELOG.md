@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Keep README install commands working ([ops-38dw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-38dw.toon))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Fixed

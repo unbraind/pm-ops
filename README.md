@@ -13,11 +13,11 @@ Multi-repo fleet operations for [pm-cli](https://github.com/unbraind/pm-cli).
 Use the published package so npm installs its runtime dependencies before activation.
 The host must be pm CLI 2026.10.20 or newer for certified SDK corpus reads.
 In a plain project directory (no git repository required), initialize a tracker and
-activate the pinned registry release:
+activate the registry package:
 
 ```bash
-npx -y @unbrained/pm-cli@2026.10.21 init --defaults --agent-guidance skip
-npx -y @unbrained/pm-cli@2026.10.21 install npm:pm-ops@2026.10.21 --project
+npx -y @unbrained/pm-cli@latest init --defaults --agent-guidance skip
+npx -y @unbrained/pm-cli@latest package install npm:pm-ops --project
 ```
 
 With Bun, use `bunx` instead of `npx -y` for both commands.
