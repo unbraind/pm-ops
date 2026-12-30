@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Keep README install commands working ([ops-38dw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-38dw.toon))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Fixed
@@ -7,10 +13,6 @@
 - The release tools bring a minimatch version with a known weakness ([ops-minimatch-advisory](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-minimatch-advisory.toon))
 - One 503 from GitHub turns a release run red ([ops-github-read-retry](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-read-retry.toon))
 - Run the Bun gate of CI Deep at quick depth ([ops-pm-ops-quick-bun-gate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-pm-ops-quick-bun-gate.toon))
-
-### Other
-
-- Keep README install commands working ([ops-38dw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-38dw.toon))
 
 ### Closed
 
