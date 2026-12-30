@@ -16,8 +16,8 @@ In a plain project directory (no git repository required), initialize a tracker 
 activate the registry package:
 
 ```bash
-npx -y @unbrained/pm-cli init --defaults --agent-guidance skip
-npx -y @unbrained/pm-cli package install npm:pm-ops --project
+npx -y @unbrained/pm-cli@latest init --defaults --agent-guidance skip
+npx -y @unbrained/pm-cli@latest package install npm:pm-ops --project
 ```
 
 With Bun, use `bunx` instead of `npx -y` for both commands.
