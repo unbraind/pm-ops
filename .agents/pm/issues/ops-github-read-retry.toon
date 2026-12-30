@@ -1,0 +1,27 @@
+id: ops-github-read-retry
+title: One 503 from GitHub turns a release run red
+description: On 2026-12-30 the hourly runs of pm-github and pm-presets failed because GitHub answered one read with 503. githubApi gave up at the first failed answer.
+type: Issue
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-30T02:25:02.142Z"
+updated_at: "2026-12-30T02:25:38.374Z"
+closed_at: "2026-12-30T02:25:34.480Z"
+completed_at: "2026-12-30T02:25:34.480Z"
+author: claude-orchestrator
+estimated_minutes: 45
+acceptance_criteria: "Reads are repeated on outages, writes never"
+repro_steps: gh run view 52660770950 -R unbraind/pm-github --attempt 1
+resolution: "githubApi repeats reads up to three times after 2, 5 and 10 seconds when the status is 500 or higher or the connection is lost"
+expected_result: The run survives a short outage
+actual_result: "7 new tests pass, 3 of them fail with the old source; the release replays pass"
+files[3]{path,scope}:
+  scripts/release-continuation.ts,project
+  test/github-read-retry.test.ts,project
+  test/release-continuation-adapter.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/github-read-retry.test.ts,project,claude-orchestrator,"2026-12-30T02:25:24.135Z",local_mutation,fix/retry-github-reads
+  npm run build && node --test test/release-continuation-adapter.test.ts,project,claude-orchestrator,"2026-12-30T02:25:29.564Z",local_mutation,fix/retry-github-reads
+close_reason: "One 503 from GitHub turns a release run red: repaired"
+body: ""
