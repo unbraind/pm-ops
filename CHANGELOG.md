@@ -8,6 +8,10 @@
 - One 503 from GitHub turns a release run red ([ops-github-read-retry](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-read-retry.toon))
 - Run the Bun gate of CI Deep at quick depth ([ops-pm-ops-quick-bun-gate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-pm-ops-quick-bun-gate.toon))
 
+### Other
+
+- Keep README install commands working ([ops-38dw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-38dw.toon))
+
 ### Closed
 
 - Closed: Daily gated issue sync is failing ([ops-github-db3225403a4b-328](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-db3225403a4b-328.toon)) (recorded late, declared release v2026.12.15)
