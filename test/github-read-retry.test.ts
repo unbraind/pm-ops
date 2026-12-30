@@ -47,6 +47,17 @@ for (const [name, answer, message] of [["outage", 503, /refused GET repos\/a\/b:
   });
 }
 
+test("the status counts when the rest of the answer is lost", async (t) => {
+  const calls = answers(t, 200);
+  /** Answer with a body that has already failed. */
+  const broken = (status: number) => async () => new Response(new ReadableStream({ start(stream) { stream.error(new TypeError("terminated")); } }), { status });
+  t.mock.method(globalThis, "fetch", broken(404));
+  assert.equal(await githubApi("repos/a/b/git/ref/tags/v1"), null);
+  t.mock.method(globalThis, "fetch", broken(403));
+  await assert.rejects(githubApi("repos/a/b"), /refused GET repos\/a\/b: 403/);
+  assert.equal(calls(), 0);
+});
+
 test("a refusal is no outage", async (t) => {
   const calls = answers(t, 403);
   await assert.rejects(githubApi("repos/a/b"), /refused GET repos\/a\/b: 403/);
