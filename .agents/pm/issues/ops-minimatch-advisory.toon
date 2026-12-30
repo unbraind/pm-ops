@@ -1,0 +1,25 @@
+id: ops-minimatch-advisory
+title: The release tools bring a minimatch version with a known weakness
+description: "GHSA-p9q2-3w37-w9wr covers minimatch 11.0.0 to 11.0.24. The release tools hold 11.0.10, so the release gate and CI Deep of pm-ops fail since 2026-12-30."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-30T03:58:03.775Z"
+updated_at: "2026-12-30T03:58:14.325Z"
+closed_at: "2026-12-30T03:58:12.584Z"
+completed_at: "2026-12-30T03:58:12.584Z"
+author: claude-orchestrator
+estimated_minutes: 20
+acceptance_criteria: npm audit of the release tools reports nothing
+repro_steps: npm --prefix .github/release-runtime audit --package-lock-only --omit=dev
+resolution: "Both lockfiles hold minimatch 11.0.27, and the overrides ask for 11.0.25 or newer"
+expected_result: The release gate passes
+actual_result: npm audit reports 0 vulnerabilities; the lock tests of the release tools pass
+files[4]{path,scope}:
+  .github/release-runtime/package-lock.json,project
+  .github/release-runtime/package.json,project
+  package-lock.json,project
+  package.json,project
+close_reason: "The release tools bring a minimatch version with a known weakness: repaired"
+body: ""
