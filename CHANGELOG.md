@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- One 503 from GitHub turns a release run red ([ops-github-read-retry](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-github-read-retry.toon))
 - Run the Bun gate of CI Deep at quick depth ([ops-pm-ops-quick-bun-gate](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-pm-ops-quick-bun-gate.toon))
 
 ### Closed
