@@ -53,6 +53,12 @@ test("root development lock resolves every glob and minimatch above the advisory
   }
 });
 
+test("root overrides apply to the whole tree, so npm 10 and npm 11 accept the same lock", () => {
+  const { overrides } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { overrides: Record<string, unknown> };
+  // npm 11 hoists an override below a single package; npm ci of npm 10 (Node 22.18.0) then misses the nested copy.
+  assert.deepEqual(Object.entries(overrides).filter(([, target]) => typeof target !== "string"), []);
+});
+
 test("the dev audit reports moderate findings and blocks high and critical advisory sources", () => {
   const moderate = report({ fixture: { severity: "moderate", via: [{ url: first, severity: "moderate" }] } });
   assert.deepEqual(evaluateDevAudit(moderate, [], 0, today), {

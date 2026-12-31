@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- npm ci of npm 10 rejects the lock of pm-ops ([ops-lock-npm-10](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-lock-npm-10.toon))
+
 ### Security
 
 - New advisories for glob stop the release of pm-ops ([ops-glob-15-advisories](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-glob-15-advisories.toon))
