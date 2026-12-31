@@ -14,6 +14,7 @@ interface RuntimeManifest {
 }
 
 interface LockedPackage {
+  readonly dependencies?: Record<string, string>;
   readonly version?: string;
   readonly engines?: { readonly node?: string };
 }
@@ -30,18 +31,18 @@ function readRuntimeContract(): { manifest: RuntimeManifest; lock: RuntimeLock }
   };
 }
 
-/** Advisory floors for the private release runtime: every resolution of these packages, root or nested, must stay above them. */
-const ADVISORY_FLOORS = { glob: "14.0.6", minimatch: "11.0.8" } as const;
+/** The last affected version of each package: every resolution in the private release runtime, root or nested, must stay above it. */
+const LAST_AFFECTED = { glob: "15.0.13", minimatch: "11.0.24" } as const;
 
 /** Report every glob or minimatch resolution in the lock that stays inside its advisory range, walking every entry so a nested vulnerable copy cannot pass behind a safe root entry. */
 function resolutionsBelowFloors(lock: RuntimeLock): string[] {
   const offenders: string[] = [];
   for (const [path, entry] of Object.entries(lock.packages)) {
-    for (const [name, floor] of Object.entries(ADVISORY_FLOORS)) {
+    for (const [name, floor] of Object.entries(LAST_AFFECTED)) {
       if (path !== `node_modules/${name}` && !path.endsWith(`/node_modules/${name}`)) continue;
       const version = entry.version ?? "";
       if (valid(version) === null) offenders.push(`${path} resolves ${version || "no version"}, not an exact version`);
-      else if (!satisfies(version, `>=${floor}`)) offenders.push(`${path}@${version} stays inside the advisory range at or below ${floor}`);
+      else if (!satisfies(version, `>${floor}`)) offenders.push(`${path}@${version} stays inside the advisory range at or below ${floor}`);
     }
   }
   return offenders;
@@ -50,29 +51,35 @@ function resolutionsBelowFloors(lock: RuntimeLock): string[] {
 test("the private release runtime lock resolves above every advisory range the release audit gates on", () => {
   const { manifest, lock } = readRuntimeContract();
   assert.deepEqual(resolutionsBelowFloors(lock), [], "every glob and minimatch resolution, root or nested, must clear its advisory floor");
-  // cacache declares glob ^13.0.0, whose whole 13.0.5+ line is vulnerable; the exact
-  // override is the mechanism that lifts the private graph onto the fixed 14.x line.
+  // cacache declares glob ^13.0.0, and every 13.x and 14.x is vulnerable; the exact
+  // override is the mechanism that lifts the private graph onto the fixed 15.x line.
   assert.ok(valid(manifest.overrides.glob ?? "") !== null, "the glob override must stay an exact pinned version");
   assert.equal(lock.packages["node_modules/glob"]?.version, manifest.overrides.glob, "the locked glob must match the override pin");
   assert.ok(
     satisfies(lock.packages["node_modules/minimatch"]?.version ?? "", manifest.overrides.minimatch ?? ""),
     "the locked minimatch must satisfy the manifest override range",
   );
+  assert.ok(
+    satisfies(lock.packages["node_modules/minimatch"]?.version ?? "", lock.packages["node_modules/glob"]?.dependencies?.minimatch ?? ""),
+    "the locked minimatch must be one that the locked glob asks for",
+  );
 });
 
 test("a nested vulnerable resolution is refused even when every root entry clears its floor", () => {
   const lock = {
     packages: {
-      "node_modules/glob": { version: "14.0.7" },
-      "node_modules/minimatch": { version: "11.0.10" },
+      "node_modules/glob": { version: "15.0.14" },
+      "node_modules/minimatch": { version: "11.0.25" },
       "node_modules/globber": { version: "0.0.1" },
-      "node_modules/cacache/node_modules/glob": { version: "14.0.2" },
+      "node_modules/cacache/node_modules/glob": { version: "14.0.7" },
+      "node_modules/tuf-js/node_modules/glob": { version: "15.0.13" },
       "node_modules/sigstore/node_modules/minimatch": { version: "11.0.5" },
     },
   } as const satisfies RuntimeLock;
   assert.deepEqual(resolutionsBelowFloors(lock), [
-    "node_modules/cacache/node_modules/glob@14.0.2 stays inside the advisory range at or below 14.0.6",
-    "node_modules/sigstore/node_modules/minimatch@11.0.5 stays inside the advisory range at or below 11.0.8",
+    "node_modules/cacache/node_modules/glob@14.0.7 stays inside the advisory range at or below 15.0.13",
+    "node_modules/tuf-js/node_modules/glob@15.0.13 stays inside the advisory range at or below 15.0.13",
+    "node_modules/sigstore/node_modules/minimatch@11.0.5 stays inside the advisory range at or below 11.0.24",
   ], "the walk must name the nested copies while the safe root entries and the differently-named package stay unflagged");
 });
 

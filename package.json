@@ -254,12 +254,12 @@
     "minTokens": 50
   },
   "overrides": {
-    "minimatch": "^11.0.25",
+    "minimatch": "^11.0.31",
     "sigstore": {
-      "glob": "14.0.7"
+      "glob": "15.0.20"
     },
     "test-exclude": {
-      "glob": "14.0.7"
+      "glob": "15.0.20"
     }
   }
 }
