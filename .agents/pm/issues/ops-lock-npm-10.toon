@@ -1,0 +1,24 @@
+id: ops-lock-npm-10
+title: npm ci of npm 10 rejects the lock of pm-ops
+description: "Since #589 npm ci on Node 22.18.0 with its npm 10.9.3 stops with EUSAGE (glob 13.0.7 missing from the lock). The issue sync of 31 December failed that way. npm 11 hoists an override that stands below a single package, npm 10 expects a nested copy."
+type: Issue
+status: closed
+priority: 1
+tags[2]: dependencies,release
+created_at: "2026-12-31T08:59:49.316Z"
+updated_at: "2026-12-31T08:59:59.227Z"
+closed_at: "2026-12-31T08:59:59.196Z"
+completed_at: "2026-12-31T08:59:59.196Z"
+author: claude-orchestrator
+acceptance_criteria: npm ci accepts the lock with npm 10 and npm 11; a test keeps nested overrides out.
+repro_steps: "npm ci on Node 22.18.0 at a8bd671: EUSAGE, Missing: glob@13.0.7 from lock file."
+resolution: Replaced the two nested overrides by one and added a test against nested ones.
+expected_result: npm ci works on Node 22.18.0 with its own npm.
+actual_result: "npm ci passes on Node 22.18.0, 24.19.0 and 26.13.0."
+files[4]{path,scope}:
+  docs/dependency-contract.md,project
+  package-lock.json,project
+  package.json,project
+  test/root-dev-audit.test.ts,project
+close_reason: "One override of glob for the whole tree; the lock works with npm 10.9.3, 11.17.0 and 11.20.0."
+body: ""
