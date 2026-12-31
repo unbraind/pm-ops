@@ -1,10 +1,12 @@
 # Changelog
 
-## 2026.12.31 - 2026-12-31
+## Unreleased
 
 ### Fixed
 
 - npm ci of npm 10 rejects the lock of pm-ops ([ops-lock-npm-10](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-lock-npm-10.toon))
+
+## 2026.12.31 - 2026-12-31
 
 ### Security
 
