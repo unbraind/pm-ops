@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- New advisories for glob stop the release of pm-ops ([ops-glob-15-advisories](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-glob-15-advisories.toon))
+
 ### Other
 
 - Keep README install commands working ([ops-38dw](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/tasks/ops-38dw.toon))
