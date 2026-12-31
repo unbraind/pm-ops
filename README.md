@@ -46,7 +46,7 @@ tracker as a release checkout.
 
 Scan a set of repos and produce a per-repo release-readiness snapshot.
 
-```bash
+```text
 pm ops scan
 pm ops scan --repos ./pm-csv ./pm-github
 pm ops scan --repos ./pm-csv,./pm-github --json
@@ -263,7 +263,7 @@ Export pm workspace health as **Prometheus** text-format gauges so a Prometheus/
 
 Every pm item-list read explicitly uses `--output-include full`, `--output-budget unbounded`, and `--output-limit unbounded` and is accepted only when the CLI's pagination, completeness, omission, and row-count receipts all prove that every item was returned. If any signal disagrees, pm-ops marks that repository as unavailable (`pm_workspace_available 0`) instead of publishing plausible but incomplete throughput, cycle-time, status-count, or blocked-item data.
 
-```bash
+```text
 pm ops metrics
 pm ops metrics --repos ~/container/pm-*
 pm ops metrics --output /var/lib/node_exporter/pm.prom
@@ -901,10 +901,13 @@ steps and approvals; this command adds bounded diagnostic execution, with no sch
 
 ```bash
 pm ops diagnose --failures items_unreadable,history_invalid --processes 2 --network 0 --time-ms 10000 --json > diagnostic-plan.json
-pm ops diagnose --plan diagnostic-plan.json --select <reviewed-id> --json
 ```
 
-Review the commands, scope, budget, and ID in `diagnostic-plan.json` before running the selected plan.
+Review the commands, scope, and budget in `diagnostic-plan.json`, then replace `<reviewed-id>` with that plan's ID.
+
+```text
+pm ops diagnose --plan diagnostic-plan.json --select <reviewed-id> --json
+```
 
 Omit `--json` for compact native TOON.
 
