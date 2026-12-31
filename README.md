@@ -264,11 +264,18 @@ Export pm workspace health as **Prometheus** text-format gauges so a Prometheus/
 Every pm item-list read explicitly uses `--output-include full`, `--output-budget unbounded`, and `--output-limit unbounded` and is accepted only when the CLI's pagination, completeness, omission, and row-count receipts all prove that every item was returned. If any signal disagrees, pm-ops marks that repository as unavailable (`pm_workspace_available 0`) instead of publishing plausible but incomplete throughput, cycle-time, status-count, or blocked-item data.
 
 ```bash
-pm ops metrics                                   # Prometheus exposition for the current repo
-pm ops metrics --repos ~/container/pm-*           # fleet-wide, one series set per repo
-pm ops metrics --output /var/lib/node_exporter/pm.prom   # node_exporter textfile collector
-pm ops metrics --stale-days 7 --format json       # structured payload instead of exposition
+pm ops metrics
+pm ops metrics --repos ~/container/pm-*
+pm ops metrics --output /var/lib/node_exporter/pm.prom
+pm ops metrics --stale-days 7 --format json
 ```
+
+| Example | Behavior |
+| --- | --- |
+| `pm ops metrics` | Prints Prometheus metrics for the current repo. |
+| `--repos` | Emits one set of series per repo. |
+| `--output` | Can write a file for the node_exporter textfile collector. |
+| `--format json` | Returns a structured JSON payload. |
 
 **Exported metrics** (all gauges, labelled by `repo`):
 
@@ -894,10 +901,12 @@ steps and approvals; this command adds bounded diagnostic execution, with no sch
 
 ```bash
 pm ops diagnose --failures items_unreadable,history_invalid --processes 2 --network 0 --time-ms 10000 --json > diagnostic-plan.json
-# Review the commands, scope, budget and id in diagnostic-plan.json.
 pm ops diagnose --plan diagnostic-plan.json --select <reviewed-id> --json
-# Omit --json for compact native TOON.
 ```
+
+Review the commands, scope, budget, and ID in `diagnostic-plan.json` before running the selected plan.
+
+Omit `--json` for compact native TOON.
 
 Generation does not execute probes. Execution requires the exact reviewed id and
 original canonical tracker directory. A changed budget, step, order or scope requires
