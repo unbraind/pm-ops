@@ -31,7 +31,7 @@ function readRuntimeContract(): { manifest: RuntimeManifest; lock: RuntimeLock }
 }
 
 /** Advisory floors for the private release runtime: every resolution of these packages, root or nested, must stay above them. */
-const ADVISORY_FLOORS = { glob: "14.0.6", minimatch: "11.0.8" } as const;
+const ADVISORY_FLOORS = { glob: "15.0.13", minimatch: "11.0.24" } as const;
 
 /** Report every glob or minimatch resolution in the lock that stays inside its advisory range, walking every entry so a nested vulnerable copy cannot pass behind a safe root entry. */
 function resolutionsBelowFloors(lock: RuntimeLock): string[] {
@@ -50,8 +50,8 @@ function resolutionsBelowFloors(lock: RuntimeLock): string[] {
 test("the private release runtime lock resolves above every advisory range the release audit gates on", () => {
   const { manifest, lock } = readRuntimeContract();
   assert.deepEqual(resolutionsBelowFloors(lock), [], "every glob and minimatch resolution, root or nested, must clear its advisory floor");
-  // cacache declares glob ^13.0.0, whose whole 13.0.5+ line is vulnerable; the exact
-  // override is the mechanism that lifts the private graph onto the fixed 14.x line.
+  // cacache declares glob ^13.0.0, and every 13.x and 14.x is vulnerable; the exact
+  // override is the mechanism that lifts the private graph onto the fixed 15.x line.
   assert.ok(valid(manifest.overrides.glob ?? "") !== null, "the glob override must stay an exact pinned version");
   assert.equal(lock.packages["node_modules/glob"]?.version, manifest.overrides.glob, "the locked glob must match the override pin");
   assert.ok(
@@ -63,16 +63,16 @@ test("the private release runtime lock resolves above every advisory range the r
 test("a nested vulnerable resolution is refused even when every root entry clears its floor", () => {
   const lock = {
     packages: {
-      "node_modules/glob": { version: "14.0.7" },
-      "node_modules/minimatch": { version: "11.0.10" },
+      "node_modules/glob": { version: "15.0.14" },
+      "node_modules/minimatch": { version: "11.0.25" },
       "node_modules/globber": { version: "0.0.1" },
-      "node_modules/cacache/node_modules/glob": { version: "14.0.2" },
+      "node_modules/cacache/node_modules/glob": { version: "14.0.7" },
       "node_modules/sigstore/node_modules/minimatch": { version: "11.0.5" },
     },
   } as const satisfies RuntimeLock;
   assert.deepEqual(resolutionsBelowFloors(lock), [
-    "node_modules/cacache/node_modules/glob@14.0.2 stays inside the advisory range at or below 14.0.6",
-    "node_modules/sigstore/node_modules/minimatch@11.0.5 stays inside the advisory range at or below 11.0.8",
+    "node_modules/cacache/node_modules/glob@14.0.7 stays inside the advisory range at or below 15.0.13",
+    "node_modules/sigstore/node_modules/minimatch@11.0.5 stays inside the advisory range at or below 11.0.24",
   ], "the walk must name the nested copies while the safe root entries and the differently-named package stay unflagged");
 });
 

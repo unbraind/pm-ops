@@ -256,10 +256,10 @@
   "overrides": {
     "minimatch": "^11.0.25",
     "sigstore": {
-      "glob": "14.0.7"
+      "glob": "15.0.20"
     },
     "test-exclude": {
-      "glob": "14.0.7"
+      "glob": "15.0.20"
     }
   }
 }

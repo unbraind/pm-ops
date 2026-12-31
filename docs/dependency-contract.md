@@ -28,8 +28,8 @@ These overrides apply only to the root npm lock, not to consumers or the
 
 | Override | Why it remains |
 | --- | --- |
-| `sigstore.glob: 14.0.7` | Sigstore's transitive `cacache` still requests glob 13.x. Its allowed releases do not include the patch for [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c). |
-| `test-exclude.glob: 14.0.7` | The coverage tool's `test-exclude` requests `^13.0.6`. Both 13.0.6 and 13.0.7 are affected, and 14.0.7 is the newest patched 14.x compatible with Node 22.18.0. |
+| `sigstore.glob: 15.0.20` | Sigstore's transitive `cacache` requests glob 13.x or 14.x. Every version up to 15.0.13 is affected by [GHSA-c2rc-mfgr-7g6v](https://github.com/advisories/GHSA-c2rc-mfgr-7g6v), [GHSA-hp5p-9wvv-f553](https://github.com/advisories/GHSA-hp5p-9wvv-f553), [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) and [GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3). |
+| `test-exclude.glob: 15.0.20` | The coverage tool's `test-exclude` requests `^13.0.6`, which is affected by the same advisories. glob 15 supports Node 22.18.0. |
 | `minimatch: ^11.0.8` | Multiple dev dependencies still request earlier major versions. This floor clears [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) and [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75). |
 
 Remove overrides when the upstream ranges can resolve to patched releases,

@@ -43,7 +43,7 @@ test("root development lock resolves every glob and minimatch above the advisory
   const { packages } = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as {
     packages: Record<string, { version: string; dev?: boolean }>;
   };
-  for (const [name, floor] of [["glob", "14.0.6"], ["minimatch", "11.0.8"]] as const) {
+  for (const [name, floor] of [["glob", "15.0.14"], ["minimatch", "11.0.25"]] as const) {
     const matches = Object.entries(packages).filter(([path]) => path.endsWith(`node_modules/${name}`));
     assert.ok(matches.length > 0, `missing ${name} resolutions`);
     for (const [path, entry] of matches) {
