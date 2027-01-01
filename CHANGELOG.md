@@ -6,6 +6,10 @@
 
 - npm ci of npm 10 rejects the lock of pm-ops ([ops-lock-npm-10](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-lock-npm-10.toon))
 
+### Dependencies
+
+- Bump jscpd ([#595](https://github.com/unbraind/pm-ops/pull/595))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Security
