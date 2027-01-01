@@ -1,10 +1,15 @@
 # Changelog
 
-## 2027.1.1 - 2027-01-01
+## Unreleased
 
 ### Fixed
 
 - A backend test depends on how the SDK reads an item in a list ([ops-backend-read-order-test](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-backend-read-order-test.toon))
+
+## 2027.1.1 - 2027-01-01
+
+### Fixed
+
 - Tests expect a version of the year 2026 ([ops-year-rollover-tests](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-year-rollover-tests.toon))
 - npm ci of npm 10 rejects the lock of pm-ops ([ops-lock-npm-10](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-lock-npm-10.toon))
 
