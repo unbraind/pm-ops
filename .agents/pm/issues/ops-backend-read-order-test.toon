@@ -1,0 +1,20 @@
+id: ops-backend-read-order-test
+title: A backend test depends on how the SDK reads an item in a list
+description: "With pm 2026.12.31 the SDK reads the items of a list as bytes instead of text. The test used that difference to tell the list read from the get read, so it injects its failure into the list and the update of pm stays red."
+type: Issue
+status: closed
+priority: 2
+tags[2]: sdk,tests
+created_at: "2027-01-01T09:58:27.307Z"
+updated_at: "2027-01-01T09:58:30.058Z"
+closed_at: "2027-01-01T09:58:30.038Z"
+completed_at: "2027-01-01T09:58:30.038Z"
+author: claude-orchestrator
+repro_steps: Install @unbrained/pm-cli 2026.12.31 and run test/backend-capabilities.test.ts.
+resolution: "The first read of the item belongs to the list, the next one to get."
+expected_result: The file passes with both versions.
+actual_result: 13 tests pass with each version.
+files[1]{path,scope}:
+  test/backend-capabilities.test.ts,project
+close_reason: The test tells the two reads apart by their order. All 13 tests of the file pass with pm 2026.12.29 and 2026.12.31.
+body: ""
