@@ -174,7 +174,7 @@
     "@sigstore/protobuf-specs": "0.5.2",
     "@types/node": "26.6.12",
     "@types/semver": "7.8.0",
-    "@unbrained/pm-cli": "2026.12.29",
+    "@unbrained/pm-cli": "2026.12.31",
     "c8": "12.0.0",
     "eslint": "10.17.0",
     "jscpd": "5.5.0",
