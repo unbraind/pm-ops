@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2027.1.1 - 2027-01-01
 
 ### Fixed
 
@@ -9,6 +9,7 @@
 
 ### Dependencies
 
+- Bump the pm-toolchain group across 1 directory with 3 updates ([#594](https://github.com/unbraind/pm-ops/pull/594))
 - Bump jscpd ([#595](https://github.com/unbraind/pm-ops/pull/595))
 
 ## 2026.12.31 - 2026-12-31
