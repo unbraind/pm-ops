@@ -513,7 +513,8 @@ test("extension has required shape", () => {
   assert.ok("activate" in extension);
   assert.strictEqual(typeof extension.activate, "function");
   assert.strictEqual(extension.name, "pm-ops");
-  assert.match(extension.version, /^2026\./, "extension version should be a calendar version");
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+  assert.equal(extension.version, version, "the extension reports the version of its package");
 });
 
 test("manifest declares capabilities required by registered command metadata", () => {
