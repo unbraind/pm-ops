@@ -225,9 +225,9 @@ test("canonical get classifies invalid documents and SDK reads preserve transpor
       let enumerated = false;
       const listFailure = failure.startsWith("list-");
       t.mock.method(fsPromises, "readFile", (...args: Parameters<typeof readFile>) => {
-        // SDK enumeration reads text; get must re-read authoritative bytes.
+        // The enumeration reads the item first, as text or as bytes depending on the SDK; get must read it again.
         if (String(args[0]).endsWith(join("tasks", "sample-a.toon"))) {
-          if (args[1] === undefined) {
+          if (enumerated) {
             injected++;
             if (failure === "corruption") return Promise.resolve(Buffer.from("invalid document"));
             return Promise.reject(Object.assign(new Error("read transport failed"), { code: "EACCES" }));

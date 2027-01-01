@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A backend test depends on how the SDK reads an item in a list ([ops-backend-read-order-test](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-backend-read-order-test.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed
