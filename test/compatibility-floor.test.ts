@@ -128,7 +128,7 @@ test("the development dependency is an exact pin at or above the declared floor"
 test("the installed CLI package matches the exact development pin", () => {
   const installed = JSON.parse(readFileSync(resolve(repoRoot, "node_modules", CLI, "package.json"), "utf8")) as { version: string };
   assert.equal(installed.version, developmentCliVersion(repoRoot));
-  assert.equal(extensionManifest.pm_min_version, "2026.10.20");
+  assert.equal(extensionManifest.pm_min_version, "2026.11.23");
 });
 
 test("the complete raw manifest satisfies the public SDK compatibility contract", () => {

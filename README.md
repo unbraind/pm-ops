@@ -11,7 +11,8 @@ Multi-repo fleet operations for [pm-cli](https://github.com/unbraind/pm-cli).
 ## Installation
 
 Use the published package so npm installs its runtime dependencies before activation.
-The host must be pm CLI 2026.10.20 or newer for certified SDK corpus reads.
+The host must be pm CLI 2026.11.23 or newer for certified SDK corpus reads, also in
+a command that another program starts through the SDK.
 In a plain project directory (no git repository required), initialize a tracker and
 activate the registry package:
 
