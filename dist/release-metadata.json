@@ -107,7 +107,8 @@
         "v2026.12.28": "aa2c789db17d7e29fe1e7c0649da57069cb1b9c9",
         "v2026.12.29": "c06c4c7f0ea2dddb3311d7ff3db47371a86d1e8b",
         "v2026.12.30": "1910a90527efebd59153ed70125c3a44870dd09f",
-        "v2026.12.31": "e4ce5407b0df91f07f9d16725fc08d2ac266ccac"
+        "v2026.12.31": "e4ce5407b0df91f07f9d16725fc08d2ac266ccac",
+        "v2027.01.01": "579efc827c5cb7efb02c3f9f945870adc33058f2"
     },
     "workflows": {
         "01c2ecdf845839fb28e5e51ea6d573e0f41f51d1": {
@@ -204,6 +205,11 @@
         },
         "5194c35477b5084c687e666dc3b4914260516f5b": null,
         "559b37472a47ac9afca727be4900b67dc89cd482": {
+            "tagDispatch": true,
+            "checksRead": true,
+            "nativeNode": true
+        },
+        "579efc827c5cb7efb02c3f9f945870adc33058f2": {
             "tagDispatch": true,
             "checksRead": true,
             "nativeNode": true
