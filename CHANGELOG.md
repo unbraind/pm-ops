@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Name pm 2026.11.23 as the oldest supported version ([ops-minimum-pm](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-minimum-pm.toon))
+- Require pm 2026.11.23, because with older versions a command started through the SDK can wait forever ([ops-minimum-pm](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-minimum-pm.toon))
 - A backend test depends on how the SDK reads an item in a list ([ops-backend-read-order-test](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-backend-read-order-test.toon))
 
 ### Dependencies
