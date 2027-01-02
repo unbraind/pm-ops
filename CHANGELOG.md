@@ -4,7 +4,12 @@
 
 ### Fixed
 
+- Name pm 2026.11.23 as the oldest supported version ([ops-minimum-pm](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-minimum-pm.toon))
 - A backend test depends on how the SDK reads an item in a list ([ops-backend-read-order-test](https://github.com/unbraind/pm-ops/blob/main/.agents/pm/issues/ops-backend-read-order-test.toon))
+
+### Dependencies
+
+- Bump tar and @unbrained/pm-cli ([#596](https://github.com/unbraind/pm-ops/pull/596))
 
 ## 2027.1.1 - 2027-01-01
 
